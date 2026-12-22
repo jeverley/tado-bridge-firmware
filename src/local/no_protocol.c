@@ -1,7 +1,9 @@
-/* What the core calls on a local protocol (src/local/local.h "What a
- * protocol provides"), in an image that has none: the framework then only
- * keeps its model, shows the status page and, with no server, runs the home.
+/* What the core calls on a local protocol (src/local_protocol.h), in an image
+ * that has none: the framework then only keeps its model, shows the status
+ * page and, with no server, runs the home.
  * An image with a protocol builds that protocol's own calls instead. */
+#include "local_protocol.h"
+
 #include "local/local.h"
 
 #include "watchdog.h"

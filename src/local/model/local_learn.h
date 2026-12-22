@@ -84,9 +84,6 @@ bool local_learn_is_blank(uint8_t dev);
 #define LOCAL_LEARN_LOOKS   60u
 bool local_learn_due(uint32_t now_ms, struct local_learn_missing *out);
 
-/* On the bridge: logs it when due (src/local/local_port.c). */
-void local_port_learn_log(uint32_t now_ms);
-
 /* "3 5 7", ending in "..." if out is too short for all; "none" for 0. */
 void local_learn_list(uint64_t bits, char *out, size_t n);
 

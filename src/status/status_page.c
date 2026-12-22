@@ -1,6 +1,7 @@
 /* The status page's text (src/status/status_page.h). */
 #include "status_page.h"
 
+#include "local/framework_port.h"
 #include "local/local.h"
 
 #include <stdio.h>
@@ -72,6 +73,31 @@ static int device_or(char *out, size_t max, const char *what, uint8_t dev, const
                                   : snprintf(out, max, "%s: %s\n", what, none);
 }
 
+/* Whether zones can be configured here, or why not. */
+static const char *configure(void) {
+    switch (local_zones_ready()) {
+        case LOCAL_NOT_HERE:
+            return "done through the server";
+        case LOCAL_OK:
+            return "possible, for zones whose devices' offsets are known";
+        case LOCAL_UNKNOWN_KIND:
+            return "refused, a device's kind is not known";
+        case LOCAL_WALL:
+            return "refused, a wall thermostat does not drive the boiler";
+        default:
+            return "refused, not enough is known of what drives the boiler";
+    }
+}
+
+/* Whether the bridge can run the zones' schedules. */
+static const char *schedules(void) {
+    char rule[LOCAL_TIME_ZONE_MAX];
+    return local_schedule_count() == 0             ? "none set"
+           : local_time_zone_get(rule) != LOCAL_OK ? "waiting for the time zone"
+           : !local_time_known()                   ? "waiting for the time"
+                                                   : "running";
+}
+
 static int line(unsigned at, char *out, size_t max) {
     struct status_page_image   im;
     struct local_learn_missing m;
@@ -81,7 +107,7 @@ static int line(unsigned at, char *out, size_t max) {
     if (at >= L_DEVICE) {
         return device_line((uint8_t)(at - L_DEVICE), out, max);
     }
-    status_page_port_image(&im);
+    port_image(&im);
     const bool missing = local_learn_missing(&m);
     switch (at) {
         case L_TITLE:
@@ -96,9 +122,9 @@ static int line(unsigned at, char *out, size_t max) {
                             (unsigned long)(im.up_s / 3600u % 24u),
                             (unsigned long)(im.up_s / 60u % 60u));
         case L_SETUP:
-            return snprintf(out, max, "Configuring zones: %s\n", im.configure);
+            return snprintf(out, max, "Configuring zones: %s\n", configure());
         case L_SCHEDULES:
-            return im.schedules ? snprintf(out, max, "Schedules: %s\n", im.schedules) : 0;
+            return LOCAL_CONFIGURABLE ? snprintf(out, max, "Schedules: %s\n", schedules()) : 0;
         case L_STORE:
             return snprintf(out,
                             max,

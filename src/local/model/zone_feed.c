@@ -2,6 +2,8 @@
 #include "zone_feed.h"
 
 #include "coap.h"
+#include "devices.h"
+#include "local/framework_port.h"
 #include "local_learn.h"
 #include "zone_model.h"
 
@@ -344,7 +346,7 @@ static uint32_t block_value(const struct coap_msg *m, unsigned opt) {
  * document (PROTOCOL.md:605), in its first 128-byte block. A later block
  * starts in the middle of a record, so it is not read: its bytes could
  * pass for a zone record. The offline schedule enable (02b3) sits before
- * the zone records in the same block, and goes to the port. */
+ * the zone records in the same block. */
 static void config_doc(uint8_t dev, const struct coap_msg *m, unsigned block_opt) {
     if (block_value(m, block_opt) >> 4 != 0u) {
         return;
@@ -355,7 +357,7 @@ static void config_doc(uint8_t dev, const struct coap_msg *m, unsigned block_opt
     for (size_t i = 0; i + 3u <= n && i + 3u + p[i + 2] <= n; i += 3u + p[i + 2]) {
         uint16_t tag = (uint16_t)(p[i] << 8 | p[i + 1]);
         if (tag == TAG_OFFLINE && p[i + 2] == 1u) {
-            zone_feed_port_offline(dev, p[i + 3] != 0u);
+            device_offline(dev, p[i + 3] != 0u);
         }
         /* Role 02 alone: a wall thermostat that only drives the boiler for
          * the zone (PROTOCOL.md:1829). */
@@ -534,7 +536,7 @@ static bool is_request(const struct coap_msg *m) {
 void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s) {
     struct coap_msg m;
     struct path     p;
-    int             slot = zone_feed_port_slot(ipv6 + 8);
+    int             slot = device_slot(ipv6 + 8);
     if (slot < 0 || !coap_parse(coap, len, &m) || !is_request(&m) || !path_of(&m, &p)) {
         return;
     }
@@ -676,14 +678,14 @@ void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
     } else if (strcmp(p.seg[4], "sched") == 0 && m.code == CODE_GET) {
         /* Sent only with 02b3 = 1 (PROTOCOL.md:559-564): this tells even
          * when the device's document is unchanged and comes as a 2.03. */
-        zone_feed_port_offline(dev, true);
+        device_offline(dev, true);
     }
 }
 
 void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
     struct coap_msg m;
     struct path     p;
-    int             slot = zone_feed_port_slot(ipv6 + 8);
+    int             slot = device_slot(ipv6 + 8);
     if (slot < 0 || !coap_parse(coap, len, &m)) {
         return;
     }
@@ -742,7 +744,7 @@ void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len)
 void zone_feed_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s) {
     struct coap_msg m;
     struct path     p;
-    int             slot = zone_feed_port_slot(ipv6 + 8);
+    int             slot = device_slot(ipv6 + 8);
     (void)now_s;
     if (slot < 0 || !coap_parse(coap, len, &m) || m.code != CODE_PUT || !path_of(&m, &p)
         || p.n != 2u || strcmp(p.seg[0], "z") != 0 || strncmp(p.query, "lid=", 4) != 0) {
@@ -927,10 +929,10 @@ static void push_note(const struct block *k,
 }
 
 static uint16_t mid_new(uint8_t token[TOKEN_LEN]) {
-    zone_feed_port_random(token, TOKEN_LEN);
+    port_random(token, TOKEN_LEN);
     if (!mid_seeded) {
         uint8_t m2[2];
-        zone_feed_port_random(m2, sizeof m2);
+        port_random(m2, sizeof m2);
         mid_next   = (uint16_t)(m2[0] << 8 | m2[1]);
         mid_seeded = true;
     }
@@ -945,7 +947,7 @@ static bool send_block(
     uint8_t              z = k->zone, slot = owner_of(k), iid[8];
     char                 q[8] = "lid=";
     char                *num  = q + 4;
-    if (slot == OWNER_NONE || !zone_feed_port_iid(slot, iid)) {
+    if (slot == OWNER_NONE || !device_iid(slot, iid)) {
         return false;
     }
     z = z == ZONE_FEED_HOT_WATER ? 0u : z;
@@ -969,7 +971,7 @@ static bool send_block(
         uint8_t body[BODY_MAX];
         coap_payload(&w, body, body_of(k, body));
     }
-    if (w.overflow || !zone_feed_port_send(iid, buf, w.len)) {
+    if (w.overflow || !port_send(iid, buf, w.len)) {
         return false;
     }
     push_note(k, slot, ask, mid, token, now_s);
@@ -1178,7 +1180,7 @@ void zone_feed_poll(uint32_t now_s, bool ask) {
 
 bool zone_feed_answer(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s) {
     struct coap_msg m;
-    int             slot = zone_feed_port_slot(ipv6 + 8);
+    int             slot = device_slot(ipv6 + 8);
     if (slot < 0 || !coap_parse(coap, len, &m) || is_request(&m)) {
         return false;
     }
@@ -1208,7 +1210,7 @@ bool zone_feed_answer(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
             if (m.type == 0u /* CON: a separate response, or its repeat */) {
                 uint8_t a[4] = {
                     0x60u /* ACK, no token */, CODE_EMPTY, (uint8_t)(m.mid >> 8), (uint8_t)m.mid};
-                (void)zone_feed_port_send(ipv6 + 8, a, sizeof a);
+                (void)port_send(ipv6 + 8, a, sizeof a);
             }
             return true;
         }

@@ -1,6 +1,7 @@
 /* The zone view of the local model (src/local/model/zone_view.h): what the
  * zone_rooms show, worked out from the facts (src/local/model/zone_model.h). */
 #include "zone_view.h"
+#include "devices.h"
 #include "zone_internal.h"
 
 #include "crc32.h"
@@ -259,7 +260,7 @@ uint32_t zone_view_config_hash(void) {
             rec[4] = i;
             rec[5] = zone_devs[i].kind;
             zone_view_device_name(i, (char *)rec + 6, ZONE_DEVICE_NAME_MAX);
-            zone_model_port_serial(i, rec + 6 + ZONE_DEVICE_NAME_MAX);
+            device_serial_get(i, rec + 6 + ZONE_DEVICE_NAME_MAX);
             h = crc32_ieee(rec, sizeof rec);
         }
     }

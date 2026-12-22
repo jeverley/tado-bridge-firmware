@@ -3,6 +3,7 @@
 #include "local_learn.h"
 
 #include "coap.h"
+#include "devices.h"
 #include "zone_feed.h"
 
 #include <stdio.h>
@@ -317,7 +318,7 @@ bool local_learn_missing(struct local_learn_missing *out) {
         uint8_t                   iid[8];
         int16_t                   c100;
         uint16_t                  id;
-        if (d->kind == ZONE_KIND_NONE || !zone_feed_port_iid(i, iid)) {
+        if (d->kind == ZONE_KIND_NONE || !device_iid(i, iid)) {
             continue;
         }
         out->devices++;

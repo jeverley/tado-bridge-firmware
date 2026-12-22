@@ -9,6 +9,8 @@
  * and the last in place of the last 3 h, in 20 mV steps; a device not
  * heard keeps its level; the thresholds are fixed, not options. */
 #include "zone_model.h"
+#include "devices.h"
+#include "local/framework_internal.h"
 #include "zone_internal.h"
 #include "zone_view.h"
 
@@ -414,11 +416,11 @@ bool zone_model_device_set_serial(uint8_t dev, const char *serial) {
     for (size_t i = 0; i < 8u; i++) {
         packed[i] = (uint8_t)(v >> (8u * i));
     }
-    zone_model_port_serial(dev, kept);
+    device_serial_get(dev, kept);
     if (memcmp(kept, packed, 8) == 0) {
         return false;
     }
-    zone_model_port_set_serial(dev, packed);
+    device_serial_set(dev, packed);
     return true;
 }
 
@@ -432,7 +434,7 @@ bool zone_model_device_serial(uint8_t dev, char *buf, size_t n) {
     }
     uint8_t  packed[8];
     uint64_t v = 0;
-    zone_model_port_serial(dev, packed);
+    device_serial_get(dev, packed);
     for (size_t i = 0; i < 8u; i++) {
         v |= (uint64_t)packed[i] << (8u * i);
     }
@@ -499,7 +501,7 @@ uint8_t zone_model_hot_water_take(void) {
 
 /* --- Commands --------------------------------------------------------------------- */
 bool zone_model_command(uint8_t zone, enum zone_command what, int32_t value) {
-    /* The value before, put back if the port cannot send the command, so
+    /* The value before, put back if the framework cannot send the command, so
      * that a read gives what the devices still have. */
     const struct zone_room *r     = zone_model_room(zone);
     int16_t                 old_c = r ? r->setpoint_c100 : 0;
@@ -525,7 +527,7 @@ bool zone_model_command(uint8_t zone, enum zone_command what, int32_t value) {
             ok = false;
             break;
     }
-    if (!ok || zone_model_port_command(zone, what, value)) {
+    if (!ok || framework_command(zone, what, value)) {
         return ok;
     }
     switch (what) {

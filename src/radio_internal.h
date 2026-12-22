@@ -254,18 +254,6 @@ void update_op_run(void);
  * flash_quiet() while etag_due(). */
 void etag_flash_boot(bool flash_ok);
 void etag_flash_run(uint32_t now_ms);
-#if LOCAL_FRAMEWORK
-/* The local framework's record (src/local/model/local_kvs.h), as the ETag
- * record. */
-void local_flash_boot(bool flash_ok);
-void local_flash_run(uint32_t now_ms);
-#endif
-#if SERVER_MODE_NONE
-/* The zones' schedules (src/local/coordinator/schedule_store.h): found at boot, then read
- * and written as the net task asks. */
-void schedule_flash_boot(bool flash_ok);
-void schedule_flash_run(void);
-#endif
 /* The device list (#61, src/devlist.h): devlist_boot() with its log line,
  * before network_boot() (which binds the list to the network); after it,
  * devlist_flash_publish(): the radio task's members start from the list

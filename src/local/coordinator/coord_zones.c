@@ -3,6 +3,8 @@
 
 #include "coord_schedule.h"
 
+#include "local/framework_port.h"
+#include "local/model/devices.h"
 #include "local/model/local_keep.h"
 #include "local/model/local_kvs.h"
 #include "local/model/local_learn.h"
@@ -58,7 +60,7 @@ static uint64_t bit(uint8_t dev) {
 
 /* --- Facts ------------------------------------------------------------------------ */
 static bool live(uint8_t dev, uint8_t iid[8]) {
-    return dev < ZONE_DEVICES_MAX && zone_feed_port_iid(dev, iid);
+    return dev < ZONE_DEVICES_MAX && device_iid(dev, iid);
 }
 
 static bool in_zone(uint8_t dev, uint8_t zone) {
@@ -696,7 +698,7 @@ enum coord_zones_rc coord_zones_assign(uint8_t dev, uint8_t zone) {
         /* A network that never had a server: any number other than 0. */
         char     t[12];
         uint32_t r;
-        zone_feed_port_random((uint8_t *)&r, sizeof r);
+        port_random((uint8_t *)&r, sizeof r);
         snprintf(t, sizeof t, "%lu", (unsigned long)(1u + r % 9999999u));
         local_learn_home(t);
     }
@@ -830,7 +832,7 @@ static bool tell(uint8_t dev) {
             return false;
         }
     }
-    zone_feed_port_random(rnd, sizeof rnd);
+    port_random(rnd, sizeof rnd);
     coap_begin(&w, b, sizeof b, COAP_CON, COAP_PUT, (uint16_t)(rnd[4] << 8 | rnd[5]), rnd, 4);
     coap_option(&w, 7u, port, sizeof port);
     coap_option(&w, COAP_OPT_URI_PATH, "d", 1);
@@ -839,7 +841,7 @@ static bool tell(uint8_t dev) {
         coap_option(&w, 12u, &cf, 1);
         coap_payload(&w, body, n);
     }
-    return !w.overflow && zone_feed_port_send(iid, b, w.len);
+    return !w.overflow && port_send(iid, b, w.len);
 }
 
 /* A device that left the network: its zone needs another owner, and the

@@ -74,7 +74,8 @@ In `src/local/coordinator/`, beside the local model and portable like it, reache
 | `coord_answer` | Replies to a device's request |
 | `coord_zones` | Zones: the edits, the two documents, and telling the devices |
 | `coord_clock` | The time |
-| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h` |
+| `coord_sntp` | A time server's packets; the bridge's own |
+| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h`: it hands each message to `src/local/framework.h`, which has it answered, and asks for the time |
 
 The commands exist; nothing configures zones yet (see "Zones and devices").
 

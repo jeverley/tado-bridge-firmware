@@ -2,6 +2,8 @@
  * one copy of each value, change bits only on a change, where a room's values
  * come from, commands, names, serials, batteries and the configuration
  * hash. */
+#include "local/framework_internal.h"
+#include "local/model/devices.h"
 #include "local/model/zone_model.h"
 #include "local/model/zone_view.h"
 
@@ -19,22 +21,22 @@ static struct {
     bool              refuse;
 } cmd;
 
-/* The device list's serials (src/local/local_port.c on the bridge): kept
+/* The device list's serials (src/local/model/devices.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
 static uint8_t port_serials[ZONE_DEVICES_MAX][8];
-void           zone_model_port_serial(uint8_t dev, uint8_t packed[8]) {
+void           device_serial_get(uint8_t dev, uint8_t packed[8]) {
     memcpy(packed, port_serials[dev < ZONE_DEVICES_MAX ? dev : 0], 8);
     if (dev >= ZONE_DEVICES_MAX) {
         memset(packed, 0, 8);
     }
 }
-void zone_model_port_set_serial(uint8_t dev, const uint8_t packed[8]) {
+void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
     if (dev < ZONE_DEVICES_MAX) {
         memcpy(port_serials[dev], packed, 8);
     }
 }
 
-bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value) {
+bool framework_command(uint8_t zone, enum zone_command what, int32_t value) {
     cmd.n++;
     cmd.zone  = zone;
     cmd.what  = what;

@@ -11,6 +11,7 @@
 #include "../../src/local/model/local_kvs.c"
 
 #include "flash_layout.h"
+#include "mx25r.h"
 #include "store.h"
 
 #include "test.h"
@@ -36,22 +37,18 @@ static struct {
     unsigned fail_visit, visits;
 } fm;
 
-void local_kvs_port_open(void) {
-    CHECK(!fm.area);
-    fm.area = true;
+enum mx25r_area mx25r_area(enum mx25r_area a) {
+    CHECK(a == (fm.area ? MX25R_AREA_RECORDS : MX25R_AREA_LOCAL));
+    fm.area = !fm.area;
+    return a;
 }
 
-void local_kvs_port_close(void) {
-    CHECK(fm.area);
-    fm.area = false;
-}
-
-void local_kvs_port_lock(void) {
+void port_lock(void) {
     CHECK_EQ(fm.locks, 0); /* never nested */
     fm.locks++;
 }
 
-void local_kvs_port_unlock(void) {
+void port_unlock(void) {
     CHECK_EQ(fm.locks, 1);
     fm.locks--;
 }

@@ -1,6 +1,7 @@
 /* What the local framework keeps over a restart (src/local/model/local_keep.h). */
 #include "local_keep.h"
 
+#include "devices.h"
 #include "local_kvs.h"
 #include "local_learn.h"
 #include "zone_feed.h"
@@ -43,7 +44,7 @@ static bool all(bool write, uint32_t now_ms, uint32_t *crc) {
     c[0]         = crc32_ieee(b, ZONE_FEED_SAVE_LEN);
     bool differs = keep(LOCAL_KEEP_KEY_ZONES, b, ZONE_FEED_SAVE_LEN, write, now_ms);
     zone_view_layout_save(b);
-    local_keep_port_gens(b + ZONE_VIEW_LAYOUT_LEN);
+    device_gens_get(b + ZONE_VIEW_LAYOUT_LEN);
     c[1]    = crc32_ieee(b, LOCAL_KEEP_LAYOUT_LEN);
     differs = keep(LOCAL_KEEP_KEY_LAYOUT, b, LOCAL_KEEP_LAYOUT_LEN, write, now_ms) || differs;
     local_learn_save(b);
@@ -65,7 +66,7 @@ unsigned local_keep_boot(void) {
     local_learn_reset();
     if (local_kvs_get(LOCAL_KEEP_DOMAIN, LOCAL_KEEP_KEY_LAYOUT, b, sizeof b, &len, &found) && found
         && len == LOCAL_KEEP_LAYOUT_LEN && zone_view_layout_load(b, ZONE_VIEW_LAYOUT_LEN)) {
-        local_keep_port_set_gens(b + ZONE_VIEW_LAYOUT_LEN);
+        device_gens_set(b + ZONE_VIEW_LAYOUT_LEN);
         loaded |= LOCAL_KEEP_LOADED_LAYOUT;
         if (local_kvs_get(LOCAL_KEEP_DOMAIN, LOCAL_KEEP_KEY_LEARN, b, sizeof b, &len, &found)
             && found && local_learn_load(b, len)) {

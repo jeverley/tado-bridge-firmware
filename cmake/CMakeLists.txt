@@ -597,8 +597,8 @@ if(SERVER_MODE_NONE_DEF)
         ../src/local/coordinator/coord_tz.c
         ../src/local/coordinator/coord_schedule.c
         ../src/local/coordinator/schedule_store.c
-        ../src/local/coordinator/schedule_flash.c
         ../src/local/coordinator/coord_clock.c
+        ../src/local/coordinator/coord_sntp.c
         ../src/local/coordinator/coord_port.c
         ../src/local/coordinator/coord_update.c
         ../src/local/coordinator/coord_update_port.c
@@ -626,11 +626,14 @@ endif()
 # coordinator is above, with no server.
 if(LOCAL_FRAMEWORK_DEF)
     target_sources(${BINARY} PRIVATE
+        ../src/local/framework.c
+        ../src/local/command.c
         ../src/local/local.c
         ../src/local/local_configure.c
         ../src/local/local_port.c
         ../src/local/no_protocol.c
-        ../src/local/model/kvs_flash.c
+        ../src/local/port_flash.c
+        ../src/local/model/devices.c
         ../src/local/model/local_keep.c
         ../src/local/model/local_kvs.c
         ../src/local/model/local_learn.c
@@ -666,7 +669,8 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
     LOCAL_FRAMEWORK=${LOCAL_FRAMEWORK_DEF}
-    LOCAL_SEND=${LOCAL_SEND}
+    FRAMEWORK_COORDINATOR=${SERVER_MODE_NONE_DEF}
+    FRAMEWORK_SEND=${LOCAL_SEND}
     MBEDTLS_CONFIG_FILE="tado_mbedtls_config.h"
 )
 

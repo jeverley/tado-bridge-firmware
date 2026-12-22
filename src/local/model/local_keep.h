@@ -6,7 +6,7 @@
  *   key 0  each zone's kind and the hot water's zone (src/local/model/zone_feed.h
  *          "Kept over a restart");
  *   key 1  the layout (src/local/model/zone_view.h), then each device list
- *          slot's generation (local_keep_port_gens()), so that a start shows
+ *          slot's generation (model/devices.h), so that a start shows
  *          the last run's rooms and devices before their reports come in
  *          again, and a slot that went to another device meanwhile is not
  *          shown with the old one's room;
@@ -32,7 +32,7 @@
  * (local_protocol_reset_request()).
  *
  * Net task only. Hardware independent: the store, the feed and the view
- * alone, and the port below; host test tests/host/test_zone_feed.c. */
+ * alone; host test tests/host/test_zone_feed.c. */
 
 #include "zone_view.h"
 
@@ -65,11 +65,5 @@ void local_keep_now(uint32_t now_ms);
 
 /* The store holds all of it. */
 bool local_keep_saved(void);
-
-/* Port: each device list slot's generation as the model knows it, 64 bits
- * little endian (src/local/local_port.c on the bridge), and the ones kept,
- * which then count for every slot. */
-void local_keep_port_gens(uint8_t out[8]);
-void local_keep_port_set_gens(const uint8_t in[8]);
 
 #endif

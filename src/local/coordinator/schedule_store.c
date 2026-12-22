@@ -1,9 +1,15 @@
 /* The zones' schedules in the external flash (src/local/coordinator/schedule_store.h). */
 #include "schedule_store.h"
 
+#include "local/framework_port.h"
+
 #include "crc32.h"
 
 #include <string.h>
+
+_Static_assert(2u * SCHEDULE_STORE_SLOTS == PORT_SCHEDULES_UNITS, "two units a slot");
+_Static_assert(SCHEDULE_STORE_HDR + SCHEDULE_STORE_MAX + 4u <= PORT_FLASH_UNIT,
+               "a record fits one");
 
 static struct slot {
     uint8_t  zone;
@@ -39,13 +45,16 @@ static uint32_t get(const uint8_t *p, unsigned n) {
 /* --- Radio task ------------------------------------------------------------------- */
 /* A sector's record into rec, if it is whole; its payload's length in *n. */
 static bool load(unsigned sector, size_t *n) {
-    if (!schedule_store_port_read(sector, 0, rec, SCHEDULE_STORE_HDR)
+    if (!port_flash_read(PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT, rec, SCHEDULE_STORE_HDR)
         || get(rec, 4) != SCHEDULE_STORE_MAGIC || get(rec + 4, 2) != SCHEDULE_STORE_VERSION
         || get(rec + 6, 2) > SCHEDULE_STORE_MAX) {
         return false;
     }
     *n = get(rec + 6, 2);
-    return schedule_store_port_read(sector, SCHEDULE_STORE_HDR, rec + SCHEDULE_STORE_HDR, *n + 4u)
+    return port_flash_read(PORT_AREA_SCHEDULES,
+                           sector * PORT_FLASH_UNIT + SCHEDULE_STORE_HDR,
+                           rec + SCHEDULE_STORE_HDR,
+                           *n + 4u)
            && get(rec + SCHEDULE_STORE_HDR + *n, 4) == crc32_ieee(rec, SCHEDULE_STORE_HDR + *n);
 }
 
@@ -70,10 +79,11 @@ void schedule_store_boot(bool flash_ok) {
 
 /* The sector holds rec, len bytes of it. */
 static bool same(unsigned sector, size_t len) {
-    uint8_t b[SCHEDULE_STORE_XFER];
+    uint8_t b[PORT_FLASH_XFER];
     for (size_t at = 0; at < len; at += sizeof b) {
         const size_t k = len - at < sizeof b ? len - at : sizeof b;
-        if (!schedule_store_port_read(sector, (uint32_t)at, b, k) || memcmp(b, rec + at, k) != 0) {
+        if (!port_flash_read(PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT + (uint32_t)at, b, k)
+            || memcmp(b, rec + at, k) != 0) {
             return false;
         }
     }
@@ -101,14 +111,15 @@ static bool save(bool *erased) {
         return true;
     }
     seal(s->found ? s->seq + 1u : 1u);
-    schedule_store_port_open();
+    port_flash_open(PORT_AREA_SCHEDULES);
     *erased = true;
-    bool ok = schedule_store_port_erase(sector);
-    for (size_t at = 0; at < len && ok; at += SCHEDULE_STORE_XFER) {
-        const size_t k = len - at < SCHEDULE_STORE_XFER ? len - at : SCHEDULE_STORE_XFER;
-        ok             = schedule_store_port_program(sector, (uint32_t)at, rec + at, k);
+    bool ok = port_flash_erase(PORT_AREA_SCHEDULES, sector);
+    for (size_t at = 0; at < len && ok; at += PORT_FLASH_XFER) {
+        const size_t k = len - at < PORT_FLASH_XFER ? len - at : PORT_FLASH_XFER;
+        ok             = port_flash_program(
+            PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT + (uint32_t)at, rec + at, k);
     }
-    schedule_store_port_close();
+    port_flash_close(PORT_AREA_SCHEDULES);
     if (!ok || !same(sector, len)) {
         return false;
     }
@@ -136,9 +147,9 @@ bool schedule_store_run(void) {
 }
 
 static bool blank(unsigned sector) {
-    uint8_t b[SCHEDULE_STORE_XFER];
-    for (uint32_t at = 0; at < SCHEDULE_STORE_SECTOR; at += sizeof b) {
-        if (!schedule_store_port_read(sector, at, b, sizeof b)) {
+    uint8_t b[PORT_FLASH_XFER];
+    for (uint32_t at = 0; at < PORT_FLASH_UNIT; at += sizeof b) {
+        if (!port_flash_read(PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT + at, b, sizeof b)) {
             return false;
         }
         for (size_t i = 0; i < sizeof b; i++) {
@@ -152,14 +163,14 @@ static bool blank(unsigned sector) {
 
 bool schedule_store_erase_all(void) {
     bool ok = flash;
-    schedule_store_port_open();
+    port_flash_open(PORT_AREA_SCHEDULES);
     for (unsigned i = 0; i < 2u * SCHEDULE_STORE_SLOTS && flash; i++) {
         const unsigned sector = (i & ~1u) + ((i & 1u) ^ (slots[i / 2u].newest ^ 1u));
         if (!blank(sector)) {
-            ok = schedule_store_port_erase(sector) && blank(sector) && ok;
+            ok = port_flash_erase(PORT_AREA_SCHEDULES, sector) && blank(sector) && ok;
         }
     }
-    schedule_store_port_close();
+    port_flash_close(PORT_AREA_SCHEDULES);
     return ok;
 }
 

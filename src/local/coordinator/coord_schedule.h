@@ -82,14 +82,10 @@ void coord_schedule_poll(uint32_t now_ms, const uint32_t *unix_s);
 /* For the log and the status page. */
 struct coord_schedule_counts {
     unsigned schedules;
-    uint32_t targets; /* the port took, since the start */
+    uint32_t targets; /* written, or due in a dry run, since the start */
     uint32_t failed;  /* flash reads and writes */
 };
 struct coord_schedule_counts coord_schedule_counts(void);
-
-/* Port: writes the scheduled target to the zone's owner
- * (src/local/model/zone_feed.h zone_feed_program_set()), in images that may send. */
-bool coord_schedule_port_write(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s);
 
 /* --- Kept over a restart -----------------------------------------------------------
  * The schedules in their own records (schedule_store.h): zone u8 | flags u8 | the

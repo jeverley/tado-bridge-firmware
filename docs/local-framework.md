@@ -46,7 +46,7 @@ flowchart TB
 - **Command:** what the owner wants now: a target, off, hot water, or back to the schedule (`zone_model_command()`).
 - **Configure:** how the home is set up: schedules, the time zone, zones and offsets. `LOCAL_CONFIGURABLE` says at build time whether this image may. Beside a server it answers "not here", and a read of it what was seen, or "not known". Nothing uses it yet.
 
-A protocol includes `local.h` and nothing else of `src/local`. It also keeps its own keys there, in the local model's store under domains of its own, and provides the calls that the core makes on it. The coordinator uses the model, and the model never uses the coordinator. `tests/host/check_layers.sh` checks both. The core itself reaches each part directly: the feed gets the traffic, the coordinator answers the devices, and only the radio task may write the flash.
+A protocol includes `local.h` and nothing else of `src/local`. It also keeps its own keys there, in the local model's store under domains of its own, and provides the calls that the core makes on it. The coordinator uses the model, and the model never uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `framework.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework's files use nothing of the firmware but `src/coap.h` and `src/crc32.h`; the same script checks that too.
 
 The local model has two layers of its own:
 
@@ -61,23 +61,26 @@ Files, in `src/local/`:
 | :--- | :--- | :--- |
 | `local.h`, `local.c` | The interface; `local.c` has the reads that join more than one part, the model has the others | The local model |
 | `local_configure.c` | Configuring: the coordinator's calls with no server, and "not here" beside one | The coordinator with no server, else nothing |
-| `local_port.c` | The start-up code that joins the model, the coordinator and this board: FreeRTOS locks and time, the flash area, the device list (with each slot's generation, so a slot reused by another device is cleared from the model), the command log | FreeRTOS, `src/devlist.h`, `src/mx25r.h` |
-| `model/zone_model.h`, `.c` | The facts, with a change bit per value ("Rooms and devices") | The C library, its serial port |
+| `framework.h`, `.c` | What the firmware calls: a device's message, a server's, a pass, the flash's jobs, a reset. The same calls with a server and with none (`framework-library.md`) | The model; with no server the coordinator |
+| `framework_port.h` | What a board provides, 13 functions: storage, a lock, the device list, sending, random bytes, the log, the status page's facts | |
+| `command.c` | What becomes of a command and of the schedules' writes, by `LOCAL_SEND` and the server mode | The model; with no server the coordinator |
+| `local_port.c`, `port_flash.c` | This board's side of `framework_port.h`: the lock, the device list, random bytes and the log; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN`. Sending is in `src/session.c`, or `coordinator/coord_port.c` with no server | FreeRTOS, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
+| `model/zone_model.h`, `.c` | The facts, with a change bit per value ("Rooms and devices") | The C library, `devices` |
 | `model/zone_view.h`, `.c` | The zone view: a room's values, what is shown, the devices' names, the layout and its hash | The C library, `src/crc32.h` |
 | `model/zone_internal.h` | The storage the facts keep and the calls between the facts and the view, for those two only | |
 | `model/zone_feed.h`, `.c` | The model fed from relayed traffic, and commands as `z/s?lid=N` pushes ("Beside a server") | The C library, `src/coap.h` |
-| `model/local_kvs.h`, `.c` | The key-value store: an arena in RAM written to two storage slots with the power-cut rules of the store. At boot the newest valid record loads; if reading it again fails, the other valid one does, and the next write ranks above both (review finding, 2026-12-21) | The C library, its storage port |
-| `model/local_keep.h`, `.c` | What the framework keeps over a restart in its own domain of the store: the zones' kinds, the layout and what `local_learn` learned | The C library, its generation port |
+| `model/local_kvs.h`, `.c` | The key-value store: an arena in RAM written to two storage slots with the power-cut rules of the store. At boot the newest valid record loads; if reading it again fails, the other valid one does, and the next write ranks above both (review finding, 2026-12-21) | The C library, the port's storage and lock |
+| `model/local_keep.h`, `.c` | What the framework keeps over a restart in its own domain of the store: the zones' kinds, the layout and what `local_learn` learned | The C library, `devices` |
 | `model/local_learn.h`, `.c` | What running with no server needs, learned beside a server, and what is still missing (`coordinator.md`, "Adopting a network") | The C library, `src/coap.h` |
-| `model/kvs_flash.c` | The storage port on this board: the record at `FLASH_LOCAL_A` and `FLASH_LOCAL_B`, through `src/store.h` | The MX25R store |
+| `model/devices.h`, `.c` | The devices behind the model's slots. A slot reused by another device is cleared from the model before that device's first message is read | The port's device list |
 | `no_protocol.c` | The calls the core makes on a local protocol, for an image with none | The store |
-| `coordinator/` | Answers, zones, schedules, clock and updates with no server (`coordinator.md`) | The local model; its three port files FreeRTOS, lwIP and the flash |
+| `coordinator/` | Answers, zones, schedules, clock and updates with no server (`coordinator.md`) | The local model; `coord_port.c`, `coord_sntp.c` and `coord_update*` are the bridge's own |
 
 The status page is in `src/status/` (`status_page.c` its text, `status_tcp.c` port 80 on this board; `coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface.
 
-The core (`src/net.c`, `src/session.c`, `src/radio.c`, `src/radio_flash.c`, the reset button) calls the framework under `LOCAL_FRAMEWORK`. The host tests check that the portable files build with the C library and `src/` alone, with no FreeRTOS or libopencm3 on the include path (`tests/host/Makefile`, `local-neutral`) **[V host]**.
+The core (`src/net.c`, `src/session.c`, `src/radio.c`, `src/radio_flash.c`, the reset button) calls the framework under `LOCAL_FRAMEWORK`. The host tests check that the portable files build with the C library and `src/` alone, with no FreeRTOS or libopencm3 on the include path (`tests/host/Makefile`, `local-neutral`), and run them as a whole on a board of plain RAM (`test_framework.c`) **[V host]**.
 
-A local protocol provides the calls at the end of `local.h`, in place of `no_protocol.c`, and uses the rest of it. A new board implements the storage port and replaces `local_port.c`.
+A local protocol provides the calls in `src/local_protocol.h`, in place of `no_protocol.c`, and uses `local.h`. A new board implements `framework_port.h` and calls `framework.h`.
 
 ## Rooms and devices
 
@@ -134,7 +137,7 @@ Whoever decides the zones owns the schedules (`SERVER_MODE`), and nothing in the
 
 Passive, nothing is sent:
 
-1. **Built 2026-12-22:** the bridge logs whether offline schedules are on for each device, at the first sight and at each change (`zone_feed_port_offline()`): from `02b3` in the device's document, or from the device's own `GET .../sched`. An unchanged document comes back as a 2.03 with no body, so after a flash the document may say nothing for a long time; the `GET` comes at the device's boot and every 24 h (`freedo/docs/PROTOCOL.md:559-564`) **[D]**. So a home whose devices show neither for a few days most likely has them off **[I]**.
+1. **Built 2026-12-22:** the bridge logs whether offline schedules are on for each device, at the first sight and at each change (`device_offline()`): from `02b3` in the device's document, or from the device's own `GET .../sched`. An unchanged document comes back as a 2.03 with no body, so after a flash the document may say nothing for a long time; the `GET` comes at the device's boot and every 24 h (`freedo/docs/PROTOCOL.md:559-564`) **[D]**. So a home whose devices show neither for a few days most likely has them off **[I]**.
 2. **Planned, if a device has them on:** read the week from the relayed answers (Block2 of 128 bytes, freedo's nanopb document, `:532-557`) and show it read only. No capture shows tado's cloud answering this request **[D]**. The decoder and the week's format serve the no-server mode too, and a week read this way could be its first one, when the owner leaves the cloud.
 
 **Asking the server, not built.** The bridge could send the devices' own request, `GET h/<home>/z/<N>/sched`, to whichever server it has, and take only an answer that covers all seven days (fork owner's idea, 2026-12-22). What would come back:

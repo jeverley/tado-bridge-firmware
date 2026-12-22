@@ -2,13 +2,14 @@
  * one part of the local model. The others are the model's own. */
 #include "local/local.h"
 
+#include "local/model/devices.h"
 #include "local/model/local_keep.h"
 #include "local/model/local_kvs.h"
 #include "local/model/zone_feed.h"
 
 bool local_device_present(uint8_t dev) {
     uint8_t iid[8];
-    return zone_feed_port_iid(dev, iid);
+    return device_iid(dev, iid);
 }
 
 bool local_saved(void) {

@@ -17,7 +17,7 @@
  * The local coordinator (coordinator/) runs the home where there is no
  * server, over the model. It is reached through local_configure.c, so
  * beside a server nothing of it is in the image. The model never uses
- * the coordinator; local_port.c joins the two.
+ * the coordinator; framework.c, which the firmware calls, joins the two.
  *
  * Whoever decides the zones owns how the home is set up (docs/local-framework.md,
  * "Schedules"). With a server nothing in the devices' protocol sends a
@@ -28,12 +28,20 @@
  *
  * Zones go by tado's number, 0 for the hot water, rooms also by their slot,
  * and devices by the device list's slot. Net task only, except
- * local_protocol_reset_request(). Hardware independent; host tests
+ * local_kvs_reset_request() and local_kvs_reset_applied(). Hardware independent; host tests
  * tests/host/test_zone_model.c and test_local_configure.c. */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+
+/* The build's settings (framework.h). */
+#ifndef FRAMEWORK_COORDINATOR
+#define FRAMEWORK_COORDINATOR 0
+#endif
+#ifndef FRAMEWORK_SEND
+#define FRAMEWORK_SEND 0
+#endif
 
 /* --- Rooms, devices and hot water ------------------------------------------ */
 #define ZONE_ROOMS_MAX   16u
@@ -225,11 +233,7 @@ bool zone_model_command(uint8_t zone, enum zone_command what, int32_t value);
 /* --- Configure: what it answers ----------------------------------- */
 /* 1 if this image owns the schedules and the zones. Fixed by the build, so a
  * protocol can leave out what it could never do. */
-#if defined(SERVER_MODE_NONE) && SERVER_MODE_NONE
-#define LOCAL_CONFIGURABLE 1
-#else
-#define LOCAL_CONFIGURABLE 0
-#endif
+#define LOCAL_CONFIGURABLE FRAMEWORK_COORDINATOR
 
 enum local_rc {
     LOCAL_OK,
@@ -304,6 +308,8 @@ enum local_rc local_time_zone_set(const char *rule, uint32_t now_ms);
 enum local_rc local_time_zone_get(char out[LOCAL_TIME_ZONE_MAX]);
 /* True once after it changed. */
 bool local_time_zone_take(void);
+/* The time itself is known, so that schedules can run. */
+bool local_time_known(void);
 
 /* --- Configure: zones ------------------------------------------------------ */
 /* What a change is refused with whatever its zone, or LOCAL_OK. The zones
@@ -347,35 +353,5 @@ void local_kvs_reset_request(const uint8_t *drop, size_t n);
 bool local_kvs_reset_pending(void);
 void local_kvs_reset_apply(uint32_t now_ms);
 bool local_kvs_reset_applied(void);
-
-/* --- What a protocol provides ---------------------------------------------- */
-/* The core calls these (src/net.c, src/radio_flash.c). An image
- * with no protocol has src/local/no_protocol.c. */
-struct netif;
-
-/* After rng_init(), before the interface is up: waits for the key-value
- * store (the radio task loads it, local_flash_boot()). A protocol then
- * makes what it needs on the first start. */
-void local_protocol_boot(void);
-
-/* Every pass of the net task's loop, after lwIP's input and timers. has_addr:
- * DHCP gave an address; the local protocol starts serving at the first one.
- * True if another pass may find more to do at once. */
-bool local_protocol_poll(struct netif *netif, bool has_addr);
-
-/* Milliseconds until the local protocol's next timer, for the net task's wait;
- * UINT32_MAX if none. */
-uint32_t local_protocol_next_ms(void);
-
-/* The interface's address changed: mDNS announces again. */
-void local_protocol_address_changed(void);
-
-/* Radio task, a reset: asks the net task to clear the local protocol's
- * keys and pairings and to stop it. What the owner pairs with, such as a
- * code on a label, stays. With everything, as for a factory reset, what the local
- * framework keeps goes too (model/local_keep.h): the zones, what was learned
- * about the devices, and the time zone. Then local_kvs_reset_applied() and
- * local_kvs_reset_finish() (model/local_kvs.h). */
-void local_protocol_reset_request(bool everything);
 
 #endif

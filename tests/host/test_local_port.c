@@ -1,18 +1,26 @@
-/* Host test for src/local/local_port.c: what becomes of a command. With
- * LOCAL_SEND=0 every command is refused and the model keeps what the
+/* Host test for src/local/command.c: what becomes of a command. With
+ * FRAMEWORK_SEND=0 every command is refused and the model keeps what the
  * devices have; with 1 it goes to the zone's owner. Built for both, and
  * with no server for both (tests/host/Makefile). */
-#include "../../src/local/local_port.c"
+#include "../../src/local/command.c"
+
+#include "local/model/devices.h"
+#include "local/model/zone_model.h"
 
 #include "test.h"
+
+#include <string.h>
 
 /* --- Fakes ------------------------------------------------------------------ */
 static unsigned pushed, resumed;
 
-TickType_t xTaskGetTickCount(void) {
+uint32_t framework_ms(void) {
     return 5000;
 }
-void log_printf(const char *fmt, ...) {
+uint32_t framework_seconds(void) {
+    return 5;
+}
+void framework_log(const char *fmt, ...) {
     (void)fmt;
 }
 bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint32_t now_s) {
@@ -23,7 +31,7 @@ bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint
     pushed++;
     return true;
 }
-#if SERVER_MODE_NONE
+#if FRAMEWORK_COORDINATOR
 bool zone_feed_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
     (void)zone;
     (void)on;
@@ -39,44 +47,18 @@ enum coord_schedule_rc coord_schedule_resume(uint8_t zone, uint32_t now_ms) {
     return COORD_SCHEDULE_OK;
 }
 #endif
-enum mx25r_area mx25r_area(enum mx25r_area a) {
-    return a;
-}
-unsigned devlist_count(void) {
-    return 0;
-}
-bool devlist_slot(unsigned i, struct devlist_slot *out) {
-    (void)i;
-    (void)out;
-    return false;
-}
-bool devlist_serial(unsigned i, const uint8_t iid[8], const uint8_t serial[8]) {
-    (void)i;
-    (void)iid;
-    (void)serial;
-    return true;
-}
-void local_learn_device_clear(uint8_t dev) {
+void device_serial_get(uint8_t dev, uint8_t packed[8]) {
     (void)dev;
+    memset(packed, 0, 8);
 }
-bool local_learn_due(uint32_t now_ms, struct local_learn_missing *m) {
-    (void)now_ms;
-    (void)m;
-    return false;
-}
-bool local_learn_missing(struct local_learn_missing *m) {
-    (void)m;
-    return false;
-}
-void local_learn_list(uint64_t set, char *out, size_t cap) {
-    (void)set;
-    (void)out;
-    (void)cap;
+void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
+    (void)dev;
+    (void)packed;
 }
 
 /* --- Test ------------------------------------------------------------------- */
 int main(void) {
-    const bool sends = LOCAL_SEND;
+    const bool sends = FRAMEWORK_SEND;
     zone_model_reset();
     CHECK(zone_model_room_add(3, "Lounge") != NULL);
     CHECK(zone_model_set_setpoint(3, 2000) && zone_model_set_mode(3, true));
@@ -90,7 +72,7 @@ int main(void) {
     CHECK_EQ(pushed, sends ? 2 : 0);
 
     /* Back to the schedule: only the bridge's own, with no server. */
-    const bool resumes = sends && SERVER_MODE_NONE;
+    const bool resumes = sends && FRAMEWORK_COORDINATOR;
     CHECK(zone_model_set_follows(3, false));
     CHECK(zone_model_command(3, ZONE_CMD_RESUME, 0) == resumes);
     CHECK(zone_model_room(3)->follows == resumes);

@@ -1,13 +1,13 @@
 # The local framework as a library
 
-Design, 2026-12-22, for review: no code has moved. The aim is one copy of the local framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `local-framework.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
+Design, 2026-12-22. Step 1 is built: the port and the calls below are in the code, and no file has moved yet ("Steps"). The aim is one copy of the local framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `local-framework.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. Statements about our own code were read from the code on the day above.
 
 ## In short
 
 - The shared files move into one folder, `framework/`, which needs nothing outside itself.
-- A board provides 13 functions in one header. Today the same files ask for 33, in 8 headers.
+- A board provides 13 functions in one header. Before step 1 the same files asked for 33, in 8 headers.
 - A board calls the framework through one header as well, in the same way with a server and without.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
 
@@ -58,7 +58,9 @@ framework/
   docs/                 local-framework.md, schedules.md, the shared part of coordinator.md
 ```
 
-| Now | Then |
+The left column is the code before step 1.
+
+| Before | Then |
 | :--- | :--- |
 | `src/local/local.h`, `local.c`, `local_configure.c` | `framework/`, without the part a protocol provides |
 | `src/local/local.h`, "What a protocol provides", and `no_protocol.c` | The firmware: it names lwIP's `struct netif`, which an ESP32 firmware may not share |
@@ -77,7 +79,7 @@ framework/
 
 ## What a board provides
 
-The whole of `framework_port.h`, comments shortened:
+The whole of `src/local/framework_port.h`, comments shortened:
 
 ```c
 /* --- Storage: raw flash, in erase units of 4096 bytes ------------------------ */
@@ -113,6 +115,7 @@ void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t seria
 /* --- Radio ------------------------------------------------------------------- */
 /* Queues a CoAP message. Sends only to a device of our own network, and says
  * false otherwise, or if the queue is full. */
+#define PORT_SEND_MAX /* the longest: 155 bytes with no server, else 96 */
 bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
 void port_random(uint8_t *out, size_t n); /* cryptographic quality */
 
@@ -138,7 +141,7 @@ How the 33 become 13:
 
 ```c
 /* --- One task, "the framework's" (net on the bridge) --------------------------- */
-void framework_boot(void); /* waits for framework_flash_boot() */
+void framework_boot(void); /* once framework_flash_boot() has run */
 /* A device's message. True if it answered one of the framework's own: it goes no
  * further. With a server the caller then relays any other; with none the framework
  * answers it through port_send(). */
@@ -147,14 +150,17 @@ bool framework_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
 void framework_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
 /* What a zone's owner pushes to the rest of its zone. */
 void framework_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
-void framework_clock_set(uint32_t unix_s, uint32_t now_ms);
-void framework_poll(uint32_t now_ms); /* at least every second */
+void framework_poll(uint32_t now_ms); /* at least every second, once the device list can be read */
+void framework_log_minute(void);
+/* With no server alone: the time, when the board learns it, and carried on since. */
+bool framework_clock_set(uint32_t unix_s, uint32_t now_ms);
+bool framework_clock_get(uint32_t now_ms, uint32_t *unix_s);
 
 /* --- The task that owns the flash (radio on the bridge, may be the same one) ----- */
 void framework_flash_boot(bool flash_ok);
 bool framework_flash_due(uint32_t now_ms);
 void framework_flash_run(uint32_t now_ms); /* one short job, at a quiet moment */
-bool framework_reset(bool everything, uint32_t now_ms);
+bool framework_reset(bool everything, uint32_t now_ms); /* the last step of one */
 ```
 
 The radio must not wait while the bridge writes its flash, so storage work stays a job that the flash's task picks up. A board without that problem calls `framework_flash_run()` in the same loop.
@@ -181,12 +187,12 @@ This repository's MIT licence and copyright notice go with the files. `zone_mode
 
 ## Steps
 
-1. **Narrow the port, in place.** The 13 functions and `framework.h`, with every file still where it is. This is the step that changes code, and the host tests must pass unchanged apart from their stand-ins.
+1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `framework.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_framework.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
 2. **Move the files** into `framework/` with `git mv` and nothing else, so that the history follows them.
 3. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
 4. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
-Steps 1 and 2 change every image with the framework, so they need a `fw-reviewer` verdict before the next flash. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
+Steps 1 and 2 change every image with the framework, so they need a `fw-reviewer` verdict before the next flash. Step 1 has none yet. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
 
 The HomeKit branch builds on this one. It uses `local.h` alone, so it changes only in its includes and its build files.
 
@@ -196,5 +202,5 @@ The HomeKit branch builds on this one. It uses `local.h` alone, so it changes on
 | :--- | :--- | :--- |
 | 1 | The library's name | `local-framework`. It holds no brand name |
 | 2 | `src/coap.[ch]` is upstream's. Moving it makes merges from upstream harder | Move it: one copy, and git follows a rename. The other way is a copy under other names, about 400 lines |
-| 3 | `now_ms` starts again after 49.7 days. Today the callers divide it, so the seconds jump back then | The framework counts its own seconds from the difference. To check: what the jump does today |
+| 3 | `now_ms` starts again after 49.7 days. The callers divided it, so the seconds jumped back then | **Settled in step 1:** the framework counts its own seconds from the difference. Before, a command waiting for its answer at that moment was not sent again, and a bridge with no server asked for no zone's state, until the uptime had passed the old value: up to 49.7 days |
 | 4 | More than one server's messages, or none, chosen while running | Not now: the setting stays fixed by the build |

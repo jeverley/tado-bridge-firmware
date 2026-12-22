@@ -30,7 +30,7 @@
  *
  * Devices are kept by the device list's slot (src/devlist.h), so no EUI-64
  * is copied here, nor tado's serial, which the device list keeps over a
- * restart (zone_model_port_serial()). Each costs 12 bytes;
+ * restart (device_serial_get()). Each costs 12 bytes;
  * ZONE_DEVICES_MAX matches the device list's STORE_DEVLIST_MAX.
  *
  * Net task only. Hardware independent (tests/host/test_zone_model.c). */
@@ -120,19 +120,13 @@ bool zone_model_device_demand(uint8_t dev, uint8_t pct);
  * requests: VA, RU or SU and 9 to 11 of 0-9 A-Z (freedo tado/tlv.go:60),
  * or BP, the wireless receiver's, as the tado app lists it (fork owner's
  * home, 2026-12-21); whether it names itself so on the air is not known.
- * Packed into 8 bytes and handed to the port, which keeps it with the
- * device list over a restart (src/store.h, device list version 3). False
- * for one of another form, which is not kept, or one the port already
- * holds. The serial is part of the configuration
+ * Packed into 8 bytes and handed to the board's device list
+ * (model/devices.h), which keeps it over a restart (src/store.h, device list version 3). False
+ * for one of another form, which is not kept, or one already
+ * kept. The serial is part of the configuration
  * (zone_view_config_hash()), as a protocol shows it in the device's name, so it changes the
  * configuration once per device: when it is first heard, not after every restart. */
 bool zone_model_device_set_serial(uint8_t dev, const char *serial);
-/* Port: the packed serial kept for the device's slot (all 0 for none), and
- * a new one to keep. The device list on the bridge (src/local/local_port.c),
- * which may take the new one a moment later (src/devlist.h devlist_poll());
- * an array in the tests. */
-void zone_model_port_serial(uint8_t dev, uint8_t packed[8]);
-void zone_model_port_set_serial(uint8_t dev, const uint8_t packed[8]);
 
 /* --- Hot water -------------------------------------------------------------------- */
 void zone_model_hot_water_add(void);
@@ -142,12 +136,5 @@ bool zone_model_set_hot_water(bool on);
 /* A room the bridge learned of by its zone number: "Room <N>" until tado's
  * names are known (src/local/model/zone_feed.h). NULL if ZONE_ROOMS_MAX are used. */
 struct zone_room *zone_model_room_ensure(uint8_t zone);
-
-/* --- Commands --------------------------------------------------------------------- */
-/* Port: send the command towards the devices (a push to the zone's owner
- * in tado mode, src/local/model/zone_feed.h "Commands"). zone 0 for the hot
- * water. False if it could not be sent: zone_model_command() then puts the
- * value back and fails. */
-bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value);
 
 #endif

@@ -12,28 +12,36 @@ int feed_main(void);
 #include "local/coordinator/coord_zones.h"
 #include "local/coordinator/schedule_store.h"
 
-bool coord_schedule_port_write(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
-    return zone_feed_program_set(zone, on, c100, resume, now_s);
+bool framework_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+    return zone_feed_program_set(zone, on, c100, resume, 0);
 }
 
 /* The weeks' records in RAM, enough of each sector for a small week. */
-static uint8_t schedule_flash[2u * SCHEDULE_STORE_SLOTS][SCHEDULE_STORE_XFER];
-void           schedule_store_port_open(void) {}
-void           schedule_store_port_close(void) {}
-bool           schedule_store_port_read(unsigned sector, uint32_t off, uint8_t *dst, size_t n) {
+static uint8_t schedule_flash[PORT_SCHEDULES_UNITS][PORT_FLASH_XFER];
+void           port_flash_open(enum port_area a) {
+    CHECK(a == PORT_AREA_SCHEDULES);
+}
+void port_flash_close(enum port_area a) {
+    CHECK(a == PORT_AREA_SCHEDULES);
+}
+bool port_flash_read(enum port_area a, uint32_t at, uint8_t *dst, size_t n) {
+    const uint32_t off = at % PORT_FLASH_UNIT;
+    CHECK(a == PORT_AREA_SCHEDULES);
     memset(dst, 0xFF, n);
-    if (off + n <= SCHEDULE_STORE_XFER) {
-        memcpy(dst, &schedule_flash[sector][off], n);
+    if (off + n <= PORT_FLASH_XFER) {
+        memcpy(dst, &schedule_flash[at / PORT_FLASH_UNIT][off], n);
     }
     return true;
 }
-bool schedule_store_port_program(unsigned sector, uint32_t off, const uint8_t *src, size_t n) {
-    CHECK(off + n <= SCHEDULE_STORE_XFER);
-    memcpy(&schedule_flash[sector][off], src, n);
+bool port_flash_program(enum port_area a, uint32_t at, const uint8_t *src, size_t n) {
+    const uint32_t off = at % PORT_FLASH_UNIT;
+    CHECK(a == PORT_AREA_SCHEDULES && off + n <= PORT_FLASH_XFER);
+    memcpy(&schedule_flash[at / PORT_FLASH_UNIT][off], src, n);
     return true;
 }
-bool schedule_store_port_erase(unsigned sector) {
-    memset(schedule_flash[sector], 0xFF, SCHEDULE_STORE_XFER);
+bool port_flash_erase(enum port_area a, unsigned unit) {
+    CHECK(a == PORT_AREA_SCHEDULES);
+    memset(schedule_flash[unit], 0xFF, PORT_FLASH_XFER);
     return true;
 }
 
@@ -286,7 +294,7 @@ static bool told_is(uint8_t slot, const uint8_t *body, size_t n) {
     static const uint8_t cf[]   = {0x11, 0x2A, 0xFF};
     uint8_t              iid[8];
     const uint8_t       *b = sent.b + 8u + sizeof opts;
-    return zone_feed_port_iid(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
+    return device_iid(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
            && sent.b[1] == 0x03 && memcmp(sent.b + 8, opts, sizeof opts) == 0
            && sent.len == 8u + sizeof opts + (n != 0 ? sizeof cf + n : 0u)
            && (n == 0 || (memcmp(b, cf, sizeof cf) == 0 && memcmp(b + sizeof cf, body, n) == 0));

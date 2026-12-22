@@ -3,7 +3,7 @@
  * server it runs on the real coordinator, with the week test's flash and
  * the feed test's ports; beside one it runs on the feed alone, and links
  * nothing of the coordinator. */
-#if SERVER_MODE_NONE
+#if FRAMEWORK_COORDINATOR
 #define _DEFAULT_SOURCE
 #include "local/local_configure.c" /* with its static functions */
 

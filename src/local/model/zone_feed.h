@@ -44,7 +44,7 @@
  *   (src/local/model/local_learn.h): the home, the devices' documents, the wall
  *   thermostat's h/<home>/hvac/codes and h/<home>/c/<N>/config.
  *   Of both, whether offline schedules are on for a device
- *   (zone_feed_port_offline()).
+ *   (model/devices.h).
  * The zone state: with 6240 = 0 the zone follows the schedule, on as 61e0
  * says and at 6200; with an overlay (6240 1-3) it is on as 6260 says and
  * at 6280 (PROTOCOL.md:1301-1320).
@@ -65,16 +65,6 @@ void zone_feed_reset(void);
 void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s);
 /* A downlink relayed to the device at ipv6. */
 void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
-
-/* Port: the device list slot of the device with this interface
- * identifier, or -1 if it has none or was removed (src/devlist.h). */
-int zone_feed_port_slot(const uint8_t iid[8]);
-/* Port: whether the server has offline schedules on for this device (02b3
- * of its document, or its own GET h/<home>/z/<N>/sched, which it sends
- * only with them on). A device with them on fetches its zone's schedule through
- * the bridge (docs/local-framework.md "Schedules"). Called each time it is seen;
- * the bridge logs the first and each change. */
-void zone_feed_port_offline(uint8_t dev, bool on);
 
 /* --- Kept over a restart ------------------------------------------------------------
  * Each zone's kind (6020: 1 a room, 2 the hot water) and the hot water's
@@ -127,7 +117,7 @@ bool zone_feed_load(const uint8_t *in, size_t len);
  * as a new message. From the owner on, the devices see to the rest: it
  * passes the block to the others and repeats it itself. */
 
-/* Sends the command (zone_model_port_command()). False, sending nothing, if
+/* Sends the command (src/local/command.c). False, sending nothing, if
  * the zone has no known block or owner, or the port refused the push. */
 bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint32_t now_s);
 
@@ -198,16 +188,5 @@ struct zone_feed_counts {
     uint32_t told;     /* ... and answered with one */
 };
 const struct zone_feed_counts *zone_feed_counts(void);
-
-/* Ports. The interface identifier of the device in this slot, false if it
- * has none or was removed. */
-bool zone_feed_port_iid(uint8_t slot, uint8_t iid[8]);
-/* Sends a CoAP message to the device as the bridge's own downlink
- * (src/relay.h relay_downlink(): a request from port 4005 to 5683, an
- * answer back to the ports of the device's last datagram); false if
- * refused. */
-bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
-/* Random bytes for the Message ID and the token. */
-void zone_feed_port_random(uint8_t *out, size_t n);
 
 #endif

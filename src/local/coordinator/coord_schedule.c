@@ -4,6 +4,7 @@
 #include "coord_tz.h"
 #include "schedule_store.h"
 
+#include "local/framework_internal.h"
 #include "local/model/local_keep.h"
 #include "local/model/local_kvs.h"
 #include "local/model/zone_feed.h"
@@ -42,7 +43,7 @@ static struct run {
     uint16_t block; /* the block in force, day << 11 | minute, or NOTHING */
     uint16_t sent;  /* the target last written, or NOTHING */
     uint32_t next;  /* UTC */
-    uint32_t sent_s, flash_s;
+    uint32_t sent_ms, flash_ms;
     bool     flash_failed;
 } runs[SCHEDULE_STORE_SLOTS];
 
@@ -252,12 +253,12 @@ bool coord_schedule_take(uint8_t zone) {
 }
 
 static bool send(struct run *r, bool on, int16_t c100, bool resume, uint32_t now_ms) {
-    if (!coord_schedule_port_write(r->zone, on, c100, resume, now_ms / 1000u)) {
+    if (!framework_schedule_write(r->zone, on, c100, resume)) {
         return false;
     }
     counts.targets++;
-    r->sent   = (uint16_t)((unsigned)c100 << 1 | resume);
-    r->sent_s = now_ms / 1000u;
+    r->sent    = (uint16_t)((unsigned)c100 << 1 | resume);
+    r->sent_ms = now_ms;
     return true;
 }
 
@@ -394,7 +395,7 @@ static void job_done(uint32_t now_ms) {
     }
     held            = whole ? job : SCHEDULE_STORE_SLOTS;
     r->flash_failed = !whole && !(ok && n == 0);
-    r->flash_s      = now_ms / 1000u;
+    r->flash_ms     = now_ms;
     counts.failed += r->flash_failed;
     if (whole) {
         r->wanted = false;
@@ -415,7 +416,7 @@ static void next_job(uint32_t now_ms) {
     for (unsigned k = 0; k < SCHEDULE_STORE_SLOTS && !waiting; k++) {
         const unsigned i = (job + 1u + k) % SCHEDULE_STORE_SLOTS;
         struct run    *r = &runs[i];
-        if (!r->used || (r->flash_failed && now_ms / 1000u - r->flash_s < FLASH_AGAIN_S)
+        if (!r->used || (r->flash_failed && now_ms - r->flash_ms < FLASH_AGAIN_S * 1000u)
             || !(r->drop || r->flags_due || r->wanted || (timed && tz_known && !r->known))) {
             continue;
         }
@@ -450,7 +451,7 @@ static void run_one(struct run *r, uint32_t now_ms) {
     if (!r->known || !timed || !p.settled
         || (!r->owed && p.on == r->on && (!r->on || (p.c100_known && p.c100 == r->c100)))
         || (r->sent == (uint16_t)((unsigned)r->c100 << 1 | r->owed)
-            && now_ms / 1000u - r->sent_s < COORD_SCHEDULE_AGAIN_S)) {
+            && now_ms - r->sent_ms < COORD_SCHEDULE_AGAIN_S * 1000u)) {
         return;
     }
     (void)send(r, r->on, r->c100, r->owed, now_ms);

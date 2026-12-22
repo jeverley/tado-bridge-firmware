@@ -10,6 +10,8 @@ void log_init(void);
 /* Call after log_init() and before vTaskStartScheduler(); needs the FreeRTOS heap. */
 void log_lock_init(void);
 void log_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+/* A finished line, to which the line end is added. */
+void log_line(const char *line);
 
 /* Fault codes: number of short flashes of the power LED (docs/hardware.md,
  * "LED roles"). */

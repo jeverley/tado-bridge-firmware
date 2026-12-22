@@ -4,6 +4,7 @@
 
 #if LOCAL_CONFIGURABLE
 
+#include "local/coordinator/coord_clock.h"
 #include "local/coordinator/coord_schedule.h"
 #include "local/coordinator/coord_tz.h"
 #include "local/coordinator/coord_zones.h"
@@ -89,6 +90,9 @@ enum local_rc local_time_zone_get(char out[LOCAL_TIME_ZONE_MAX]) {
 bool local_time_zone_take(void) {
     return coord_schedule_time_zone_take();
 }
+bool local_time_known(void) {
+    return coord_clock_known();
+}
 
 enum local_rc local_zones_ready(void) {
     return zones_rc(coord_zones_ready());
@@ -158,6 +162,9 @@ enum local_rc local_time_zone_get(char out[LOCAL_TIME_ZONE_MAX]) {
     return LOCAL_NOT_KNOWN;
 }
 bool local_time_zone_take(void) {
+    return false;
+}
+bool local_time_known(void) {
     return false;
 }
 

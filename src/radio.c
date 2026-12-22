@@ -91,16 +91,10 @@
 #include "radio_internal.h"
 
 #if LOCAL_FRAMEWORK
-#include "local/model/local_kvs.h"
-#define LOCAL_DUE(now) local_kvs_due((uint32_t)(now))
+#include "local/framework.h"
+#define FRAMEWORK_DUE(now) framework_flash_due((uint32_t)(now))
 #else
-#define LOCAL_DUE(now) false
-#endif
-#if SERVER_MODE_NONE
-#include "local/coordinator/schedule_store.h"
-#define SCHEDULES_DUE() schedule_store_due()
-#else
-#define SCHEDULES_DUE() false
+#define FRAMEWORK_DUE(now) false
 #endif
 
 #include "airtime.h"
@@ -653,11 +647,8 @@ void radio_task_run(void) {
      * etag_ready(). Reads only. */
     etag_flash_boot(flash_ok);
 #if LOCAL_FRAMEWORK
-    /* The net task waits for local_kvs_ready(). Reads only. */
-    local_flash_boot(flash_ok);
-#endif
-#if SERVER_MODE_NONE
-    schedule_flash_boot(flash_ok);
+    /* The net task waits for it (local_kvs_ready()). Reads only. */
+    framework_flash_boot(flash_ok);
 #endif
     /* Before network_boot(), which binds it to the network (#61). Reads
      * only. */
@@ -797,8 +788,8 @@ void radio_task_run(void) {
         bool pairing = link_pair_engaged((uint32_t)now);
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
-                 || SCHEDULES_DUE());
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
+                 || FRAMEWORK_DUE(now));
         if (flash_due && flash_quiet()) {
             flash_due = false;
             flash_check();
@@ -828,19 +819,14 @@ void radio_task_run(void) {
             devlist_flash_run((uint32_t)now, pairing);
         }
 #if LOCAL_FRAMEWORK
-        if (local_kvs_due((uint32_t)now) && flash_quiet()) {
-            local_flash_run((uint32_t)now);
-        }
-#endif
-#if SERVER_MODE_NONE
-        if (schedule_store_due() && flash_quiet()) {
-            schedule_flash_run();
+        if (framework_flash_due((uint32_t)now) && flash_quiet()) {
+            framework_flash_run((uint32_t)now);
         }
 #endif
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
-                 || SCHEDULES_DUE());
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
+                 || FRAMEWORK_DUE(now));
         if (quiet()) {
             if ((int32_t)(now - next_health) >= 0) {
                 next_health = now + pdMS_TO_TICKS(HEALTH_PERIOD_MS);

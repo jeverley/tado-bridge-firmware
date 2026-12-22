@@ -64,7 +64,7 @@ test_pair_SRCS := pair.c mac.c ccm.c
 test_coap_SRCS := coap.c bridge_cmd.c
 # With no server (SERVER_MODE=none): what a device gets for each request,
 # and the time.
-test_coord_SRCS := local/coordinator/coord_answer.c local/coordinator/coord_clock.c coap.c
+test_coord_SRCS := local/coordinator/coord_answer.c local/coordinator/coord_clock.c local/coordinator/coord_sntp.c coap.c
 # The server's remote pairing trigger (#40): path, payload, outcomes,
 # duplicates and the hand-over to the radio task.
 test_pair_remote_SRCS := pair_remote.c coap.c
@@ -269,8 +269,8 @@ test_cc110l_nofp_psa_PSA := 1
 test_cc110l_nofp_psa_FP := 0
 # The framework's key-value store: the module is included
 # whole by the test, so it lists only what local_kvs.c links against: the
-# bridge's storage port (src/local/model/kvs_flash.c) over the store's fake flash.
-test_local_kvs_SRCS := store.c local/model/kvs_flash.c
+# bridge's storage port (src/local/port_flash.c) over the store's fake flash.
+test_local_kvs_SRCS := store.c local/port_flash.c
 test_local_kvs_DEPS := $(SRC)/local/model/local_kvs.c $(SRC)/local/model/local_kvs.h
 test_local_kvs_LOCAL := 1
 # S2-1 (#68): the anchor error's minute summary and its lines.
@@ -308,29 +308,32 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # The local framework (src/local) stays free of any protocol, RTOS and board: its
 # portable files, and the status page's text, build with the C library and
 # src/ alone, with no ADK, FreeRTOS or libopencm3 on the include path. Only
-# the bridge's ports may use them: local_port.c, model/kvs_flash.c,
-# status_tcp.c, and the coordinator's coord_port.c, coord_update_port.c and
-# schedule_flash.c. check_layers.sh then checks who includes whom.
-LOCAL_NEUTRAL := $(addprefix local/,local.c local_configure.c) \
-    $(addprefix local/model/,zone_model.c zone_view.c zone_feed.c local_kvs.c local_keep.c local_learn.c) \
-    $(addprefix local/coordinator/,coord_answer.c coord_zones.c coord_clock.c coord_update.c coord_tz.c coord_schedule.c schedule_store.c) \
+# the bridge's own files may use them: local_port.c, port_flash.c,
+# status_tcp.c, and the coordinator's coord_port.c and coord_update_port.c.
+# Each builds with a server and without. check_layers.sh then checks who
+# includes whom.
+LOCAL_NEUTRAL := $(addprefix local/,framework.c command.c local.c local_configure.c) \
+    $(addprefix local/model/,zone_model.c zone_view.c zone_feed.c local_kvs.c local_keep.c local_learn.c devices.c) \
+    $(addprefix local/coordinator/,coord_answer.c coord_zones.c coord_clock.c coord_tz.c coord_schedule.c schedule_store.c) \
     status/status_page.c
 LOCAL_HDRS := $(wildcard $(SRC)/local/*.h $(SRC)/local/model/*.h $(SRC)/local/coordinator/*.h $(SRC)/status/*.h)
 $(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/status/*.c) check_layers.sh | $(OUT)
 	./check_layers.sh $(SRC)
 	for f in $(LOCAL_NEUTRAL); do \
-	    $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DLOCAL_FRAMEWORK=1 -fsyntax-only \
-	        -I$(SRC) $(SRC)/$$f || exit 1; \
+	    for c in 0 1; do \
+	        $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DFRAMEWORK_COORDINATOR=$$c -fsyntax-only \
+	            -I$(SRC) $(SRC)/$$f || exit 1; \
+	    done; \
 	done
 	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with src/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s))) $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s) $(OUT)/test_framework_$(m)_$(s))) $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_zone_model || fail=1; \
 	$(OUT)/test_zone_feed || fail=1; \
-	for t in $(LOCAL_PORT_TESTS); do $$t || fail=1; done; \
+	for t in $(LOCAL_PORT_TESTS) $(FRAMEWORK_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_coord_zones || fail=1; \
 	$(OUT)/test_coord_schedule || fail=1; \
 	$(OUT)/test_local_configure || fail=1; \
@@ -406,34 +409,47 @@ $(OUT)/test_zone_model: test_zone_model.c test.h $(ZONE_MODEL_SRCS) $(LOCAL_HDRS
 ZONE_FEED_SRCS := $(SRC)/local/model/zone_feed.c $(SRC)/local/model/zone_model.c $(SRC)/local/model/zone_view.c \
     $(SRC)/local/model/local_keep.c $(SRC)/local/model/local_learn.c $(SRC)/local/local.c $(SRC)/status/status_page.c \
     $(SRC)/coap.c
-$(OUT)/test_zone_feed: test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) -o $@
+$(OUT)/test_zone_feed: test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c -o $@
 
 # What becomes of a command on the bridge, by the build: test_local_port_
-# server or none, then LOCAL_SEND.
+# server or none, then FRAMEWORK_SEND.
 LOCAL_PORT_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s)))
-$(LOCAL_PORT_TESTS): $(OUT)/test_local_port_%: test_local_port.c test.h $(SRC)/local/local_port.c $(ZONE_MODEL_SRCS) $(LOCAL_HDRS) $(wildcard shim/*.h) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Ishim -I$(MBEDTLS)/include -DLOCAL_SEND=$(lastword $(subst _, ,$*)) -DSERVER_MODE_TADO=0 \
-	    -DSERVER_MODE_NONE=$(if $(findstring none,$*),1,0) $< $(ZONE_MODEL_SRCS) -o $@
+$(LOCAL_PORT_TESTS): $(OUT)/test_local_port_%: test_local_port.c test.h $(SRC)/local/command.c $(ZONE_MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_SEND=$(lastword $(subst _, ,$*)) \
+	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(ZONE_MODEL_SRCS) -o $@
+
+# The framework as a whole, on a board of plain RAM: its files, the CoAP codec
+# and nothing else. Built as test_local_port is.
+FRAMEWORK_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_framework_$(m)_$(s)))
+FRAMEWORK_SRCS := $(addprefix $(SRC)/,$(LOCAL_NEUTRAL) coap.c)
+$(FRAMEWORK_TESTS): $(OUT)/test_framework_%: test_framework.c test.h $(FRAMEWORK_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion -DFRAMEWORK_SEND=$(lastword $(subst _, ,$*)) \
+	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
+	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(SRC)/local/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # Setting up zones with no server, with the feed's test for its ports.
 COORD_SCHEDULE_SRCS := $(SRC)/local/coordinator/coord_schedule.c $(SRC)/local/coordinator/coord_tz.c $(SRC)/local/coordinator/schedule_store.c
-$(OUT)/test_coord_zones: test_coord_zones.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(SRC)/local/coordinator/coord_zones.c $(SRC)/local/coordinator/coord_zones.h $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_schedule.h $(SRC)/local/coordinator/coord_tz.h $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(SRC)/local/coordinator/coord_zones.c $(COORD_SCHEDULE_SRCS) -o $@
+# What the status page asks of it, beside the schedules themselves.
+COORD_CONFIGURE_SRCS := $(SRC)/local/local_configure.c $(SRC)/local/coordinator/coord_zones.c $(SRC)/local/coordinator/coord_clock.c
+$(OUT)/test_coord_zones: test_coord_zones.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) \
+	    $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) -o $@
 
 # The zones' schedules, over the real feed and a flash that can lose power.
-$(OUT)/test_coord_schedule: test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_schedule.h $(SRC)/local/coordinator/coord_tz.h $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wconversion \
-	    -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) -o $@
+$(OUT)/test_coord_schedule: test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion \
+	    -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) -o $@
 
 # How a local protocol configures the home: over the coordinator with no server, and
 # beside a server with nothing of it linked.
-$(OUT)/test_local_configure: test_local_configure.c test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_zones.c $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wconversion \
+$(OUT)/test_local_configure: test_local_configure.c test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_zones.c $(SRC)/local/coordinator/coord_clock.c $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(ZONE_FEED_SRCS) \
-	    $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_zones.c -o $@
+	    $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_zones.c \
+	    $(SRC)/local/coordinator/coord_clock.c -o $@
 $(OUT)/test_local_configure_server: test_local_configure.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -Wconversion \
+	$(CC) $(LOCAL_CFLAGS) -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function $< $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c -o $@
 
 # The status page's TCP port (src/status/status_tcp.c), over the real lwIP

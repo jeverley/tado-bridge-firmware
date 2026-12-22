@@ -4,9 +4,8 @@
 /* The local framework's key-value store (docs/local-framework.md): what the
  * framework keeps (src/local/model/local_keep.h), and a local protocol's own
  * state, for HomeKit its keys, pairings and setup information. Kept over
- * reboots in two storage slots. On the bridge those are the record at FLASH_LOCAL_A / FLASH_LOCAL_B
- * (src/flash_layout.h), through src/local/model/kvs_flash.c; another board gives the slots its own
- * storage.
+ * reboots in two storage slots. Those are the two units of PORT_AREA_RECORD
+ * (src/local/framework_port.h), a slot each.
  *
  * The whole store lives in RAM, as one packed arena, so a protocol's
  * calls never wait for the flash. The radio task, which
@@ -37,9 +36,8 @@
  * must limit its own, so that a stranger on the network cannot wear the
  * sectors out.
  *
- * Hardware independent (tests/host/test_local_kvs.c): the slots through
- * the storage port below, the lock through local_kvs_port_lock(), no
- * logging. */
+ * Hardware independent (tests/host/test_local_kvs.c): storage and lock
+ * through src/local/framework_port.h, no logging. */
 
 #include "local/local.h"
 
@@ -61,23 +59,6 @@
 #define LOCAL_KVS_MAGIC   0x31534B48u /* "HKS1" */
 #define LOCAL_KVS_VERSION 1u
 #define LOCAL_KVS_HDR     12u
-
-/* --- Port ------------------------------------------------------------------ */
-/* Storage: two slots, A (0) and B (1), each one erase unit of at least
- * LOCAL_KVS_HDR + LOCAL_KVS_ARENA + 4 bytes that reads as 0xFF once erased.
- * Programs come in chunks of at most LOCAL_KVS_XFER bytes that start on a
- * multiple of LOCAL_KVS_XFER within the slot, so a chunk never crosses a
- * page of the flash. open() comes before an erase or program and close()
- * after them; reads may come between them or outside. Radio task only. */
-#define LOCAL_KVS_XFER 64u
-void local_kvs_port_open(void);
-void local_kvs_port_close(void);
-bool local_kvs_port_read(unsigned slot, uint32_t off, uint8_t *dst, size_t n);
-bool local_kvs_port_program(unsigned slot, uint32_t off, const uint8_t *src, size_t n);
-bool local_kvs_port_erase(unsigned slot);
-/* A short critical section around arena copies (both tasks). */
-void local_kvs_port_lock(void);
-void local_kvs_port_unlock(void);
 
 /* --- Radio task ------------------------------------------------------------ */
 struct local_kvs_boot_info {

@@ -4,6 +4,7 @@
  * "d/config write". */
 #include "local/coordinator/coord_answer.h"
 #include "local/coordinator/coord_clock.h"
+#include "local/coordinator/coord_sntp.h"
 
 #include "test.h"
 

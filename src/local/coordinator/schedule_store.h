@@ -59,16 +59,4 @@ bool schedule_store_run(void);
  * Blank sectors are left alone. False if one could not be erased. */
 bool schedule_store_erase_all(void);
 
-/* --- Port (src/local/coordinator/schedule_flash.c) ------------------------------------------- */
-/* Sectors 2 * slot and 2 * slot + 1. A program is at most SCHEDULE_STORE_XFER
- * bytes and aligned to it; open() before an erase or a program, close()
- * after. */
-#define SCHEDULE_STORE_XFER   64u
-#define SCHEDULE_STORE_SECTOR 4096u
-void schedule_store_port_open(void);
-void schedule_store_port_close(void);
-bool schedule_store_port_read(unsigned sector, uint32_t off, uint8_t *dst, size_t n);
-bool schedule_store_port_program(unsigned sector, uint32_t off, const uint8_t *src, size_t n);
-bool schedule_store_port_erase(unsigned sector);
-
 #endif

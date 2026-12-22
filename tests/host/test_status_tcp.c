@@ -2,6 +2,7 @@
  * with the firmware's options (src/lwipopts.h), against a client in the same
  * stack: what one interface sends comes back to it. */
 #include "status/status_page.h"
+#include "status/status_tcp.h"
 
 #include "test.h"
 

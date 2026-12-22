@@ -1,0 +1,403 @@
+/* Host test for the local framework as a whole (src/local/framework.h), on a
+ * board made of plain RAM (src/local/framework_port.h): nothing else of the
+ * bridge is linked. Built beside a server and with none (tests/host/Makefile). */
+#include "coap.h"
+#include "local/framework.h"
+#include "local/framework_port.h"
+#include "local/local.h"
+#include "status/status_page.h"
+
+#include "test.h"
+
+#include <stdarg.h>
+#include <stdlib.h>
+
+/* --- The board ---------------------------------------------------------------- */
+static uint8_t record[PORT_RECORD_UNITS * PORT_FLASH_UNIT];
+static uint8_t schedules[PORT_SCHEDULES_UNITS * PORT_FLASH_UNIT];
+static int     opened = -1; /* the area open for writes */
+
+static uint8_t *area(enum port_area a, uint32_t off, size_t n) {
+    const size_t size = a == PORT_AREA_RECORD ? sizeof record : sizeof schedules;
+    CHECK(off <= size && n <= size - off);
+    CHECK(FRAMEWORK_COORDINATOR || a == PORT_AREA_RECORD);
+    return (a == PORT_AREA_RECORD ? record : schedules) + off;
+}
+void port_flash_open(enum port_area a) {
+    CHECK_EQ(opened, -1);
+    opened = (int)a;
+}
+void port_flash_close(enum port_area a) {
+    CHECK_EQ(opened, a);
+    opened = -1;
+}
+bool port_flash_read(enum port_area a, uint32_t off, uint8_t *dst, size_t n) {
+    memcpy(dst, area(a, off, n), n);
+    return true;
+}
+bool port_flash_program(enum port_area a, uint32_t off, const uint8_t *src, size_t n) {
+    uint8_t *p = area(a, off, n);
+    CHECK(opened == (int)a && n <= PORT_FLASH_XFER && off % PORT_FLASH_XFER == 0);
+    for (size_t i = 0; i < n; i++) {
+        CHECK_EQ(p[i], 0xFF);
+        p[i] = src[i];
+    }
+    return true;
+}
+bool port_flash_erase(enum port_area a, unsigned unit) {
+    CHECK_EQ(opened, a);
+    memset(area(a, unit * PORT_FLASH_UNIT, PORT_FLASH_UNIT), 0xFF, PORT_FLASH_UNIT);
+    return true;
+}
+
+static int locked;
+void       port_lock(void) {
+    CHECK_EQ(locked++, 0);
+}
+void port_unlock(void) {
+    CHECK_EQ(--locked, 0);
+}
+
+/* The device in slot n has the address ...:00:<n>, or :01:<n> once the slot
+ * went to another. */
+static struct {
+    bool               used;
+    struct port_device d;
+} list[64];
+static void device(uint8_t slot, uint8_t which, bool gen) {
+    const uint8_t iid[8] = {0x02, 0x1B, 0xC5, 0xFF, 0xFE, 0x00, which, slot};
+    memset(&list[slot], 0, sizeof list[slot]);
+    memcpy(list[slot].d.iid, iid, 8);
+    list[slot].used  = true;
+    list[slot].d.gen = gen;
+}
+bool port_device(unsigned slot, struct port_device *out) {
+    CHECK(slot < 64u);
+    *out = list[slot].d;
+    return list[slot].used;
+}
+void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
+    CHECK_MEM(list[slot].d.iid, iid, 8);
+    memcpy(list[slot].d.serial, serial, 8);
+}
+
+static struct {
+    unsigned n;
+    bool     full;
+    uint8_t  iid[8], b[PORT_SEND_MAX];
+    size_t   len;
+} sent;
+bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+    CHECK(len <= PORT_SEND_MAX);
+    if (sent.full) {
+        return false;
+    }
+    sent.n++;
+    memcpy(sent.iid, iid, 8);
+    memcpy(sent.b, coap, len);
+    sent.len = len;
+    return true;
+}
+void port_random(uint8_t *out, size_t n) {
+    static uint8_t next;
+    while (n-- > 0) {
+        *out++ = next++;
+    }
+}
+
+static char     logged[8192];
+static unsigned lines(const char *what) {
+    unsigned n = 0;
+    for (const char *p = logged; (p = strstr(p, what)) != NULL; p++) {
+        n++;
+    }
+    return n;
+}
+void port_log(const char *line) {
+    const size_t at = strlen(logged);
+    CHECK(strchr(line, '\n') == NULL && strlen(line) + 1u < 192u);
+    /* Nothing private is ever logged. */
+    CHECK(strstr(line, "123456789") == NULL && strstr(line, "424242") == NULL);
+    snprintf(logged + at, sizeof logged - at, "%s\n", line);
+}
+void port_image(struct status_page_image *out) {
+    *out = (struct status_page_image){.build = "abc1234", .server = "in a test"};
+}
+
+/* --- Messages ----------------------------------------------------------------- */
+static uint8_t msg[256];
+static size_t  msg_len;
+
+/* Options: the path "a/b", a query or NULL; the body as pairs of tag and
+ * value, one byte each (two from 0x100), up to a tag of 0. */
+static void make(uint8_t code, const char *path, const char *query, ...) {
+    struct coap_writer w;
+    uint8_t            body[64];
+    size_t             n = 0;
+    char               p[64];
+    va_list            ap;
+    coap_begin(&w, msg, sizeof msg, COAP_CON, code, 0x1234, (const uint8_t *)"\x0A\x0B", 2);
+    snprintf(p, sizeof p, "%s", path);
+    for (char *s = strtok(p, "/"); s; s = strtok(NULL, "/")) {
+        coap_option(&w, COAP_OPT_URI_PATH, s, strlen(s));
+    }
+    if (query) {
+        coap_option(&w, 15, query, strlen(query));
+    }
+    va_start(ap, query);
+    for (int tag; (tag = va_arg(ap, int)) != 0;) {
+        const int     v    = va_arg(ap, int);
+        const uint8_t b[2] = {(uint8_t)(v >> 8), (uint8_t)v};
+        const size_t  k    = v >= 0x100 ? 2u : 1u;
+        CHECK(tlv_put(body, sizeof body, &n, (uint16_t)tag, b + 2u - k, k));
+    }
+    va_end(ap);
+    if (n) {
+        coap_payload(&w, body, n);
+    }
+    CHECK(!w.overflow);
+    msg_len = w.len;
+}
+static void address(uint8_t a[16], uint8_t slot) {
+    memset(a, 0, 16);
+    a[0] = 0xFE;
+    a[1] = 0x80;
+    memcpy(a + 8, list[slot].d.iid, 8);
+}
+static bool up(uint8_t slot, uint32_t ms) {
+    uint8_t a[16];
+    address(a, slot);
+    return framework_uplink(a, msg, msg_len, ms);
+}
+static void down(uint8_t slot) {
+    uint8_t a[16];
+    address(a, slot);
+    framework_downlink(a, msg, msg_len);
+}
+#if FRAMEWORK_SEND
+/* The device confirms the last message sent to it. */
+static bool confirm(uint8_t slot, uint32_t ms) {
+    struct coap_msg m;
+    CHECK(coap_parse(sent.b, sent.len, &m) && m.type == COAP_CON);
+    CHECK_MEM(sent.iid, list[slot].d.iid, 8);
+    msg[0]  = 0x60;
+    msg[1]  = 0x44;
+    msg[2]  = (uint8_t)(m.mid >> 8);
+    msg[3]  = (uint8_t)m.mid;
+    msg_len = 4;
+    return up(slot, ms);
+}
+#endif
+/* Slot 3's valve owns zone 5, on at 20 C. */
+static void zone_5(uint32_t ms) {
+    make(COAP_PUT, "h/424242/z/5/act", NULL, 0x40A0, 10, 0);
+    CHECK(!up(3, ms));
+    make(COAP_PUT,
+         "z/s",
+         "id=5",
+         0x6160,
+         1,
+         0x6180,
+         0,
+         0x6020,
+         1,
+         0x61E0,
+         1,
+         0x6200,
+         2000,
+         0x6240,
+         0,
+         0x62E0,
+         0,
+         0);
+    down(3);
+}
+
+/* --- Tests -------------------------------------------------------------------- */
+static uint32_t ms = 0xFFFFFFFFu - 100000u; /* 100 s before the uptime starts again */
+
+static void polls(uint32_t for_ms) {
+    for (uint32_t i = 0; i < for_ms; i += 250u) {
+        ms += 250u;
+        framework_poll(ms);
+        if (framework_flash_due(ms)) {
+            framework_flash_run(ms);
+        }
+    }
+}
+
+static void test_boot(void) {
+    memset(record, 0xFF, sizeof record);
+    memset(schedules, 0xFF, sizeof schedules);
+    CHECK(!local_kvs_ready());
+    framework_flash_boot(true);
+    CHECK(local_kvs_ready() && lines("no record in the flash") == 1);
+    framework_boot();
+    CHECK_EQ(lines("the last run loaded"), 0);
+    CHECK_EQ(local_learn_source_get(), ZONE_DEV_NONE);
+}
+
+/* A device is known by its slot; when the slot goes to another device,
+ * nothing of the first one stays. */
+static void test_devices(void) {
+    device(3, 0, false);
+    device(4, 0, false);
+    list[4].d.removed = true;
+    make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2153, 0);
+    CHECK(!up(3, ms));
+    CHECK(!up(4, ms)); /* removed: not read */
+    CHECK(zone_model_device(3)->kind == ZONE_KIND_VALVE && zone_model_device(3)->temp_c100 == 2153);
+    CHECK_EQ(zone_model_device(4)->kind, ZONE_KIND_NONE);
+    CHECK(local_device_present(3) && !local_device_present(4) && !local_device_present(5));
+    char sn[ZONE_SERIAL_MAX];
+    CHECK(zone_model_device_serial(3, sn, sizeof sn) && strcmp(sn, "VA1234567890") == 0);
+
+    /* The offline schedule enable is logged at first sight and at a change. */
+    static const int on[] = {0, 0, 1, 1};
+    for (unsigned i = 0; i < 4u; i++) {
+        make(COAP_PUT, "d/config", NULL, 0x02B3, on[i], 0);
+        down(3);
+        CHECK_EQ(lines("device 3 (zone 0): offline schedules (02b3)"), 1u + i / 2u);
+    }
+
+    device(3, 1, true);
+    make(COAP_PUT, "d/VA9876543210/err", NULL, 0x01A3, 0, 0);
+    CHECK(!up(3, ms));
+    CHECK_EQ(zone_model_device(3)->temp_c100, 0);
+    CHECK(zone_model_device_serial(3, sn, sizeof sn) && strcmp(sn, "VA9876543210") == 0);
+    make(COAP_PUT, "d/config", NULL, 0x02B3, 1, 0);
+    down(3);
+    CHECK_EQ(lines("device 3 (zone 0): offline schedules (02b3) on"), 2);
+}
+
+/* A command goes to the zone's owner, again after 10 s without an answer,
+ * also when the uptime starts again meanwhile. */
+static void test_command(void) {
+    zone_5(ms);
+    CHECK(zone_model_room(5) != NULL && zone_model_room(5)->setpoint_c100 == 2000);
+    polls(ms > 0x80000000u ? 0xFFFFFFFFu - ms - 3000u : 0); /* 3 s before it does */
+    CHECK(ms > 0xFFFFFFFFu - 4000u);
+    sent.n = 0;
+#if FRAMEWORK_SEND
+    CHECK(zone_model_command(5, ZONE_CMD_SETPOINT, 2100));
+    CHECK_EQ(sent.n, 1);
+    polls(8000);
+    CHECK_EQ(sent.n, 1);
+    polls(4000);
+    CHECK(ms < 20000u && sent.n == 2);
+    CHECK(confirm(3, ms));  /* the framework's own: not relayed */
+    CHECK(!confirm(3, ms)); /* nobody waits for this one */
+    polls(60000);
+    CHECK_EQ(sent.n, 2);
+    CHECK_EQ(zone_model_room(5)->setpoint_c100, 2100);
+    CHECK_EQ(lines("command 0 value 2100: pushed"), 1);
+#else
+    CHECK(!zone_model_command(5, ZONE_CMD_SETPOINT, 2100));
+    polls(72000);
+    CHECK(sent.n == 0 && zone_model_room(5)->setpoint_c100 == 2000);
+    CHECK_EQ(lines("command 0 value 2100 refused"), 1);
+#endif
+    framework_log_minute();
+#if FRAMEWORK_COORDINATOR
+    CHECK_EQ(lines("coord: 60 s: sign-ins 0"), 1);
+#else
+    CHECK_EQ(lines("kept from the server 1"), FRAMEWORK_SEND ? 1 : 0);
+#endif
+}
+
+#if FRAMEWORK_COORDINATOR
+/* With no server every request is answered here. */
+static void test_answers(void) {
+    struct coap_msg m;
+    uint32_t        t;
+    sent.n = 0;
+    make(COAP_GET, "time", NULL, 0);
+    CHECK(!up(3, ms) && sent.n == 0 && !framework_clock_get(ms, &t)); /* not known yet */
+    CHECK(!framework_clock_set(1000u, ms) && !local_time_known());
+    CHECK(framework_clock_set(1800000000u, ms) && local_time_known());
+    CHECK(framework_clock_get(ms + 5000u, &t) && t == 1800000005u);
+    make(COAP_GET, "time", NULL, 0);
+    CHECK(!up(3, ms) && sent.n == 1);
+    CHECK(coap_parse(sent.b, sent.len, &m) && m.type == COAP_ACK && m.code == COAP_CONTENT
+          && m.mid == 0x1234 && m.payload_len == 5);
+    CHECK_MEM(sent.iid, list[3].d.iid, 8);
+    make(COAP_GET, "d/VA9876543210/none", NULL, 0);
+    CHECK(!up(3, ms) && sent.n == 2 && lines("NOT KNOWN: code 0.01 d/*/none") == 1);
+    sent.full = true;
+    make(COAP_GET, "time", NULL, 0);
+    CHECK(!up(3, ms));
+    sent.full = false;
+    msg_len   = 2;
+    CHECK(!up(3, ms) && lines("is not CoAP (2 bytes)") == 1);
+    logged[0] = '\0';
+    framework_log_minute();
+    CHECK(lines("time 2 (not known yet 1)") == 1 && lines("(queue full) 1") == 1);
+}
+
+/* A schedule is written, and what it says goes to the zone's owner. */
+static void test_schedule(void) {
+    uint8_t s[5] = {0x7F, 1};
+    CHECK_EQ(local_time_zone_set("UTC0", ms), LOCAL_OK);
+    local_schedule_block(s + 2, 0, 180);
+    CHECK_EQ(local_schedule_set(5, s, sizeof s), LOCAL_OK);
+    CHECK(framework_flash_due(ms));
+    logged[0] = '\0';
+    polls(5000);
+    CHECK_EQ(lines("schedules: record written"), 1);
+    CHECK(
+        lines(FRAMEWORK_SEND ? "0.01 C 1800: written to the zone's owner" : "0.01 C 1800: not sent")
+        >= 1);
+    char     text[8192];
+    unsigned at = 0;
+    size_t   n  = 0, k;
+    while (n + STATUS_PAGE_LINE_MAX < sizeof text && (k = status_page_next(&at, text + n)) != 0) {
+        n += k;
+    }
+    CHECK(strstr(text, "abc1234, in a test") && strstr(text, "Schedules: running\n"));
+    CHECK(strstr(text, "Configuring zones: ") && !strstr(text, "through the server"));
+}
+#endif
+
+/* What was learned is in the flash, and a reset takes it away. A protocol's
+ * own keys go only when it says so. */
+static void test_reset(void) {
+    CHECK(local_kvs_set(0x40, 1, "kept", 4, ms));
+    polls(120000);
+    CHECK(local_saved() && lines("written, ") >= 1);
+    logged[0] = '\0';
+    framework_flash_boot(true); /* a restart */
+    framework_boot();
+    CHECK_EQ(lines("the last run loaded"), 3);
+    CHECK_EQ(lines("no record in the flash"), 0);
+
+    static const uint8_t drop[] = {LOCAL_KEEP_DOMAIN};
+    local_kvs_reset_request(drop, sizeof drop);
+    CHECK(framework_reset(true, ms)); /* the framework's task never answered */
+    CHECK_EQ(lines("did not answer"), 1);
+    for (size_t i = 0; i < sizeof schedules; i++) {
+        if (schedules[i] != 0xFF) {
+            CHECK(schedules[i] == 0xFF);
+            break;
+        }
+    }
+    logged[0] = '\0';
+    framework_flash_boot(true);
+    framework_boot();
+    CHECK_EQ(lines("the last run loaded"), 0);
+    char   v[8];
+    size_t len;
+    bool   found;
+    CHECK(local_kvs_get(0x40, 1, v, sizeof v, &len, &found) && found && len == 4);
+}
+
+int main(void) {
+    test_boot();
+    test_devices();
+    test_command();
+#if FRAMEWORK_COORDINATOR
+    test_answers();
+    test_schedule();
+#endif
+    test_reset();
+    return TEST_REPORT("test_framework");
+}

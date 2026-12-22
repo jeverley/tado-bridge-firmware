@@ -3,6 +3,9 @@
  * (docs/PROTOCOL.md "Setpoint write path", "Zone read path", "Heat demand
  * chain"; tado/tlv.go:260-380, freedo 2f598cc). */
 #include "coap.h"
+#include "local/framework_internal.h"
+#include "local/framework_port.h"
+#include "local/model/devices.h"
 #include "local/model/local_keep.h"
 #include "local/model/local_kvs.h"
 #include "local/model/local_learn.h"
@@ -20,7 +23,7 @@
 /* --- Ports ------------------------------------------------------------------------ */
 /* Devices are fe80::021b:c5ff:fe00:00<slot>; slot 63 stands for a device
  * the list removed, 62 for none. */
-int zone_feed_port_slot(const uint8_t iid[8]) {
+int device_slot(const uint8_t iid[8]) {
     static const uint8_t pre[7] = {0x02, 0x1B, 0xC5, 0xFF, 0xFE, 0x00, 0x00};
     if (memcmp(iid, pre, 7) != 0 || iid[7] >= 62u) {
         return -1;
@@ -34,28 +37,28 @@ static struct {
     uint8_t  dev;
     bool     on;
 } offline;
-void zone_feed_port_offline(uint8_t dev, bool on) {
+void device_offline(uint8_t dev, bool on) {
     offline.n++;
     offline.dev = dev;
     offline.on  = on;
 }
 
-/* The device list's serials (src/local/local_port.c on the bridge): kept
+/* The device list's serials (src/local/model/devices.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
 static uint8_t port_serials[ZONE_DEVICES_MAX][8];
-void           zone_model_port_serial(uint8_t dev, uint8_t packed[8]) {
+void           device_serial_get(uint8_t dev, uint8_t packed[8]) {
     memcpy(packed, port_serials[dev < ZONE_DEVICES_MAX ? dev : 0], 8);
     if (dev >= ZONE_DEVICES_MAX) {
         memset(packed, 0, 8);
     }
 }
-void zone_model_port_set_serial(uint8_t dev, const uint8_t packed[8]) {
+void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
     if (dev < ZONE_DEVICES_MAX) {
         memcpy(port_serials[dev], packed, 8);
     }
 }
 
-bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value) {
+bool framework_command(uint8_t zone, enum zone_command what, int32_t value) {
     (void)zone;
     (void)what;
     (void)value;
@@ -65,7 +68,7 @@ bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value
 /* Slot 61's device was removed after the feed heard it: no address to
  * send to. */
 static uint64_t port_gone; /* other slots with no device */
-bool            zone_feed_port_iid(uint8_t slot, uint8_t iid[8]) {
+bool            device_iid(uint8_t slot, uint8_t iid[8]) {
     static const uint8_t pre[7] = {0x02, 0x1B, 0xC5, 0xFF, 0xFE, 0x00, 0x00};
     if (slot >= 61u || (port_gone >> slot & 1u)) {
         return false;
@@ -132,18 +135,18 @@ uint32_t local_kvs_writes(void) {
 }
 
 /* The image's facts (src/status/status_tcp.c). */
-void status_page_port_image(struct status_page_image *out) {
+void port_image(struct status_page_image *out) {
     *out = (struct status_page_image){
-        .build = "abc1234", .server = "with no server", .configure = "possible", .up_s = 183960u};
+        .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
 }
 
-/* The device list slots' generations (src/local/local_port.c). */
+/* The device list slots' generations (src/local/model/devices.c). */
 static uint8_t port_gens[8];
 static bool    port_gens_set;
-void           local_keep_port_gens(uint8_t out[8]) {
+void           device_gens_get(uint8_t out[8]) {
     memcpy(out, port_gens, 8);
 }
-void local_keep_port_set_gens(const uint8_t in[8]) {
+void device_gens_set(const uint8_t in[8]) {
     memcpy(port_gens, in, 8);
     port_gens_set = true;
 }
@@ -157,7 +160,7 @@ static struct {
     size_t   len;
 } sent;
 
-bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
     if (sent.refuse) {
         return false;
     }
@@ -170,7 +173,7 @@ bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) 
 }
 
 static uint8_t rnd_next;
-void           zone_feed_port_random(uint8_t *out, size_t n) {
+void           port_random(uint8_t *out, size_t n) {
     for (size_t i = 0; i < n; i++) {
         out[i] = (uint8_t)(0xA0u + rnd_next++);
     }
@@ -789,7 +792,7 @@ static void cloud_room_write(uint8_t slot, uint8_t zone, uint8_t overlay) {
 static bool push_is(uint8_t slot, const char *query, const uint8_t *body, size_t bl) {
     struct coap_msg m;
     uint8_t         iid[8];
-    if (!coap_parse(sent.b, sent.len, &m) || !zone_feed_port_iid(slot, iid)
+    if (!coap_parse(sent.b, sent.len, &m) || !device_iid(slot, iid)
         || memcmp(sent.iid, iid, 8) != 0) {
         return false;
     }
@@ -882,7 +885,7 @@ static void test_command_owner(void) {
     down(8, &m);
     CHECK(zone_feed_command(4, ZONE_CMD_SETPOINT, 1900, 21) && sent.n == 1);
     uint8_t iid[8];
-    CHECK(zone_feed_port_iid(8, iid) && memcmp(sent.iid, iid, 8) == 0);
+    CHECK(device_iid(8, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* Its wheel: an overlay changes those tags only; a later command keeps
      * the rest. */
     tlv(&m, 0x6280, 2300, 2);
@@ -903,7 +906,7 @@ static void test_command_owner(void) {
     request(&m, 0x03, "h/1234/z/4/act", NULL, NULL, 0);
     up(9, &m, 24);
     CHECK(zone_feed_command(4, ZONE_CMD_SETPOINT, 2000, 25) && sent.n == 3);
-    CHECK(zone_feed_port_iid(9, iid) && memcmp(sent.iid, iid, 8) == 0);
+    CHECK(device_iid(9, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* An owner whose device was removed since has no address. */
     cloud_room_write(61, 4, 0);
     CHECK(!zone_feed_command(4, ZONE_CMD_SETPOINT, 2000, 27) && sent.n == 3);
@@ -1292,8 +1295,9 @@ static void test_status(void) {
     fresh();
     memset(&kvs, 0, sizeof kvs);
     CHECK(page_text(text, sizeof text) > 0);
-    CHECK(strstr(text, "Firmware: abc1234, with no server\n"));
-    CHECK(strstr(text, "Configuring zones: possible\n"));
+    CHECK(strstr(text, "Firmware: abc1234, beside its own server\n"));
+    CHECK(strstr(text, "Configuring zones: done through the server\n"));
+    CHECK(!strstr(text, "Schedules:"));
     CHECK(strstr(text, "not the latest changes yet") || strstr(text, "flash: everything"));
     CHECK(strstr(text, "Running for: 2 days 3 h 6 min\n"));
     CHECK(strstr(text, "no device has reported yet"));
@@ -1821,7 +1825,7 @@ static void test_ask(void) {
     uint8_t         iid[8], a[16], tok[4];
     uint16_t        mid;
     CHECK(coap_parse(sent.b, sent.len, &c) && c.type == 0 && c.code == 0x01 && c.payload_len == 0);
-    CHECK(zone_feed_port_iid(5, iid) && memcmp(sent.iid, iid, 8) == 0);
+    CHECK(device_iid(5, iid) && memcmp(sent.iid, iid, 8) == 0);
     static const uint8_t opts[] = {
         0x72, 0xFF, 0xFF, 0x41, 'z', 0x01, 's', 0x45, 'l', 'i', 'd', '=', '3'};
     CHECK(sent.len == 8u + sizeof opts && memcmp(sent.b + 8, opts, sizeof opts) == 0);
@@ -1861,7 +1865,7 @@ static void test_ask(void) {
     CHECK_EQ(sent.n, 1);
     zone_feed_poll(25, true);
     CHECK_EQ(sent.n, 2);
-    CHECK(zone_feed_port_iid(6, iid) && memcmp(sent.iid, iid, 8) == 0);
+    CHECK(device_iid(6, iid) && memcmp(sent.iid, iid, 8) == 0);
 }
 
 int main(void) {

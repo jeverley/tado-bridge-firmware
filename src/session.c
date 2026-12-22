@@ -71,7 +71,8 @@
 #endif
 
 #if LOCAL_FRAMEWORK
-#include "local/model/zone_feed.h"
+#include "local/framework.h"
+#include "local/framework_port.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -1361,8 +1362,8 @@ static void on_message(const uint8_t *d, size_t n) {
             return;
         }
 #if LOCAL_FRAMEWORK
-        /* The local model reads the zone state the server writes (src/local/model/zone_feed.h). */
-        zone_feed_downlink(d + 3, d + FRAME_HDR, clen);
+        /* The framework reads the zone state the server writes (src/local/framework.h). */
+        framework_downlink(d + 3, d + FRAME_HDR, clen);
 #endif
         bool queued = link_downlink_put(d, FRAME_HDR + clen);
         radio_notify_link();
@@ -1520,13 +1521,11 @@ static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
 }
 
 #if LOCAL_FRAMEWORK
-static uint32_t up_local_answers;
-
-/* The bridge's own push to a device (src/local/model/zone_feed.h "Commands"): the
+/* The framework's own message to a device (src/local/framework_port.h): the
  * bridge's own downlink, through the radio task's queue as the cloud's are,
  * and only to a device of our network (src/members.h). */
-bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
-    uint8_t         f[FRAME_HDR + 96u];
+bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+    uint8_t         f[FRAME_HDR + PORT_SEND_MAX];
     struct coap_msg m;
     if (len > sizeof f - FRAME_HDR || !coap_parse(coap, len, &m)) {
         return false;
@@ -1543,10 +1542,6 @@ bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) 
     bool queued = link_downlink_put(f, FRAME_HDR + len);
     radio_notify_link();
     return queued;
-}
-
-void zone_feed_port_random(uint8_t *out, size_t n) {
-    rng_bytes(out, n);
 }
 #endif
 
@@ -1574,18 +1569,15 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
     }
 #endif
 #if LOCAL_FRAMEWORK
-    /* The local model reads the device's reports on the way (src/local/model/zone_feed.h),
-     * with or without a session. */
+    /* The framework reads the device's reports on the way
+     * (src/local/framework.h), with or without a session. */
     {
         size_t cl = n >= FRAME_HDR ? (size_t)(msg[26] << 8 | msg[27]) : 0u;
-        if (n >= FRAME_HDR && cl <= n - FRAME_HDR) {
-            /* The owner's answer to a push of the bridge's (H3 step B) is
-             * the bridge's own: the cloud never sent that request. */
-            if (zone_feed_answer(msg + 3, msg + FRAME_HDR, cl, now_ms() / 1000u)) {
-                up_local_answers++;
-                return true;
-            }
-            zone_feed_uplink(msg + 3, msg + FRAME_HDR, cl, now_ms() / 1000u);
+        /* The answer to a message of the framework's own is not relayed:
+         * the server never sent that request. */
+        if (n >= FRAME_HDR && cl <= n - FRAME_HDR
+            && framework_uplink(msg + 3, msg + FRAME_HDR, cl, now_ms())) {
+            return true;
         }
     }
 #endif
@@ -1640,11 +1632,7 @@ void session_log_minute(void) {
     down_fw = up_fw = own_fw = 0;
 #endif
 #if LOCAL_FRAMEWORK
-    if (up_local_answers) {
-        LOG("session: 60 s: answers to the bridge's own pushes, kept from the server %lu",
-            (unsigned long)up_local_answers);
-        up_local_answers = 0;
-    }
+    framework_log_minute();
 #endif
 }
 

@@ -1,28 +1,26 @@
 /* The bridge with no server (SERVER_MODE=none, docs/coordinator.md, stage
  * H6a): this file takes the place of src/session.c behind src/session.h.
- * Each device's request is answered here (coord_answer.h) through the
- * radio task's queue, as a server's answer would be, and the time comes
- * from a time server (coord_clock.h). Nothing is sent to a device that did
- * not ask, except a local protocol's commands, the zones' schedules (coord_schedule.h) and a
- * read of a zone's state from its owner (src/local/model/zone_feed.h).
+ * Each device's request goes to the local framework, which answers it
+ * (src/local/framework.h) through the radio task's queue, as a server's
+ * answer would go, and the time comes from a time server (coord_sntp.h).
+ * Nothing is sent to a device that did not ask, except a local protocol's
+ * commands, the zones' schedules and a read of a zone's state from its owner.
  *
  * The bridge itself is updated over the home network by the owner's tool
  * (coord_update.h). */
 #include "session.h"
 
-#include "coord_answer.h"
-#include "coord_clock.h"
-#include "coord_schedule.h"
+#include "coord_sntp.h"
 #include "coord_update.h"
 #include "coord_update_port.h"
-#include "coord_zones.h"
 
 #include "board.h"
 #include "devlist.h"
 #include "fault_led.h"
 #include "identity.h"
 #include "link.h"
-#include "local/model/zone_feed.h"
+#include "local/framework.h"
+#include "local/framework_port.h"
 #include "log.h"
 #include "members.h"
 #include "pair_found.h"
@@ -57,9 +55,6 @@ static struct members members;
 static uint8_t        up_msg[RELAY_MSG_MAX];
 static bool           ready; /* an identity, and the network is up */
 
-/* The last minute's, for the log. */
-static uint32_t answered[COORD_KINDS], not_queued, own_answers, documents;
-
 static uint32_t now_ms(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
 }
@@ -69,13 +64,13 @@ bool session_ready(void) {
 }
 
 bool session_unix_time(uint32_t *now) {
-    return coord_clock_get(now_ms(), now);
+    return framework_clock_get(now_ms(), now);
 }
 
 /* --- To the devices ----------------------------------------------------------- */
 /* As the session's: only to a device of our network (src/members.h). */
-bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
-    uint8_t         f[FRAME_HDR + COORD_ZONES_ANSWER_MAX];
+bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+    uint8_t         f[FRAME_HDR + PORT_SEND_MAX];
     struct coap_msg m;
     uint8_t         ipv6[16] = {0xFE, 0x80};
     memcpy(ipv6 + 8, iid, 8);
@@ -91,83 +86,19 @@ bool zone_feed_port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) 
     radio_notify_link();
     return queued;
 }
-_Static_assert(COORD_ANSWER_MAX <= COORD_ZONES_ANSWER_MAX, "every answer fits");
-
-void zone_feed_port_random(uint8_t *out, size_t n) {
-    rng_bytes(out, n);
-}
-
 /* --- From the devices --------------------------------------------------------- */
-static void log_answer(enum coord_kind k, const struct coap_msg *m) {
-    char path[48];
-    switch (k) {
-        case COORD_SIGN_IN:
-            LOG("coord: a device signed in (mid %04x)", (unsigned)m->mid);
-            break;
-        case COORD_NO_DOCUMENT:
-            coord_path(m, path, sizeof path);
-            LOG("coord: GET %s (mid %04x) from a device that holds none, or lost its place: 5.03. "
-                "It is in no zone, or its zone cannot be set up here",
-                path,
-                (unsigned)m->mid);
-            break;
-        case COORD_UNKNOWN:
-            coord_path(m, path, sizeof path);
-            LOG("coord: NOT KNOWN: code 0.%02u %s (mid %04x, %u bytes): 4.04",
-                (unsigned)(m->code & 31u),
-                path,
-                (unsigned)m->mid,
-                (unsigned)m->payload_len);
-            break;
-        default:
-            break;
-    }
-}
-
 static void take(const uint8_t *msg, size_t n) {
-    struct coap_msg m;
     if (n < FRAME_HDR) {
         return;
     }
-    const uint8_t *ipv6 = msg + 3, *coap = msg + FRAME_HDR;
-    size_t         cl = (size_t)(msg[26] << 8 | msg[27]);
+    size_t cl = (size_t)(msg[26] << 8 | msg[27]);
     /* It opened under our network key: a device of our network. */
-    members_heard(&members, ipv6, now_ms());
-    if (cl > n - FRAME_HDR || !coap_parse(coap, cl, &m)) {
-        LOG("coord: a device's message is not CoAP (%u bytes)", (unsigned)cl);
+    members_heard(&members, msg + 3, now_ms());
+    if (cl > n - FRAME_HDR) {
+        LOG("coord: a device's message is cut short (%u bytes)", (unsigned)cl);
         return;
     }
-    if (zone_feed_answer(ipv6, coap, cl, now_ms() / 1000u)) {
-        own_answers++;
-        return;
-    }
-    zone_feed_uplink(ipv6, coap, cl, now_ms() / 1000u);
-
-    uint8_t out[COORD_ZONES_ANSWER_MAX];
-    size_t  len;
-    int     slot = zone_feed_port_slot(ipv6 + 8);
-    if (slot >= 0 && coord_zones_answer((uint8_t)slot, &m, out, &len)) {
-        documents++;
-        if (zone_feed_port_send(ipv6 + 8, out, len)) {
-            zone_feed_downlink(ipv6, out, len);
-        } else {
-            not_queued++;
-        }
-        return;
-    }
-    uint32_t        t;
-    bool            timed = coord_clock_get(now_ms(), &t);
-    enum coord_kind k     = coord_answer(ipv6 + 8, &m, timed ? &t : NULL, out, &len);
-    answered[k]++;
-    log_answer(k, &m);
-    if (len == 0) {
-        return;
-    }
-    if (!zone_feed_port_send(ipv6 + 8, out, len)) {
-        not_queued++; /* the device repeats its request */
-        return;
-    }
-    zone_feed_downlink(ipv6, out, len);
+    (void)framework_uplink(msg + 3, msg + FRAME_HDR, cl, now_ms());
 }
 
 /* A device that has just paired is one of ours. Nobody is told: with a
@@ -233,8 +164,8 @@ ntp_received(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *ad
     if (!ntp.waiting || port != NTP_PORT || !ip_addr_eq(addr, &ntp.asked)) {
         return;
     }
-    bool had = coord_clock_get(now_ms(), &was);
-    if (!coord_sntp_reply(b, n, ntp.nonce, &t) || !coord_clock_set(t, now_ms())) {
+    bool had = framework_clock_get(now_ms(), &was);
+    if (!coord_sntp_reply(b, n, ntp.nonce, &t) || !framework_clock_set(t, now_ms())) {
         LOG("coord: the time server has no usable time; asking again");
         return;
     }
@@ -308,7 +239,7 @@ static void ntp_poll(bool net_up) {
  * time, off without the network. */
 static void leds(bool net_up) {
     uint32_t t;
-    bool     on = net_up && (coord_clock_get(now_ms(), &t) || (now_ms() / LED_BLINK_MS & 1u) != 0);
+    bool on = net_up && (framework_clock_get(now_ms(), &t) || (now_ms() / LED_BLINK_MS & 1u) != 0);
     board_led(LED_CLOUD, on);
 }
 
@@ -343,61 +274,11 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
      * the owner's tool has signed in to, so that it can be updated again.
      * Not the time: an outage of the internet never undoes an update. */
     ready = net_up;
-    if (devlist_ready()) { /* before that every device would look gone */
-        coord_zones_poll(now_ms());
-        uint32_t t;
-        bool     timed = coord_clock_get(now_ms(), &t);
-        coord_schedule_poll(now_ms(), timed ? &t : NULL);
-    }
     coord_update_port_poll(now_ms());
     ntp_poll(net_up);
     leds(net_up);
 }
 
 void session_log_minute(void) {
-    uint32_t t;
-    LOG("coord: 60 s: sign-ins %lu, time %lu (not known yet %lu), reports %lu, unchanged %lu, no "
-        "document %lu, zone reads %lu, dial %lu, window %lu, not known %lu",
-        (unsigned long)answered[COORD_SIGN_IN],
-        (unsigned long)answered[COORD_TIME],
-        (unsigned long)answered[COORD_NO_TIME],
-        (unsigned long)answered[COORD_REPORT],
-        (unsigned long)answered[COORD_KEEP],
-        (unsigned long)answered[COORD_NO_DOCUMENT],
-        (unsigned long)answered[COORD_ZONE_STATE],
-        (unsigned long)answered[COORD_DIAL],
-        (unsigned long)answered[COORD_WINDOW],
-        (unsigned long)answered[COORD_UNKNOWN]);
-    LOG("coord: 60 s: answers not sent (queue full) %lu, answers to the bridge's own commands %lu; "
-        "time "
-        "%s",
-        (unsigned long)not_queued,
-        (unsigned long)own_answers,
-        coord_clock_get(now_ms(), &t) ? "known" : "NOT KNOWN");
-    const struct zone_feed_counts *z = zone_feed_counts();
-    LOG("coord: zones since the start: pushes read %lu, states asked for %lu, told %lu; commands "
-        "sent again %lu, given up %lu",
-        (unsigned long)z->pushes,
-        (unsigned long)z->asked,
-        (unsigned long)z->told,
-        (unsigned long)z->resent,
-        (unsigned long)z->given_up);
-    uint64_t due   = coord_zones_due();
-    unsigned n_due = 0;
-    for (; due != 0; due &= due - 1u) {
-        n_due++;
-    }
-    LOG("coord: 60 s: documents and states sent %lu; devices still to read theirs %u",
-        (unsigned long)documents,
-        n_due);
-    const struct coord_schedule_counts w = coord_schedule_counts();
-    LOG("coord: schedules %u, time zone %s; since the start: scheduled targets %s %lu, flash "
-        "failures %lu",
-        w.schedules,
-        coord_schedule_time_zone_known() ? "set" : "NOT SET",
-        LOCAL_SEND ? "written" : "due but not sent (built with LOCAL_SEND=0)",
-        (unsigned long)w.targets,
-        (unsigned long)w.failed);
-    memset(answered, 0, sizeof answered);
-    not_queued = own_answers = documents = 0;
+    framework_log_minute();
 }
