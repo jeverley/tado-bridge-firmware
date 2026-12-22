@@ -53,7 +53,12 @@ uint16_t    server_cfg_port(void);
 
 /* The record's CA, one certificate in DER: true and *der, *len set with
  * SERVER_CFG_RECORD; false otherwise (the caller takes the CA built in, if
- * any). */
+ * any). *der is valid until server_cfg_ca_done(). */
 bool server_cfg_ca_der(const uint8_t **der, size_t *len);
+
+/* The CA is not needed any more: frees the record. Net task, once
+ * server_cfg_src() is not SERVER_CFG_PENDING, whether or not the CA was
+ * used; the host and port stay. */
+void server_cfg_ca_done(void);
 
 #endif

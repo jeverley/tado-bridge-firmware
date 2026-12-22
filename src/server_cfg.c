@@ -5,6 +5,7 @@
 #include "server_mode.h"
 #include "store.h"
 
+#include "FreeRTOS.h"
 #include "lwip/opt.h"
 
 #include <string.h>
@@ -23,13 +24,16 @@ _Static_assert(STORE_SRV_HOST_MAX < DNS_MAX_NAME_LENGTH, "a record's host can be
 _Static_assert(NET_SERVER_PORT > 0 && NET_SERVER_PORT <= 65535, "build port");
 
 #if !SERVER_MODE_TADO
-/* The record, kept for the session's lifetime: the host is used at every
- * lookup and connection, the CA once by tls_setup() (mbedTLS copies it).
- * Not in a tado image, which never reads the record. */
-static struct store_srv rec;
+/* What the record says and is kept: the host and port, used at every lookup
+ * and connection. The whole record is in a block of the heap from
+ * server_cfg_boot() to server_cfg_ca_done(), as its CA (up to 1.5 KB) is
+ * needed once. Not in a tado image, which never reads the record. */
+static char              rec_host[STORE_SRV_HOST_FIELD];
+static uint16_t          rec_port;
+static struct store_srv *rec;
 #endif
-/* Written by the radio task after `rec` (release), read by any task
- * (acquire), so a reader that sees SERVER_CFG_RECORD sees all of `rec`. */
+/* Written by the radio task after the record (release), read by any task
+ * (acquire), so a reader that sees SERVER_CFG_RECORD sees all of it. */
 static enum server_cfg_src src = SERVER_CFG_PENDING;
 
 void server_cfg_boot(bool flash_ok) {
@@ -45,14 +49,17 @@ void server_cfg_boot(bool flash_ok) {
     if (!flash_ok) {
         LOG("server: flash not usable: server record not read: no server session");
     } else {
-        switch (store_srv_load(&rec, &seq)) {
+        rec = pvPortMalloc(sizeof *rec); /* never NULL: a shortage panics (src/hooks.c) */
+        switch (store_srv_load(rec, &seq)) {
             case STORE_SRV_OK:
                 s = SERVER_CFG_RECORD;
+                memcpy(rec_host, rec->host, sizeof rec_host);
+                rec_port = rec->port;
                 LOG("server: record seq %lu: %s:%u, CA %u bytes (DER)",
                     (unsigned long)seq,
-                    rec.host,
-                    (unsigned)rec.port,
-                    (unsigned)rec.ca_len);
+                    rec_host,
+                    (unsigned)rec_port,
+                    (unsigned)rec->ca_len);
                 break;
             case STORE_SRV_NONE:
                 s = SERVER_CFG_BUILD;
@@ -67,6 +74,9 @@ void server_cfg_boot(bool flash_ok) {
                     "refused: no server session (provision it again with "
                     "tools/server/provision.sh, or erase it to use the build values)");
                 break;
+        }
+        if (s != SERVER_CFG_RECORD) {
+            server_cfg_ca_done(); /* nothing to use in it */
         }
     }
 #endif
@@ -91,21 +101,30 @@ bool server_cfg_ca_der(const uint8_t **der, size_t *len) {
     (void)len;
     return false;
 }
+
+void server_cfg_ca_done(void) {}
 #else
 const char *server_cfg_host(void) {
-    return server_cfg_src() == SERVER_CFG_RECORD ? rec.host : NET_SERVER_HOST;
+    return server_cfg_src() == SERVER_CFG_RECORD ? rec_host : NET_SERVER_HOST;
 }
 
 uint16_t server_cfg_port(void) {
-    return server_cfg_src() == SERVER_CFG_RECORD ? rec.port : (uint16_t)NET_SERVER_PORT;
+    return server_cfg_src() == SERVER_CFG_RECORD ? rec_port : (uint16_t)NET_SERVER_PORT;
 }
 
 bool server_cfg_ca_der(const uint8_t **der, size_t *len) {
     if (server_cfg_src() != SERVER_CFG_RECORD) {
         return false;
     }
-    *der = rec.ca;
-    *len = rec.ca_len;
+    /* After server_cfg_ca_done() nothing, which does not parse: never the CA
+     * built in for the record's server. */
+    *der = rec ? rec->ca : NULL;
+    *len = rec ? rec->ca_len : 0u;
     return true;
+}
+
+void server_cfg_ca_done(void) {
+    vPortFree(rec); /* NULL: nothing to do */
+    rec = NULL;
 }
 #endif

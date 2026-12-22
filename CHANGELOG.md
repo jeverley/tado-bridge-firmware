@@ -9,6 +9,7 @@ When a version is tagged, its section below becomes the release notes on GitHub.
 ### Changed
 
 - The relay keeps a checksum of each device's last message in place of a copy, which saves 6 KB of RAM.
+- The server record is read into temporary memory at the start and freed once it is used.
 
 ## [0.1.0] - 2026-12-20
 

@@ -41,7 +41,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec
+         test_cc110l_nofp_psa test_server_rec test_server_cfg
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -102,6 +102,10 @@ test_identity_SRCS := store.c
 # model with power cuts, bit flips and other data, as the provisioning
 # tool writes it and the boot loads it.
 test_server_rec_SRCS := store.c
+# The record's copy on the heap is freed on every path (src/server_cfg.h).
+test_server_cfg_SRCS := server_cfg.c
+test_server_cfg_DEPS := shim/FreeRTOS.h
+test_server_cfg_CFLAGS := -Ishim -I$(ROOT)/vendor/lwip/src/include -DNET_SERVER_HOST='"build.example"' -DNET_SERVER_PORT=8443
 # Config ETag record (#59): the record against a flash model with power
 # cuts, and the hand-over from the net task to the radio task's writes.
 test_etag_SRCS := etag.c store.c

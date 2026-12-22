@@ -302,6 +302,8 @@ Larger than the 64-byte buffer of the small records, so it is read and written i
 
 "No record" needs blank headers, not just a missing magic, so a flipped bit in the magic of the only record, or a write cut after its header, counts as damaged, never as none (`test_flips()`, `test_cuts()`).
 
+**Memory [V host]:** the record (1604 B) is in a heap block from `server_cfg_boot()` until the session has decided about TLS (`server_cfg_ca_done()`), or is freed at once if there is no valid one; only the host and port are kept (`tests/host/test_server_cfg.c`).
+
 **TLS [I]:** `tls_setup()` parses the record's CA with `mbedtls_x509_crt_parse_der()`, which copies it (`vendor/mbedtls/include/mbedtls/x509_crt.h:355-370`), else the PEM built in; log `tls: trust anchor (server record|built in) <subject>, P-256 yes`. The certificate check against the host is unchanged: `ws_open()` passes the host to `tls_open()`, which gives it to `mbedtls_ssl_set_hostname()` (subjectAltName), now the record's host. The server certificate must carry that name or address.
 
 **Tado mode [I]:** unchanged. It never reads the record (`server: tado mode: ... server record not read`): host and port stay `ingress.tado.com:443`, the CA tado's pinned root (`cmake/CMakeLists.txt`).

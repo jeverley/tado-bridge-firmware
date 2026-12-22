@@ -1658,6 +1658,7 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
 #else
         bool tls = have_identity && have_server && tls_setup();
 #endif
+        server_cfg_ca_done(); /* tls_setup() copied it, or it is not wanted */
         if (!have_identity) {
             LOG("session: no bridge identity (no valid identity record in flash, src/identity.h): "
                 "not connecting, no server auth");
