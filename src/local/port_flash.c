@@ -19,9 +19,12 @@ static uint32_t addr(enum port_area a, uint32_t off) {
     return (a == PORT_AREA_RECORD ? FLASH_LOCAL_BEGIN : FLASH_SCHEDULES_BEGIN) + off;
 }
 
+static unsigned units(enum port_area a) {
+    return a == PORT_AREA_RECORD ? PORT_RECORD_UNITS : PORT_SCHEDULES_UNITS;
+}
+
 static bool inside(enum port_area a, uint32_t off, size_t n) {
-    const uint32_t size =
-        (a == PORT_AREA_RECORD ? PORT_RECORD_UNITS : PORT_SCHEDULES_UNITS) * PORT_FLASH_UNIT;
+    const uint32_t size = units(a) * PORT_FLASH_UNIT;
     return off <= size && n <= size - off;
 }
 
@@ -49,6 +52,5 @@ bool port_flash_program(enum port_area a, uint32_t off, const uint8_t *src, size
 }
 
 bool port_flash_erase(enum port_area a, unsigned unit) {
-    return inside(a, unit * PORT_FLASH_UNIT, PORT_FLASH_UNIT)
-           && store_port_erase(addr(a, unit * PORT_FLASH_UNIT));
+    return unit < units(a) && store_port_erase(addr(a, unit * PORT_FLASH_UNIT));
 }

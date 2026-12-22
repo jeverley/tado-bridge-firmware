@@ -3,6 +3,7 @@
  * bridge is linked. Built beside a server and with none (tests/host/Makefile). */
 #include "coap.h"
 #include "framework.h"
+#include "framework_internal.h"
 #include "framework_port.h"
 #include "local.h"
 #include "status_page.h"
@@ -390,6 +391,40 @@ static void test_reset(void) {
     CHECK(local_kvs_get(0x40, 1, v, sizeof v, &len, &found) && found && len == 4);
 }
 
+/* A time from a moment before the last call's changes nothing. Taken as a
+ * later one it would be 49 days on. */
+static void test_older_time(void) {
+    framework_poll(ms);
+    const uint32_t s = framework_seconds();
+    framework_poll(ms - 1500u);
+    CHECK_EQ(framework_seconds(), s);
+    framework_poll(ms + 1000u);
+    CHECK_EQ(framework_seconds(), s + 1u);
+    ms += 1000u;
+#if FRAMEWORK_COORDINATOR
+    uint32_t t, u;
+    CHECK(framework_clock_set(1800000000u, ms));
+    CHECK(framework_clock_get(ms + 2500u, &t) && t == 1800000002u);
+    CHECK(framework_clock_get(ms, &u) && u == t);
+    framework_log_minute(); /* it may come before the next pass */
+    CHECK(framework_clock_get(ms + 3000u, &u) && u == t + 1u);
+#endif
+}
+
+/* The slot of a zone's owner goes to another device: nothing meant for the
+ * old one reaches the new one, though it has not spoken yet. */
+static void test_reused_slot(void) {
+    device(3, 0, false);
+    zone_5(ms);
+    CHECK(zone_model_room(5) != NULL && local_device_present(3));
+    device(3, 1, true);
+    CHECK(!local_device_present(3));
+    sent.n = 0;
+    (void)zone_model_command(5, ZONE_CMD_SETPOINT, 1900);
+    polls(30000);
+    CHECK_EQ(sent.n, 0);
+}
+
 int main(void) {
     test_boot();
     test_devices();
@@ -399,5 +434,7 @@ int main(void) {
     test_schedule();
 #endif
     test_reset();
+    test_older_time();
+    test_reused_slot();
     return TEST_REPORT("test_framework");
 }

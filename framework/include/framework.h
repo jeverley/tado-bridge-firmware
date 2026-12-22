@@ -12,7 +12,8 @@
  *                          log what they would send.
  *
  * now_ms is the uptime in ms. It may start again from 0, as 32 bits do after
- * 49.7 days. ipv6 is a device's link-local address, coap a CoAP message. */
+ * 49.7 days, and be a little older than in the call before. ipv6 is a device's link-local address,
+ * coap a CoAP message. */
 
 #include "local.h"
 

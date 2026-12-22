@@ -40,6 +40,12 @@ bool device_iid(uint8_t dev, uint8_t iid[8]) {
     if (dev >= ZONE_DEVICES_MAX || !port_device(dev, &d) || d.removed) {
         return false;
     }
+    /* The slot went to another device, which has not spoken yet: what the
+     * model holds is still the old one's, so nothing may go to the new one. */
+    const uint64_t bit = (uint64_t)1 << dev;
+    if ((seen_valid & bit) && ((seen_gen & bit) != 0) != d.gen) {
+        return false;
+    }
     memcpy(iid, d.iid, 8);
     return true;
 }
@@ -54,9 +60,9 @@ void device_serial_get(uint8_t dev, uint8_t packed[8]) {
 }
 
 void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
-    struct port_device d;
-    if (dev < ZONE_DEVICES_MAX && port_device(dev, &d)) {
-        port_device_serial(dev, d.iid, packed);
+    uint8_t iid[8];
+    if (device_iid(dev, iid)) {
+        port_device_serial(dev, iid, packed);
     }
 }
 

@@ -14,6 +14,11 @@ void framework_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
  * time of its own; polls come often enough. */
 uint32_t framework_ms(void);
 uint32_t framework_seconds(void);
+/* now_ms is from a moment before last_ms, up to a minute: a caller may read
+ * the uptime and be overtaken. Any other difference is time that passed. */
+static inline bool framework_older(uint32_t now_ms, uint32_t last_ms) {
+    return now_ms != last_ms && last_ms - now_ms < 60000u;
+}
 
 /* What becomes of a command and of the schedules' own writes
  * (framework/command.c). False if it could not be sent. */

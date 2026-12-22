@@ -47,7 +47,9 @@ void            fw_panic(const char *what, const char *file, int line);
 #define configSUPPORT_STATIC_ALLOCATION  1
 #define configTOTAL_HEAP_SIZE            ((size_t)(32 * 1024))
 #define configAPPLICATION_ALLOCATED_HEAP 0
-#define configUSE_NEWLIB_REENTRANT 0 /* log.c serialises printf with a mutex; no errno per task */
+#define configUSE_NEWLIB_REENTRANT                                                            \
+    0 /* no errno per task; log.c serialises printf, and framework_log() formats integers and \
+         strings alone */
 
 #define configENABLE_FPU 1
 #define configENABLE_MPU 0

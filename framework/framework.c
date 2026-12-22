@@ -35,6 +35,9 @@ void framework_log(const char *fmt, ...) {
 static uint32_t at_ms, at_s, whole_ms; /* whole_ms: the ms that at_s stands for */
 
 static void clock_at(uint32_t now_ms) {
+    if (framework_older(now_ms, whole_ms)) {
+        return; /* a time from before the last call's: 49 days on, if taken as later */
+    }
     const uint32_t s = (now_ms - whole_ms) / 1000u;
     at_ms            = now_ms;
     at_s += s;
@@ -210,7 +213,6 @@ void framework_poll(uint32_t now_ms) {
 
 void framework_log_minute(void) {
 #if FRAMEWORK_COORDINATOR
-    uint32_t t;
     framework_log("coord: 60 s: sign-ins %lu, time %lu (not known yet %lu), reports %lu, "
                   "unchanged %lu, no document %lu, zone reads %lu, dial %lu, window %lu, not "
                   "known %lu",
@@ -228,7 +230,7 @@ void framework_log_minute(void) {
                   "commands %lu; time %s",
                   (unsigned long)not_queued,
                   (unsigned long)own_answers,
-                  coord_clock_get(at_ms, &t) ? "known" : "NOT KNOWN");
+                  coord_clock_known() ? "known" : "NOT KNOWN");
     const struct zone_feed_counts *z = zone_feed_counts();
     framework_log("coord: zones since the start: pushes read %lu, states asked for %lu, told %lu; "
                   "commands sent again %lu, given up %lu",

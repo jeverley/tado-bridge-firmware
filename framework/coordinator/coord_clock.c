@@ -1,6 +1,8 @@
 /* The time with no server (framework/coordinator/coord_clock.h). */
 #include "coord_clock.h"
 
+#include "framework_internal.h"
+
 static bool     known;
 static uint32_t base_s, base_ms;
 
@@ -22,10 +24,13 @@ bool coord_clock_get(uint32_t now_ms, uint32_t *unix_s) {
     if (!known) {
         return false;
     }
-    /* The base moves along by whole seconds, so the uptime may wrap. */
-    uint32_t s = (now_ms - base_ms) / 1000u;
-    base_s += s;
-    base_ms += s * 1000u;
+    /* The base moves along by whole seconds, so the uptime may wrap. A time
+     * from before the last call's leaves it where it is. */
+    if (!framework_older(now_ms, base_ms)) {
+        uint32_t s = (now_ms - base_ms) / 1000u;
+        base_s += s;
+        base_ms += s * 1000u;
+    }
     *unix_s = base_s;
     return true;
 }
