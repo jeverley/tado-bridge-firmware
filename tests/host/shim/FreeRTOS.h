@@ -16,6 +16,8 @@ void  vPortFree(void *p);
 size_t xPortGetFreeHeapSize(void);
 size_t xPortGetMinimumEverFreeHeapSize(void);
 
+#define configTICK_RATE_HZ ((TickType_t)1000)
+#define portTICK_PERIOD_MS ((TickType_t)1)
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms)) /* 1 ms a tick, as src/FreeRTOSConfig.h */
 
 #define pdFALSE ((BaseType_t)0)

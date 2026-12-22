@@ -391,10 +391,11 @@ void session_log_minute(void) {
         (unsigned long)documents,
         n_due);
     const struct coord_schedule_counts w = coord_schedule_counts();
-    LOG("coord: schedules %u, time zone %s; since the start: scheduled targets written %lu, flash "
+    LOG("coord: schedules %u, time zone %s; since the start: scheduled targets %s %lu, flash "
         "failures %lu",
         w.schedules,
         coord_schedule_time_zone_known() ? "set" : "NOT SET",
+        LOCAL_SEND ? "written" : "due but not sent (built with LOCAL_SEND=0)",
         (unsigned long)w.targets,
         (unsigned long)w.failed);
     memset(answered, 0, sizeof answered);

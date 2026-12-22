@@ -124,7 +124,7 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 | Set a zone's week | No such zone, a limit broken, no time zone, or the flash is busy. If the write fails the week before stays, and reading it says so |
 | Read or clear a zone's week | No such zone or no week. Busy until it is read |
 | Read or choose when a manual change ends | No such zone or no week. Busy until the record was read after a start |
-| Resume a zone | No such zone or no week |
+| Resume a zone | No such zone or no week, or an image built with `LOCAL_SEND=0` |
 | Read or set the time zone | None is set, or not a valid rule |
 | Give the devices their copy, or stop it | As a zone edit |
 

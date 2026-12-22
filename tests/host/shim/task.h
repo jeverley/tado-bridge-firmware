@@ -11,4 +11,7 @@ BaseType_t xTaskNotifyWait(uint32_t clear_on_entry,
                            TickType_t ticks);
 TickType_t xTaskGetTickCount(void);
 
+#define taskENTER_CRITICAL() ((void)0) /* one thread in the tests */
+#define taskEXIT_CRITICAL()  ((void)0)
+
 #endif

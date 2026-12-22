@@ -101,7 +101,7 @@ The wall thermostat sends no reports until its `d/config` read gets a 2.05 or 2.
 - A configuration read with no ETag, or for a later block, gets 5.03 and a log line. That device is new, was reset, or was cut off in the middle of a server's document. Since H6c a valve or a sensor in a zone gets its document instead ("Zones and devices"); one in no zone gets the 5.03 until it is given one. **Do not reset or pair a wall thermostat** while the log names something missing for it: it would stay silent.
 - `auth/key`, which a device sends when it holds no credential, gets the same answer as `auth/token`, as freedo does. No capture shows it **[I]**.
 - The dial and an open window are answered and shown in the model, and nothing is written back. The owner tells the other devices of a dial change itself. An open window does not turn the heating off.
-- Commands reach the devices as beside a server, as a push to the zone's owner, and only in an image built with `LOCAL_SEND=1`.
+- Commands reach the devices as beside a server, as a push to the zone's owner, and only in an image built with `LOCAL_SEND=1`. In any other image a command is refused, and the schedule is a dry run: each target is logged, not sent.
 - The cloud LED is on with the network and the time, blinks without the time, and is off without the network.
 
 ## Adopting a network

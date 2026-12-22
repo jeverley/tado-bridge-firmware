@@ -20,7 +20,7 @@ Two independent options, because they answer different questions:
 | `none` | 1, the default there | The bridge runs the home itself |
 | `none` | 0 | Refused by the Makefile and CMake |
 
-`LOCAL_SEND=1` lets the framework's commands reach the devices. With 0, the default, they are only logged. Nothing gives a command yet, as no local protocol is built in.
+`LOCAL_SEND=1` lets the framework's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. Nothing gives a command yet, as no local protocol is built in.
 
 ## The parts
 

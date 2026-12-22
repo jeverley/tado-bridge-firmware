@@ -325,11 +325,12 @@ $(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) 
 	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with src/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s))) $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_zone_model || fail=1; \
 	$(OUT)/test_zone_feed || fail=1; \
+	for t in $(LOCAL_PORT_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_coord_zones || fail=1; \
 	$(OUT)/test_coord_schedule || fail=1; \
 	$(OUT)/test_local_configure || fail=1; \
@@ -407,6 +408,13 @@ ZONE_FEED_SRCS := $(SRC)/local/model/zone_feed.c $(SRC)/local/model/zone_model.c
     $(SRC)/coap.c
 $(OUT)/test_zone_feed: test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(LOCAL_HDRS) | $(OUT)
 	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) -o $@
+
+# What becomes of a command on the bridge, by the build: test_local_port_
+# server or none, then LOCAL_SEND.
+LOCAL_PORT_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s)))
+$(LOCAL_PORT_TESTS): $(OUT)/test_local_port_%: test_local_port.c test.h $(SRC)/local/local_port.c $(ZONE_MODEL_SRCS) $(LOCAL_HDRS) $(wildcard shim/*.h) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -Ishim -I$(MBEDTLS)/include -DLOCAL_SEND=$(lastword $(subst _, ,$*)) -DSERVER_MODE_TADO=0 \
+	    -DSERVER_MODE_NONE=$(if $(findstring none,$*),1,0) $< $(ZONE_MODEL_SRCS) -o $@
 
 # Setting up zones with no server, with the feed's test for its ports.
 COORD_SCHEDULE_SRCS := $(SRC)/local/coordinator/coord_schedule.c $(SRC)/local/coordinator/coord_tz.c $(SRC)/local/coordinator/schedule_store.c

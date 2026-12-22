@@ -45,7 +45,10 @@ void local_kvs_port_unlock(void) {
 /* Commands (src/local/model/zone_feed.h): a command goes to the
  * zone's owner as a z/s?lid= push, in images built with LOCAL_SEND=1. Until
  * that has been tried on the bench (docs/local-framework.md), images built
- * without it only log the command, as before. */
+ * without it log the command and refuse it, so that no controller shows a
+ * change that never reached a device. The bridge's own schedule (below) is
+ * then a dry run: its writes are logged and count as done, as a refusal
+ * would only have it try again each second. */
 #ifndef LOCAL_SEND
 #define LOCAL_SEND 0
 #endif
@@ -66,6 +69,7 @@ bool coord_schedule_port_write(uint8_t zone, bool on, int16_t c100, bool resume,
 #endif
 
 bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value) {
+#if LOCAL_SEND
     if (what == ZONE_CMD_RESUME) {
 #if SERVER_MODE_NONE
         return coord_schedule_resume(zone, xTaskGetTickCount() * portTICK_PERIOD_MS)
@@ -74,7 +78,6 @@ bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value
         return false; /* the server has the schedule */
 #endif
     }
-#if LOCAL_SEND
     bool sent = zone_feed_command(zone, what, value, xTaskGetTickCount() / configTICK_RATE_HZ);
     LOG("local: zone %u: command %u value %ld: %s",
         (unsigned)zone,
@@ -84,11 +87,11 @@ bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value
              : "not sent (no zone state or owner known yet, or the radio queue is full)");
     return sent;
 #else
-    LOG("local: zone %u: command %u value %ld (not sent: built with LOCAL_SEND=0)",
+    LOG("local: zone %u: command %u value %ld refused (built with LOCAL_SEND=0)",
         (unsigned)zone,
         (unsigned)what,
         (long)value);
-    return true;
+    return false;
 #endif
 }
 

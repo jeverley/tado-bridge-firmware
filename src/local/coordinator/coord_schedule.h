@@ -82,7 +82,7 @@ void coord_schedule_poll(uint32_t now_ms, const uint32_t *unix_s);
 /* For the log and the status page. */
 struct coord_schedule_counts {
     unsigned schedules;
-    uint32_t targets; /* written to zones, since the start */
+    uint32_t targets; /* the port took, since the start */
     uint32_t failed;  /* flash reads and writes */
 };
 struct coord_schedule_counts coord_schedule_counts(void);

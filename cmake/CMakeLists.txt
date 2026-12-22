@@ -412,7 +412,7 @@ if(SERVER_MODE_NONE_DEF AND NOT LOCAL_FRAMEWORK_DEF)
     message(FATAL_ERROR "SERVER_MODE=none needs LOCAL_FRAMEWORK=1")
 endif()
 # Its commands pushed to the zone's owner (src/local/model/zone_feed.h
-# "Commands"); 0 only logs them. `make LOCAL_SEND=1`.
+# "Commands"); 0 logs and refuses them. `make LOCAL_SEND=1`.
 set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
 if(NOT LOCAL_SEND MATCHES "^[01]$")
     message(FATAL_ERROR "LOCAL_SEND '${LOCAL_SEND}' must be 0 or 1")
