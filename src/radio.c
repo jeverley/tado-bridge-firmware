@@ -164,6 +164,14 @@ void radio_request_factory_reset(void) {
     }
 }
 
+#if HOMEKIT
+void radio_request_local_reset(void) {
+    if (radio_self) {
+        xTaskNotify(radio_self, NOTE_LOCAL_RESET, eSetBits);
+    }
+}
+#endif
+
 /* Microseconds since boot that do not wrap: TIM2's 32 bits extended. Radio
  * task only, called on every loop pass, far more often than the 71 minutes
  * of one wrap. */
@@ -683,13 +691,19 @@ void radio_task_run(void) {
         }
     }
 
-    radio_running                   = true;
-    TickType_t      next_health     = xTaskGetTickCount() + pdMS_TO_TICKS(HEALTH_PERIOD_MS);
-    TickType_t      next_stats      = xTaskGetTickCount() + pdMS_TO_TICKS(STATS_PERIOD_MS);
-    TickType_t      last_storm      = xTaskGetTickCount() - pdMS_TO_TICKS(STORM_REINIT_MIN_MS);
-    bool            flash_due       = false;
-    bool            pair_due        = false;
-    bool            reset_due       = false;
+    radio_running          = true;
+    TickType_t next_health = xTaskGetTickCount() + pdMS_TO_TICKS(HEALTH_PERIOD_MS);
+    TickType_t next_stats  = xTaskGetTickCount() + pdMS_TO_TICKS(STATS_PERIOD_MS);
+    TickType_t last_storm  = xTaskGetTickCount() - pdMS_TO_TICKS(STORM_REINIT_MIN_MS);
+    bool       flash_due   = false;
+    bool       pair_due    = false;
+    bool       reset_due   = false;
+#if HOMEKIT
+    bool local_reset_due = false;
+#define LOCAL_RESET_DUE local_reset_due
+#else
+#define LOCAL_RESET_DUE false
+#endif
     bool            window_was_open = false;
     bool            was_engaged     = false;
     uint32_t        exchanges_seen  = pair_stats()->exchanges;
@@ -791,11 +805,14 @@ void radio_task_run(void) {
         flash_due |= (bits & NOTE_FLASH) != 0;
         pair_due |= (bits & NOTE_PAIR) != 0;
         reset_due |= (bits & NOTE_RESET) != 0;
+#if HOMEKIT
+        local_reset_due |= (bits & NOTE_LOCAL_RESET) != 0;
+#endif
         devlist_poll(); /* serials the net task learned (src/devlist.h) */
         /* While a pairing exchange goes on, only a paired device's list
          * write is due (src/devlist.h, fw-reviewer L1 of #61). */
         bool pairing = link_pair_engaged((uint32_t)now);
-        csl_hold(reset_due || pair_due || pair_remote_pending()
+        csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
                  || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
                  || SCHEDULES_DUE());
@@ -808,6 +825,12 @@ void radio_task_run(void) {
             reset_due = false;
             pair_due  = false;
         }
+#if HOMEKIT
+        if (local_reset_due && !reset_due && flash_quiet()) {
+            local_reset(); /* restarts the MCU; returns only without flash */
+            local_reset_due = false;
+        }
+#endif
         if (pair_due && flash_quiet()) {
             pair_due = false;
             pairing_trigger((uint32_t)now);
@@ -837,7 +860,7 @@ void radio_task_run(void) {
             schedule_flash_run();
         }
 #endif
-        csl_hold(reset_due || pair_due || pair_remote_pending()
+        csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
                  || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
                  || SCHEDULES_DUE());

@@ -9,6 +9,8 @@ tado-bridge.bin and tado-bridge-boot.bin statically link the components below. T
 | FreeRTOS kernel | V11.1.0 (`dbf70559b27d`) | https://github.com/FreeRTOS/FreeRTOS-Kernel | MIT | `LICENSES/MIT-FreeRTOS.txt` |
 | libopencm3 | v0.8.0-202-g10cfbd76 (`10cfbd765269`) | https://github.com/libopencm3/libopencm3 | LGPL-3.0-or-later | `LICENSES/LGPL-3.0-or-later.txt`, `LICENSES/GPL-3.0-or-later.txt` |
 | freedo-derived code | n/a (ported to C) | [freedo](https://github.com/CappyT/freedo) | Apache-2.0 | `LICENSES/Apache-2.0.txt` |
+| HomeKit ADK | fb201f98f5fd | https://github.com/apple/HomeKitADK | Apache-2.0 | `LICENSES/Apache-2.0.txt` |
+| Ed25519 (in the HomeKit ADK) | as the ADK | https://github.com/msotoodeh/curve25519 | MIT | below |
 
 ## mbedTLS
 
@@ -68,3 +70,29 @@ Ported from freedo (Go and Arduino sources) to C. Apache-2.0, with changes noted
     The PCB footprints and symbols under hardware/radio/lib derive from EasyEDA and
     LCSC libraries and from Espressif libraries. Their terms are the terms of those
     sources and are not set by this notice.
+
+## HomeKit ADK
+
+Copyright (c) 2015-2019 The HomeKit ADK Contributors. Apache-2.0; the submodule has no NOTICE file. Used only by images built with `HOMEKIT=1` (`docs/homekit.md`). `src/homekit/hap_crypto_mbedtls3.c` is derived from the ADK's `PAL/Crypto/MbedTLS/HAPMbedTLS.c`, changed for the mbedTLS 3.6 API as its header notes. `src/homekit/hk_db.c` is derived from its Lightbulb sample's `DB.c`, with a copy of its Accessory Information service for the device accessories. `patches/HomeKitADK/0001-events.patch` changes `HAP/HAP.h`, `HAP/HAPIPAccessoryServer.h` and `HAP/HAPIPAccessoryServer.c` in a copy made at build time; each change is marked `tado-bridge-firmware:` in the patched files.
+
+The ADK carries Ed25519 by Mehdi Sotoodeh under the MIT License (`PAL/Crypto/MbedTLS/Ed25519/LICENSE`), verbatim:
+
+    Copyright (c) 2015 mehdi sotoodeh
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.

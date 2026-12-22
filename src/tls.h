@@ -38,6 +38,9 @@ bool tls_open(const ip_addr_t *ip, uint16_t port, const char *host);
  * handshake made progress and the caller should call again soon. */
 enum tls_state tls_poll(bool *busy);
 
+/* The handshake is running, which needs more heap than anything else. */
+bool tls_handshaking(void);
+
 /* Application data. tls_read: bytes read, 0 if none waiting, -1 if the
  * connection failed or the peer closed it. tls_write: bytes taken (then
  * call again with the rest), 0 if the TCP send buffer is full (call again

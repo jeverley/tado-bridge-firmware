@@ -12,6 +12,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 | `tanoclo/` | Self-hosted Tado backend: REST/WebSocket server, patched Internet Bridge, ESP32 + SX1276 sniffer and emulator. |
 | `Tado_Hardware_Teardown/` | Teardown material: logic captures and an over-the-air protocol dissector for Wireshark. |
 | `Tado_Hardware_Teardown.wiki/` | Wiki for the teardown: CC110L registers, RF parameters, board analysis, link protocol. |
+| `HomeKitADK/` | Apple's open-source HomeKit Accessory Development Kit (Apache 2.0): the HomeKit protocol, its platform layer and the MFi coprocessor interface. |
 
 ## Conventions
 
@@ -51,6 +52,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 | [`prototype-plan.md`](prototype-plan.md) | Staged prototype plan P0-P9 (with P7.1 and P8.1) based on `stm-template`, with GitHub progress tracking. |
 | [`build.md`](build.md) | Build, flash (OpenOCD) and RTT log commands. |
 | [`local-framework.md`](local-framework.md) | The local framework, off by default: what the bridge keeps of its devices, its interface, how it is fed beside a server and how commands go out, what is kept over a restart. Host-tested only. |
+| [`homekit.md`](homekit.md) | HomeKit on the local framework (`HOMEKIT=1`): Apple's ADK, how it fits the IB01, the MFi coprocessor, setup code, what a controller sees, stages, open questions. Host-tested only. |
 | [`coordinator.md`](coordinator.md) | Running the network with no server (H6): what a server does today, how the bridge takes it over, adopting a network without pairing again, stages and open decisions. H6.0 and H6a are built, host-tested only. |
 | [`schedules.md`](schedules.md) | Schedules with no server (H7): how the bridge keeps and runs each zone's week, the devices' own copy, how a manual change ends, the steps. H7a, the bridge running the week, is built and host-tested; nothing can enter a week yet. |
 | [`design.md`](design.md) | Firmware design proposals. Persistent storage, entropy, software stack, self-update and first flash. |
@@ -63,6 +65,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 - The local framework (fork owner, 2026-12-21 and 2026-12-22): one interface (`src/local/local.h`: read, command, configure) over a local model, which knows the home beside any server, and a local coordinator, which runs the home and is built only with `SERVER_MODE=none`. The coordinator uses the model, never the other way round. It is its own build option, `LOCAL_FRAMEWORK`, off by default. Design: `local-framework.md`.
 - A room's values are its zone owner's, each device keeps its own readings and battery, and the battery level follows freedo's curve (fork owner, 2026-12-21). Design: `local-framework.md`, "Rooms and devices".
 - tado's serials are kept with the device list, record v3, in every image (fork owner, 2026-12-21). It is a storage format change: an older firmware starts with an empty list. Design: `design.md`, "Record v3".
+- HomeKit shows a thermostat per room and each device as sensors with its battery, named as stock names them (fork owner, 2026-12-21). One connection by default, as stock; a second does not fit in RAM. Design: `homekit.md`, "One model of rooms and devices".
 - Hot water through the wireless receiver (fork owner, 2026-12-21): only a valve or a sensor joins a zone from its own requests before the zone's kind is known, so a receiver that owns the hot water's zone makes no room. Each zone's kind is kept over a restart.
 - No server (fork owner, 2026-12-22): devices are adopted as they are, not set up again, and the bridge takes the time from SNTP. The listening step H6.0 and the first image with no server, H6a (`SERVER_MODE=none`), are built and host-tested. The bridge is then updated by an upload over the home network, signed with the owner's key, also host-tested only. Design: `coordinator.md`.
 - Schedules (fork owner, 2026-12-22): written from a local protocol only with no server, as nothing sends one up to a server; beside one, the bridge logs which devices have offline schedules on (`02b3`). Design: `schedules.md`.
@@ -132,7 +135,8 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 - tanoclo pull request (owner, 2026-11-17; timing decided 2026-11-20): the tanoclo changes this project needs go into one pull request to tanoclo, collected in #38. **2026-11-20: the pull request is postponed until the very, very end, after everything works fully.** Until then the uploader uses `--blind`, and no go-ahead is pending. Collected items (first item: registering devices the bridge paired). The local `../tanoclo` checkout stays unchanged; bench-only database rows are not part of it.
 - ACK timing (2026-11-11): the Enhanced ACK must start within 1 ms of the end of the Data frame, stricter than the stock bridge's measured 1.5-2 ms, because devices on the stock network show sync issues. Approach: prebuild the ACK during reception (`radio.md`, "ACK prebuild").
 - Goal: new firmware for the IB01 that speaks the stock bridge API to a self-hosted server, with no Tado cloud.
-- HomeKit is out of scope for now. Device pairing does not need the HomeKit chip (project owner's decision); follow freedo and tanoclo for pairing.
+- Device pairing does not need the HomeKit chip (project owner's decision); follow freedo and tanoclo for pairing.
+- HomeKit (fork owner, 2026-12-21): an optional `HOMEKIT=1` build serves the devices over HomeKit, beside a server or with none, and may read the MFi coprocessor and have it sign, nothing more. The default image is unchanged and never drives the coprocessor's bus. Design: `homekit.md`.
 - Existing devices do not stay paired. They are re-paired to the new firmware.
 - Stay strictly compatible with tanoclo's frame format and auth flow, so tanoclo is the server and test harness.
 - Support 16 devices for now. (Raised to 64 by the owner on 2026-12-10, "Pairing and devices" above; built in #61.)

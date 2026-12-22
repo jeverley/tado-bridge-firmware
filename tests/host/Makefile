@@ -316,7 +316,7 @@ LOCAL_NEUTRAL := $(addprefix local/,local.c local_configure.c) \
     $(addprefix local/coordinator/,coord_answer.c coord_zones.c coord_clock.c coord_update.c coord_tz.c coord_schedule.c schedule_store.c) \
     status/status_page.c
 LOCAL_HDRS := $(wildcard $(SRC)/local/*.h $(SRC)/local/model/*.h $(SRC)/local/coordinator/*.h $(SRC)/status/*.h)
-$(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/status/*.c) check_layers.sh | $(OUT)
+$(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/homekit/*.[ch] $(SRC)/status/*.c) check_layers.sh | $(OUT)
 	./check_layers.sh $(SRC)
 	for f in $(LOCAL_NEUTRAL); do \
 	    $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DLOCAL_FRAMEWORK=1 -fsyntax-only \
@@ -325,10 +325,16 @@ $(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) 
 	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with src/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s))) $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_zone_model $(OUT)/test_zone_feed $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s))) $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
+	$(OUT)/test_hap_crypto || fail=1; \
+	$(OUT)/test_hk_setup || fail=1; \
+	$(OUT)/test_hk_runloop || fail=1; \
 	$(OUT)/test_zone_model || fail=1; \
+	$(OUT)/test_hk_events || fail=1; \
+	$(OUT)/test_hk_accessories || fail=1; \
+	for t in $(HK_SEND_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_zone_feed || fail=1; \
 	for t in $(LOCAL_PORT_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_coord_zones || fail=1; \
@@ -336,6 +342,8 @@ run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_tr
 	$(OUT)/test_local_configure || fail=1; \
 	$(OUT)/test_local_configure_server || fail=1; \
 	$(OUT)/test_status_tcp || fail=1; \
+	$(OUT)/test_hk_tcp || fail=1; \
+	$(OUT)/test_hk_mfi || fail=1; \
 	$(OUT)/test_coord_update || fail=1; \
 	./test_tls_trust.sh $(OUT)/test_tls_trust $(OUT)/tls-trust || fail=1; \
 	./test_identity_tool.sh $(IDENTITY_TOOL) $(OUT)/identity-tool || fail=1; \
@@ -389,7 +397,7 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 # The connection's time limits: src/tls.c itself (included by the test) over
 # a fake TCP, with the same mbedTLS.
 $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/tls.c $(SRC)/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DLOCAL_FRAMEWORK=0 \
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DLOCAL_FRAMEWORK=0 -DHOMEKIT=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
 # The local framework's tests (docs/local-framework.md) that link more than
@@ -446,7 +454,7 @@ STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c
     $(LWIP)/netif/ethernet.c
 $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(SRC)/status/status_page.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DLOCAL_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DLOCAL_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c $(STATUS_LWIP) -o $@
 
@@ -459,7 +467,110 @@ COORD_UPDATE_SRCS := $(addprefix $(SRC)/,local/coordinator/coord_update.c \
     boot/bootctl.c coap.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h $(SRC)/local/coordinator/*.h) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DLOCAL_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DHOMEKIT=0 -DLOCAL_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+
+# The HomeKit ADK's crypto backend ported to mbedTLS 3.6
+# (src/homekit/hap_crypto_mbedtls3.c, docs/homekit.md): Apple's crypto test
+# and the RFC 6070 PBKDF2 vectors, against the firmware's mbedTLS sources
+# with the HomeKit additions (src/homekit/homekit_mbedtls_config.h). The ADK
+# is third-party code and is built without our warning set, as mbedTLS is;
+# its Mock platform supplies the log, clock and random number sources.
+HK_ADK      := $(ROOT)/vendor/HomeKitADK
+HK_MBEDTLS  := $(sort $(TLS_MBEDTLS) sha512 hkdf chacha20 poly1305 chachapoly pkcs5)
+HK_MB_OBJS  := $(addprefix $(OUT)/hk/mbedtls_,$(addsuffix .o,$(HK_MBEDTLS)))
+HK_ADK_SRCS := PAL/HAPAssert.c PAL/HAPBase+Crypto.c PAL/HAPBase+Double.c PAL/HAPBase+Float.c \
+               PAL/HAPBase+Int.c PAL/HAPBase+MACAddress.c PAL/HAPBase+RawBuffer.c \
+               PAL/HAPBase+Sha1Checksum.c PAL/HAPBase+String.c PAL/HAPBase+UTF8.c PAL/HAPLog.c \
+               PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformClock.c PAL/Mock/HAPPlatformLog.c \
+               PAL/Mock/HAPPlatformRandomNumber.c PAL/Mock/HAPPlatformTimer.c
+HK_CFLAGS   := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+               -DHAP_TESTING -DHAP_LOG_LEVEL=0 -DLOCAL_FRAMEWORK=1 -I. -I$(SRC) -I$(SRC)/homekit -I$(MBEDTLS)/include \
+               -I$(HK_ADK) -I$(HK_ADK)/HAP -I$(HK_ADK)/PAL -I$(HK_ADK)/PAL/Mock \
+               -I$(HK_ADK)/PAL/Crypto/MbedTLS -I$(HK_ADK)/External/HTTP \
+               -I$(HK_ADK)/External/JSON -I$(HK_ADK)/External/Base64 \
+               -DMBEDTLS_CONFIG_FILE='"homekit_mbedtls_config.h"'
+$(OUT)/hk:
+	mkdir -p $@
+$(OUT)/hk/mbedtls_%.o: $(MBEDTLS)/library/%.c $(SRC)/homekit/homekit_mbedtls_config.h $(SRC)/tado_mbedtls_config.h | $(OUT)/hk
+	$(CC) $(HK_CFLAGS) -c $< -o $@
+$(OUT)/test_hap_crypto: test_hap_crypto.c test.h $(SRC)/homekit/hap_crypto_mbedtls3.c $(SRC)/homekit/hap_crypto_port.h $(SRC)/homekit/homekit_mbedtls_config.h $(HK_MB_OBJS) | $(OUT)
+	$(CC) $(HK_CFLAGS) $< $(SRC)/homekit/hap_crypto_mbedtls3.c $(addprefix $(HK_ADK)/,$(HK_ADK_SRCS)) \
+	    $(HK_MB_OBJS) -o $@
+
+# The setup information over the real store and the real SRP
+# (src/homekit/hk_pal.c, which the test includes). Its platform functions
+# take the place of the Mock's.
+HK_SETUP_ADK := $(filter-out PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformLog.c \
+                PAL/Mock/HAPPlatformRandomNumber.c,$(HK_ADK_SRCS)) HAP/HAPAccessorySetup.c
+$(OUT)/test_hk_setup: test_hk_setup.c test.h $(addprefix $(SRC)/,homekit/hk_pal.c homekit/hk_pal.h local/model/local_kvs.c local/model/local_kvs.h homekit/hap_crypto_mbedtls3.c) $(HK_MB_OBJS) | $(OUT)
+	$(CC) $(HK_CFLAGS) -Ishim -ffunction-sections -Wl,--gc-sections $< $(SRC)/local/model/local_kvs.c $(SRC)/homekit/hap_crypto_mbedtls3.c \
+	    $(addprefix $(HK_ADK)/,$(HK_SETUP_ADK)) $(HK_MB_OBJS) -o $@
+
+# The ADK's run loop, timers and clock (src/homekit/hk_runloop.h), against
+# the ADK's headers and its Mock log and abort; our warning set as for our
+# other sources.
+HK_PAL_BASE := PAL/HAPAssert.c PAL/HAPLog.c PAL/HAPBase+RawBuffer.c PAL/HAPBase+String.c \
+               PAL/HAPBase+Int.c PAL/HAPBase+UTF8.c PAL/HAPBase+Double.c PAL/HAPBase+Float.c \
+               PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformLog.c
+$(OUT)/test_hk_runloop: test_hk_runloop.c test.h $(SRC)/homekit/hk_runloop.c $(SRC)/homekit/hk_runloop.h | $(OUT)
+	$(CC) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter \
+	    -ffunction-sections -Wl,--gc-sections $< $(SRC)/homekit/hk_runloop.c \
+	    $(addprefix $(HK_ADK)/,$(HK_PAL_BASE)) -o $@
+
+# The accessories over the local model (src/homekit/hk_device_db.h), with the
+# ADK's accessory validation.
+HK_ACC_SRCS   := $(ZONE_MODEL_SRCS) $(addprefix $(SRC)/homekit/,hk_device_db.c hk_db.c)
+HK_MODEL_ADK  := HAP/HAPAccessoryValidation.c HAP/HAPCharacteristic.c HAP/HAPCharacteristicTypes.c \
+                 HAP/HAPServiceTypes.c HAP/HAPUUID.c HAP/HAPRequestHandlers+AccessoryInformation.c \
+                 HAP/HAPVersion.c PAL/HAPBase+Crypto.c
+$(OUT)/test_hk_accessories: test_hk_accessories.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/homekit/*.h) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(HK_CFLAGS) -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter \
+	    -ffunction-sections -fdata-sections -Wl,--gc-sections $< $(HK_ACC_SRCS) \
+	    $(addprefix $(HK_ADK)/,$(HK_MODEL_ADK) $(HK_PAL_BASE)) -o $@
+
+# A HomeKit write over the bridge's own port, by LOCAL_SEND.
+HK_SEND_TESTS := $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1
+$(HK_SEND_TESTS): $(OUT)/test_hk_send_%: test_hk_send.c test_hk_accessories.c test_local_port.c test.h $(SRC)/local/local_port.c $(HK_ACC_SRCS) $(wildcard $(SRC)/homekit/*.h shim/*.h) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(HK_CFLAGS) -Ishim -DLOCAL_SEND=$* -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=0 -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections $< $(HK_ACC_SRCS) \
+	    $(addprefix $(HK_ADK)/,$(HK_MODEL_ADK) $(HK_PAL_BASE)) -o $@
+
+# HomeKit's streams over the same lwIP; memory for two connections, one stream.
+$(OUT)/test_hk_tcp: test_hk_tcp.c test.h $(SRC)/homekit/hk_tcp.c $(SRC)/homekit/hk_tcp.h $(SRC)/homekit/hk_config.h $(SRC)/lwipopts.h | $(OUT)
+	$(CC) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DHK_IP_SESSIONS=2u -DLOCAL_FRAMEWORK=1 \
+	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -DHAP_LOG_LEVEL=0 -ffunction-sections -Wl,--gc-sections \
+	    -I. -I$(SRC) -I$(SRC)/homekit -isystem $(HK_ADK)/PAL -isystem $(HK_ADK)/HAP -I$(LWIP)/include \
+	    $< $(HK_ADK)/PAL/HAPAssert.c $(STATUS_LWIP) -o $@
+
+# The MFi coprocessor (src/homekit/hk_mfi.h): the probe and the
+# read-and-sign rule, over a fake chip.
+$(OUT)/test_hk_mfi: test_hk_mfi.c test.h $(SRC)/homekit/hk_mfi.c $(SRC)/homekit/hk_mfi.h | $(OUT)
+	$(CC) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
+	    -Wno-unused-parameter $< $(SRC)/homekit/hk_mfi.c -o $@
+
+# patches/HomeKitADK/0001-events.patch: the patched HAPIPAccessoryServer.c
+# built into the test (test_hk_events.c), on the device accessories. The
+# ADK is copied and patched as cmake/CMakeLists.txt does it; the test
+# stands in for what a session needs beyond the subscription bits. The
+# server file names the whole ADK (its transport table), so symbols the
+# test never reaches are left unresolved rather than linked in: a call to
+# one would fail the test at once.
+HK_PATCHES   := $(sort $(wildcard $(ROOT)/patches/HomeKitADK/*.patch))
+HK_PATCHED   := $(OUT)/hk-adk
+HK_EVENTS_ADK := HAP/HAPCharacteristic.c HAP/HAPIPCharacteristic.c HAP/HAPCharacteristicTypes.c \
+                 HAP/HAPServiceTypes.c HAP/HAPUUID.c HAP/HAPRequestHandlers+AccessoryInformation.c \
+                 HAP/HAPVersion.c PAL/HAPBase+Crypto.c $(HK_PAL_BASE)
+$(HK_PATCHED)/.stamp: $(HK_PATCHES) | $(OUT)
+	rm -rf $(HK_PATCHED) && mkdir -p $(HK_PATCHED)
+	cp -r $(HK_ADK)/HAP $(HK_ADK)/PAL $(HK_PATCHED)/
+	for p in $(HK_PATCHES); do patch -s -p1 --forward -d $(HK_PATCHED) < $$p || exit 1; done
+	touch $@
+$(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/homekit/*.h) $(LOCAL_HDRS) $(HK_PATCHED)/.stamp | $(OUT)
+	$(CC) -I$(HK_PATCHED)/HAP -I$(HK_PATCHED)/PAL $(HK_CFLAGS) -Wno-unused-function \
+	    -ffunction-sections -fdata-sections -Wl,--gc-sections \
+	    -Wl,--unresolved-symbols=ignore-in-object-files $< $(HK_ACC_SRCS) \
+	    $(addprefix $(HK_PATCHED)/,$(HK_EVENTS_ADK)) -o $@
 
 .SECONDEXPANSION:
 $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
@@ -467,7 +578,7 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
-	    -DLOCAL_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
+	    -DHOMEKIT=0 -DLOCAL_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \

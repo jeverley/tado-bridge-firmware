@@ -143,10 +143,84 @@ static void test_warn(void) {
     CHECK_EQ(button_warn_poll(&b, 10, HOLD), BUTTON_LED_NORMAL);
 }
 
+/* Two holds (HOMEKIT=1 reset button): 10 s released fires FIRST, 20 s held
+ * fires HOLD. */
+#define FIRST  1000u
+#define SECOND 2000u
+
+static unsigned feed2(struct button *b, bool raw, unsigned n) {
+    unsigned all = 0;
+    for (unsigned i = 0; i < n; i++) {
+        all |= button_poll2(b, raw, FIRST, SECOND);
+    }
+    return all;
+}
+
+static void test_two_holds(void) {
+    struct button b;
+    button_init(&b, true);
+    feed2(&b, false, 3);
+    /* Released before 10 s: nothing. */
+    CHECK_EQ(feed2(&b, true, 3u + FIRST - 2u), BUTTON_PRESS);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE);
+    /* Released at 10 s: FIRST, on the release. */
+    CHECK_EQ(feed2(&b, true, 3u + FIRST - 1u), BUTTON_PRESS);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE | BUTTON_FIRST);
+    /* Released at 15 s: FIRST. */
+    CHECK_EQ(feed2(&b, true, 3u + 1500u), BUTTON_PRESS);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE | BUTTON_FIRST);
+    /* Released just before 20 s: FIRST, no HOLD. */
+    CHECK_EQ(feed2(&b, true, 3u + SECOND - 2u), BUTTON_PRESS);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE | BUTTON_FIRST);
+    /* Held to 20 s: HOLD while held, and no FIRST on the release. */
+    CHECK_EQ(feed2(&b, true, 3u + SECOND - 1u), BUTTON_PRESS | BUTTON_HOLD);
+    CHECK_EQ(feed2(&b, true, 500), 0);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE);
+    /* A bounce during the hold neither ends the press nor fires FIRST. */
+    unsigned ev = feed2(&b, true, 1200);
+    ev |= feed2(&b, false, 2);
+    ev |= feed2(&b, true, 100);
+    CHECK_EQ(ev, BUTTON_PRESS);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE | BUTTON_FIRST);
+    /* Held from power-on: neither, however it ends. */
+    button_init(&b, true);
+    CHECK_EQ(feed2(&b, true, 1500), BUTTON_PRESS);
+    CHECK_EQ(feed2(&b, false, 3), BUTTON_RELEASE);
+}
+
+static void test_two_leds(void) {
+    CHECK_EQ(button_two_led(0, 10000, 20000), BUTTON_LED_NORMAL);
+    CHECK_EQ(button_two_led(9990, 10000, 20000), BUTTON_LED_NORMAL); /* no flicker before 10 s */
+    CHECK_EQ(button_two_led(10000, 10000, 20000), BUTTON_LED_OFF);
+    CHECK_EQ(button_two_led(10499, 10000, 20000), BUTTON_LED_OFF);
+    CHECK_EQ(button_two_led(10500, 10000, 20000), BUTTON_LED_ON);
+    CHECK_EQ(button_two_led(16999, 10000, 20000), BUTTON_LED_ON);
+    CHECK_EQ(button_two_led(17000, 10000, 20000), BUTTON_LED_OFF); /* fast from 17 s */
+    CHECK_EQ(button_two_led(17099, 10000, 20000), BUTTON_LED_OFF);
+    CHECK_EQ(button_two_led(17100, 10000, 20000), BUTTON_LED_ON);
+    CHECK_EQ(button_two_led(19999, 10000, 20000), BUTTON_LED_ON);
+    CHECK_EQ(button_two_led(20000, 10000, 20000), BUTTON_LED_NORMAL);
+    /* Holds closer than the warning: fast from the first. */
+    CHECK_EQ(button_two_led(1000, 1000, 2000), BUTTON_LED_OFF);
+    CHECK_EQ(button_two_led(1100, 1000, 2000), BUTTON_LED_ON);
+    struct button b;
+    button_init(&b, true);
+    feed2(&b, false, 3);
+    feed2(&b, true, 3u + 1200u);
+    CHECK(button_two_poll(&b, 10, FIRST, SECOND) != BUTTON_LED_NORMAL);
+    button_poll2(&b, false, FIRST, SECOND); /* a release reading pending: normal at once */
+    CHECK_EQ(button_two_poll(&b, 10, FIRST, SECOND), BUTTON_LED_NORMAL);
+    button_init(&b, true);
+    feed2(&b, true, 1200);
+    CHECK_EQ(button_two_poll(&b, 10, FIRST, SECOND), BUTTON_LED_NORMAL);
+}
+
 int main(void) {
     test_debounce();
     test_hold();
     test_held_at_boot();
     test_warn();
+    test_two_holds();
+    test_two_leds();
     return TEST_REPORT("test_button");
 }

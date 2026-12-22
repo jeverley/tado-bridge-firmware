@@ -58,6 +58,7 @@
 
 #define NOTE_INT   (1u << 0)
 #define NOTE_STORM (1u << 1)
+#define NOTE_LOCAL (1u << 2) /* the local protocol's work queued from another task (net_wake) */
 
 #define POLL_MS         50u  /* service pass at least this often, also without INT */
 #define ROUTER_BLINK_MS 250u /* router LED with link but no address: 2 Hz blink */
@@ -275,8 +276,11 @@ static err_t eth_netif_init(struct netif *nif) {
     nif->name[1]    = 'n';
     nif->hwaddr_len = ETH_HWADDR_LEN;
     memcpy(nif->hwaddr, mac_addr, ETH_HWADDR_LEN);
-    nif->mtu        = ENC_TX_MAX - ENC_ETH_HDR_LEN; /* 1500 */
-    nif->flags      = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+    nif->mtu   = ENC_TX_MAX - ENC_ETH_HDR_LEN; /* 1500 */
+    nif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+#if HOMEKIT
+    nif->flags |= NETIF_FLAG_IGMP; /* mDNS joins 224.0.0.251 (src/homekit/hk_sd.c) */
+#endif
     nif->output     = etharp_output;
     nif->linkoutput = eth_output;
     netif_set_hostname(nif, NET_HOSTNAME);
@@ -492,6 +496,16 @@ static void minute_step(unsigned step) {
     }
 }
 
+#if HOMEKIT
+static TaskHandle_t net_handle;
+
+void net_wake(void) {
+    if (net_handle) {
+        (void)xTaskNotify(net_handle, NOTE_LOCAL, eSetBits);
+    }
+}
+#endif
+
 #if LOCAL_FRAMEWORK
 /* The devices' zone pushes to the bridge, for the local model, and the
  * commands that are due again. With no server the bridge also reads the
@@ -510,7 +524,10 @@ static void zone_pushes(void) {
 
 void net_task_run(void) {
     TaskHandle_t self = xTaskGetCurrentTaskHandle();
-    next_blink        = xTaskGetTickCount();
+#if HOMEKIT
+    net_handle = self;
+#endif
+    next_blink = xTaskGetTickCount();
     enc28j60_setup(self, NOTE_INT, NOTE_STORM);
     LOG("eth: SPI2 SCK %lu Hz, mode 0", (unsigned long)enc28j60_sck_hz());
 

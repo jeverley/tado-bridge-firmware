@@ -98,3 +98,8 @@ ASSERT(_image_end % 4 == 0, "image size not a multiple of 4 (word programming)")
 /* Static data must leave the main stack its _main_stack_size. The regions
  * above do not check that: an image that fills RAM to the last byte links. */
 ASSERT(_ebss <= _heap_limit, "static RAM reaches into the main stack's reserve (_main_stack_size)")
+
+/* newlib's malloc() takes what lies between the two (src/syscalls.c).
+ * HomeKit's encryption is its one user, a context of about 240 bytes at a
+ * time (src/homekit/hap_crypto_mbedtls3.c), and it does not check for NULL. */
+ASSERT(_ebss + 512 <= _heap_limit, "no room for malloc(), which HomeKit's encryption uses")

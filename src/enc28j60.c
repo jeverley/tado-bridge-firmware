@@ -114,30 +114,41 @@
 /* Bits: EIE :3323-3355, EIR :3363-3393, ESTAT :3283-3313, ECON2 :917-944,
  * ECON1 :872-905, ERXFCON :2486-2542, MACON1 :1837-1861, MACON3 :1868-1908,
  * MACON4 :1915-1942, MICMD :1149-1166, MISTAT :1171-1192. */
-#define EIE_INTIE      0x80u
-#define EIE_PKTIE      0x40u
-#define EIE_LINKIE     0x10u
-#define EIE_TXIE       0x08u
-#define EIE_TXERIE     0x02u
-#define EIE_RXERIE     0x01u
-#define EIR_DMAIF      0x20u
-#define EIR_LINKIF     0x10u
-#define EIR_TXIF       0x08u
-#define EIR_TXERIF     0x02u
-#define EIR_RXERIF     0x01u
-#define ESTAT_LATECOL  0x10u
-#define ESTAT_TXABRT   0x02u
-#define ESTAT_CLKRDY   0x01u
-#define ECON2_AUTOINC  0x80u
-#define ECON2_PKTDEC   0x40u
-#define ECON2_PWRSV    0x20u
-#define ECON1_TXRST    0x80u
-#define ECON1_TXRTS    0x08u
-#define ECON1_RXEN     0x04u
-#define ECON1_BSEL     0x03u
-#define ERXFCON_UCEN   0x80u
-#define ERXFCON_CRCEN  0x20u
-#define ERXFCON_BCEN   0x01u
+#define EIE_INTIE     0x80u
+#define EIE_PKTIE     0x40u
+#define EIE_LINKIE    0x10u
+#define EIE_TXIE      0x08u
+#define EIE_TXERIE    0x02u
+#define EIE_RXERIE    0x01u
+#define EIR_DMAIF     0x20u
+#define EIR_LINKIF    0x10u
+#define EIR_TXIF      0x08u
+#define EIR_TXERIF    0x02u
+#define EIR_RXERIF    0x01u
+#define ESTAT_LATECOL 0x10u
+#define ESTAT_TXABRT  0x02u
+#define ESTAT_CLKRDY  0x01u
+#define ECON2_AUTOINC 0x80u
+#define ECON2_PKTDEC  0x40u
+#define ECON2_PWRSV   0x20u
+#define ECON1_TXRST   0x80u
+#define ECON1_TXRTS   0x08u
+#define ECON1_RXEN    0x04u
+#define ECON1_BSEL    0x03u
+#define ERXFCON_UCEN  0x80u
+#define ERXFCON_CRCEN 0x20u
+#define ERXFCON_BCEN  0x01u
+#define ERXFCON_MCEN  0x02u
+/* The receive filter. A HOMEKIT=1 image adds every multicast frame, for
+ * mDNS (224.0.0.251, 01:00:5e:00:00:fb): the hash filter would pass that
+ * address alone, but its bit cannot be checked off the bench, and a wrong
+ * one would leave mDNS deaf without a trace. lwIP drops the groups it has
+ * not joined. */
+#if HOMEKIT
+#define ERXFCON_VALUE (ERXFCON_UCEN | ERXFCON_CRCEN | ERXFCON_MCEN | ERXFCON_BCEN)
+#else
+#define ERXFCON_VALUE (ERXFCON_UCEN | ERXFCON_CRCEN | ERXFCON_BCEN)
+#endif
 #define MACON1_MARXEN  0x01u
 #define MACON3_PADCFG0 0x20u
 #define MACON3_TXCRCEN 0x10u
@@ -659,9 +670,10 @@ bool enc28j60_init(const uint8_t mac[6], struct enc28j60_info *info) {
 
     /* Receive filter, OR logic: unicast to our address, broadcast, and only
      * frames with a valid CRC (:2486-2542). This is also the reset value
-     * (:822), written so the intent is explicit. Multicast stays off until
-     * #13 needs it (IPv6 neighbour discovery, mDNS); see docs/hardware.md. */
-    wr(ERXFCON, ERXFCON_UCEN | ERXFCON_CRCEN | ERXFCON_BCEN);
+     * (:822), written so the intent is explicit. Multicast stays off except
+     * in a HOMEKIT=1 image, for mDNS (ERXFCON_VALUE above); see
+     * docs/hardware.md. */
+    wr(ERXFCON, ERXFCON_VALUE);
 
     /* MAC for half duplex (section 6.5, :1806-1834; section 9.1, :2875-2885).
      * MACON1: receive on, no pause frames (those are for full duplex,
@@ -699,7 +711,7 @@ bool enc28j60_init(const uint8_t mac[6], struct enc28j60_info *info) {
 
     /* Read back everything written. */
     const struct check checks[] = {
-        {ERXFCON, ERXFCON_UCEN | ERXFCON_CRCEN | ERXFCON_BCEN, "ERXFCON"},
+        {ERXFCON, ERXFCON_VALUE, "ERXFCON"},
         {MACON1, MACON1_MARXEN, "MACON1"},
         {MACON3, MACON3_PADCFG0 | MACON3_TXCRCEN | MACON3_FRMLNEN, "MACON3"},
         {MACON4, MACON4_DEFER, "MACON4"},

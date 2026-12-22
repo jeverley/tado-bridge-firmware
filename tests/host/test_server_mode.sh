@@ -73,6 +73,9 @@ mk fail "LOCAL_FRAMEWORK must be 0 or 1" LOCAL_FRAMEWORK=2
 mk pass "" LOCAL_FRAMEWORK=1 LOCAL_SEND=1
 mk pass "" SERVER_MODE=none LOCAL_SEND=1
 mk fail "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1" LOCAL_SEND=1
+mk pass "" HOMEKIT=1
+mk pass "" SERVER_MODE=none HOMEKIT=1
+mk fail "HOMEKIT=1 needs LOCAL_FRAMEWORK=1" HOMEKIT=1 LOCAL_FRAMEWORK=0
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=cloud
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=TADO
 
@@ -108,6 +111,7 @@ cm "must be tanoclo, tado or none" -DSERVER_MODE=
 # The update key: only with no server, 128 hex digits, a point on
 # the curve (test_direct_tool.sh has the keys that pass).
 cm "SERVER_MODE=none needs LOCAL_FRAMEWORK=1" -DSERVER_MODE=none
+cm "HOMEKIT=1 needs LOCAL_FRAMEWORK=1" -DHOMEKIT=1
 cm "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1" -DLOCAL_SEND=1
 cm "UPDATE_KEY is only for SERVER_MODE=none" -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
 cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DLOCAL_FRAMEWORK=1 -DUPDATE_KEY=5a5a

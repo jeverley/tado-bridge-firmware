@@ -60,13 +60,27 @@ FW_VERSION		?= 0
 # (default) or tado, tado's cloud directly, which needs tado's root CA from
 # the owner's P0 backup, outside git: SERVER_CA_PEM=<path>. SERVER_CA_PEM,
 # when given, wins over config/local.cmake in either mode.
+# HomeKit (docs/homekit.md, cmake/CMakeLists.txt HOMEKIT): 0 (default) or 1.
+HOMEKIT			?= 0
+ifeq ($(filter 0 1,$(HOMEKIT)),)
+$(error HOMEKIT must be 0 or 1, not '$(HOMEKIT)')
+endif
+# HomeKit connections at once (src/homekit/hk_config.h): 1 (default, as
+# stock) or 2, for a home hub and Home Assistant side by side.
+HK_SESSIONS		?= 1
+ifeq ($(filter 1 2,$(HK_SESSIONS)),)
+$(error HK_SESSIONS must be 1 or 2, not '$(HK_SESSIONS)')
+endif
 SERVER_MODE		?= tanoclo
 # The local framework (docs/local-framework.md, cmake/CMakeLists.txt
-# LOCAL_FRAMEWORK): 0 (default) or 1. With no server it is always
-# there.
-LOCAL_FRAMEWORK	?= $(if $(filter none,$(SERVER_MODE)),1,0)
+# LOCAL_FRAMEWORK): 0 (default) or 1. With no server, and under HomeKit, it
+# is always there.
+LOCAL_FRAMEWORK	?= $(if $(filter none,$(SERVER_MODE))$(filter 1,$(HOMEKIT)),1,0)
 ifeq ($(filter 0 1,$(LOCAL_FRAMEWORK)),)
 $(error LOCAL_FRAMEWORK must be 0 or 1, not '$(LOCAL_FRAMEWORK)')
+endif
+ifeq ($(HOMEKIT)$(LOCAL_FRAMEWORK),10)
+$(error HOMEKIT=1 needs LOCAL_FRAMEWORK=1, which is then the default)
 endif
 # Commands of the local framework sent to the devices (src/local/model/zone_feed.h
 # "Commands"): 0 (default) logs and refuses them; 1 pushes each to the zone's
@@ -99,7 +113,7 @@ DEVICE_LC		:= $(shell echo $(DEVICE) | tr '[:upper:]' '[:lower:]')
 FAMILY			:= $(shell echo $(DEVICE_LC) | cut -c1-7)
 FAMILY_CMAKE	:= cmake/$(FAMILY).cmake
 LINKER_SCRIPT	:= cmake/$(DEVICE_LC).ld
-DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-lf$(LOCAL_FRAMEWORK)-send$(LOCAL_SEND)-key$(UPDATE_KEY)$(CA_TAG)
+DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-lf$(LOCAL_FRAMEWORK)-send$(LOCAL_SEND)-hk$(HOMEKIT)-hks$(HK_SESSIONS)-key$(UPDATE_KEY)$(CA_TAG)
 OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 
 .PHONY: all format build cmake clean flash rtt size test identity-tool server-tool
@@ -130,11 +144,12 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) -DRADIO_ALLOW_CH26=$(RADIO_ALLOW_CH26) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
 		-DSERVER_MODE=$(SERVER_MODE) -DLOCAL_FRAMEWORK=$(LOCAL_FRAMEWORK) -DLOCAL_SEND=$(LOCAL_SEND) -DUPDATE_KEY=$(UPDATE_KEY) \
+		-DHOMEKIT=$(HOMEKIT) -DHK_SESSIONS=$(HK_SESSIONS) \
 		$(if $(CA_PATH),-DSERVER_CA_PEM=$(CA_PATH),-USERVER_CA_PEM) cmake/
 
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
 # RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, LOCAL_FRAMEWORK,
-# LOCAL_SEND, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
+# LOCAL_SEND, HOMEKIT, HK_SESSIONS, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
 # (RADIO_ALLOW_CH26 follows from the channel, above)
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)

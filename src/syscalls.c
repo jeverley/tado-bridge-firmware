@@ -1,6 +1,7 @@
 /* Newlib-nano stub: heap grows from the end of .bss up to the stack limit.
  * (The toolchain's libnosys _sbrk does not link on this setup.) The firmware
- * does not malloc; this serves printf/vsnprintf internals only. */
+ * itself does not malloc; this serves printf/vsnprintf internals and HomeKit's
+ * encryption contexts (cmake/sections.ld keeps room for them). */
 #include <errno.h>
 #include <stddef.h>
 #include <stdint.h>

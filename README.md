@@ -47,7 +47,7 @@ What works today (details and evidence: [`docs/status.md`](docs/status.md), [`do
 
 What is not done, and the limits:
 
-- HomeKit is not supported. The HomeKit coprocessor is left untouched.
+- HomeKit is not supported by the default image, which leaves the HomeKit coprocessor untouched. An optional build has it ([docs/homekit.md](docs/homekit.md)), not yet run on a bridge.
 - The stock network is not imported. Every device must be re-paired to the new network.
 - One bench unit was tested. Other IB01 units may differ.
 - Images are not signed. An update is checked by SHA-256 and delivered over TLS, whose trust is the server's certificate.

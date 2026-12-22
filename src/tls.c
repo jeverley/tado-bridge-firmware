@@ -403,6 +403,10 @@ enum tls_state tls_poll(bool *busy) {
     return state;
 }
 
+bool tls_handshaking(void) {
+    return state == TLS_HANDSHAKE;
+}
+
 int tls_read(uint8_t *buf, size_t len) {
     if (state != TLS_OPEN) {
         return -1;

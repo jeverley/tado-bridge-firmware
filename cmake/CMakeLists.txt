@@ -432,6 +432,54 @@ if(LOCAL_SEND AND NOT LOCAL_FRAMEWORK_DEF)
     message(FATAL_ERROR "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1: the commands it sends are the framework's")
 endif()
 
+################################################################################
+# HomeKit (docs/homekit.md): ON adds a HomeKit bridge accessory served by
+# Apple's ADK (vendor/HomeKitADK) beside the server session, in either
+# SERVER_MODE. Passed to every application source as HOMEKIT=0 or 1. OFF
+# (the default) builds the image as before the option existed: no ADK, no
+# mDNS, no multicast. It needs the local framework. From the top-level
+# Makefile: `make HOMEKIT=1`, which turns that on.
+option(HOMEKIT "HomeKit bridge accessory (Apple's ADK) beside the server session" OFF)
+string(TOUPPER "${HOMEKIT}" homekit_on)
+if(homekit_on STREQUAL "ON" OR homekit_on STREQUAL "1" OR homekit_on STREQUAL "TRUE")
+    set(HOMEKIT_DEF 1)
+    message("HomeKit: ON (HOMEKIT=1): bridge accessory, mDNS, multicast reception")
+elseif(homekit_on STREQUAL "OFF" OR homekit_on STREQUAL "0" OR homekit_on STREQUAL "FALSE")
+    set(HOMEKIT_DEF 0)
+else()
+    message(FATAL_ERROR "HOMEKIT '${HOMEKIT}' must be ON or OFF (1 or 0)")
+endif()
+if(HOMEKIT_DEF AND NOT LOCAL_FRAMEWORK_DEF)
+    message(FATAL_ERROR "HOMEKIT=1 needs LOCAL_FRAMEWORK=1")
+endif()
+# HomeKit connections at once (src/homekit/hk_config.h): 1, as stock, or 2
+# for a home hub and Home Assistant side by side. `make HK_SESSIONS=2`.
+set(HK_SESSIONS 1 CACHE STRING "HomeKit connections at once (1 or 2)")
+if(NOT HK_SESSIONS MATCHES "^[12]$")
+    message(FATAL_ERROR "HK_SESSIONS '${HK_SESSIONS}' must be 1 or 2")
+endif()
+# The ADK is built from a copy in the build directory with patches/HomeKitADK
+# applied, so the submodule stays as Apple published it. The copy is made
+# again whenever a patch or the submodule's commit changes.
+set(ADK_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/HomeKitADK")
+set(ADK_DIR "${CMAKE_BINARY_DIR}/HomeKitADK")
+if(HOMEKIT_DEF)
+    file(GLOB ADK_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/../patches/HomeKitADK/*.patch")
+    list(SORT ADK_PATCHES)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 ${ADK_PATCHES} "${ADK_SRC_DIR}/HAP/HAP.h")
+    file(REMOVE_RECURSE "${ADK_DIR}")
+    file(COPY "${ADK_SRC_DIR}/HAP" "${ADK_SRC_DIR}/PAL" "${ADK_SRC_DIR}/External"
+         DESTINATION "${ADK_DIR}")
+    foreach(adk_patch ${ADK_PATCHES})
+        execute_process(COMMAND patch -p1 --quiet --forward -i "${adk_patch}"
+                        WORKING_DIRECTORY "${ADK_DIR}" RESULT_VARIABLE adk_patch_rc)
+        if(NOT adk_patch_rc EQUAL 0)
+            message(FATAL_ERROR "HomeKit: ${adk_patch} does not apply to vendor/HomeKitADK")
+        endif()
+    endforeach()
+endif()
+
 # Linker setup
 string(TOLOWER ${MCU_FAMILY} MCU_LIBNAME)
 
@@ -629,7 +677,6 @@ if(LOCAL_FRAMEWORK_DEF)
         ../src/local/local.c
         ../src/local/local_configure.c
         ../src/local/local_port.c
-        ../src/local/no_protocol.c
         ../src/local/model/kvs_flash.c
         ../src/local/model/local_keep.c
         ../src/local/model/local_kvs.c
@@ -640,6 +687,83 @@ if(LOCAL_FRAMEWORK_DEF)
         ../src/status/status_page.c
         ../src/status/status_tcp.c
     )
+    if(NOT HOMEKIT_DEF)
+        target_sources(${BINARY} PRIVATE ../src/local/no_protocol.c)
+    endif()
+endif()
+
+# HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE
+# transport), its HTTP, JSON and Base64 helpers, our platform layer
+# (src/homekit), the mbedTLS modules HomeKit needs on top of the session's
+# (src/homekit/homekit_mbedtls_config.h), and lwIP's IGMP and mDNS
+# responder. The ADK's log is compiled out (HAP_LOG_LEVEL 0) to keep it in
+# flash; its preconditions and assertions stay, and panic.
+if(HOMEKIT_DEF)
+    file(GLOB ADK_HAP_SRCS ${ADK_DIR}/HAP/*.c)
+    list(FILTER ADK_HAP_SRCS EXCLUDE REGEX "/HAPBLE[^/]*\\.c$")
+    set(ADK_SRCS
+        ${ADK_HAP_SRCS}
+        ${ADK_DIR}/External/HTTP/util_http_reader.c
+        ${ADK_DIR}/External/JSON/util_json_reader.c
+        ${ADK_DIR}/External/Base64/util_base64.c
+        ${ADK_DIR}/PAL/HAPAssert.c
+        ${ADK_DIR}/PAL/HAPLog.c
+        ${ADK_DIR}/PAL/HAPBase+Crypto.c
+        ${ADK_DIR}/PAL/HAPBase+Double.c
+        ${ADK_DIR}/PAL/HAPBase+Float.c
+        ${ADK_DIR}/PAL/HAPBase+Int.c
+        ${ADK_DIR}/PAL/HAPBase+MACAddress.c
+        ${ADK_DIR}/PAL/HAPBase+RawBuffer.c
+        ${ADK_DIR}/PAL/HAPBase+Sha1Checksum.c
+        ${ADK_DIR}/PAL/HAPBase+String.c
+        ${ADK_DIR}/PAL/HAPBase+UTF8.c
+    )
+    set(HK_SRCS
+        ../src/homekit/hap_crypto_mbedtls3.c
+        ../src/homekit/hk_app.c
+        ../src/homekit/hk_db.c
+        ../src/homekit/hk_device_db.c
+        ../src/homekit/hk_mfi.c
+        ../src/homekit/hk_mfi_i2c.c
+        ../src/homekit/hk_pal.c
+        ../src/homekit/hk_port.c
+        ../src/homekit/hk_runloop.c
+        ../src/homekit/hk_sd.c
+        ../src/homekit/hk_tcp.c
+    )
+    set(HK_MBEDTLS_SRCS
+        ${MBEDTLS_DIR}/library/sha512.c
+        ${MBEDTLS_DIR}/library/hkdf.c
+        ${MBEDTLS_DIR}/library/chacha20.c
+        ${MBEDTLS_DIR}/library/poly1305.c
+        ${MBEDTLS_DIR}/library/chachapoly.c
+        ${MBEDTLS_DIR}/library/pkcs5.c
+    )
+    set(HK_LWIP_SRCS
+        ${LWIP_DIR}/src/core/ipv4/igmp.c
+        ${LWIP_DIR}/src/apps/mdns/mdns.c
+        ${LWIP_DIR}/src/apps/mdns/mdns_domain.c
+        ${LWIP_DIR}/src/apps/mdns/mdns_out.c
+    )
+    target_sources(${BINARY} PRIVATE ${ADK_SRCS} ${HK_SRCS} ${HK_MBEDTLS_SRCS} ${HK_LWIP_SRCS})
+    # Third-party code: built without our -Wundef, as mbedTLS is.
+    set_source_files_properties(${ADK_SRCS} ../src/homekit/hap_crypto_mbedtls3.c ../src/homekit/hk_db.c
+        ${HK_MBEDTLS_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-undef;-Wno-unused-parameter")
+    target_include_directories(${BINARY} PRIVATE
+        ../src/homekit
+        ${ADK_DIR}
+        ${ADK_DIR}/HAP
+        ${ADK_DIR}/PAL
+        ${ADK_DIR}/PAL/Crypto/MbedTLS
+        ${ADK_DIR}/External/HTTP
+        ${ADK_DIR}/External/JSON
+        ${ADK_DIR}/External/Base64
+    )
+    target_compile_definitions(${BINARY} PRIVATE HAP_IP=1 HAP_BLE=0 HAP_LOG_LEVEL=0
+        HK_IP_SESSIONS=${HK_SESSIONS}u)
+    set(MBEDTLS_CONFIG "homekit_mbedtls_config.h")
+else()
+    set(MBEDTLS_CONFIG "tado_mbedtls_config.h")
 endif()
 
 target_include_directories(${BINARY} PRIVATE
@@ -665,9 +789,10 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_PSA=${RADIO_PSA_DEF}
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
+    HOMEKIT=${HOMEKIT_DEF}
     LOCAL_FRAMEWORK=${LOCAL_FRAMEWORK_DEF}
     LOCAL_SEND=${LOCAL_SEND}
-    MBEDTLS_CONFIG_FILE="tado_mbedtls_config.h"
+    MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"
 )
 
 target_compile_options(${BINARY} PRIVATE

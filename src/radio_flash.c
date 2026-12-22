@@ -161,6 +161,20 @@ static bool local_clear(bool everything) {
 }
 #endif
 
+#if HOMEKIT
+void local_reset(void) {
+    if (!flash_ready) {
+        LOG("HomeKit reset: flash not ready at boot: nothing erased");
+        return;
+    }
+    bool ok = local_clear(false);
+    LOG("HomeKit reset: %s; restarting",
+        ok ? "done" : "FAILED (the record was not rewritten); hold the button again");
+    vTaskDelay(pdMS_TO_TICKS(FACTORY_LOG_MS));
+    scb_reset_system();
+}
+#endif
+
 void factory_reset(void) {
     if (!flash_ready) {
         LOG("factory reset: flash not ready at boot: nothing erased");

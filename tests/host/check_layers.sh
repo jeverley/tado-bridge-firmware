@@ -10,9 +10,11 @@ refuse() {
     found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"[^\"]*($3)" "$2")
     [ -z "$found" ] || { echo "check_layers: $1:"; echo "$found"; fail=1; }
 }
-refuse "src/status may include only local/local.h of src/local" "$src/status" \
-    'model/|coordinator/|local_[a-z]+\.h|zone_[a-z]+\.h|coord_[a-z_]+\.h|schedule_store\.h'
+for user in homekit status; do
+    refuse "src/$user may include only local/local.h of src/local" "$src/$user" \
+        'model/|coordinator/|local_[a-z]+\.h|zone_[a-z]+\.h|coord_[a-z_]+\.h|schedule_store\.h'
+done
 refuse "the local model may not use the coordinator" "$src/local/model" \
     'coordinator/|coord_[a-z_]+\.h|schedule_store\.h'
-[ "$fail" = 0 ] && echo "check_layers: the status page uses local.h alone, the local model no coordinator"
+[ "$fail" = 0 ] && echo "check_layers: HomeKit and the status page use local.h alone, the local model no coordinator"
 exit "$fail"

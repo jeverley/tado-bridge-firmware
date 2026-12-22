@@ -67,6 +67,15 @@ bool radio_pairing_open(void);
  * MCU, which then boots without a network. Any task. */
 void radio_request_factory_reset(void);
 
+#if HOMEKIT
+/* The reset button was released after its HomeKit hold (src/app.c): at its
+ * next quiet moment the radio task clears HomeKit's keys and pairings,
+ * keeps the setup code, the network and the device list, and restarts the
+ * MCU, as stock's HomeKit reset (docs/homekit.md "Setup code and QR
+ * code"). Any task. */
+void radio_request_local_reset(void);
+#endif
+
 /* The update task (#24, src/fwupd_task.c): run one flash operation of the
  * update (src/fwupd.h) in the radio task, which owns SPI1, at its next
  * moment for flash work (no frame arriving, the coordinator idle, and held

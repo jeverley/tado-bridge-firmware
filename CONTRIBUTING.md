@@ -10,7 +10,7 @@ Clone with `git clone --recursive`. Build with `make` and run the host tests wit
 
 - **Never commit firmware, flash dumps, captures or keys.** A dump of a real bridge holds its network key. Enable the pre-commit hook once per clone with `git config core.hooksPath .githooks`, run `tools/check-no-firmware.sh` before you push, and never use `git add -f` or `--no-verify`. The `no-firmware` CI job checks the whole history.
 - **Radio.** Never transmit on a channel a live stock tado network uses. Stock uses channel 26 (868.3237 MHz) in the maintainer's setup. The firmware defaults to channel 16. Follow the radio rules where you live.
-- **HomeKit.** Never drive the HomeKit coprocessor's I2C bus. The chip stays as shipped.
+- **HomeKit.** Only an image built with `HOMEKIT=1` may drive the HomeKit coprocessor's I2C bus, and only to read it and have it sign a challenge, as stock does. Nothing else is written to it, and the chip stays as shipped. See [`docs/homekit.md`](docs/homekit.md).
 - **SWD.** Never reconfigure PA13 or PA14.
 - Changes to radio timing, the bootloader or the storage format need extra review: say so in the pull request.
 

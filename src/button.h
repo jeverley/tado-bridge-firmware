@@ -54,4 +54,25 @@ enum button_led button_warn_led(uint32_t held_ms, uint32_t hold_ms);
  * return as soon as the button reads released. */
 enum button_led button_warn_poll(const struct button *b, uint32_t poll_ms, uint32_t hold_polls);
 
+/* Two holds on one button (the reset button of a HOMEKIT=1 image,
+ * docs/homekit.md "Setup code and QR code"). A press released after
+ * first_polls and before second_polls fires BUTTON_FIRST on its release; a
+ * press held to second_polls fires BUTTON_HOLD there, as button_poll(), and
+ * no BUTTON_FIRST. first_polls < second_polls. */
+#define BUTTON_FIRST 8u
+unsigned button_poll2(struct button *b, bool raw, uint32_t first_polls, uint32_t second_polls);
+
+/* The LEDs during a two-hold press: normal before first_ms; from there all
+ * flash 500 ms off, 500 ms on ("release now for the first"), as tado tells
+ * users to hold "until all LEDs start flashing"; in the last BUTTON_WARN_MS
+ * before second_ms they flash every BUTTON_FAST_HALF_MS ("the second
+ * fires"); normal from second_ms (its erase has started). */
+#define BUTTON_FAST_HALF_MS 100u
+enum button_led button_two_led(uint32_t held_ms, uint32_t first_ms, uint32_t second_ms);
+/* Same for a button polled every poll_ms; normal as button_warn_poll(). */
+enum button_led button_two_poll(const struct button *b,
+                                uint32_t             poll_ms,
+                                uint32_t             first_polls,
+                                uint32_t             second_polls);
+
 #endif

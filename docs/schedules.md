@@ -130,7 +130,7 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 
 A local protocol reaches all but the last through the local interface (`src/local/local.h`), resume as the command `ZONE_CMD_RESUME`. It is told when a week, its rule for manual changes or the time zone changed.
 
-A local protocol gives these commands through `src/local/local.h`. None does yet.
+A local protocol gives these commands through `src/local/local.h`. HomeKit gives only "Resume a zone", as Auto; nothing sets a week yet.
 
 ## Steps
 

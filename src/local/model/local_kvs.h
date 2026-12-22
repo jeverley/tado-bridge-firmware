@@ -47,12 +47,13 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* The arena: entries of domain u8 | key u8 | length u16 (LE) | value. What
- * the local framework keeps is 436 bytes (src/local/model/local_keep.h) and
- * the zones set up with no server 429 (src/local/coordinator/coord_zones.h).
- * The rest is for a local protocol, for its keys and pairings. */
+/* The arena: entries of domain u8 | key u8 | length u16 (LE) | value. 16
+ * HomeKit pairings of 70 bytes are 1184 bytes with
+ * their headers; the setup information 420; the configuration about 60;
+ * what the local framework keeps 436 (src/local/model/local_keep.h); the zones set
+ * up with no server 429 (src/local/coordinator/coord_zones.h). */
 #define LOCAL_KVS_ARENA        2560u
-#define LOCAL_KVS_VALUE_MAX    512u /* largest value */
+#define LOCAL_KVS_VALUE_MAX    512u /* largest value: the setup information, 400 bytes */
 #define LOCAL_KVS_SETTLE_MS    2000u
 #define LOCAL_KVS_RETRY_MAX_MS 600000u
 
