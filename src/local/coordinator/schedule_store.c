@@ -3,7 +3,7 @@
 
 #include "local/framework_port.h"
 
-#include "crc32.h"
+#include "local/framework_crc32.h"
 
 #include <string.h>
 
@@ -55,7 +55,8 @@ static bool load(unsigned sector, size_t *n) {
                            sector * PORT_FLASH_UNIT + SCHEDULE_STORE_HDR,
                            rec + SCHEDULE_STORE_HDR,
                            *n + 4u)
-           && get(rec + SCHEDULE_STORE_HDR + *n, 4) == crc32_ieee(rec, SCHEDULE_STORE_HDR + *n);
+           && get(rec + SCHEDULE_STORE_HDR + *n, 4)
+                  == framework_crc32(rec, SCHEDULE_STORE_HDR + *n);
 }
 
 void schedule_store_boot(bool flash_ok) {
@@ -95,7 +96,7 @@ static void seal(uint32_t seq) {
     put(rec + 4, SCHEDULE_STORE_VERSION, 2);
     put(rec + 6, (uint32_t)job.n, 2);
     put(rec + 8, seq, 4);
-    put(rec + SCHEDULE_STORE_HDR + job.n, crc32_ieee(rec, SCHEDULE_STORE_HDR + job.n), 4);
+    put(rec + SCHEDULE_STORE_HDR + job.n, framework_crc32(rec, SCHEDULE_STORE_HDR + job.n), 4);
 }
 
 static bool save(bool *erased) {

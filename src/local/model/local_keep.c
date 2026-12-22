@@ -6,7 +6,7 @@
 #include "local_learn.h"
 #include "zone_feed.h"
 
-#include "crc32.h"
+#include "local/framework_crc32.h"
 
 #include <string.h>
 
@@ -41,16 +41,16 @@ static bool all(bool write, uint32_t now_ms, uint32_t *crc) {
     uint8_t  b[KEEP_MAX];
     uint32_t c[3];
     zone_feed_save(b);
-    c[0]         = crc32_ieee(b, ZONE_FEED_SAVE_LEN);
+    c[0]         = framework_crc32(b, ZONE_FEED_SAVE_LEN);
     bool differs = keep(LOCAL_KEEP_KEY_ZONES, b, ZONE_FEED_SAVE_LEN, write, now_ms);
     zone_view_layout_save(b);
     device_gens_get(b + ZONE_VIEW_LAYOUT_LEN);
-    c[1]    = crc32_ieee(b, LOCAL_KEEP_LAYOUT_LEN);
+    c[1]    = framework_crc32(b, LOCAL_KEEP_LAYOUT_LEN);
     differs = keep(LOCAL_KEEP_KEY_LAYOUT, b, LOCAL_KEEP_LAYOUT_LEN, write, now_ms) || differs;
     local_learn_save(b);
-    c[2]    = crc32_ieee(b, LOCAL_LEARN_SAVE_LEN);
+    c[2]    = framework_crc32(b, LOCAL_LEARN_SAVE_LEN);
     differs = keep(LOCAL_KEEP_KEY_LEARN, b, LOCAL_LEARN_SAVE_LEN, write, now_ms) || differs;
-    *crc    = crc32_ieee((const uint8_t *)c, sizeof c);
+    *crc    = framework_crc32((const uint8_t *)c, sizeof c);
     return differs;
 }
 

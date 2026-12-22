@@ -2,7 +2,7 @@
 # The layers of the local framework (docs/framework-library.md): what shows it
 # includes only its interface, the local model never uses the coordinator, the
 # firmware goes through framework.h, and the framework needs nothing of the
-# firmware but the CoAP codec and CRC-32.
+# firmware but the CoAP codec.
 #   ./check_layers.sh [src]
 src="${1:-$(dirname "$0")/../../src}"
 fail=0
@@ -27,7 +27,7 @@ own='/(local_port|port_flash|no_protocol|coord_port|coord_sntp|coord_update[a-z_
 found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*include[[:space:]]*"' \
     "$src/local" "$src/status/status_page.c" "$src/status/status_page.h" \
     | grep -vE "$own" \
-    | grep -vE '"(coap|crc32)\.h"|"local/[a-z_/]+\.h"' \
+    | grep -vE '"coap\.h"|"local/[a-z0-9_/]+\.h"' \
     | grep -vE '"(framework|framework_port|framework_internal|local|status_page|devices|schedule_store|local_(kvs|keep|learn)|zone_[a-z]+|coord_(answer|clock|schedule|tz|zones))\.h"')
 [ -z "$found" ] || { echo "check_layers: the framework may use nothing of the firmware's:"; echo "$found"; fail=1; }
 found=$(grep -rnE --include='*.[ch]' '(port_flash|no_protocol|coord_(port|sntp|update[a-z_]*)|local_protocol)\.h"' "$src/local" | grep -vE "$own")

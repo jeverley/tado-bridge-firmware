@@ -4,7 +4,7 @@
 #include "devices.h"
 #include "zone_internal.h"
 
-#include "crc32.h"
+#include "local/framework_crc32.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -250,7 +250,7 @@ uint32_t zone_view_config_hash(void) {
             rec[5] = zone_rooms[i].zone;
             rec[6] = zone_rooms[i].gen;
             memcpy(rec + 7, zone_rooms[i].name, ZONE_NAME_MAX);
-            h = crc32_ieee(rec, sizeof rec);
+            h = framework_crc32(rec, sizeof rec);
         }
     }
     for (uint8_t i = 0; i < ZONE_DEVICES_MAX; i++) {
@@ -261,10 +261,10 @@ uint32_t zone_view_config_hash(void) {
             rec[5] = zone_devs[i].kind;
             zone_view_device_name(i, (char *)rec + 6, ZONE_DEVICE_NAME_MAX);
             device_serial_get(i, rec + 6 + ZONE_DEVICE_NAME_MAX);
-            h = crc32_ieee(rec, sizeof rec);
+            h = framework_crc32(rec, sizeof rec);
         }
     }
     memcpy(rec, &h, 4);
     rec[4] = zone_hw.used;
-    return crc32_ieee(rec, 5);
+    return framework_crc32(rec, 5);
 }
