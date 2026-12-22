@@ -1,10 +1,10 @@
-/* Host test for framework/messaging/exchange.c: the local model fed from the relayed
+/* Host test for bridge/messaging/exchange.c: the model fed from the relayed
  * traffic. The messages are built in the shapes freedo documents
  * (docs/PROTOCOL.md "Setpoint write path", "Zone read path", "Heat demand
  * chain"; tado/tlv.go:260-380, freedo 2f598cc). */
 #include "coap.h"
-#include "framework_internal.h"
-#include "framework_port.h"
+#include "bridge_internal.h"
+#include "bridge_port.h"
 #include "model/device_slot.h"
 #include "storage/snapshot.h"
 #include "storage/kvs.h"
@@ -43,22 +43,22 @@ void device_slot_offline_set(uint8_t dev, bool on) {
     offline.on  = on;
 }
 
-/* The device list's serials (framework/model/device_slot.c): kept
+/* The device list's serials (bridge/model/device_slot.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
-static uint8_t port_serials[LOCAL_DEVICES_MAX][8];
+static uint8_t port_serials[BRIDGE_DEVICES_MAX][8];
 void           device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
-    memcpy(packed, port_serials[dev < LOCAL_DEVICES_MAX ? dev : 0], 8);
-    if (dev >= LOCAL_DEVICES_MAX) {
+    memcpy(packed, port_serials[dev < BRIDGE_DEVICES_MAX ? dev : 0], 8);
+    if (dev >= BRIDGE_DEVICES_MAX) {
         memset(packed, 0, 8);
     }
 }
 void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
-    if (dev < LOCAL_DEVICES_MAX) {
+    if (dev < BRIDGE_DEVICES_MAX) {
         memcpy(port_serials[dev], packed, 8);
     }
 }
 
-bool framework_command_send(uint8_t zone, enum local_command what, int32_t value) {
+bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     (void)zone;
     (void)what;
     (void)value;
@@ -78,7 +78,7 @@ bool            device_slot_iid_get(uint8_t slot, uint8_t iid[8]) {
     return true;
 }
 
-/* The key-value store (framework/storage/kvs.h) for framework/storage/snapshot.c:
+/* The key-value store (bridge/storage/kvs.h) for bridge/storage/snapshot.c:
  * a few entries, and a count of writes. */
 #define KVS_MAX 4u
 static struct {
@@ -100,7 +100,7 @@ static unsigned kvs_find(uint8_t domain, uint8_t key) {
     return KVS_MAX;
 }
 
-bool local_kvs_get(uint8_t domain, uint8_t key, void *out, size_t max, size_t *len, bool *found) {
+bool bridge_kvs_get(uint8_t domain, uint8_t key, void *out, size_t max, size_t *len, bool *found) {
     unsigned i = kvs_find(domain, key);
     *found     = i < KVS_MAX;
     *len       = *found ? kvs.e[i].len : 0;
@@ -110,7 +110,7 @@ bool local_kvs_get(uint8_t domain, uint8_t key, void *out, size_t max, size_t *l
     return true;
 }
 
-bool local_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, uint32_t now_ms) {
+bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, uint32_t now_ms) {
     (void)now_ms;
     unsigned i = kvs_find(domain, key);
     for (unsigned k = 0; i == KVS_MAX && k < KVS_MAX; k++) {
@@ -130,7 +130,7 @@ bool kvs_is_saved(void) {
     return true;
 }
 
-uint32_t local_kvs_writes_get(void) {
+uint32_t bridge_kvs_writes_get(void) {
     return kvs.sets;
 }
 
@@ -140,7 +140,7 @@ void port_image_get(struct status_page_image *out) {
         .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
 }
 
-/* The device list slots' generations (framework/model/device_slot.c). */
+/* The device list slots' generations (bridge/model/device_slot.c). */
 static uint8_t port_gens[8];
 static bool    port_gens_set;
 void           device_slot_generations_get(uint8_t out[8]) {
@@ -285,21 +285,21 @@ static void test_reports(void) {
     tlv(&m, 0x0162, 2600, 2);
     request(&m, 0x03, "d/VA1234567890/sen", NULL, NULL, 0);
     up(3, &m, 100);
-    const struct local_device *d = local_device_get(3);
-    CHECK_EQ(d->kind, LOCAL_KIND_VALVE);
+    const struct bridge_device *d = bridge_device_get(3);
+    CHECK_EQ(d->kind, BRIDGE_KIND_VALVE);
     CHECK_EQ(d->temp_c100, 2153);
     CHECK_EQ(d->humidity_p100, 5840);
-    CHECK_EQ(local_device_battery_get(3), 50);
+    CHECK_EQ(bridge_device_battery_get(3), 50);
     /* The exchange's poll ends the battery's period: its peak becomes the last
      * period's, and the level stays. */
     CHECK(d->battery[0] == 2600u / DEVICE_BATTERY_UNIT_MV && d->battery[1] == 0);
     exchange_poll(100u + DEVICE_BATTERY_PERIOD_S, false);
     CHECK(d->battery[0] == 0 && d->battery[1] == 2600u / DEVICE_BATTERY_UNIT_MV);
-    CHECK_EQ(local_device_battery_get(3), 50);
-    CHECK(!local_device_is_shown(3));
+    CHECK_EQ(bridge_device_battery_get(3), 50);
+    CHECK(!bridge_device_is_shown(3));
     /* ... and the serial it names itself by. */
-    char sn[LOCAL_SERIAL_MAX];
-    CHECK(local_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA1234567890") == 0);
+    char sn[BRIDGE_SERIAL_MAX];
+    CHECK(bridge_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA1234567890") == 0);
     /* h/<home>/z/<N>/act: its zone, its room made, the device the zone's
      * owner and so its measuring device, the zone's demand and its own
      * temperature (4060). */
@@ -307,16 +307,16 @@ static void test_reports(void) {
     tlv(&m, 0x4060, 2140, 2);
     request(&m, 0x03, "h/123456/z/4/act", NULL, NULL, 0);
     up(3, &m, 101);
-    CHECK(local_device_is_shown(3));
+    CHECK(bridge_device_is_shown(3));
     CHECK_EQ(d->zone, 4);
-    const struct local_zone *r = local_zone_get(4);
+    const struct bridge_zone *r = bridge_zone_get(4);
     CHECK(r && strcmp(r->name, "Room 4") == 0);
     CHECK_EQ(r->measuring, 3);
     CHECK(d->demand == 37 && r->demand == 37 && r->heating);
-    CHECK(r->zone_temp_c100 == 2140 && (r->flags & LOCAL_ZONE_HAS_ZONE_TEMP));
+    CHECK(r->zone_temp_c100 == 2140 && (r->flags & BRIDGE_ZONE_HAS_ZONE_TEMP));
     /* The measuring device's own reading comes first. */
     CHECK_EQ(r->temp_c100, 2153);
-    CHECK_EQ(local_zone_temp_source_get(4), LOCAL_TEMP_FROM_MEASURING);
+    CHECK_EQ(bridge_zone_temp_source_get(4), BRIDGE_TEMP_FROM_MEASURING);
     CHECK_EQ(r->humidity_p100, 5840);
     tlv(&m, 0x40A0, 0, 1);
     request(&m, 0x03, "h/123456/z/4/act", NULL, NULL, 0);
@@ -344,14 +344,14 @@ static void test_reports(void) {
     tlv(&m, 0x01A3, 13u << 11, 4);
     request(&m, 0x03, "d/VA1234567890/err", NULL, NULL, 0);
     up(3, &m, 105);
-    CHECK(d->flags & LOCAL_DEVICE_LOW);
+    CHECK(d->flags & BRIDGE_DEVICE_LOW);
     /* The other kinds. */
     request(&m, 0x03, "d/RU0123456789/sen", NULL, NULL, 0);
     up(5, &m, 106);
-    CHECK_EQ(local_device_get(5)->kind, LOCAL_KIND_WALL);
+    CHECK_EQ(bridge_device_get(5)->kind, BRIDGE_KIND_WALL);
     request(&m, 0x03, "d/SU0123456789A/sen", NULL, NULL, 0);
     up(6, &m, 106);
-    CHECK_EQ(local_device_get(6)->kind, LOCAL_KIND_SENSOR);
+    CHECK_EQ(bridge_device_get(6)->kind, BRIDGE_KIND_SENSOR);
     /* Not a serial of a known kind, or not one: nothing. */
     tlv(&m, 0x012D, 1000, 2);
     request(&m, 0x03, "d/IB0123456789/sen", NULL, NULL, 0);
@@ -362,12 +362,12 @@ static void test_reports(void) {
     tlv(&m, 0x012D, 1000, 2);
     request(&m, 0x03, "d/va1234567890/sen", NULL, NULL, 0);
     up(7, &m, 107);
-    CHECK(local_device_get(7)->kind == LOCAL_KIND_NONE && local_device_get(7)->temp_c100 == 0);
+    CHECK(bridge_device_get(7)->kind == BRIDGE_KIND_NONE && bridge_device_get(7)->temp_c100 == 0);
     /* A device without a slot, or removed: nothing. */
     tlv(&m, 0x012D, 1000, 2);
     request(&m, 0x03, "d/VA1234567899/sen", NULL, NULL, 0);
     up(63, &m, 108);
-    CHECK_EQ(local_device_get(63)->kind, LOCAL_KIND_NONE);
+    CHECK_EQ(bridge_device_get(63)->kind, BRIDGE_KIND_NONE);
     /* An answer, not a request: nothing. */
     tlv(&m, 0x012D, 1111, 2);
     answer(&m, NULL, 0);
@@ -403,9 +403,9 @@ static void test_zone_state(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=2", (const uint8_t[]){1, 2, 3}, 3);
     down(1, &m);
-    const struct local_zone *r = local_zone_get(2);
+    const struct bridge_zone *r = bridge_zone_get(2);
     CHECK(r && r->target_c100 == 1900 && r->heat);
-    CHECK_EQ(local_device_get(1)->zone, 2);
+    CHECK_EQ(bridge_device_get(1)->zone, 2);
     /* A manual overlay at 22.50 C, with 6440. */
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6180, 0, 1);
@@ -451,7 +451,7 @@ static void test_zone_state(void) {
     request(&m, 0x03, "h/123456/z/2/overlay", NULL, NULL, 0);
     up(2, &m, 2);
     CHECK(r->target_c100 == 2350 && r->heat);
-    CHECK_EQ(local_device_get(2)->zone, 2);
+    CHECK_EQ(bridge_device_get(2)->zone, 2);
     /* DELETE: nothing until the cloud's next write. */
     request(&m, 0x04, "h/123456/z/2/overlay", NULL, NULL, 0);
     up(2, &m, 3);
@@ -522,7 +522,7 @@ static void test_zone_state(void) {
     request(&m, 0x03, "h/123456/z/x2/act", NULL, NULL, 0);
     up(1, &m, 6);
     CHECK_EQ(r->target_c100, 1500);
-    CHECK(local_zone_get(100) == NULL);
+    CHECK(bridge_zone_get(100) == NULL);
 }
 
 static void test_hot_water(void) {
@@ -535,14 +535,14 @@ static void test_hot_water(void) {
     tlv(&m, 0x40A0, 50, 1);
     request(&m, 0x03, "h/123456/z/1/act", NULL, NULL, 0);
     up(5, &m, 1);
-    CHECK_EQ(local_device_get(5)->zone, 0);
+    CHECK_EQ(bridge_device_get(5)->zone, 0);
     tlv(&m, 0x015E, 0x0101, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(5, &m);
-    CHECK_EQ(local_device_get(5)->zone, 1);
+    CHECK_EQ(bridge_device_get(5)->zone, 1);
     /* The hot water zone's write to the wall thermostat: the hot water,
      * not its room. */
-    CHECK(local_hot_water_get() == NULL);
+    CHECK(bridge_hot_water_get() == NULL);
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6020, 2, 1);
     tlv(&m, 0x61E0, 1, 1);
@@ -550,21 +550,21 @@ static void test_hot_water(void) {
     tlv(&m, 0x6240, 0, 1);
     request(&m, 0x03, "z/s", "id=9", NULL, 0);
     down(5, &m);
-    CHECK(local_hot_water_get() && local_hot_water_get()->on);
-    CHECK_EQ(local_device_get(5)->zone, 1);
-    CHECK(local_zone_get(9) == NULL);
+    CHECK(bridge_hot_water_get() && bridge_hot_water_get()->on);
+    CHECK_EQ(bridge_device_get(5)->zone, 1);
+    CHECK(bridge_zone_get(9) == NULL);
     tlv(&m, 0x6020, 2, 1);
     tlv(&m, 0x6240, 2, 1);
     tlv(&m, 0x6260, 0, 1);
     request(&m, 0x03, "z/s", "id=9", NULL, 0);
     down(5, &m);
-    CHECK(!local_hot_water_get()->on);
+    CHECK(!bridge_hot_water_get()->on);
 }
 
 static void test_rooms_full(void) {
     fresh();
     struct msg m = {0};
-    for (uint8_t i = 0; i < LOCAL_ZONES_MAX + 2u; i++) {
+    for (uint8_t i = 0; i < BRIDGE_ZONES_MAX + 2u; i++) {
         char p[32];
         request(&m, 0x03, "d/VA1234567890/sen", NULL, NULL, 0);
         up(i, &m, 1);
@@ -573,11 +573,11 @@ static void test_rooms_full(void) {
         request(&m, 0x03, p, NULL, NULL, 0);
         up(i, &m, 1);
     }
-    CHECK(local_zone_get(LOCAL_ZONES_MAX) != NULL);
-    CHECK(local_zone_get(LOCAL_ZONES_MAX + 1u) == NULL);
-    CHECK(local_device_is_shown(LOCAL_ZONES_MAX - 1u));
-    CHECK(!local_device_is_shown(LOCAL_ZONES_MAX));
-    CHECK_EQ(local_device_get(LOCAL_ZONES_MAX)->zone, 0);
+    CHECK(bridge_zone_get(BRIDGE_ZONES_MAX) != NULL);
+    CHECK(bridge_zone_get(BRIDGE_ZONES_MAX + 1u) == NULL);
+    CHECK(bridge_device_is_shown(BRIDGE_ZONES_MAX - 1u));
+    CHECK(!bridge_device_is_shown(BRIDGE_ZONES_MAX));
+    CHECK_EQ(bridge_device_get(BRIDGE_ZONES_MAX)->zone, 0);
 }
 
 static void test_layout(void) {
@@ -598,38 +598,38 @@ static void test_layout(void) {
     up(40, &m, 1);
     zone_hot_water_add();
     uint8_t  b[ZONE_LAYOUT_LEN];
-    uint32_t h = local_layout_hash_get();
+    uint32_t h = bridge_layout_hash_get();
     zone_layout_save(b);
-    const size_t devs = 2u + 2u * LOCAL_ZONES_MAX;
+    const size_t devs = 2u + 2u * BRIDGE_ZONES_MAX;
     CHECK_EQ(b[0], ZONE_LAYOUT_VERSION);
     CHECK_EQ(b[1], 1);
     /* Rooms by slot: the zone, then used (2) and the generation (1). */
     CHECK(b[2] == 3 && b[3] == 2u && b[4] == 7 && b[5] == 2u && b[6] == 0 && b[7] == 0);
-    CHECK(b[devs + 2 * 1] == 3 && b[devs + 1 + 2 * 1] == LOCAL_KIND_VALVE);
-    CHECK(b[devs + 2 * 40] == 7 && b[devs + 1 + 2 * 40] == LOCAL_KIND_WALL);
+    CHECK(b[devs + 2 * 1] == 3 && b[devs + 1 + 2 * 1] == BRIDGE_KIND_VALVE);
+    CHECK(b[devs + 2 * 40] == 7 && b[devs + 1 + 2 * 40] == BRIDGE_KIND_WALL);
     /* A boot: the same layout, readings to come. */
     fresh();
     CHECK(zone_layout_load(b, sizeof b));
     /* The serials are the device list's, which keeps them too. */
-    CHECK_EQ(local_layout_hash_get(), h);
-    CHECK(local_device_is_shown(1) && local_device_is_shown(40));
-    CHECK(local_hot_water_get() != NULL);
-    CHECK(strcmp(local_zone_get(7)->name, "Room 7") == 0);
-    CHECK(local_zone_slot_get(0)->zone == 3 && local_zone_slot_get(1)->zone == 7);
-    CHECK(local_zone_is_shown(0) && local_zone_is_shown(1) && !local_zone_is_shown(2));
+    CHECK_EQ(bridge_layout_hash_get(), h);
+    CHECK(bridge_device_is_shown(1) && bridge_device_is_shown(40));
+    CHECK(bridge_hot_water_get() != NULL);
+    CHECK(strcmp(bridge_zone_get(7)->name, "Room 7") == 0);
+    CHECK(bridge_zone_slot_get(0)->zone == 3 && bridge_zone_slot_get(1)->zone == 7);
+    CHECK(bridge_zone_is_shown(0) && bridge_zone_is_shown(1) && !bridge_zone_is_shown(2));
     /* A slot's generation and a freed slot's zone come back too. */
     b[3] = 3u;          /* slot 0: used, generation 1 */
     b[6] = 9, b[7] = 1; /* slot 2: free, last held zone 9 under generation 1 */
     fresh();
     CHECK(zone_layout_load(b, sizeof b));
-    CHECK(local_zone_slot_get(0)->gen == 1 && local_zone_slot_get(1)->gen == 0);
-    CHECK(!local_zone_slot_get(2)->used && local_zone_slot_get(2)->zone == 9
-          && local_zone_slot_get(2)->gen == 1);
-    CHECK(local_layout_hash_get() != h); /* the generation is part of the configuration */
+    CHECK(bridge_zone_slot_get(0)->gen == 1 && bridge_zone_slot_get(1)->gen == 0);
+    CHECK(!bridge_zone_slot_get(2)->used && bridge_zone_slot_get(2)->zone == 9
+          && bridge_zone_slot_get(2)->gen == 1);
+    CHECK(bridge_layout_hash_get() != h); /* the generation is part of the configuration */
     /* Zone 9 again gets its own slot back under its generation; zone 11
      * takes a slot never used. */
-    CHECK(zone_add(9, "Study") == local_zone_slot_get(2) && local_zone_slot_get(2)->gen == 1);
-    CHECK(zone_add(11, "Loft") == local_zone_slot_get(3) && local_zone_slot_get(3)->gen == 0);
+    CHECK(zone_add(9, "Study") == bridge_zone_slot_get(2) && bridge_zone_slot_get(2)->gen == 1);
+    CHECK(zone_add(11, "Loft") == bridge_zone_slot_get(3) && bridge_zone_slot_get(3)->gen == 0);
     b[3] = 2u, b[6] = 0, b[7] = 0;
     /* Refused: another version, length, a zone or kind out of range. */
     fresh();
@@ -637,21 +637,21 @@ static void test_layout(void) {
     memcpy(c, b, sizeof c);
     c[0] = 1; /* the first layout, devices only */
     CHECK(!zone_layout_load(c, sizeof c));
-    CHECK(!zone_layout_load(c, 2u + 2u * LOCAL_DEVICES_MAX));
+    CHECK(!zone_layout_load(c, 2u + 2u * BRIDGE_DEVICES_MAX));
     memcpy(c, b, sizeof c);
     c[0] = 3;
     CHECK(!zone_layout_load(c, sizeof c));
     CHECK(!zone_layout_load(b, sizeof b - 1u));
     memcpy(c, b, sizeof c);
-    c[devs + 2 * 5] = LOCAL_ZONE_NUMBER_MAX + 1u;
+    c[devs + 2 * 5] = BRIDGE_ZONE_NUMBER_MAX + 1u;
     CHECK(!zone_layout_load(c, sizeof c));
     memcpy(c, b, sizeof c);
-    c[devs + 1 + 2 * 5] = LOCAL_KIND_SENSOR + 1u;
+    c[devs + 1 + 2 * 5] = BRIDGE_KIND_SENSOR + 1u;
     CHECK(!zone_layout_load(c, sizeof c));
     /* ... a room's zone out of range, a flag unknown, a used slot of zone
      * 0, a zone in two slots. */
     memcpy(c, b, sizeof c);
-    c[2] = LOCAL_ZONE_NUMBER_MAX + 1u;
+    c[2] = BRIDGE_ZONE_NUMBER_MAX + 1u;
     CHECK(!zone_layout_load(c, sizeof c));
     memcpy(c, b, sizeof c);
     c[3] = 4u;
@@ -665,7 +665,7 @@ static void test_layout(void) {
     memcpy(c, b, sizeof c);
     c[1] = 2;
     CHECK(!zone_layout_load(c, sizeof c));
-    CHECK(!local_device_is_shown(1) && local_hot_water_get() == NULL);
+    CHECK(!bridge_device_is_shown(1) && bridge_hot_water_get() == NULL);
 }
 
 /* d/config: every device of a zone, not only its owner (PROTOCOL.md:
@@ -680,7 +680,7 @@ static void test_config_doc(void) {
     static const uint8_t tok[6] = {1, 1, 2, 3, 5, 8};
     request(&m, 0x01, "d/VA1234567890/config", NULL, tok, 6);
     up(10, &m, 2);
-    CHECK_EQ(local_device_get(10)->zone, 0);
+    CHECK_EQ(bridge_device_get(10)->zone, 0);
     tlv(&m, 0x0143, 0, 1);
     tlv(&m, 0x0140, 0, 1);
     tlv(&m, 0x015D, 112, 2);
@@ -692,14 +692,14 @@ static void test_config_doc(void) {
     tlv(&m, 0x0158, 0x0200, 2);
     answer(&m, tok, 6);
     down(10, &m);
-    CHECK_EQ(local_device_get(10)->zone, 5);
-    CHECK(local_device_is_shown(10));
+    CHECK_EQ(bridge_device_get(10)->zone, 5);
+    CHECK(bridge_device_is_shown(10));
     /* A 2.03 (no body) changes nothing. */
     request(&m, 0x01, "d/VA1234567890/config", NULL, tok, 6);
     up(10, &m, 3);
     answer(&m, tok, 6);
     down(10, &m);
-    CHECK_EQ(local_device_get(10)->zone, 5);
+    CHECK_EQ(bridge_device_get(10)->zone, 5);
     /* The thermostat: the hot water's record (zone 0) is skipped, in
      * either order. */
     request(&m, 0x03, "d/RU0123456789/sen", NULL, NULL, 0);
@@ -710,19 +710,19 @@ static void test_config_doc(void) {
     tlv(&m, 0x0158, 0, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0); /* the cloud's write */
     down(11, &m);
-    CHECK_EQ(local_device_get(11)->zone, 1);
+    CHECK_EQ(bridge_device_get(11)->zone, 1);
     /* No record, or a broken TLV run: nothing. */
     tlv(&m, 0x0143, 0, 1);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(11, &m);
-    CHECK_EQ(local_device_get(11)->zone, 1);
+    CHECK_EQ(bridge_device_get(11)->zone, 1);
     m.tlv[0] = 0x01;
     m.tlv[1] = 0x5E;
     m.tlv[2] = 40; /* longer than the payload */
     m.tl     = 5;
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(11, &m);
-    CHECK_EQ(local_device_get(11)->zone, 1);
+    CHECK_EQ(bridge_device_get(11)->zone, 1);
 }
 
 /* Whether offline schedules are on for a device: 02b3 of its document,
@@ -742,7 +742,7 @@ static void test_offline_schedule(void) {
     answer(&m, tok, 4);
     down(10, &m);
     CHECK(offline.n == 1 && offline.dev == 10 && !offline.on);
-    CHECK_EQ(local_device_get(10)->zone, 5); /* the zone is still read */
+    CHECK_EQ(bridge_device_get(10)->zone, 5); /* the zone is still read */
     /* The cloud's write turns it on. */
     tlv(&m, 0x02B3, 1, 1);
     tlv(&m, 0x015E, 0x0505, 2);
@@ -825,9 +825,9 @@ static void test_command_room(void) {
     fresh();
     zone_add(3, "Lounge");
     /* Nothing known of the zone yet: nothing is sent. */
-    CHECK(!exchange_command_send(3, LOCAL_COMMAND_TARGET, 2150, 10) && sent.n == 0);
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 10) && sent.n == 0);
     cloud_room_write(5, 3, 0);
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2150, 10) && sent.n == 1);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 10) && sent.n == 1);
     /* 6160 6180 6020 61e0 6200 6240=2 6260=1 6280=21.50 62e0, no 6440. */
     static const uint8_t set[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                   1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
@@ -835,25 +835,25 @@ static void test_command_room(void) {
                                   0x80, 2,    0x08, 0x66, 0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", set, sizeof set));
     /* Off: 6260=0 and no 6280 (PROTOCOL.md:348-357). */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 0, 11) && sent.n == 2);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, 11) && sent.n == 2);
     static const uint8_t off[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20, 1,
                                   1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07, 0xD0, 0x62,
                                   0x40, 1,    2,    0x62, 0x60, 1,    0,    0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", off, sizeof off));
     /* On again at the room's setpoint, as the model holds it. */
     zone_target_set(3, 2050);
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 1, 12) && sent.n == 3);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 12) && sent.n == 3);
     static const uint8_t on[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                  1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
                                  0xD0, 0x62, 0x40, 1,    2,    0x62, 0x60, 1,    1,    0x62,
                                  0x80, 2,    0x08, 0x02, 0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", on, sizeof on));
     /* Out of tado's range; and a zone of two digits. */
-    CHECK(!exchange_command_send(3, LOCAL_COMMAND_TARGET, 499, 13) && sent.n == 3);
-    CHECK(!exchange_command_send(3, LOCAL_COMMAND_TARGET, 2501, 13) && sent.n == 3);
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 499, 13) && sent.n == 3);
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2501, 13) && sent.n == 3);
     zone_add(12, "Study");
     cloud_room_write(6, 12, 2);
-    CHECK(exchange_command_send(12, LOCAL_COMMAND_TARGET, 1800, 14) && sent.n == 4);
+    CHECK(exchange_command_send(12, BRIDGE_COMMAND_TARGET, 1800, 14) && sent.n == 4);
     static const uint8_t study[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                     1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
                                     0xD0, 0x62, 0x40, 1,    2,    0x62, 0x60, 1,    1,    0x62,
@@ -861,9 +861,9 @@ static void test_command_room(void) {
     CHECK(push_is(6, "lid=12", study, sizeof study));
     /* The radio queue full: false, and the block is not taken as sent. */
     sent.refuse = true;
-    CHECK(!exchange_command_send(3, LOCAL_COMMAND_TARGET, 2200, 15));
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 15));
     sent.refuse = false;
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 1, 16));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 16));
     CHECK(push_is(5, "lid=3", on, sizeof on));
 }
 
@@ -884,7 +884,7 @@ static void test_command_owner(void) {
     tlv(&m, 0x62E0, 0, 1);
     answer(&m, (const uint8_t *)"\x01\x02\x03", 3);
     down(8, &m);
-    CHECK(exchange_command_send(4, LOCAL_COMMAND_TARGET, 1900, 21) && sent.n == 1);
+    CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 1900, 21) && sent.n == 1);
     uint8_t iid[8];
     CHECK(device_slot_iid_get(8, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* Its wheel: an overlay changes those tags only; a later command keeps
@@ -894,8 +894,8 @@ static void test_command_owner(void) {
     tlv(&m, 0x6260, 1, 1);
     request(&m, 0x03, "h/1234/z/4/overlay", NULL, NULL, 0);
     up(8, &m, 22);
-    CHECK_EQ(local_zone_get(4)->target_c100, 2300);
-    CHECK(exchange_command_send(4, LOCAL_COMMAND_MODE, 1, 23) && sent.n == 2);
+    CHECK_EQ(bridge_zone_get(4)->target_c100, 2300);
+    CHECK(exchange_command_send(4, BRIDGE_COMMAND_MODE, 1, 23) && sent.n == 2);
     static const uint8_t on[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                  1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x06,
                                  0xA4, 0x62, 0x40, 1,    2,    0x62, 0x60, 1,    1,    0x62,
@@ -906,16 +906,16 @@ static void test_command_owner(void) {
     tlv(&m, 0x40A0, 0, 1);
     request(&m, 0x03, "h/1234/z/4/act", NULL, NULL, 0);
     up(9, &m, 24);
-    CHECK(exchange_command_send(4, LOCAL_COMMAND_TARGET, 2000, 25) && sent.n == 3);
+    CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, 25) && sent.n == 3);
     CHECK(device_slot_iid_get(9, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* An owner whose device was removed since has no address. */
     cloud_room_write(61, 4, 0);
-    CHECK(!exchange_command_send(4, LOCAL_COMMAND_TARGET, 2000, 27) && sent.n == 3);
+    CHECK(!exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, 27) && sent.n == 3);
 }
 
 static void test_command_hot_water(void) {
     fresh();
-    CHECK(!exchange_command_send(0, LOCAL_COMMAND_HOT_WATER, 1, 30) && sent.n == 0);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 30) && sent.n == 0);
     struct msg m = {0};
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6180, 0, 1);
@@ -925,7 +925,7 @@ static void test_command_hot_water(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=7", (const uint8_t *)"\x05", 1);
     down(2, &m);
-    CHECK(exchange_command_send(0, LOCAL_COMMAND_HOT_WATER, 1, 31) && sent.n == 1);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 31) && sent.n == 1);
     static const uint8_t hw[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                  1,    2,    0x61, 0xE0, 1,    0,    0x62, 0x40, 1,    2,
                                  0x62, 0x60, 1,    1,    0x62, 0xE0, 1,    0};
@@ -938,7 +938,7 @@ static void test_command_answer(void) {
     fresh();
     zone_add(3, "Lounge");
     cloud_room_write(5, 3, 0);
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2150, 100));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 100));
     struct coap_msg p;
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint16_t mid = p.mid;
@@ -961,7 +961,7 @@ static void test_command_answer(void) {
 
     /* An empty ACK, then the separate response by token, which gets the
      * bridge's own empty ACK. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 0, 200));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, 200));
     CHECK(coap_parse(sent.b, sent.len, &p));
     mid = p.mid;
     memcpy(tok, p.token, 4);
@@ -982,7 +982,7 @@ static void test_command_answer(void) {
     uint8_t cloud_ack[4] = {0x60, 0x44, (uint8_t)(mid >> 8), (uint8_t)mid};
     CHECK(!exchange_reply_receive(a5, cloud_ack, sizeof cloud_ack, 240));
     /* ... also while the push still waits for its separate response. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 1, 250));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 250));
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint8_t wait_empty[4] = {0x60, 0x00, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
     CHECK(exchange_reply_receive(a5, wait_empty, sizeof wait_empty, 251));
@@ -990,12 +990,12 @@ static void test_command_answer(void) {
     CHECK(!exchange_reply_receive(a5, reuse, sizeof reuse, 260));
 
     /* Kept 480 s at most. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 1, 300));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 300));
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint8_t late[4] = {0x60, 0x44, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
     CHECK(!exchange_reply_receive(a5, late, sizeof late, 781));
     /* Message IDs follow each other from a random start. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_MODE, 0, 800));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, 800));
     struct coap_msg q;
     CHECK(coap_parse(sent.b, sent.len, &q) && q.mid == (uint16_t)(p.mid + 1u));
 }
@@ -1011,13 +1011,13 @@ static void test_hot_water_owner(void) {
     tlv(&m, 0x015E, 0x0107, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(40, &m);
-    CHECK_EQ(local_device_get(40)->zone, 7);
+    CHECK_EQ(bridge_device_get(40)->zone, 7);
     /* Its report for a zone of no known kind: it stays where it is. */
     tlv(&m, 0x40A0, 55, 1);
     request(&m, 0x03, "h/1/z/2/act", NULL, NULL, 0);
     up(40, &m, 2);
-    CHECK(local_device_get(40)->zone == 7 && local_zone_get(2) == NULL);
-    CHECK(local_device_get(40)->demand != 55);
+    CHECK(bridge_device_get(40)->zone == 7 && bridge_zone_get(2) == NULL);
+    CHECK(bridge_device_get(40)->demand != 55);
     /* The cloud names zone 2 the hot water. */
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6180, 0, 1);
@@ -1034,14 +1034,14 @@ static void test_hot_water_owner(void) {
     up(40, &m, 3);
     request(&m, 0x01, "h/1/z/2/s", NULL, (const uint8_t *)"\x09", 1);
     up(40, &m, 3);
-    CHECK(local_device_get(40)->zone == 7 && local_zone_get(2) == NULL);
-    CHECK(local_device_get(40)->demand != 80);
+    CHECK(bridge_device_get(40)->zone == 7 && bridge_zone_get(2) == NULL);
+    CHECK(bridge_device_get(40)->demand != 80);
     /* Its overlay for the hot water, without 6020: the hot water's state. */
     tlv(&m, 0x6240, 2, 1);
     tlv(&m, 0x6260, 1, 1);
     request(&m, 0x03, "h/1/z/2/overlay", NULL, NULL, 0);
     up(40, &m, 4);
-    CHECK(local_hot_water_get() && local_hot_water_get()->on && local_zone_get(2) == NULL);
+    CHECK(bridge_hot_water_get() && bridge_hot_water_get()->on && bridge_zone_get(2) == NULL);
     /* A heating zone it owns, once known as one: it joins. */
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6180, 0, 1);
@@ -1054,7 +1054,7 @@ static void test_hot_water_owner(void) {
     tlv(&m, 0x40A0, 20, 1);
     request(&m, 0x03, "h/1/z/9/act", NULL, NULL, 0);
     up(40, &m, 5);
-    CHECK(local_device_get(40)->zone == 9 && local_device_get(40)->demand == 20);
+    CHECK(bridge_device_get(40)->zone == 9 && bridge_device_get(40)->demand == 20);
 }
 
 /* The cloud's whole hot water write to the device in this slot. */
@@ -1080,16 +1080,16 @@ static void test_receiver_hot_water(void) {
     tlv(&m, 0x0162, 3000, 2);
     request(&m, 0x03, "d/BP0123456789/sen", NULL, NULL, 0);
     up(42, &m, 1);
-    CHECK(local_device_get(42)->kind == LOCAL_KIND_NONE);
+    CHECK(bridge_device_get(42)->kind == BRIDGE_KIND_NONE);
     tlv(&m, 0x40A0, 70, 1);
     request(&m, 0x03, "h/1/z/4/act", NULL, NULL, 0);
     up(42, &m, 2);
-    CHECK(local_device_get(42)->zone == 0 && local_zone_get(4) == NULL);
-    CHECK(local_hot_water_get() == NULL);
+    CHECK(bridge_device_get(42)->zone == 0 && bridge_zone_get(4) == NULL);
+    CHECK(bridge_hot_water_get() == NULL);
     /* The cloud names zone 4 the hot water, written to the receiver. */
     cloud_hot_water_write(42, 4);
-    CHECK(local_hot_water_get() && local_hot_water_get()->on && local_zone_get(4) == NULL);
-    CHECK(exchange_command_send(0, LOCAL_COMMAND_HOT_WATER, 0, 40) && sent.n == 1);
+    CHECK(bridge_hot_water_get() && bridge_hot_water_get()->on && bridge_zone_get(4) == NULL);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 40) && sent.n == 1);
     CHECK(sent.iid[7] == 42);
 }
 
@@ -1114,20 +1114,20 @@ static void test_saved_kinds(void) {
     tlv(&m, 0x40A0, 30, 1);
     request(&m, 0x03, "h/1/z/2/act", NULL, NULL, 0);
     up(40, &m, 2);
-    CHECK(local_device_get(40)->zone == 0 && local_zone_get(2) == NULL);
+    CHECK(bridge_device_get(40)->zone == 0 && bridge_zone_get(2) == NULL);
     /* Its overlay for the hot water, without 6020: the switch follows. */
     tlv(&m, 0x6240, 2, 1);
     tlv(&m, 0x6260, 0, 1);
     request(&m, 0x03, "h/1/z/2/overlay", NULL, NULL, 0);
     up(40, &m, 3);
-    CHECK(local_hot_water_get() && !local_hot_water_get()->on);
+    CHECK(bridge_hot_water_get() && !bridge_hot_water_get()->on);
     /* A heating zone known from before: the wall thermostat joins it. */
     tlv(&m, 0x40A0, 30, 1);
     request(&m, 0x03, "h/1/z/3/act", NULL, NULL, 0);
     up(40, &m, 4);
-    CHECK(local_device_get(40)->zone == 3 && local_device_get(40)->demand == 30);
+    CHECK(bridge_device_get(40)->zone == 3 && bridge_device_get(40)->demand == 30);
     /* No block came with the kinds: no push until the cloud writes. */
-    CHECK(!exchange_command_send(0, LOCAL_COMMAND_HOT_WATER, 1, 50) && sent.n == 0);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 50) && sent.n == 0);
 
     /* A kind heard before the record is read stays. */
     fresh();
@@ -1170,7 +1170,7 @@ static void     look(void) {
     snapshot_poll(keep_now);
 }
 
-/* The local framework keeps the zones' kinds, the layout with the slots'
+/* The bridge framework keeps the zones' kinds, the layout with the slots'
  * generations and what was learned, once two looks in a row found the same;
  * a start loads them. */
 static void test_keep(void) {
@@ -1192,13 +1192,13 @@ static void test_keep(void) {
     /* Still changing at the second look: it waits for another. */
     request(&m, 0x03, "h/1/z/5/act", NULL, NULL, 0);
     up(3, &m, 2);
-    CHECK(local_device_get(3)->zone == 5);
+    CHECK(bridge_device_get(3)->zone == 5);
     port_gens[0] = 0x08; /* slot 3 in its second generation */
     look();
     CHECK(kvs.sets == 0);
     look();
-    unsigned z = kvs_find(LOCAL_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_ZONES);
-    unsigned l = kvs_find(LOCAL_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_LAYOUT);
+    unsigned z = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_ZONES);
+    unsigned l = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_LAYOUT);
     CHECK(kvs.sets == 3 && z < KVS_MAX && l < KVS_MAX && snapshot_is_saved());
     CHECK(kvs.e[z].len == EXCHANGE_SAVE_LEN && kvs.e[z].b[1] == 2);
     CHECK(kvs.e[l].len == SNAPSHOT_LAYOUT_LEN && kvs.e[l].b[ZONE_LAYOUT_LEN] == 0x08);
@@ -1218,8 +1218,8 @@ static void test_keep(void) {
     CHECK(snapshot_load()
           == (SNAPSHOT_LOADED_ZONES | SNAPSHOT_LOADED_LAYOUT | SNAPSHOT_LOADED_SYSTEM));
     CHECK(port_gens_set && port_gens[0] == 0x08);
-    CHECK(local_device_get(3)->zone == 5 && local_device_get(3)->kind == LOCAL_KIND_VALVE);
-    CHECK(local_zone_get(5) != NULL && local_hot_water_get() != NULL);
+    CHECK(bridge_device_get(3)->zone == 5 && bridge_device_get(3)->kind == BRIDGE_KIND_VALVE);
+    CHECK(bridge_zone_get(5) != NULL && bridge_hot_water_get() != NULL);
     cloud_hot_water_write(40, 2);
     look();
     look();
@@ -1230,22 +1230,22 @@ static void test_keep(void) {
     fresh();
     kvs.e[z].b[0] = 9;
     kvs.e[l].b[0] = 9;
-    CHECK(snapshot_load() == 0 && local_zone_get(5) == NULL);
+    CHECK(snapshot_load() == 0 && bridge_zone_get(5) == NULL);
 }
 
 /* A start with nothing kept knows nothing: device 0 is a device like any
  * other. What is learned then loads again after a restart. */
 static void test_first_start(void) {
-    struct local_system_missing w;
+    struct bridge_system_missing w;
     uint8_t                    hot;
     memset(&kvs, 0, sizeof kvs);
     system_heat_source_set(0);
     system_hot_water_device_set(0);
     device_demand_set(0, 0);
     CHECK_EQ(snapshot_load(), 0);
-    CHECK(local_system_heat_source_get() == LOCAL_DEVICE_NONE && !local_system_hot_water_device_get(&hot));
-    CHECK_EQ(local_device_get(0)->demand, LOCAL_DEMAND_NONE);
-    CHECK(local_system_missing_get(&w) && w.home && w.devices == 0);
+    CHECK(bridge_system_heat_source_get() == BRIDGE_DEVICE_NONE && !bridge_system_hot_water_device_get(&hot));
+    CHECK_EQ(bridge_device_get(0)->demand, BRIDGE_DEMAND_NONE);
+    CHECK(bridge_system_missing_get(&w) && w.home && w.devices == 0);
     snapshot_save(1);
     CHECK_EQ(snapshot_load(),
              SNAPSHOT_LOADED_ZONES | SNAPSHOT_LOADED_LAYOUT | SNAPSHOT_LOADED_SYSTEM);
@@ -1337,7 +1337,7 @@ static void test_status(void) {
     }
 }
 
-/* What running with no server needs (framework/model/system.h). */
+/* What running with no server needs (bridge/model/system.h). */
 static const uint8_t learn_tok[4] = {4, 3, 2, 1};
 
 static void device_document(uint8_t slot, const char *path, struct msg *m) {
@@ -1349,26 +1349,26 @@ static void device_document(uint8_t slot, const char *path, struct msg *m) {
 }
 
 static void test_learn(void) {
-    struct local_system_missing w;
+    struct bridge_system_missing w;
     int16_t                    c100;
     uint16_t                   id;
     struct msg                 m = {0};
     fresh();
-    CHECK(local_system_missing_get(&w) && w.devices == 0 && w.home && !w.circuit);
+    CHECK(bridge_system_missing_get(&w) && w.devices == 0 && w.home && !w.circuit);
 
     /* A valve and a wall thermostat in room 5, heard by their reports. */
     request(&m, 0x03, "d/VA1234567890/sen", NULL, NULL, 0);
     up(3, &m, 1);
     request(&m, 0x03, "d/RU1234567890/sen", NULL, NULL, 0);
     up(4, &m, 1);
-    CHECK(local_system_missing_get(&w) && w.devices == 2 && w.home && w.circuit && !w.circuit_long);
+    CHECK(bridge_system_missing_get(&w) && w.devices == 2 && w.home && w.circuit && !w.circuit_long);
     CHECK(w.zone == 1u << 3 && w.offset == (1u << 3 | 1u << 4) && w.interface == 1u << 4);
     CHECK(w.measuring == 0);
 
     /* The home from a path; a document's replaces it, and stays. */
     request(&m, 0x03, "h/77/z/5/act", NULL, NULL, 0);
     up(3, &m, 2);
-    CHECK(local_system_missing_get(&w) && !w.home && w.zone == 0);
+    CHECK(bridge_system_missing_get(&w) && !w.home && w.zone == 0);
     uint8_t s[SYSTEM_SAVE_LEN];
     system_save(s);
     CHECK(s[1] == 1 && s[2] == 77);
@@ -1381,7 +1381,7 @@ static void test_learn(void) {
     tlv(&m, 0x015C, 1234, 4);
     tlv(&m, 0x015E, 0x0505, 2);
     device_document(3, "d/VA1234567890/config", &m);
-    CHECK(local_device_offset_get(3, &c100) && c100 == -70 && !local_device_interface_get(3, &id));
+    CHECK(bridge_device_offset_get(3, &c100) && c100 == -70 && !bridge_device_interface_get(3, &id));
     request(&m, 0x03, "h/77/z/5/act", NULL, NULL, 0);
     up(3, &m, 3);
     system_save(s);
@@ -1394,7 +1394,7 @@ static void test_learn(void) {
     opt(&m, 27, 0x12); /* Block1 NUM 1 */
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(4, &m);
-    CHECK(!local_device_offset_get(4, &c100));
+    CHECK(!bridge_device_offset_get(4, &c100));
 
     /* The thermostat's: no offset set, and its interface. */
     tlv(&m, 0x0143, 0, 1);
@@ -1403,8 +1403,8 @@ static void test_learn(void) {
     tlv(&m, 0x015E, 0x0305, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(4, &m);
-    CHECK(local_device_offset_get(4, &c100) && c100 == 0);
-    CHECK(local_device_interface_get(4, &id) && id == 71);
+    CHECK(bridge_device_offset_get(4, &c100) && c100 == 0);
+    CHECK(bridge_device_interface_get(4, &id) && id == 71);
 
     /* Its report changes the interface, but not to one that is none. */
     static const uint16_t none[] = {0, 112, 200, 0x7FFF};
@@ -1412,34 +1412,34 @@ static void test_learn(void) {
         tlv(&m, 0x015D, none[i], 2);
         request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
         up(4, &m, 4);
-        CHECK(local_device_interface_get(4, &id) && id == 71);
+        CHECK(bridge_device_interface_get(4, &id) && id == 71);
     }
     tlv(&m, 0x015D, 80, 1);
     request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
     up(4, &m, 5);
-    CHECK(local_device_interface_get(4, &id) && id == 80);
+    CHECK(bridge_device_interface_get(4, &id) && id == 80);
 
     /* The circuit: one that goes on in more blocks is not kept. */
-    CHECK(local_system_missing_get(&w) && w.circuit);
+    CHECK(bridge_system_missing_get(&w) && w.circuit);
     tlv(&m, 0x2040, 4800, 2);
     opt(&m, 23, 0x0B); /* Block2 NUM 0, more, 128 */
     device_document(4, "h/1234/c/1/config", &m);
-    CHECK(local_system_missing_get(&w) && w.circuit && w.circuit_long);
+    CHECK(bridge_system_missing_get(&w) && w.circuit && w.circuit_long);
     tlv(&m, 0x2040, 4800, 2);
     opt(&m, 23, 0x03);
     device_document(4, "h/1234/c/1/config", &m);
     /* Reading it, the thermostat is what drives the boiler. Whether it
      * drives the hot water too is not known: its document did not say. */
-    CHECK(local_system_missing_get(&w) && w.devices == 2 && !w.circuit && !w.circuit_long);
-    CHECK(!w.source && w.hot_water && local_system_heat_source_get() == 4);
+    CHECK(bridge_system_missing_get(&w) && w.devices == 2 && !w.circuit && !w.circuit_long);
+    CHECK(!w.source && w.hot_water && bridge_system_heat_source_get() == 4);
     tlv(&m, 0x0143, 0, 1);
     tlv(&m, 0x015D, 80, 2);
     tlv(&m, 0x015E, 0x0305, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(4, &m);
     uint8_t hot = 0;
-    CHECK(local_system_hot_water_device_get(&hot) && hot == LOCAL_DEVICE_NONE);
-    CHECK(!local_system_missing_get(&w));
+    CHECK(bridge_system_hot_water_device_get(&hot) && hot == BRIDGE_DEVICE_NONE);
+    CHECK(!bridge_system_missing_get(&w));
     system_save(s);
     CHECK(s[6] == 1 && s[7] == 5 && s[8] == 0x20 && s[9] == 0x40 && s[11] == 0x12);
     /* A higher numbered circuit leaves it. */
@@ -1456,20 +1456,20 @@ static void test_learn(void) {
     memcpy(s2, s, sizeof s);
     s2[8u + SYSTEM_CIRCUIT_MAX + 1u] = 112; /* the thermostat's 015d */
     CHECK(!system_load(s2, sizeof s2) && !system_load(s, sizeof s - 1u));
-    CHECK(local_device_interface_get(4, &id) && id == 80);
+    CHECK(bridge_device_interface_get(4, &id) && id == 80);
 
     /* The slot goes to another device. */
     system_device_clear(3);
     system_device_clear(4);
-    CHECK(!local_device_offset_get(3, &c100) && !local_device_interface_get(4, &id));
-    CHECK(system_load(s, sizeof s) && local_device_offset_get(3, &c100) && c100 == -70);
-    CHECK(local_device_interface_get(4, &id) && id == 80);
+    CHECK(!bridge_device_offset_get(3, &c100) && !bridge_device_interface_get(4, &id));
+    CHECK(system_load(s, sizeof s) && bridge_device_offset_get(3, &c100) && c100 == -70);
+    CHECK(bridge_device_interface_get(4, &id) && id == 80);
     system_save(s2);
     CHECK(memcmp(s, s2, sizeof s) == 0);
 
     /* A removed device is not missed. */
-    device_zone_set(61, 0, LOCAL_KIND_VALVE);
-    CHECK(!local_system_missing_get(&w) && w.devices == 2);
+    device_zone_set(61, 0, BRIDGE_KIND_VALVE);
+    CHECK(!bridge_system_missing_get(&w) && w.devices == 2);
 }
 
 /* A report with the temperature and the one before the offset. */
@@ -1489,9 +1489,9 @@ static void test_learn_offset(void) {
     /* Three that agree on a tenth, each 0.01 to 0.03 C off. */
     reads(3, "d/VA1234567890/sen", 2000, 2157);
     reads(3, "d/VA1234567890/sen", 2010, 2172);
-    CHECK(!local_device_offset_get(3, &c100));
+    CHECK(!bridge_device_offset_get(3, &c100));
     reads(3, "d/VA1234567890/sen", 2020, 2180);
-    CHECK(local_device_offset_get(3, &c100) && c100 == -160);
+    CHECK(bridge_device_offset_get(3, &c100) && c100 == -160);
     /* One that does not fit a tenth counts for nothing; one that differs
      * starts again. */
     reads(4, "d/VA1234567891/sen", 2180, 2000);
@@ -1499,31 +1499,31 @@ static void test_learn_offset(void) {
     reads(4, "d/VA1234567891/sen", 2180, 2000);
     reads(4, "d/VA1234567891/sen", 2000, 2000);
     reads(4, "d/VA1234567891/sen", 2000, 2001);
-    CHECK(!local_device_offset_get(4, &c100));
+    CHECK(!bridge_device_offset_get(4, &c100));
     reads(4, "d/VA1234567891/sen", 2003, 2000);
-    CHECK(local_device_offset_get(4, &c100) && c100 == 0);
+    CHECK(bridge_device_offset_get(4, &c100) && c100 == 0);
     /* The document's, and a change of it in the readings. */
     tlv(&m, 0x0143, 0, 1);
     tlv(&m, 0x0140, 0x00B4, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(4, &m);
-    CHECK(local_device_offset_get(4, &c100) && c100 == 180);
+    CHECK(bridge_device_offset_get(4, &c100) && c100 == 180);
     for (unsigned i = 0; i < 3u; i++) {
         reads(4, "d/VA1234567891/sen", 2100, 2000);
     }
-    CHECK(local_device_offset_get(4, &c100) && c100 == 100);
+    CHECK(bridge_device_offset_get(4, &c100) && c100 == 100);
     /* A sensor's do not tell it. */
     for (unsigned i = 0; i < 5u; i++) {
         reads(5, "d/SU1234567892/sen", 2000, 2000);
     }
-    CHECK(!local_device_offset_get(5, &c100));
+    CHECK(!bridge_device_offset_get(5, &c100));
     /* A device that holds no document has none, unless it is known. */
     request(&m, 0x01, "d/SU1234567892/config", NULL, NULL, 0);
     up(5, &m, 2);
-    CHECK(local_device_offset_get(5, &c100) && c100 == 0 && system_is_blank(5));
+    CHECK(bridge_device_offset_get(5, &c100) && c100 == 0 && system_is_blank(5));
     request(&m, 0x01, "d/VA1234567891/config", NULL, NULL, 0);
     up(4, &m, 2);
-    CHECK(local_device_offset_get(4, &c100) && c100 == 100);
+    CHECK(bridge_device_offset_get(4, &c100) && c100 == 100);
 }
 
 /* The hot water is zone 0 on the air (PROTOCOL.md:376). */
@@ -1537,24 +1537,24 @@ static void test_learn_hot_water(void) {
     up(4, &m, 1);
     request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
     up(4, &m, 1);
-    CHECK(local_system_heat_source_get() == 4 && local_device_get(4)->zone == 0);
+    CHECK(bridge_system_heat_source_get() == 4 && bridge_device_get(4)->zone == 0);
     opt(&m, 4, 1);
     request(&m, 0x01, "d/RU1234567890/config", NULL, NULL, 0);
     up(4, &m, 10);
-    CHECK(!local_system_hot_water_device_get(&hot));
+    CHECK(!bridge_system_hot_water_device_get(&hot));
     opt(&m, 4, 1);
     request(&m, 0x01, "d/RU1234567890/config", NULL, NULL, 0);
     up(4, &m, 10u + SYSTEM_CYCLE_S);
-    CHECK(local_system_hot_water_device_get(&hot) && hot == LOCAL_DEVICE_NONE);
+    CHECK(bridge_system_hot_water_device_get(&hot) && hot == BRIDGE_DEVICE_NONE);
     /* A request for it tells otherwise, and no room of its number is made. */
     request(&m, 0x03, "h/7/z/0/act", NULL, NULL, 0);
     up(4, &m, 5000);
-    CHECK(local_system_hot_water_device_get(&hot) && hot == 4);
-    CHECK(local_device_get(4)->zone == 0 && local_zone_get(EXCHANGE_HOT_WATER) == NULL);
+    CHECK(bridge_system_hot_water_device_get(&hot) && hot == 4);
+    CHECK(bridge_device_get(4)->zone == 0 && bridge_zone_get(EXCHANGE_HOT_WATER) == NULL);
     /* The cloud's write, then a command to its device as lid=0. */
     cloud_hot_water_write(4, 0);
-    CHECK(local_hot_water_get() && local_hot_water_get()->on);
-    CHECK(exchange_command_send(0, LOCAL_COMMAND_HOT_WATER, 0, 5001) && sent.n == 1);
+    CHECK(bridge_hot_water_get() && bridge_hot_water_get()->on);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 5001) && sent.n == 1);
     CHECK(memmem(sent.b, sent.len, "lid=0", 5) != NULL);
     /* A zone it only heats, role 02, is not the one it is in. */
     tlv(&m, 0x0143, 0, 1);
@@ -1563,12 +1563,12 @@ static void test_learn_hot_water(void) {
     tlv(&m, 0x015E, 0x0B03, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(4, &m);
-    CHECK_EQ(local_device_get(4)->zone, 3);
+    CHECK_EQ(bridge_device_get(4)->zone, 3);
 }
 
 /* When it is logged, and the lists in it. */
 static void test_learn_log(void) {
-    struct local_system_missing w;
+    struct bridge_system_missing w;
     struct msg                 m = {0};
     fresh();
     uint32_t t = 0xFFFFFF00u; /* the clock wraps on the way */
@@ -1604,7 +1604,7 @@ static void test_config_blocks(void) {
     tlv(&m, 0x015E, 0x0104, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(3, &m);
-    CHECK_EQ(local_device_get(3)->zone, 4);
+    CHECK_EQ(bridge_device_get(3)->zone, 4);
     /* The cloud's write, block 3 (Block1 NUM 3), holding bytes that read as
      * a zone record for zone 5: not taken. */
     struct coap_writer w;
@@ -1618,7 +1618,7 @@ static void test_config_blocks(void) {
     CHECK(!w.overflow);
     m.len = w.len;
     down(3, &m);
-    CHECK_EQ(local_device_get(3)->zone, 4);
+    CHECK_EQ(bridge_device_get(3)->zone, 4);
     /* The answer to its own read, block 2 (Block2 NUM 2): not taken. */
     request(&m, 0x01, "d/VA1234567890/config", NULL, (const uint8_t *)"\x0A\x0B", 2);
     up(3, &m, 2);
@@ -1628,7 +1628,7 @@ static void test_config_blocks(void) {
     coap_payload(&w, body, sizeof body);
     m.len = w.len;
     down(3, &m);
-    CHECK_EQ(local_device_get(3)->zone, 4);
+    CHECK_EQ(bridge_device_get(3)->zone, 4);
     /* Block 0 with the record: taken. */
     request(&m, 0x01, "d/VA1234567890/config", NULL, (const uint8_t *)"\x0C", 1);
     up(3, &m, 3);
@@ -1638,7 +1638,7 @@ static void test_config_blocks(void) {
     coap_payload(&w, body, sizeof body);
     m.len = w.len;
     down(3, &m);
-    CHECK_EQ(local_device_get(3)->zone, 5);
+    CHECK_EQ(bridge_device_get(3)->zone, 5);
 }
 
 /* A zone push to the bridge, in the order the devices write it
@@ -1681,15 +1681,15 @@ static void test_push(void) {
     up(4, &m, 1);
     acts(4, "h/1234/z/6/act", 1);
     push_s(4, 6, 2, 2150, 2);
-    const struct local_zone *r = local_zone_get(6);
+    const struct bridge_zone *r = bridge_zone_get(6);
     CHECK(r && r->target_c100 == 2150);
-    CHECK(exchange_command_send(6, LOCAL_COMMAND_TARGET, 2200, 3)); /* the block is known */
+    CHECK(exchange_command_send(6, BRIDGE_COMMAND_TARGET, 2200, 3)); /* the block is known */
     /* Another device of the zone, or one the list does not have: not read. */
     fresh();
     acts(4, "h/1234/z/6/act", 1);
     push_s(5, 6, 2, 2300, 4);
     push_s(62, 6, 2, 2300, 4);
-    CHECK(!exchange_command_send(6, LOCAL_COMMAND_TARGET, 2200, 5) && exchange_counts()->pushes == 0);
+    CHECK(!exchange_command_send(6, BRIDGE_COMMAND_TARGET, 2200, 5) && exchange_counts()->pushes == 0);
     /* The measures. */
     request(&m, 0x03, "d/VA1234567890/sen", NULL, NULL, 0);
     up(4, &m, 6);
@@ -1701,7 +1701,7 @@ static void test_push(void) {
     tlv(&m, 0x0135, 500, 2);
     request(&m, 0x03, "z/p", "lid=6", NULL, 0);
     exchange_push_receive(a, m.b, m.len, 7);
-    r = local_zone_get(6);
+    r = bridge_zone_get(6);
     CHECK(r && r->zone_temp_c100 == 1985 && r->demand == 42);
     /* Bad zones. */
     push_s(4, 0, 2, 2300, 8);
@@ -1723,7 +1723,7 @@ static void test_empty_state(void) {
     coap_begin(&w, m.b, sizeof m.b, 2, 0x45, 0x1234, (const uint8_t *)"\x01\x02", 2);
     m.len = w.len;
     down(5, &m);
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2150, 11) && sent.n == 1);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 11) && sent.n == 1);
 }
 
 static void sent_ids(uint16_t *mid, uint8_t tok[4]) {
@@ -1742,7 +1742,7 @@ static bool answer_code(uint8_t slot, uint16_t mid, uint8_t code, uint32_t t) {
 static void test_resend(void) {
     fresh();
     cloud_room_write(5, 3, 0);
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2150, 100) && sent.n == 1);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 100) && sent.n == 1);
     uint8_t  first[128];
     size_t   fl = sent.len;
     uint16_t mid, mid2;
@@ -1758,7 +1758,7 @@ static void test_resend(void) {
         CHECK_EQ(exchange_counts()->given_up, t >= 330u);
     }
     /* An answer ends it, also one to a repeat. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2200, 700) && sent.n == 6);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 700) && sent.n == 6);
     exchange_poll(710, false);
     CHECK_EQ(sent.n, 7);
     sent_ids(&mid, tok);
@@ -1767,9 +1767,9 @@ static void test_resend(void) {
     CHECK_EQ(sent.n, 7);
     /* Only the newest goes again; the first one's late answer does not end
      * it. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 1800, 1000));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1800, 1000));
     sent_ids(&mid, tok);
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 1900, 1001) && sent.n == 9);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1001) && sent.n == 9);
     sent_ids(&mid2, tok);
     CHECK(answer_code(5, mid, 0x44, 1002));
     exchange_poll(1011, false);
@@ -1784,7 +1784,7 @@ static void test_resend(void) {
     CHECK(mid2 != mid);
     /* The owner's older block meanwhile is not taken; its dial is. */
     push_s(5, 3, 2, 1800, 1032);
-    CHECK_EQ(local_zone_get(3)->target_c100, 2000);
+    CHECK_EQ(bridge_zone_get(3)->target_c100, 2000);
     exchange_poll(1071, false);
     CHECK_EQ(sent.n, 12);
     struct msg m = {0};
@@ -1792,16 +1792,16 @@ static void test_resend(void) {
     tlv(&m, 0x6240, 2, 1);
     request(&m, 0x03, "h/1234/z/3/overlay", NULL, NULL, 0);
     up(5, &m, 1072);
-    CHECK_EQ(local_zone_get(3)->target_c100, 2300);
+    CHECK_EQ(bridge_zone_get(3)->target_c100, 2300);
     exchange_poll(1500, false);
     CHECK_EQ(sent.n, 12);
     /* So does the server's own write. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 1900, 1600) && sent.n == 13);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1600) && sent.n == 13);
     cloud_room_write(5, 3, 0);
     exchange_poll(1700, false);
     CHECK_EQ(sent.n, 13);
     /* A refusal gives it up at once; a full radio queue only waits. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 1900, 1800) && sent.n == 14);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1800) && sent.n == 14);
     sent.refuse = true;
     exchange_poll(1810, false);
     sent.refuse = false;
@@ -1850,9 +1850,9 @@ static void test_ask(void) {
     CHECK_EQ(exchange_counts()->told, 1);
     exchange_poll(20000, true);
     CHECK_EQ(sent.n, 4);
-    CHECK(local_zone_get(3) && local_zone_get(3)->target_c100 == 1850);
+    CHECK(bridge_zone_get(3) && bridge_zone_get(3)->target_c100 == 1850);
     /* A command given up leaves the zone unknown: it is read again. */
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2100, 20001) && sent.n == 5);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2100, 20001) && sent.n == 5);
     sent_ids(&mid, tok);
     CHECK(answer_code(5, mid, 0x84, 20002));
     exchange_poll(20010, true);

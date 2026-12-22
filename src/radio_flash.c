@@ -21,8 +21,8 @@
 #include "network.h"
 #include "watchdog.h"
 
-#if LOCAL_FRAMEWORK
-#include "framework.h"
+#if BRIDGE_FRAMEWORK
+#include "bridge_network.h"
 #include "local_protocol.h"
 #endif
 
@@ -121,8 +121,8 @@ bool radio_update_op(struct fwupd_op *op) {
 bool flash_ready; /* flash_boot() succeeded: the records may be read and written */
 
 /* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
- * and the counter log, keep the identity, restart. With the local framework
- * the zones and all that belongs to them go first (framework/storage/snapshot.h),
+ * and the counter log, keep the identity, restart. With the bridge framework
+ * the zones and all that belongs to them go first (bridge/storage/snapshot.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were
  * used and 8 s at worst). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
@@ -131,24 +131,24 @@ bool flash_ready; /* flash_boot() succeeded: the records may be read and written
  * ("network: no network record"), or whatever survived a failed one. */
 #define FACTORY_LOG_MS 200u /* time for the debugger to read the last RTT lines */
 
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
 /* How long the net task has to clear the local protocol's keys before the
  * radio task does it: the net task looks at every pass of its loop. */
-#define LOCAL_RESET_WAIT_MS 1000u
+#define BRIDGE_RESET_WAIT_MS 1000u
 
 /* The local protocol's keys and pairings go (src/local_protocol.h). With
  * everything, the zones, their schedules, the time zone and what was learned
  * about the devices go too. */
-static bool local_clear(bool everything) {
+static bool bridge_clear(bool everything) {
     LOG("reset: clearing the local protocol's pairings%s",
         everything ? ", the zones and what was learned about the devices" : "");
     local_protocol_reset_request(everything);
-    for (unsigned waited = 0; !local_kvs_reset_is_applied() && waited < LOCAL_RESET_WAIT_MS;
+    for (unsigned waited = 0; !bridge_kvs_reset_is_applied() && waited < BRIDGE_RESET_WAIT_MS;
          waited += 10u) {
         vTaskDelay(pdMS_TO_TICKS(10));
         watchdog_checkin(WDG_RADIO);
     }
-    return framework_reset(everything, xTaskGetTickCount());
+    return bridge_reset(everything, xTaskGetTickCount());
 }
 #endif
 
@@ -162,8 +162,8 @@ void factory_reset(void) {
     bool ok = true;
     /* The network last: after a power cut before it the devices are still
      * paired, and holding the button again finishes the reset. */
-#if LOCAL_FRAMEWORK
-    ok = local_clear(true);
+#if BRIDGE_FRAMEWORK
+    ok = bridge_clear(true);
 #endif
     ok = network_factory_reset() && ok;
     LOG("factory reset: %s; restarting",

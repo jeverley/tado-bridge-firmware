@@ -90,11 +90,11 @@
 
 #include "radio_internal.h"
 
-#if LOCAL_FRAMEWORK
-#include "framework.h"
-#define FRAMEWORK_DUE(now) framework_flash_is_due((uint32_t)(now))
+#if BRIDGE_FRAMEWORK
+#include "bridge_network.h"
+#define BRIDGE_DUE(now) bridge_flash_is_due((uint32_t)(now))
 #else
-#define FRAMEWORK_DUE(now) false
+#define BRIDGE_DUE(now) false
 #endif
 
 #include "airtime.h"
@@ -646,9 +646,9 @@ void radio_task_run(void) {
     /* Before the session's first GET d/<IB>/config (#59), which waits for
      * etag_ready(). Reads only. */
     etag_flash_boot(flash_ok);
-#if LOCAL_FRAMEWORK
-    /* The net task waits for it (local_kvs_is_ready()). Reads only. */
-    framework_flash_boot(flash_ok);
+#if BRIDGE_FRAMEWORK
+    /* The net task waits for it (bridge_kvs_is_ready()). Reads only. */
+    bridge_flash_boot(flash_ok);
 #endif
     /* Before network_boot(), which binds it to the network (#61). Reads
      * only. */
@@ -789,7 +789,7 @@ void radio_task_run(void) {
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
                  || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
-                 || FRAMEWORK_DUE(now));
+                 || BRIDGE_DUE(now));
         if (flash_due && flash_quiet()) {
             flash_due = false;
             flash_check();
@@ -818,15 +818,15 @@ void radio_task_run(void) {
         if (devlist_due((uint32_t)now, pairing) && flash_quiet()) {
             devlist_flash_run((uint32_t)now, pairing);
         }
-#if LOCAL_FRAMEWORK
-        if (framework_flash_is_due((uint32_t)now) && flash_quiet()) {
-            framework_flash_run((uint32_t)now);
+#if BRIDGE_FRAMEWORK
+        if (bridge_flash_is_due((uint32_t)now) && flash_quiet()) {
+            bridge_flash_run((uint32_t)now);
         }
 #endif
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
                  || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
-                 || FRAMEWORK_DUE(now));
+                 || BRIDGE_DUE(now));
         if (quiet()) {
             if ((int32_t)(now - next_health) >= 0) {
                 next_health = now + pdMS_TO_TICKS(HEALTH_PERIOD_MS);

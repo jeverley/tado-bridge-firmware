@@ -1096,8 +1096,8 @@ static void test_zone(uint32_t *now_ms) {
     CHECK_EQ(link_stats()->zone_acks_queued, q0 + 1u);
     CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL - 1u);
     CHECK_EQ(link_uplink_peek(out, sizeof out), 0); /* not for the server */
-#if LOCAL_FRAMEWORK
-    /* For the local model: its address and the CoAP message, once. The one
+#if BRIDGE_FRAMEWORK
+    /* For the model: its address and the CoAP message, once. The one
      * before it was a member was not kept. */
     size_t          pl = link_push_peek(out, sizeof out);
     struct coap_msg pm;

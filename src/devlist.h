@@ -203,7 +203,7 @@ unsigned devlist_count(void);
  * there is none, or if the radio task changed the list while it was
  * copied (ask again). */
 bool devlist_entry(unsigned i, uint8_t iid[8]);
-/* The same, with the slot's state, for the local framework. */
+/* The same, with the slot's state, for the bridge framework. */
 struct devlist_slot {
     uint8_t iid[8];
     uint8_t serial[8]; /* tado's serial, packed (src/store.h, version 3); 0 unknown */
@@ -212,7 +212,7 @@ struct devlist_slot {
 };
 bool devlist_slot(unsigned i, struct devlist_slot *out);
 /* The device in slot i, with this interface identifier, names itself with
- * this packed serial (framework/messaging/exchange.c, from its d/<serial>/...
+ * this packed serial (bridge/messaging/exchange.c, from its d/<serial>/...
  * uplinks): handed to the radio task, which keeps it with the entry
  * (devlist_poll()). False if the handover is full (DEVLIST_SERIAL_QUEUE);
  * the device's next uplink tries again. A serial for a slot that since

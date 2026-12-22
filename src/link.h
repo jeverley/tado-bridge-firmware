@@ -225,10 +225,10 @@ bool link_downlink_put(const uint8_t *msg, size_t len);
 size_t link_uplink_peek(uint8_t *out, size_t cap);
 void   link_uplink_pop(void);
 
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
 /* The oldest zone push a member sent to the bridge itself (src/zone.h
  * ZONE_ANSWER): the member's link-local address and the CoAP message, for
- * the local model (framework/messaging/exchange.h exchange_push_receive()). Never the
+ * the model (bridge/messaging/exchange.h exchange_push_receive()). Never the
  * server's. One that finds the queue full is not kept: the next push
  * brings the zone's whole state again. */
 #define LINK_PUSH_HDR 16u

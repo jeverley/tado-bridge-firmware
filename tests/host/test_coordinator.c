@@ -1,10 +1,10 @@
 /* With no server (SERVER_MODE=none): what a device gets for each request
- * (framework/coordinator/request.h) and the time (coordinator/utc_clock.h). The
+ * (bridge/coordinator/request.h) and the time (coordinator/utc_clock.h). The
  * expected bytes follow freedo's docs/PROTOCOL.md, "Zone read path" and
  * "d/config write". */
 #include "coordinator/request.h"
 #include "coordinator/utc_clock.h"
-#include "local/coord_sntp.h"
+#include "board/coord_sntp.h"
 
 #include "test.h"
 

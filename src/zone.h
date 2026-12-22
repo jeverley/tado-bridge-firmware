@@ -143,7 +143,7 @@ void zone_inspect(const uint8_t    *dg,
 
 /* The answer to a datagram zone_inspect() found ZONE_ANSWER: the CoAP ACK
  * 2.04 with the request's Message ID and token, Content-Format 42 and no
- * payload (framework/include/coap.h coap_reply(), as stock answers), in a context-0
+ * payload (bridge/include/coap.h coap_reply(), as stock answers), in a context-0
  * datagram from own_wire to dst_wire (the request's L2 sender) with the
  * UDP ports swapped (lowpan_build_udp_ctx0()). At most ZONE_ACK_MAX bytes,
  * one Data frame. Returns its length, or 0 if n is not ZONE_ANSWER or cap

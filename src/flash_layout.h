@@ -12,9 +12,9 @@
  * src/devlist.c), the update in the slots or the boot state, so none can
  * reach another's sectors. The identity sectors, the server record
  * sectors (0x10C000-0x10DFFF, #93) and 0x132000-0x1FFFFF lie in no area
- * and are never written by the firmware (#21, #93). The local
+ * and are never written by the firmware (#21, #93). The bridge
  * framework's record (0x10E000-0x10FFFF) is written only by a
- * LOCAL_FRAMEWORK=1 image, the zones'
+ * BRIDGE_FRAMEWORK=1 image, the zones'
  * schedules (0x110000-0x131FFF) only by a SERVER_MODE=none image.
  *
  * Erase unit 4 KB sector, program unit 256-byte page (mx25r1635f.txt:219,
@@ -101,18 +101,18 @@
 #define FLASH_SRV_A 0x10C000u
 #define FLASH_SRV_B 0x10D000u
 
-/* The local framework's record, slots A and B (docs/local-framework.md,
- * framework/storage/kvs.h): the key-value store, of what the framework
+/* The bridge framework's record, slots A and B (docs/bridge.md,
+ * bridge/storage/kvs.h): the key-value store, of what the framework
  * learned and a local protocol's keys. Its own writable area, so its writes
  * can never reach another record. Only an image built with
- * LOCAL_FRAMEWORK=1 selects the area; every other image never writes there. Blank in the bench
+ * BRIDGE_FRAMEWORK=1 selects the area; every other image never writes there. Blank in the bench
  * unit's stock image (docs/design.md, #37 notes: nothing after 0x102FFF holds data, the counter log
  * aside); whatever another firmware left there is not taken for a record (magic, version, length
  * and CRC-32 must match). */
 #define FLASH_LOCAL_A 0x10E000u
 #define FLASH_LOCAL_B 0x10F000u
 
-/* The zones' schedules with no server (framework/storage/schedule_store.h): two
+/* The zones' schedules with no server (bridge/storage/schedule_store.h): two
  * sectors for each of 17 zones, so that an edit writes only its own zone
  * and a power cut leaves the schedule before. Only a SERVER_MODE=none image
  * selects the area. Blank in the bench unit's stock image, as above. */

@@ -1,4 +1,4 @@
-/* Host tests for framework/messaging/coap.c: the bridge's answer to tanoclo's PUT d/config
+/* Host tests for bridge/messaging/coap.c: the bridge's answer to tanoclo's PUT d/config
  * (refs #19), with option 12 = 42 as stock answers (#59). The request and
  * answer bytes come from tanoclo's own codec
  * (ws-server/lib/coap.js buildRequest and buildAck, with the options and TLV

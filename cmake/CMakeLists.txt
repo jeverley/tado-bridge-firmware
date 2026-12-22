@@ -24,7 +24,7 @@ set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/mbedtls")
 # below. Passed to every application source as SERVER_MODE_TADO=0 or 1
 # (src/server_mode.h). `none` is no server at all: the bridge runs its
 # network itself (docs/coordinator.md, SERVER_MODE_NONE=1), which needs
-# LOCAL_FRAMEWORK=1. From the top-level Makefile: `make SERVER_MODE=tado
+# BRIDGE_FRAMEWORK=1. From the top-level Makefile: `make SERVER_MODE=tado
 # SERVER_CA_PEM=<root>` (docs/build.md "Build options").
 set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default), tado (tado's cloud directly) or none")
 set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado none)
@@ -404,32 +404,32 @@ endforeach()
 include(${FAMILY_CMAKE})
 
 ################################################################################
-# The local framework (docs/local-framework.md): ON keeps what the devices
+# The bridge framework (docs/bridge.md): ON keeps what the devices
 # report in the bridge, with a status page, beside a server or with none
 # (SERVER_MODE=none needs it). Passed to every application source as
-# LOCAL_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
-# `make LOCAL_FRAMEWORK=1`.
-option(LOCAL_FRAMEWORK "The local framework: the home's state kept in the bridge" OFF)
-string(TOUPPER "${LOCAL_FRAMEWORK}" local_framework_on)
-if(local_framework_on STREQUAL "ON" OR local_framework_on STREQUAL "1" OR local_framework_on STREQUAL "TRUE")
-    set(LOCAL_FRAMEWORK_DEF 1)
-    message("Local framework: ON (LOCAL_FRAMEWORK=1): local model, status page, its own record in flash")
-elseif(local_framework_on STREQUAL "OFF" OR local_framework_on STREQUAL "0" OR local_framework_on STREQUAL "FALSE")
-    set(LOCAL_FRAMEWORK_DEF 0)
+# BRIDGE_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
+# `make BRIDGE_FRAMEWORK=1`.
+option(BRIDGE_FRAMEWORK "The bridge framework: the home's state kept in the bridge" OFF)
+string(TOUPPER "${BRIDGE_FRAMEWORK}" bridge_framework_on)
+if(bridge_framework_on STREQUAL "ON" OR bridge_framework_on STREQUAL "1" OR bridge_framework_on STREQUAL "TRUE")
+    set(BRIDGE_FRAMEWORK_DEF 1)
+    message("Bridge framework: ON (BRIDGE_FRAMEWORK=1): model, status page, its own record in flash")
+elseif(bridge_framework_on STREQUAL "OFF" OR bridge_framework_on STREQUAL "0" OR bridge_framework_on STREQUAL "FALSE")
+    set(BRIDGE_FRAMEWORK_DEF 0)
 else()
-    message(FATAL_ERROR "LOCAL_FRAMEWORK '${LOCAL_FRAMEWORK}' must be ON or OFF (1 or 0)")
+    message(FATAL_ERROR "BRIDGE_FRAMEWORK '${BRIDGE_FRAMEWORK}' must be ON or OFF (1 or 0)")
 endif()
-if(SERVER_MODE_NONE_DEF AND NOT LOCAL_FRAMEWORK_DEF)
-    message(FATAL_ERROR "SERVER_MODE=none needs LOCAL_FRAMEWORK=1")
+if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_FRAMEWORK_DEF)
+    message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_FRAMEWORK=1")
 endif()
-# Its commands pushed to the zone's owner (framework/messaging/exchange.h
-# "Commands"); 0 logs and refuses them. `make LOCAL_SEND=1`.
-set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
-if(NOT LOCAL_SEND MATCHES "^[01]$")
-    message(FATAL_ERROR "LOCAL_SEND '${LOCAL_SEND}' must be 0 or 1")
+# Its commands pushed to the zone's owner (bridge/messaging/exchange.h
+# "Commands"); 0 logs and refuses them. `make BRIDGE_SEND=1`.
+set(BRIDGE_SEND 0 CACHE STRING "The bridge framework's commands sent to the devices (0 or 1)")
+if(NOT BRIDGE_SEND MATCHES "^[01]$")
+    message(FATAL_ERROR "BRIDGE_SEND '${BRIDGE_SEND}' must be 0 or 1")
 endif()
-if(LOCAL_SEND AND NOT LOCAL_FRAMEWORK_DEF)
-    message(FATAL_ERROR "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1: the commands it sends are the framework's")
+if(BRIDGE_SEND AND NOT BRIDGE_FRAMEWORK_DEF)
+    message(FATAL_ERROR "BRIDGE_SEND=1 needs BRIDGE_FRAMEWORK=1: the commands it sends are the framework's")
 endif()
 
 # Linker setup
@@ -551,7 +551,7 @@ add_executable(${BINARY}
     ../src/entropy.c
     ../src/rng.c
     ../src/mbed_heap.c
-    ../framework/messaging/coap.c
+    ../bridge/messaging/coap.c
     ../src/bridge_cmd.c
     ../src/members.c
     ../src/session_req.c
@@ -592,14 +592,14 @@ add_executable(${BINARY}
 # The server session, or with no server what stands in for it.
 if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
-        ../framework/coordinator/request.c
-        ../framework/coordinator/zone_config.c
-        ../framework/coordinator/time_zone.c
-        ../framework/coordinator/schedule.c
-        ../framework/storage/schedule_store.c
-        ../framework/coordinator/utc_clock.c
-        ../src/local/coord_sntp.c
-        ../src/local/coord_port.c
+        ../bridge/coordinator/request.c
+        ../bridge/coordinator/zone_config.c
+        ../bridge/coordinator/time_zone.c
+        ../bridge/coordinator/schedule.c
+        ../bridge/storage/schedule_store.c
+        ../bridge/coordinator/utc_clock.c
+        ../src/board/coord_sntp.c
+        ../src/board/coord_port.c
         ../src/update_direct/coord_update.c
         ../src/update_direct/coord_update_port.c
         ../src/update_direct/coord_update_sig.c
@@ -620,39 +620,39 @@ if(SERVER_MODE_TADO_DEF)
     target_sources(${BINARY} PRIVATE ../src/cloud_guard.c)
 endif()
 
-# The local framework (framework/, docs/framework-library.md), this board's
-# side of it (src/local) and the status page's port. The local coordinator is
+# The bridge framework (bridge/, docs/bridge-framework.md), this board's
+# side of it (src/local) and the status page's port. The coordinator is
 # above, with no server.
-if(LOCAL_FRAMEWORK_DEF)
+if(BRIDGE_FRAMEWORK_DEF)
     target_sources(${BINARY} PRIVATE
-        ../framework/framework.c
-        ../framework/command.c
-        ../framework/local.c
-        ../framework/local_configure.c
-        ../framework/model/device_slot.c
-        ../framework/storage/snapshot.c
-        ../framework/storage/kvs.c
-        ../framework/model/system.c
-        ../framework/messaging/exchange.c
-        ../framework/model/device.c
-        ../framework/model/zone.c
-        ../framework/status/status_page.c
-        ../src/local/local_port.c
-        ../src/local/no_protocol.c
-        ../src/local/port_flash.c
+        ../bridge/bridge_network.c
+        ../bridge/command.c
+        ../bridge/bridge.c
+        ../bridge/bridge_configure.c
+        ../bridge/model/device_slot.c
+        ../bridge/storage/snapshot.c
+        ../bridge/storage/kvs.c
+        ../bridge/model/system.c
+        ../bridge/messaging/exchange.c
+        ../bridge/model/device.c
+        ../bridge/model/zone.c
+        ../bridge/status/status_page.c
+        ../src/board/port.c
+        ../src/board/no_protocol.c
+        ../src/board/port_flash.c
         ../src/status/status_tcp.c
     )
 endif()
 # Only the framework's own files see its other headers.
 get_target_property(FRAMEWORK_SRCS ${BINARY} SOURCES)
-list(FILTER FRAMEWORK_SRCS INCLUDE REGEX "^\\.\\./framework/")
+list(FILTER FRAMEWORK_SRCS INCLUDE REGEX "^\\.\\./bridge/")
 set_source_files_properties(${FRAMEWORK_SRCS} PROPERTIES
-    INCLUDE_DIRECTORIES "${REPO_ROOT}/framework")
+    INCLUDE_DIRECTORIES "${REPO_ROOT}/bridge")
 
 target_include_directories(${BINARY} PRIVATE
     ${OPENCM3_DIR}/include
     ../src
-    ../framework/include # all that the firmware sees of it
+    ../bridge/include # all that the firmware sees of it
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F
     ${LWIP_DIR}/src/include
@@ -673,9 +673,9 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_PSA=${RADIO_PSA_DEF}
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
-    LOCAL_FRAMEWORK=${LOCAL_FRAMEWORK_DEF}
-    FRAMEWORK_COORDINATOR=${SERVER_MODE_NONE_DEF}
-    FRAMEWORK_SEND=${LOCAL_SEND}
+    BRIDGE_FRAMEWORK=${BRIDGE_FRAMEWORK_DEF}
+    BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
+    BRIDGE_SEND=${BRIDGE_SEND}
     MBEDTLS_CONFIG_FILE="tado_mbedtls_config.h"
 )
 

@@ -70,9 +70,9 @@
 #include "cloud_guard.h"
 #endif
 
-#if LOCAL_FRAMEWORK
-#include "framework.h"
-#include "framework_port.h"
+#if BRIDGE_FRAMEWORK
+#include "bridge_network.h"
+#include "bridge_port.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -1361,9 +1361,10 @@ static void on_message(const uint8_t *d, size_t n) {
                 path);
             return;
         }
-#if LOCAL_FRAMEWORK
-        /* The framework reads the zone state the server writes (framework/include/framework.h). */
-        framework_downlink_receive(d + 3, d + FRAME_HDR, clen);
+#if BRIDGE_FRAMEWORK
+        /* The framework reads the zone state the server writes (bridge/include/bridge_network.h).
+         */
+        bridge_downlink_receive(d + 3, d + FRAME_HDR, clen);
 #endif
         bool queued = link_downlink_put(d, FRAME_HDR + clen);
         radio_notify_link();
@@ -1520,8 +1521,8 @@ static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
         uplink_hold_count(&up_hold));
 }
 
-#if LOCAL_FRAMEWORK
-/* The framework's own message to a device (framework/include/framework_port.h): the
+#if BRIDGE_FRAMEWORK
+/* The framework's own message to a device (bridge/include/bridge_port.h): the
  * bridge's own downlink, through the radio task's queue as the cloud's are,
  * and only to a device of our network (src/members.h). */
 bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
@@ -1568,15 +1569,15 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
         return true;
     }
 #endif
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
     /* The framework reads the device's reports on the way
-     * (framework/include/framework.h), with or without a session. */
+     * (bridge/include/bridge_network.h), with or without a session. */
     {
         size_t cl = n >= FRAME_HDR ? (size_t)(msg[26] << 8 | msg[27]) : 0u;
         /* The answer to a message of the framework's own is not relayed:
          * the server never sent that request. */
         if (n >= FRAME_HDR && cl <= n - FRAME_HDR
-            && framework_uplink_receive(msg + 3, msg + FRAME_HDR, cl, now_ms())) {
+            && bridge_uplink_receive(msg + 3, msg + FRAME_HDR, cl, now_ms())) {
             return true;
         }
     }
@@ -1631,8 +1632,8 @@ void session_log_minute(void) {
         (unsigned long)own_fw);
     down_fw = up_fw = own_fw = 0;
 #endif
-#if LOCAL_FRAMEWORK
-    framework_minute_log();
+#if BRIDGE_FRAMEWORK
+    bridge_minute_log();
 #endif
 }
 

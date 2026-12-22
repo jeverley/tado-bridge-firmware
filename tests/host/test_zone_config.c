@@ -1,4 +1,4 @@
-/* Host test for framework/coordinator/zone_config.c: zones set up with no server.
+/* Host test for bridge/coordinator/zone_config.c: zones set up with no server.
  * The device's document is the cloud's, from freedo
  * (tado/build_resources_test.go captureConfigBody, with made-up numbers);
  * the zones' follow tado/build_zone_config_test.go, which pins them to the
@@ -12,7 +12,7 @@ int feed_main(void);
 #include "coordinator/zone_config.h"
 #include "storage/schedule_store.h"
 
-bool framework_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
     return exchange_program_set(zone, on, c100, resume, 0);
 }
 
@@ -119,7 +119,7 @@ static bool            get(uint8_t slot, const char *path, const uint8_t *tag, i
 static uint8_t doc[2048], etag[8];
 static size_t  doc_len;
 static bool    read_doc(uint8_t slot, const char *path, const uint8_t *tag) {
-    const bool     sensor = local_device_get(slot)->kind == LOCAL_KIND_SENSOR;
+    const bool     sensor = bridge_device_get(slot)->kind == BRIDGE_KIND_SENSOR;
     const unsigned size   = sensor ? 64u : 128u;
     doc_len               = 0;
     for (unsigned n = 0; n < 16u; n++) {
@@ -225,11 +225,11 @@ static void test_from_nothing(void) {
     CHECK(!get(1, "d/VA1234567891/config", NULL, 3));
     CHECK_EQ(zone_config_create("Lounge", &a), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_create("Study", &b), ZONE_CONFIG_OK);
-    CHECK(a == 1 && b == 2 && strcmp(local_zone_get(1)->name, "Lounge") == 0);
+    CHECK(a == 1 && b == 2 && strcmp(bridge_zone_get(1)->name, "Lounge") == 0);
     CHECK(!system_home_get(NULL));
     CHECK_EQ(zone_config_device_set(1, a), ZONE_CONFIG_OK);
     CHECK(system_home_get(NULL)); /* a home's number was made up */
-    CHECK(local_device_get(1)->zone == 1 && local_zone_get(1)->measuring == 1);
+    CHECK(bridge_device_get(1)->zone == 1 && bridge_zone_get(1)->measuring == 1);
     CHECK_EQ(role(1), 0x0D01);
     w_zone(L(1), L(1));
     CHECK(read_doc(1, "h/9/z/1/config", NULL));
@@ -286,7 +286,7 @@ static void test_from_nothing(void) {
     /* The chosen one moves away: the first that is left. */
     CHECK_EQ(zone_config_device_set(3, b), ZONE_CONFIG_OK);
     CHECK(role(3) == 0x0D02 && role(1) == 0x0D01 && role(2) == 0x0501);
-    CHECK_EQ(local_zone_get(1)->measuring, 1);
+    CHECK_EQ(bridge_zone_get(1)->measuring, 1);
 }
 
 static bool told_is(uint8_t slot, const uint8_t *body, size_t n) {
@@ -372,7 +372,7 @@ static void test_offsets_first(void) {
     CHECK_EQ(zone_config_device_set(1, 5), ZONE_CONFIG_NOT_LEARNED);
     CHECK_EQ(zone_config_device_set(4, 6), ZONE_CONFIG_NOT_LEARNED);
     CHECK_EQ(zone_config_measuring_set(5, 4), ZONE_CONFIG_NOT_LEARNED);
-    CHECK(local_device_get(1)->zone == 6 && local_device_get(4)->zone == 5);
+    CHECK(bridge_device_get(1)->zone == 6 && bridge_device_get(4)->zone == 5);
     /* Another zone's edit is free. */
     CHECK_EQ(zone_config_device_set(2, 6), ZONE_CONFIG_OK);
     for (unsigned i = 0; i < 3u; i++) {
@@ -401,26 +401,26 @@ static void test_refused(void) {
     CHECK_EQ(zone_config_measuring_set(z, 1), ZONE_CONFIG_NOT_IN_ZONE);
     CHECK_EQ(zone_config_name_set(9, "x"), ZONE_CONFIG_NO_ZONE);
     CHECK_EQ(zone_config_name_set(z, "Landing"), ZONE_CONFIG_OK);
-    CHECK(strcmp(local_zone_get(z)->name, "Landing") == 0);
+    CHECK(strcmp(bridge_zone_get(z)->name, "Landing") == 0);
     CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_HAS_DEVICES);
     CHECK_EQ(zone_config_delete(9), ZONE_CONFIG_NO_ZONE);
     /* Deleted once empty; the next of its number is another room. */
     CHECK_EQ(zone_config_create("Attic", &y), ZONE_CONFIG_OK);
-    uint8_t gen = local_zone_get(y)->gen, again = 0;
+    uint8_t gen = bridge_zone_get(y)->gen, again = 0;
     CHECK_EQ(zone_config_delete(y), ZONE_CONFIG_OK);
-    CHECK(local_zone_get(y) == NULL);
+    CHECK(bridge_zone_get(y) == NULL);
     CHECK(zone_config_create("Cellar", &again) == ZONE_CONFIG_OK && again == y);
-    CHECK(local_zone_get(y)->gen != gen);
+    CHECK(bridge_zone_get(y)->gen != gen);
     /* Every room taken. */
-    for (unsigned i = 2; i < LOCAL_ZONES_MAX; i++) {
+    for (unsigned i = 2; i < BRIDGE_ZONES_MAX; i++) {
         CHECK_EQ(zone_config_create("More", &y), ZONE_CONFIG_OK);
     }
     CHECK_EQ(zone_config_create("Too many", &y), ZONE_CONFIG_FULL);
     /* A device of a kind not known, as a receiver is: no edit. */
     LIVE(1, 2, 3, 4);
     CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_UNKNOWN_KIND);
-    CHECK(!get(1, "d/VA1234567891/config", NULL, 3) && local_device_get(2)->zone == 0);
+    CHECK(!get(1, "d/VA1234567891/config", NULL, 3) && bridge_device_get(2)->zone == 0);
 }
 
 static void number(uint8_t slot, uint8_t code, const char *path, uint16_t tag, uint32_t v) {
@@ -455,8 +455,8 @@ static void start_heated(void) {
 static void test_wall(void) {
     static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     start_heated();
-    CHECK(local_device_get(4)->zone == 1 && local_device_get(1)->zone == 2);
-    CHECK(local_zone_get(1)->measuring == 4 && local_zone_get(2)->measuring == 1);
+    CHECK(bridge_device_get(4)->zone == 1 && bridge_device_get(1)->zone == 2);
+    CHECK(bridge_zone_get(1)->measuring == 4 && bridge_zone_get(2)->measuring == 1);
     /* It keeps the cloud's until an edit. */
     CHECK(!get(4, "d/RU1234567894/config", held, 3));
     CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_OK);
@@ -585,10 +585,10 @@ static void test_old_reports(void) {
     acts(2, "h/7/z/6/act", 1);
     CHECK_EQ(zone_config_device_set(1, 6), ZONE_CONFIG_OK);
     acts(1, "h/7/z/5/act", 2);
-    CHECK(local_device_get(1)->zone == 6 && local_zone_get(5)->measuring == LOCAL_DEVICE_NONE);
-    CHECK_EQ(local_zone_get(6)->measuring, 2);
+    CHECK(bridge_device_get(1)->zone == 6 && bridge_zone_get(5)->measuring == BRIDGE_DEVICE_NONE);
+    CHECK_EQ(bridge_zone_get(6)->measuring, 2);
     acts(1, "h/7/z/6/act", 3); /* as if it still had its owner's role */
-    CHECK_EQ(local_zone_get(6)->measuring, 2);
+    CHECK_EQ(bridge_zone_get(6)->measuring, 2);
 }
 
 static void test_tell(void) {
@@ -618,7 +618,7 @@ static void test_tell(void) {
     /* The owner leaves the network: another takes over and is told. */
     LIVE(2, 3);
     zone_config_poll(3000000u);
-    CHECK(local_zone_get(z)->measuring == 2 && zone_config_due_get() == 4u);
+    CHECK(bridge_zone_get(z)->measuring == 2 && zone_config_due_get() == 4u);
     CHECK(sent.n == 7 && told_valve(2));
     CHECK_EQ(role(2), 0x0D01);
     w_zone(L(2), L(2));
@@ -646,28 +646,28 @@ static void test_kept(void) {
     fresh();
     CHECK(snapshot_load() & SNAPSHOT_LOADED_LAYOUT);
     zone_config_boot();
-    CHECK(strcmp(local_zone_get(z)->name, "Hall") == 0 && local_zone_get(z)->measuring == 2);
-    CHECK(local_zone_get(e) && strcmp(local_zone_get(e)->name, "Empty") == 0);
+    CHECK(strcmp(bridge_zone_get(z)->name, "Hall") == 0 && bridge_zone_get(z)->measuring == 2);
+    CHECK(bridge_zone_get(e) && strcmp(bridge_zone_get(e)->name, "Empty") == 0);
     CHECK(get(1, "h/9/z/1/config", held, 3) && ans.code == 0x43);
     CHECK(role(2) == 0x0D01 && role(1) == 0x0501);
     /* A sensor that joins does not take over. */
     CHECK_EQ(zone_config_device_set(3, z), ZONE_CONFIG_OK);
-    CHECK_EQ(local_zone_get(z)->measuring, 2);
+    CHECK_EQ(bridge_zone_get(z)->measuring, 2);
     /* A record cut short is not loaded. */
-    unsigned i = kvs_find(LOCAL_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY);
+    unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY);
     CHECK(i < KVS_MAX);
     kvs.e[i].len--;
     fresh();
     (void)snapshot_load();
     zone_config_boot();
-    CHECK(strcmp(local_zone_get(z)->name, "Room 1") == 0);
+    CHECK(strcmp(bridge_zone_get(z)->name, "Room 1") == 0);
     CHECK(!get(1, "h/9/z/1/config", held, 3));
 }
 
 /* A zone that is removed takes its week with it: another zone given its
  * number has none, now or after a restart. */
 static void test_schedule_goes(void) {
-    uint8_t  z = 0, again = 0, w[LOCAL_SCHEDULE_MAX];
+    uint8_t  z = 0, again = 0, w[BRIDGE_SCHEDULE_MAX];
     size_t   n;
     uint32_t t = 1000u;
     start();
@@ -678,7 +678,7 @@ static void test_schedule_goes(void) {
     schedule_poll(t, NULL);
     CHECK_EQ(schedule_time_zone_set("GMT0", t), SCHEDULE_OK);
     uint8_t week[5] = {0x7F, 1};
-    local_schedule_block_put(week + 2, 0, 190);
+    bridge_schedule_block_put(week + 2, 0, 190);
     CHECK_EQ(schedule_set(z, week, sizeof week), SCHEDULE_OK);
     CHECK(schedule_store_run());
     schedule_poll(t += 1000u, NULL);

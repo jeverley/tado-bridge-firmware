@@ -300,17 +300,17 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
  * for a device of the home, else the device's place in the order of
  * removal, 1 the oldest; the removed entries hold 1 to R, each once.
  * Bit 7: flipped each time the slot is reused, so the slot's next device
- * is never taken for the last one (framework/model/device.h). A
+ * is never taken for the last one (bridge/model/device.h). A
  * version 1 record (524 bytes, no flags) loads with every flag 0. A
  * firmware that reads version 1 only refuses a later record and so starts
  * with no devices; they become ours again by their uplinks.
  *
  * Version 3 (fork owner, 2026-12-21) adds each device's tado serial, 8
- * bytes packed as framework/model/device.c packs it (0 while not known), so
- * that the local framework knows the devices' names after a restart,
+ * bytes packed as bridge/model/device.c packs it (0 while not known), so
+ * that the bridge framework knows the devices' names after a restart,
  * before they report again. The serial is
  * learned from the device's own d/<serial>/... uplinks in the net task
- * (framework/messaging/exchange.c) and handed to the radio task, the list's only
+ * (bridge/messaging/exchange.c) and handed to the radio task, the list's only
  * writer (devlist_serial()). A version 1 or 2 record loads as version 3
  * with every serial 0; the next write is version 3. A firmware that
  * reads version 2 at most refuses a version 3 record and so starts with

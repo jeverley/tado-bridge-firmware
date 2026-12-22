@@ -9,7 +9,7 @@
  *
  * SERVER_MODE=none passes SERVER_MODE_NONE as 1 (and SERVER_MODE_TADO as
  * 0): no server at all, the bridge runs its network itself
- * (docs/coordinator.md). src/local/coord_port.c takes the place of session.c,
+ * (docs/coordinator.md). src/board/coord_port.c takes the place of session.c,
  * tls.c and ws.c there.
  *
  * Code that differs by mode tests `#if SERVER_MODE_TADO`, so that the

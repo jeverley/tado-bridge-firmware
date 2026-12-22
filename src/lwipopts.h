@@ -40,7 +40,7 @@ uint32_t rng_u32(void);
 #define LWIP_DHCP_DOES_ACD_CHECK 1 /* probe the offered address before using it (RFC 5227) */
 #define LWIP_DNS                 1
 /* With no server the bridge asks a time server, the router's first
- * (src/local/coord_sntp.h): option 42 of the lease. */
+ * (src/board/coord_sntp.h): option 42 of the lease. */
 #define LWIP_DHCP_GET_NTP_SRV     SERVER_MODE_NONE
 #define LWIP_DHCP_MAX_NTP_SERVERS 1
 #define LWIP_IGMP                 0 /* ERXFCON passes unicast and broadcast only (src/enc28j60.c) */
@@ -75,7 +75,7 @@ uint32_t rng_u32(void);
 #define MEMP_NUM_TCP_PCB 2
 #endif
 #define MEMP_NUM_TCP_SEG 8
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
 #define MEMP_NUM_TCP_PCB_LISTEN (1 + SERVER_MODE_NONE)
 #else
 #define MEMP_NUM_TCP_PCB_LISTEN 1

@@ -1,0 +1,31 @@
+/* The reads of the interface (bridge/include/bridge.h) that put together more than
+ * one part. The others are in the model. */
+#include "bridge.h"
+
+#include "messaging/exchange.h"
+#include "model/device_slot.h"
+#include "storage/kvs.h"
+#include "storage/snapshot.h"
+
+bool bridge_device_is_present(uint8_t dev) {
+    uint8_t iid[8];
+    return device_slot_iid_get(dev, iid);
+}
+
+bool bridge_is_saved(void) {
+    return kvs_is_saved() && snapshot_is_saved();
+}
+
+enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
+    struct exchange_program p;
+    *s = (struct bridge_schedule_now){0};
+    if (zone == 0 ? bridge_hot_water_get() == NULL : bridge_zone_get(zone) == NULL) {
+        return BRIDGE_NO_ZONE;
+    }
+    if (!exchange_program_get(zone, &p)) {
+        return BRIDGE_NOT_KNOWN;
+    }
+    *s = (struct bridge_schedule_now){
+        .on = p.on, .c100_known = p.c100_known, .c100 = p.c100, .manual = p.manual};
+    return BRIDGE_OK;
+}

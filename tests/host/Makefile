@@ -5,8 +5,8 @@
 CC      ?= gcc
 ROOT    := ../..
 SRC     := $(ROOT)/src
-# The local framework, and all that the firmware sees of it.
-FW      := $(ROOT)/framework
+# The bridge framework, and all that the firmware sees of it.
+FW      := $(ROOT)/bridge
 FW_INC  := -I$(FW)/include
 MBEDTLS := $(ROOT)/vendor/mbedtls
 # The radio access mode (cmake option RADIO_PSA, src/psa.h): every program
@@ -52,53 +52,53 @@ test_lowpan_SRCS := lowpan.c mac.c ccm.c
 test_txgate_SRCS := txgate.c mac.c ccm.c
 test_csl_SRCS := csl.c txgate.c mac.c ccm.c cca.c
 test_relay_SRCS := relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
-test_link_SRCS := link.c icmp6.c txkind.c zone.c extui.c members.c pair.c pair_found.c pair_remote.c ../framework/messaging/coap.c relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
+test_link_SRCS := link.c icmp6.c txkind.c zone.c extui.c members.c pair.c pair_found.c pair_remote.c ../bridge/messaging/coap.c relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
 # The zone plane (#65): the decision whether a device's context-0 push gets
 # the bridge's empty 2.04, the answer's bytes against freedo's
 # BuildContextAck, and the log line.
-test_zone_SRCS := zone.c lowpan.c ../framework/messaging/coap.c
+test_zone_SRCS := zone.c lowpan.c ../bridge/messaging/coap.c
 # z/extui (#65 step 2): the read and the write against freedo's builders,
 # the decision whether to write, and the exchanges' bounds and retries.
-test_extui_SRCS := extui.c lowpan.c ../framework/messaging/coap.c
+test_extui_SRCS := extui.c lowpan.c ../bridge/messaging/coap.c
 # Pairing window, beacon and d/pair (#19).
 test_pair_SRCS := pair.c mac.c ccm.c
 # CoAP codec, the bridge's answer to PUT d/config (refs #19) and to the
 # control requests d/identify, d/info, d/reboot, d/rfkey (#59).
-test_coap_SRCS := ../framework/messaging/coap.c bridge_cmd.c
+test_coap_SRCS := ../bridge/messaging/coap.c bridge_cmd.c
 # With no server (SERVER_MODE=none): what a device gets for each request,
 # and the time.
-test_coordinator_SRCS := ../framework/coordinator/request.c ../framework/coordinator/utc_clock.c local/coord_sntp.c ../framework/messaging/coap.c
+test_coordinator_SRCS := ../bridge/coordinator/request.c ../bridge/coordinator/utc_clock.c board/coord_sntp.c ../bridge/messaging/coap.c
 # The server's remote pairing trigger (#40): path, payload, outcomes,
 # duplicates and the hand-over to the radio task.
-test_pair_remote_SRCS := pair_remote.c ../framework/messaging/coap.c
+test_pair_remote_SRCS := pair_remote.c ../bridge/messaging/coap.c
 # The joiner report (#41): queue, request and answer bytes against
 # tanoclo's codec, retransmission schedule.
-test_pair_found_SRCS := pair_found.c pair_remote.c ../framework/messaging/coap.c
+test_pair_found_SRCS := pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
-test_uplink_hold_SRCS := uplink_hold.c pair_found.c pair_remote.c ../framework/messaging/coap.c
+test_uplink_hold_SRCS := uplink_hold.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # The bridge's own requests (#15, #59): the stock login's auth/token with
 # the credential, the login without one, GET time, byte for byte.
-test_session_req_SRCS := session_req.c ../framework/messaging/coap.c store.c
+test_session_req_SRCS := session_req.c ../bridge/messaging/coap.c store.c
 # The WebSocket keepalive (#59): a ping every 30 s on a fixed phase.
 test_ws_ping_SRCS := ws_ping.c
 # The bridge's own reports (#59): neighbors, act, err, fw/state, sen; bytes against
 # tanoclo's codec, their schedule, Block1, retransmission.
-test_report_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c ../framework/messaging/coap.c
+test_report_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # GET d/<IB>/config (#59): request bytes and Block2 answers against tanoclo's
 # codec, the edge cases of the transfer, the TLV text (log only), and its
 # schedule among the own reports (ETag per answer code, the hourly timer).
-test_config_get_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c ../framework/messaging/coap.c
+test_config_get_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # What tado mode refuses from the cloud (#46): firmware paths as tanoclo's
 # proxy filters them, certificate expiry.
-test_cloud_guard_SRCS := cloud_guard.c ../framework/messaging/coap.c
+test_cloud_guard_SRCS := cloud_guard.c ../bridge/messaging/coap.c
 # The devices of our network and the downlink check (owner decision
 # 2026-12-10, relay filter), in both server modes: test_members as the
 # tanoclo (default) build compiles it, test_members_tado as the tado build
 # does (with the firmware rule of cloud_guard.c).
-test_members_SRCS := members.c ../framework/messaging/coap.c
+test_members_SRCS := members.c ../bridge/messaging/coap.c
 test_members_tado_MAIN := test_members.c
-test_members_tado_SRCS := members.c cloud_guard.c ../framework/messaging/coap.c
+test_members_tado_SRCS := members.c cloud_guard.c ../bridge/messaging/coap.c
 test_members_tado_MODE := 1
 # Network record and counter log against a flash model with power cuts (#37).
 test_store_SRCS := store.c
@@ -131,7 +131,7 @@ test_mx25r_DEPS := $(SRC)/mx25r.c
 test_mx25r_none_MAIN := test_mx25r.c
 test_mx25r_none_SRCS := $(test_mx25r_SRCS)
 test_mx25r_none_DEPS := $(test_mx25r_DEPS)
-test_mx25r_none_LOCAL := 1
+test_mx25r_none_FRAMEWORK := 1
 test_mx25r_none_NONE := 1
 # Bootloader decisions and the image and boot-state formats (#24), against
 # models of the external and internal flash with power cuts.
@@ -140,7 +140,7 @@ test_boot_SRCS := store.c fwimg.c boot/bootctl.c
 # with the real formats and bootloader decisions on the same flash models.
 # With tools/update/upload.py: test_upload_tool.sh feeds the tool's frames through
 # the session's parsers (coap.c) into fwupd.c.
-test_fwupd_SRCS := fwupd.c store.c fwimg.c boot/bootctl.c ../framework/messaging/coap.c
+test_fwupd_SRCS := fwupd.c store.c fwimg.c boot/bootctl.c ../bridge/messaging/coap.c
 # The update task's hand-over of one operation to the radio task, with its
 # time limit (#24 review M1), against a scripted runner and clock.
 test_handoff_SRCS := handoff.c
@@ -191,8 +191,8 @@ test_relay_ch26_SRCS := $(test_relay_SRCS)
 test_relay_ch26_CH := 26
 # The link layer as a channel-26 build compiles it (#65): no z/extui
 # request and no zone relay there; step 1's zone answer as before.
-# With the local framework here, without it on channel 26 and with PSA.
-test_link_LOCAL := 1
+# With the bridge framework here, without it on channel 26 and with PSA.
+test_link_FRAMEWORK := 1
 test_link_ch26_SRCS := $(test_link_SRCS)
 test_link_ch26_CH := 26
 # Polite spectrum access (stage S4, #78-#85, src/psa.h): the listen's
@@ -272,10 +272,10 @@ test_cc110l_nofp_psa_PSA := 1
 test_cc110l_nofp_psa_FP := 0
 # The framework's key-value store: the module is included
 # whole by the test, so it lists only what kvs.c links against: the
-# bridge's storage port (src/local/port_flash.c) over the store's fake flash.
-test_kvs_SRCS := store.c local/port_flash.c
+# bridge's storage port (src/board/port_flash.c) over the store's fake flash.
+test_kvs_SRCS := store.c board/port_flash.c
 test_kvs_DEPS := $(FW)/storage/kvs.c $(FW)/storage/kvs.h
-test_kvs_LOCAL := 1
+test_kvs_FRAMEWORK := 1
 # S2-1 (#68): the anchor error's minute summary and its lines.
 test_anchor_err_SRCS := anchor_err.c
 # S3-1 (#72): the short train's guard (header only).
@@ -308,37 +308,37 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # hardware); test_restore_tool.sh checks restore.sh's refusals before it
 # touches a bridge, with a fake openocd; test_flash_tool.sh checks the
 # OpenOCD commands tools/flash.sh builds for ELFs and release .bin files.
-# The local framework (framework/) stays free of any protocol, RTOS and board:
-# each of its files builds with the C library and framework/ alone, without
+# The bridge framework (bridge/) stays free of any protocol, RTOS and board:
+# each of its files builds with the C library and bridge/ alone, without
 # src/, with a server and with none. The bridge's side of it is in src/local.
 # check_layers.sh then checks who includes whom.
-LOCAL_NEUTRAL := framework.c command.c local.c local_configure.c \
+FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     $(addprefix messaging/,coap.c exchange.c) $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
     status/status_page.c
-LOCAL_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
-$(OUT)/local-neutral.stamp: $(addprefix $(FW)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh | $(OUT)
+FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
+$(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh | $(OUT)
 	./check_layers.sh $(ROOT)
-	for f in $(LOCAL_NEUTRAL); do \
+	for f in $(FRAMEWORK_NEUTRAL); do \
 	    for c in 0 1; do \
-	        $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DFRAMEWORK_COORDINATOR=$$c -fsyntax-only \
+	        $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DBRIDGE_COORDINATOR=$$c -fsyntax-only \
 	            $(FW_INC) -I$(FW) $(FW)/$$f || exit 1; \
 	    done; \
 	done
-	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with framework/ alone"
+	@echo "framework-neutral: $(words $(FRAMEWORK_NEUTRAL)) files build with bridge/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_framework_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_model || fail=1; \
 	$(OUT)/test_exchange || fail=1; \
-	for t in $(COMMAND_TESTS) $(FRAMEWORK_TESTS); do $$t || fail=1; done; \
+	for t in $(COMMAND_TESTS) $(BRIDGE_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_zone_config || fail=1; \
 	$(OUT)/test_schedule || fail=1; \
-	$(OUT)/test_local_configure || fail=1; \
-	$(OUT)/test_local_configure_server || fail=1; \
+	$(OUT)/test_configure || fail=1; \
+	$(OUT)/test_configure_server || fail=1; \
 	$(OUT)/test_status_tcp || fail=1; \
 	$(OUT)/test_coord_update || fail=1; \
 	./test_tls_trust.sh $(OUT)/test_tls_trust $(OUT)/tls-trust || fail=1; \
@@ -393,68 +393,68 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 # The connection's time limits: src/tls.c itself (included by the test) over
 # a fake TCP, with the same mbedTLS.
 $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/tls.c $(SRC)/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DLOCAL_FRAMEWORK=0 \
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
-# The local framework's tests (docs/local-framework.md) that link more than
+# The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.
-LOCAL_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+FRAMEWORK_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
     -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -I. $(FW_INC) -I$(FW)
 
-# The model alone (framework/model/device.h, zone.h).
+# The model alone (bridge/model/device.h, zone.h).
 MODEL_SRCS := $(FW)/model/device.c $(FW)/model/zone.c
-$(OUT)/test_model: test_model.c test.h $(MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) $< $(MODEL_SRCS) -o $@
+$(OUT)/test_model: test_model.c test.h $(MODEL_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) $< $(MODEL_SRCS) -o $@
 
-# The exchange (framework/messaging/exchange.h): the model from relayed messages.
+# The exchange (bridge/messaging/exchange.h): the model from relayed messages.
 EXCHANGE_SRCS := $(FW)/messaging/exchange.c $(FW)/model/device.c $(FW)/model/zone.c \
-    $(FW)/storage/snapshot.c $(FW)/model/system.c $(FW)/local.c $(FW)/status/status_page.c \
+    $(FW)/storage/snapshot.c $(FW)/model/system.c $(FW)/bridge.c $(FW)/status/status_page.c \
     $(FW)/messaging/coap.c
-$(OUT)/test_exchange: test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(FW)/local_configure.c -o $@
+$(OUT)/test_exchange: test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
 # What becomes of a command on the bridge, by the build: test_command_
-# server or none, then FRAMEWORK_SEND.
+# server or none, then BRIDGE_SEND.
 COMMAND_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s)))
-$(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $(MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_SEND=$(lastword $(subst _, ,$*)) \
-	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
+$(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $(MODEL_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
+	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
 
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
 # and nothing else. Built as test_command is.
-FRAMEWORK_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_framework_$(m)_$(s)))
-FRAMEWORK_SRCS := $(addprefix $(FW)/,$(LOCAL_NEUTRAL))
-$(FRAMEWORK_TESTS): $(OUT)/test_framework_%: test_framework.c test.h $(FRAMEWORK_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion -DFRAMEWORK_SEND=$(lastword $(subst _, ,$*)) \
-	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
+BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
+FRAMEWORK_SRCS := $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL))
+$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
+	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
 SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/schedule_store.c
 # What the status page asks of it, beside the schedules themselves.
-CONFIGURE_SRCS := $(FW)/local_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
-$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
+CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
+$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The zones' schedules, over the real exchange and a flash that can lose power.
-$(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion \
+$(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # How a local protocol configures the home: over the coordinator with no server, and
 # beside a server with nothing of it linked.
-$(OUT)/test_local_configure: test_local_configure.c test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion \
+$(OUT)/test_configure: test_configure.c test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c \
 	    $(FW)/coordinator/utc_clock.c -o $@
-$(OUT)/test_local_configure_server: test_local_configure.c test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Wconversion \
-	    -Wno-sign-conversion -Wno-unused-function $< $(EXCHANGE_SRCS) $(FW)/local_configure.c -o $@
+$(OUT)/test_configure_server: test_configure.c test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion \
+	    -Wno-sign-conversion -Wno-unused-function $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
 # The status page's TCP port (src/status/status_tcp.c), over the real lwIP
-# with the options of a LOCAL_FRAMEWORK=1 image, and room for the test's
+# with the options of a BRIDGE_FRAMEWORK=1 image, and room for the test's
 # clients beside the page's connection.
 LWIP          := $(ROOT)/vendor/lwip/src
 STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c memp.c netif.c \
@@ -463,7 +463,7 @@ STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c
     $(LWIP)/netif/ethernet.c
 $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW)/include/status_page.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DLOCAL_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
+	    -Wno-unused-parameter -Wno-address -DBRIDGE_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c $(STATUS_LWIP) -o $@
 
@@ -473,10 +473,10 @@ $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW
 # real tool against it.
 COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
-    boot/bootctl.c ../framework/messaging/coap.c)
+    boot/bootctl.c ../bridge/messaging/coap.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DLOCAL_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 .SECONDEXPANSION:
 $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
@@ -484,7 +484,7 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
-	    -DLOCAL_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
+	    -DBRIDGE_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \

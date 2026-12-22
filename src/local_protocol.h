@@ -3,7 +3,7 @@
 
 /* What a local protocol, such as HomeKit, provides to the bridge: src/net.c
  * and src/radio_flash.c call these. An image with no protocol has
- * src/local/no_protocol.c. What a protocol uses is framework/include/local.h. */
+ * src/board/no_protocol.c. What a protocol uses is bridge/include/bridge.h. */
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -11,7 +11,7 @@
 struct netif;
 
 /* After rng_init(), before the interface is up: waits for the key-value
- * store (the radio task loads it, framework_flash_boot()). A protocol then
+ * store (the radio task loads it, bridge_flash_boot()). A protocol then
  * makes what it needs on the first start. */
 void local_protocol_boot(void);
 
@@ -29,10 +29,10 @@ void local_protocol_address_changed(void);
 
 /* Radio task, a reset: asks the net task to clear the local protocol's
  * keys and pairings and to stop it. What the owner pairs with, such as a
- * code on a label, stays. With everything, as for a factory reset, what the local
+ * code on a label, stays. With everything, as for a factory reset, what the bridge
  * framework keeps goes too (storage/snapshot.h): the zones, what was learned
- * about the devices, and the time zone. Once local_kvs_reset_is_applied(),
- * framework_reset() finishes it. */
+ * about the devices, and the time zone. Once bridge_kvs_reset_is_applied(),
+ * bridge_reset() finishes it. */
 void local_protocol_reset_request(bool everything);
 
 #endif

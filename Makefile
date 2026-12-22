@@ -61,22 +61,28 @@ FW_VERSION		?= 0
 # the owner's P0 backup, outside git: SERVER_CA_PEM=<path>. SERVER_CA_PEM,
 # when given, wins over config/local.cmake in either mode.
 SERVER_MODE		?= tanoclo
-# The local framework (docs/local-framework.md, cmake/CMakeLists.txt
-# LOCAL_FRAMEWORK): 0 (default) or 1. With no server it is always
-# there.
-LOCAL_FRAMEWORK	?= $(if $(filter none,$(SERVER_MODE)),1,0)
-ifeq ($(filter 0 1,$(LOCAL_FRAMEWORK)),)
-$(error LOCAL_FRAMEWORK must be 0 or 1, not '$(LOCAL_FRAMEWORK)')
+# The bridge framework (docs/bridge.md, cmake/CMakeLists.txt BRIDGE_FRAMEWORK):
+# 0 (default) or 1. With no server it is always there. The names it had before
+# stop the build, so that none is made without it by mistake.
+ifneq ($(origin LOCAL_FRAMEWORK),undefined)
+$(error LOCAL_FRAMEWORK is now BRIDGE_FRAMEWORK)
 endif
-# Commands of the local framework sent to the devices (framework/messaging/exchange.h
+ifneq ($(origin LOCAL_SEND),undefined)
+$(error LOCAL_SEND is now BRIDGE_SEND)
+endif
+BRIDGE_FRAMEWORK	?= $(if $(filter none,$(SERVER_MODE)),1,0)
+ifeq ($(filter 0 1,$(BRIDGE_FRAMEWORK)),)
+$(error BRIDGE_FRAMEWORK must be 0 or 1, not '$(BRIDGE_FRAMEWORK)')
+endif
+# Commands of the bridge framework sent to the devices (bridge/messaging/exchange.h
 # "Commands"): 0 (default) logs and refuses them; 1 pushes each to the zone's
-# owner, which reports it to the server. Only with LOCAL_FRAMEWORK=1.
-LOCAL_SEND		?= 0
-ifeq ($(filter 0 1,$(LOCAL_SEND)),)
-$(error LOCAL_SEND must be 0 or 1, not '$(LOCAL_SEND)')
+# owner, which reports it to the server. Only with BRIDGE_FRAMEWORK=1.
+BRIDGE_SEND		?= 0
+ifeq ($(filter 0 1,$(BRIDGE_SEND)),)
+$(error BRIDGE_SEND must be 0 or 1, not '$(BRIDGE_SEND)')
 endif
-ifeq ($(LOCAL_SEND)$(LOCAL_FRAMEWORK),10)
-$(error LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1: the commands it sends are the framework's)
+ifeq ($(BRIDGE_SEND)$(BRIDGE_FRAMEWORK),10)
+$(error BRIDGE_SEND=1 needs BRIDGE_FRAMEWORK=1: the commands it sends are the framework's)
 endif
 # SERVER_MODE=none: the owner's public key for updates over the home
 # network, as tools/update/upload.py keygen prints it (docs/coordinator.md).
@@ -86,8 +92,8 @@ ifeq ($(filter tanoclo tado none,$(SERVER_MODE)),)
 $(error SERVER_MODE must be tanoclo, tado or none, not '$(SERVER_MODE)')
 endif
 # No server (docs/coordinator.md): the bridge runs its network itself.
-ifeq ($(SERVER_MODE)$(LOCAL_FRAMEWORK),none0)
-$(error SERVER_MODE=none needs LOCAL_FRAMEWORK=1, which is then the default)
+ifeq ($(SERVER_MODE)$(BRIDGE_FRAMEWORK),none0)
+$(error SERVER_MODE=none needs BRIDGE_FRAMEWORK=1, which is then the default)
 endif
 # A leading ~/ is the home directory, also from shells that leave it as it
 # is in VAR=~/... (fish). The stamp below holds the mode and a tag of the
@@ -99,7 +105,7 @@ DEVICE_LC		:= $(shell echo $(DEVICE) | tr '[:upper:]' '[:lower:]')
 FAMILY			:= $(shell echo $(DEVICE_LC) | cut -c1-7)
 FAMILY_CMAKE	:= cmake/$(FAMILY).cmake
 LINKER_SCRIPT	:= cmake/$(DEVICE_LC).ld
-DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-lf$(LOCAL_FRAMEWORK)-send$(LOCAL_SEND)-key$(UPDATE_KEY)$(CA_TAG)
+DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-lf$(BRIDGE_FRAMEWORK)-send$(BRIDGE_SEND)-key$(UPDATE_KEY)$(CA_TAG)
 OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 
 .PHONY: all format build cmake clean flash rtt size test identity-tool server-tool
@@ -129,12 +135,12 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 		-DRADIO_TX_ALLOWED=$(RADIO_TX_ALLOWED) -DFW_VERSION=$(FW_VERSION) \
 		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) -DRADIO_ALLOW_CH26=$(RADIO_ALLOW_CH26) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
-		-DSERVER_MODE=$(SERVER_MODE) -DLOCAL_FRAMEWORK=$(LOCAL_FRAMEWORK) -DLOCAL_SEND=$(LOCAL_SEND) -DUPDATE_KEY=$(UPDATE_KEY) \
+		-DSERVER_MODE=$(SERVER_MODE) -DBRIDGE_FRAMEWORK=$(BRIDGE_FRAMEWORK) -DBRIDGE_SEND=$(BRIDGE_SEND) -DUPDATE_KEY=$(UPDATE_KEY) \
 		$(if $(CA_PATH),-DSERVER_CA_PEM=$(CA_PATH),-USERVER_CA_PEM) cmake/
 
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
-# RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, LOCAL_FRAMEWORK,
-# LOCAL_SEND, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
+# RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, BRIDGE_FRAMEWORK,
+# BRIDGE_SEND, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
 # (RADIO_ALLOW_CH26 follows from the channel, above)
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)

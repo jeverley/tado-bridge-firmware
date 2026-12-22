@@ -1,5 +1,5 @@
 /* Host test for the zones' weeks with no server: local time
- * (framework/coordinator/time_zone.c) against the C library's, the week run over
+ * (bridge/coordinator/time_zone.c) against the C library's, the week run over
  * the real feed (coordinator/schedule.c), and its records on a flash that can lose
  * power at any step (storage/schedule_store.c). The exchange's ports are the exchange test's. */
 #define _DEFAULT_SOURCE
@@ -82,7 +82,7 @@ static void confirm(uint8_t slot) {
 
 static unsigned writes; /* scheduled targets */
 static bool     no_time, silent;
-bool            framework_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+bool            command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
     const bool ok = exchange_program_set(zone, on, c100, resume, now_ms / 1000u);
     writes += ok;
     if (ok && !silent) {
@@ -147,7 +147,7 @@ struct day {
     uint8_t days, n;
     struct {
         uint16_t minute, c10;
-    } b[LOCAL_SCHEDULE_BLOCKS_MAX];
+    } b[BRIDGE_SCHEDULE_BLOCKS_MAX];
 };
 static const struct day USUAL[] = {
     {0x1F, 5, {{0, 0}, {390, 210}, {540, 160}, {1020, 205}, {1320, 0}}},
@@ -159,7 +159,7 @@ static size_t pack(uint8_t *w, const struct day *d, size_t days) {
         w[at++] = d[k].days;
         w[at++] = d[k].n;
         for (unsigned i = 0; i < d[k].n; i++, at += 3u) {
-            local_schedule_block_put(w + at, d[k].b[i].minute, d[k].b[i].c10);
+            bridge_schedule_block_put(w + at, d[k].b[i].minute, d[k].b[i].c10);
         }
     }
     return at;
@@ -179,7 +179,7 @@ static enum schedule_rc get(uint8_t zone, uint8_t *w, size_t *n) {
     return rc;
 }
 static bool holds(uint8_t zone, const struct day *d, size_t days) {
-    uint8_t w[600], got[LOCAL_SCHEDULE_MAX];
+    uint8_t w[600], got[BRIDGE_SCHEDULE_MAX];
     size_t  n = pack(w, d, days), m;
     return get(zone, got, &m) == SCHEDULE_OK && m == n && memcmp(w, got, n) == 0;
 }
@@ -278,7 +278,7 @@ static void test_each_minute(void) {
      * and off on each day of the weekend, and Sunday evening's at the start. */
     CHECK_EQ(writes, 1u + 2u * (5u * 4u + 2u * 2u));
     CHECK_EQ(fl.erases, 1);
-    CHECK(local_zone_get(3)->follows);
+    CHECK(bridge_zone_get(3)->follows);
 }
 
 /* The message is the cloud's block change, PROTOCOL.md:267-271. */
@@ -292,7 +292,7 @@ static void test_message(void) {
                                    1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x08,
                                    0x34, 0x62, 0x40, 1,    0,    0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "id=3", body, sizeof body));
-    CHECK(local_zone_get(3)->target_c100 == 2100 && local_zone_get(3)->heat);
+    CHECK(bridge_zone_get(3)->target_c100 == 2100 && bridge_zone_get(3)->heat);
 }
 
 /* Both nights in London. A block at 01:30 starts once in October, and when
@@ -345,12 +345,12 @@ static void test_manual(void) {
     seconds(3);
     wheel(2350);
     seconds(3);
-    CHECK(prog(3).manual && !local_zone_get(3)->follows);
+    CHECK(prog(3).manual && !bridge_zone_get(3)->follows);
     unsigned w = writes;
     skip_to(AT(0, 9, 0));
     CHECK(!prog(3).manual && is(3, 160) && writes == w + 1u);
     second();
-    CHECK(local_zone_get(3)->follows && local_zone_get(3)->target_c100 == 1600);
+    CHECK(bridge_zone_get(3)->follows && bridge_zone_get(3)->target_c100 == 1600);
     /* Made after the block began: it stays, also if the owner is slow to
      * answer the block's message. */
     wheel(2200);
@@ -361,14 +361,14 @@ static void test_manual(void) {
     wheel(2300);
     silent = false;
     seconds(1000);
-    CHECK(prog(3).manual && local_zone_get(3)->target_c100 == 2300 && is(3, 205));
+    CHECK(prog(3).manual && bridge_zone_get(3)->target_c100 == 2300 && is(3, 205));
 
     /* Until changed: the scheduled target goes on under it. */
     CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
     seconds(3);
     skip_to(AT(0, 22, 0));
-    CHECK(prog(3).manual && is(3, 0) && local_zone_get(3)->target_c100 == 2300);
-    CHECK(local_zone_get(3)->heat);
+    CHECK(prog(3).manual && is(3, 0) && bridge_zone_get(3)->target_c100 == 2300);
+    CHECK(bridge_zone_get(3)->heat);
     /* ... over a restart too. */
     boot();
     seconds(5);
@@ -507,7 +507,7 @@ static void test_not_yet(void) {
     CHECK_EQ(schedule_clear(3), SCHEDULE_NO_SCHEDULE);
     CHECK_EQ(schedule_resume(3, now_ms), SCHEDULE_NO_SCHEDULE);
     CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
-    CHECK(!local_zone_get(3)->follows && writes == 0);
+    CHECK(!bridge_zone_get(3)->follows && writes == 0);
     /* Nothing known of the zone's state: it waits for it. */
     zone_add(6, "Hall");
     CHECK_EQ(set(6, USUAL, 2), SCHEDULE_OK);
@@ -583,7 +583,7 @@ static void test_command_waits(void) {
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     const unsigned w = writes;
-    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2300, now_ms / 1000u));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, now_ms / 1000u));
     skip_to(AT(0, 9, 0));
     seconds(3);
     CHECK(writes == w && prog(3).manual);
@@ -632,9 +632,9 @@ static void test_resume(void) {
     wheel(1500);
     second();
     CHECK_EQ(schedule_resume(3, now_ms), SCHEDULE_OK);
-    CHECK(!prog(3).manual && is(3, 210) && local_zone_get(3)->target_c100 == 2100);
+    CHECK(!prog(3).manual && is(3, 210) && bridge_zone_get(3)->target_c100 == 2100);
     second();
-    CHECK(local_zone_get(3)->follows);
+    CHECK(bridge_zone_get(3)->follows);
     /* While the time is not known: back to the scheduled target it had. */
     boot();
     no_time = true;
@@ -658,7 +658,7 @@ static void test_away(void) {
     down(5, &m);
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK(is(3, 210) && local_zone_get(3)->heat);
+    CHECK(is(3, 210) && bridge_zone_get(3)->heat);
 }
 
 static void test_hot_water_schedule(void) {
@@ -678,11 +678,11 @@ static void test_hot_water_schedule(void) {
     CHECK_EQ(set(0, USUAL, 2), SCHEDULE_INVALID); /* a room's temperatures */
     CHECK_EQ(set(0, W, 1), SCHEDULE_OK);
     seconds(3);
-    CHECK(!local_hot_water_get()->on);
+    CHECK(!bridge_hot_water_get()->on);
     skip_to(AT(0, 6, 0));
-    CHECK(local_hot_water_get()->on && is(0, 550));
+    CHECK(bridge_hot_water_get()->on && is(0, 550));
     skip_to(AT(0, 8, 0));
-    CHECK(!local_hot_water_get()->on);
+    CHECK(!bridge_hot_water_get()->on);
 }
 
 static void test_invalid(void) {
@@ -713,20 +713,20 @@ static void test_invalid(void) {
     /* The largest there is. */
     struct day big[7];
     for (unsigned d = 0; d < 7u; d++) {
-        big[d] = (struct day){.days = (uint8_t)(1u << d), .n = LOCAL_SCHEDULE_BLOCKS_MAX};
-        for (unsigned i = 0; i < LOCAL_SCHEDULE_BLOCKS_MAX; i++) {
+        big[d] = (struct day){.days = (uint8_t)(1u << d), .n = BRIDGE_SCHEDULE_BLOCKS_MAX};
+        for (unsigned i = 0; i < BRIDGE_SCHEDULE_BLOCKS_MAX; i++) {
             big[d].b[i].minute = (uint16_t)(i * 120u);
             big[d].b[i].c10    = (uint16_t)(50u + d * 12u + i);
         }
     }
-    CHECK_EQ(pack(w, big, 7), LOCAL_SCHEDULE_MAX);
+    CHECK_EQ(pack(w, big, 7), BRIDGE_SCHEDULE_MAX);
     CHECK_EQ(set(3, big, 7), SCHEDULE_OK);
     CHECK(holds(3, big, 7));
 }
 
 static void test_store(void) {
     start(AT(0, 8, 0));
-    uint8_t w[LOCAL_SCHEDULE_MAX];
+    uint8_t w[BRIDGE_SCHEDULE_MAX];
     size_t  n;
     /* One job at a time: the caller asks again. */
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
@@ -746,7 +746,7 @@ static void test_store(void) {
     CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
     seconds(3);
     CHECK(fl.erases == 2u && schedule_counts().schedules == 0
-          && !local_zone_get(3)->follows);
+          && !bridge_zone_get(3)->follows);
     boot();
     seconds(3);
     CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
@@ -866,29 +866,29 @@ static void test_factory_reset(void) {
 /* Every zone at once, all their blocks at the same minute. */
 static void test_all_zones(void) {
     start(AT(0, 8, 0));
-    for (uint8_t z = 1; z <= LOCAL_ZONES_MAX; z++) {
+    for (uint8_t z = 1; z <= BRIDGE_ZONES_MAX; z++) {
         (void)zone_add(z, "Room");
         cloud_room_write((uint8_t)(20u + z), z, 0);
         CHECK_EQ(set(z, USUAL, 2), SCHEDULE_OK);
         seconds(2);
     }
-    CHECK_EQ(schedule_counts().schedules, LOCAL_ZONES_MAX);
+    CHECK_EQ(schedule_counts().schedules, BRIDGE_ZONES_MAX);
     skip_to(AT(0, 9, 0));
     seconds(20);
-    for (uint8_t z = 1; z <= LOCAL_ZONES_MAX; z++) {
+    for (uint8_t z = 1; z <= BRIDGE_ZONES_MAX; z++) {
         CHECK(is(z, 160) && holds(z, USUAL, 2));
     }
     boot();
     seconds(20);
-    CHECK_EQ(schedule_counts().schedules, LOCAL_ZONES_MAX);
+    CHECK_EQ(schedule_counts().schedules, BRIDGE_ZONES_MAX);
     skip_to(AT(0, 17, 0));
     seconds(20);
-    for (uint8_t z = 1; z <= LOCAL_ZONES_MAX; z++) {
+    for (uint8_t z = 1; z <= BRIDGE_ZONES_MAX; z++) {
         CHECK(is(z, 205));
     }
 }
 
-#ifndef SCHEDULE_TEST_PART /* tests/host/test_local_configure.c */
+#ifndef SCHEDULE_TEST_PART /* tests/host/test_configure.c */
 int main(void) {
     test_tz();
     test_each_minute();

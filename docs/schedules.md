@@ -17,7 +17,7 @@ flowchart LR
     L["Local protocol"]
     R["Rule: when a manual change ends"]
   end
-  subgraph fw["Local framework"]
+  subgraph fw["Bridge framework"]
     W[("Each zone's week")]
     E["What should the zone be on now?"]
     S["Week as the devices read it"]
@@ -108,10 +108,10 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 
 - 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Rooms 5 to 25 °C, hot water 30 to 65 °C, or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
 - 3 bytes a block, at most 284 bytes a zone with the header and the checksum. 16 rooms and the hot water, each with its own two 4 KB sectors: 136 KB from `0x110000`, which no firmware has used on the bench unit. It is a new writable area, which only an image with no server can select. A write goes to the older of the two sectors and is read back, so a power cut leaves the week before.
-- Written only when a week or its rule for manual changes really changes. The time zone goes into the local store. A local protocol's own reset leaves them, a factory reset clears both.
+- Written only when a week or its rule for manual changes really changes. The time zone goes into the framework's store. A local protocol's own reset leaves them, a factory reset clears both.
 - 1.2 KB of RAM and 6 KB of code. The image with no server then has 7.0 KB above its reserve.
 
-**Reading the flash.** The flash shares its bus with the radio, and a frame must be acknowledged within microseconds, so the radio task alone drives it. Any other task asks. The net task posts one read or write (`framework/storage/schedule_store.h`), the radio task does it at its next quiet moment, and the net task finds the result at a later pass of its loop. That takes up to 100 ms, and about 2 s more while a device is being reached **[I]**. Nothing waits for it:
+**Reading the flash.** The flash shares its bus with the radio, and a frame must be acknowledged within microseconds, so the radio task alone drives it. Any other task asks. The net task posts one read or write (`bridge/storage/schedule_store.h`), the radio task does it at its next quiet moment, and the net task finds the result at a later pass of its loop. That takes up to 100 ms, and about 2 s more while a device is being reached **[I]**. Nothing waits for it:
 
 - between two blocks each zone's target is in RAM. Its week is read when a block ends, and each half hour, as the clock may change then;
 - a caller that reads a week gets "busy" until it is there, and asks again;
@@ -124,13 +124,13 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 | Set a zone's week | No such zone, a limit broken, no time zone, or the flash is busy. If the write fails the week before stays, and reading it says so |
 | Read or clear a zone's week | No such zone or no week. Busy until it is read |
 | Read or choose when a manual change ends | No such zone or no week. Busy until the record was read after a start |
-| Resume a zone | No such zone or no week, or an image built with `LOCAL_SEND=0` |
+| Resume a zone | No such zone or no week, or an image built with `BRIDGE_SEND=0` |
 | Read or set the time zone | None is set, or not a valid rule |
 | Give the devices their copy, or stop it | As a zone edit |
 
-A local protocol reaches all but the last through the local interface (`framework/include/local.h`), resume as the command `LOCAL_COMMAND_RESUME`. It is told when a week, its rule for manual changes or the time zone changed.
+A local protocol reaches all but the last through the framework's interface (`bridge/include/bridge.h`), resume as the command `BRIDGE_COMMAND_RESUME`. It is told when a week, its rule for manual changes or the time zone changed.
 
-A local protocol gives these commands through `framework/include/local.h`. None does yet.
+A local protocol gives these commands through `bridge/include/bridge.h`. None does yet.
 
 ## Steps
 
