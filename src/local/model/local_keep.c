@@ -58,6 +58,11 @@ unsigned local_keep_boot(void) {
     uint8_t  b[KEEP_MAX];
     size_t   len   = 0;
     bool     found = false;
+    /* Nothing known yet is not all zeros: slot 0 is a device, and no demand
+     * is not a demand of 0. */
+    zone_model_reset();
+    zone_feed_reset();
+    local_learn_reset();
     if (local_kvs_get(LOCAL_KEEP_DOMAIN, LOCAL_KEEP_KEY_LAYOUT, b, sizeof b, &len, &found) && found
         && len == LOCAL_KEEP_LAYOUT_LEN && zone_view_layout_load(b, ZONE_VIEW_LAYOUT_LEN)) {
         local_keep_port_set_gens(b + ZONE_VIEW_LAYOUT_LEN);
