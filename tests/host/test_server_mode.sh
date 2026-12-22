@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host test of the server-mode build option (P8.1 stage 1, #45;
 # cmake/CMakeLists.txt SERVER_MODE, Makefile, src/server_mode.h): only
-# tanoclo and tado are modes; a tado build needs SERVER_CA_PEM to be exactly
+# tanoclo, tado and none are modes, and none needs the local framework; a tado build needs SERVER_CA_PEM to be exactly
 # one certificate, tado's root CA (pinned), and refuses a tanoclo host or
 # port. tado's root is not in git, so the passing tado configure is checked
 # only when TADO_ROOT_CA_PEM names it (e.g. the owner's backup); everything
@@ -38,10 +38,14 @@ cc() {
         bad "cc $*: expected $want, rc $rc: $(head -c 400 "$T/cc.txt")"
     fi
 }
-cc pass "" -DSERVER_MODE_TADO=0
-cc pass "" -DSERVER_MODE_TADO=1
+cc pass "" -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0
+cc pass "" -DSERVER_MODE_TADO=1 -DSERVER_MODE_NONE=0
+cc pass "" -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1
 cc fail "comes from the build"
-cc fail "must be 0 (tanoclo) or 1 (tado)" -DSERVER_MODE_TADO=2
+cc fail "SERVER_MODE_NONE comes from the build" -DSERVER_MODE_TADO=0
+cc fail "must be 0 (tanoclo) or 1 (tado)" -DSERVER_MODE_TADO=2 -DSERVER_MODE_NONE=0
+cc fail "SERVER_MODE_NONE must be 0 or 1" -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=2
+cc fail "are two modes" -DSERVER_MODE_TADO=1 -DSERVER_MODE_NONE=1
 
 # The Makefile: refused at parse time, before anything runs.
 mk() {
@@ -62,10 +66,13 @@ mk() {
 mk pass ""
 mk pass "" SERVER_MODE=tanoclo
 mk pass "" SERVER_MODE=tado
+mk pass "" SERVER_MODE=none
+mk pass "" SERVER_MODE=none UPDATE_KEY=$(printf '5a%.0s' {1..64})
+mk fail "SERVER_MODE=none needs LOCAL_FRAMEWORK=1" SERVER_MODE=none LOCAL_FRAMEWORK=0
 mk fail "LOCAL_FRAMEWORK must be 0 or 1" LOCAL_FRAMEWORK=2
 mk pass "" LOCAL_FRAMEWORK=1 LOCAL_SEND=1
-mk fail "SERVER_MODE must be tanoclo or tado" SERVER_MODE=cloud
-mk fail "SERVER_MODE must be tanoclo or tado" SERVER_MODE=TADO
+mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=cloud
+mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=TADO
 
 # Stand-in certificate files (not certificates: CMake only reads the text).
 pem() { # <file> <base64 body lines...>
@@ -94,8 +101,13 @@ cm() {
         bad "cmake $*: expected a refusal with '$pat', rc $rc: $(head -c 600 "$T/cm.txt")"
     fi
 }
-cm "must be tanoclo or tado" -DSERVER_MODE=cloud
-cm "must be tanoclo or tado" -DSERVER_MODE=
+cm "must be tanoclo, tado or none" -DSERVER_MODE=cloud
+cm "must be tanoclo, tado or none" -DSERVER_MODE=
+# The update key: only with no server, 128 hex digits.
+cm "SERVER_MODE=none needs LOCAL_FRAMEWORK=1" -DSERVER_MODE=none
+cm "UPDATE_KEY is only for SERVER_MODE=none" -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
+cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DLOCAL_FRAMEWORK=1 -DUPDATE_KEY=5a5a
+cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DLOCAL_FRAMEWORK=1 -DUPDATE_KEY=$(printf '5z%.0s' {1..64})
 cm "is not tado's root CA" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/other.pem"
 cm "exactly one" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/two.pem"
 cm "never a key" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/key.pem"

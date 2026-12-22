@@ -39,8 +39,12 @@ uint32_t rng_u32(void);
 #define LWIP_DHCP                1
 #define LWIP_DHCP_DOES_ACD_CHECK 1 /* probe the offered address before using it (RFC 5227) */
 #define LWIP_DNS                 1
-#define LWIP_IGMP                0 /* ERXFCON passes unicast and broadcast only (src/enc28j60.c) */
-#define LWIP_AUTOIP              0
+/* With no server the bridge asks a time server, the router's first
+ * (src/local/coordinator/coord_clock.h): option 42 of the lease. */
+#define LWIP_DHCP_GET_NTP_SRV     SERVER_MODE_NONE
+#define LWIP_DHCP_MAX_NTP_SERVERS 1
+#define LWIP_IGMP                 0 /* ERXFCON passes unicast and broadcast only (src/enc28j60.c) */
+#define LWIP_AUTOIP               0
 
 /* No fragmentation: TCP keeps to the MSS, DNS answers over UDP stay within
  * 512 bytes (RFC 1035 4.2.1), DHCP within 576. Saves the reassembly buffers. */
@@ -56,21 +60,28 @@ uint32_t rng_u32(void);
  * received frames, one full frame per buffer. Frames are processed one at a
  * time in the net task and TCP_QUEUE_OOSEQ is off, so few pool buffers are
  * in use at once; the ENC28J60's own 6.5 KB receive ring absorbs bursts. */
-#define MEM_ALIGNMENT    4
-#define MEM_SIZE         (6 * 1024)
-#define PBUF_POOL_SIZE   6
-#define ETH_PAD_SIZE     2 /* align the IP header to 4 bytes after the 14-byte Ethernet header */
-#define MEMP_NUM_PBUF    4
-#define MEMP_NUM_UDP_PCB 3 /* DHCP, DNS, one spare */
-/* The server connection and one spare, which the status page takes
- * (src/status/status_tcp.c). */
+#define MEM_ALIGNMENT  4
+#define MEM_SIZE       (6 * 1024)
+#define PBUF_POOL_SIZE 6
+#define ETH_PAD_SIZE   2 /* align the IP header to 4 bytes after the 14-byte Ethernet header */
+#define MEMP_NUM_PBUF  4
+/* DHCP, DNS, one spare; the time (SERVER_MODE=none) */
+#define MEMP_NUM_UDP_PCB (3 + SERVER_MODE_NONE)
+/* The server connection and one spare; with no server, the update's
+ * (src/local/coordinator/coord_update_port.c). The status page takes the
+ * spare one (src/status/status_tcp.c). Each of
+ * the status page and the update has a listener. */
 #ifndef MEMP_NUM_TCP_PCB /* a host test holds its clients in the same pool */
 #define MEMP_NUM_TCP_PCB 2
 #endif
-#define MEMP_NUM_TCP_SEG        8
+#define MEMP_NUM_TCP_SEG 8
+#if LOCAL_FRAMEWORK
+#define MEMP_NUM_TCP_PCB_LISTEN (1 + SERVER_MODE_NONE)
+#else
 #define MEMP_NUM_TCP_PCB_LISTEN 1
-#define MEMP_NUM_ARP_QUEUE      4
-#define ARP_TABLE_SIZE          4
+#endif
+#define MEMP_NUM_ARP_QUEUE 4
+#define ARP_TABLE_SIZE     4
 
 /* TCP. Kept as set before TLS, checked on the bench (#17; docs/design.md
  * "RAM measured"): at most 3 of 8 segments in use, no allocation errors. */

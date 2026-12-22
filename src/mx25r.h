@@ -68,13 +68,15 @@ const struct mx25r_stats *mx25r_stats(void);
  * area for one of them, and then the records again. The identity sectors
  * and everything above the device list record are in no area. */
 enum mx25r_area {
-    MX25R_AREA_RECORDS, /* FLASH_RECORDS_BEGIN..END: network record, counter log */
-    MX25R_AREA_BOOT,    /* FLASH_BOOT_BEGIN..END: the boot state record */
-    MX25R_AREA_SLOTS,   /* FLASH_SLOTS_BEGIN..END: candidate and previous image */
-    MX25R_AREA_ETAG,    /* FLASH_ETAG_BEGIN..END: the config ETag record (#59) */
-    MX25R_AREA_DEVLIST, /* FLASH_DEVLIST_BEGIN..END: the device list record (#61) */
-    MX25R_AREA_LOCAL,   /* FLASH_LOCAL_BEGIN..END: the local framework's record
-                             (LOCAL_FRAMEWORK=1 only) */
+    MX25R_AREA_RECORDS,   /* FLASH_RECORDS_BEGIN..END: network record, counter log */
+    MX25R_AREA_BOOT,      /* FLASH_BOOT_BEGIN..END: the boot state record */
+    MX25R_AREA_SLOTS,     /* FLASH_SLOTS_BEGIN..END: candidate and previous image */
+    MX25R_AREA_ETAG,      /* FLASH_ETAG_BEGIN..END: the config ETag record (#59) */
+    MX25R_AREA_DEVLIST,   /* FLASH_DEVLIST_BEGIN..END: the device list record (#61) */
+    MX25R_AREA_LOCAL,     /* FLASH_LOCAL_BEGIN..END: the local framework's record
+                               (LOCAL_FRAMEWORK=1 only) */
+    MX25R_AREA_SCHEDULES, /* FLASH_SCHEDULES_BEGIN..END: the zones' schedules (SERVER_MODE=none
+                             only) */
 };
 /* Select the area later erases and programs must lie in; returns the one
  * selected before. Radio task only. */

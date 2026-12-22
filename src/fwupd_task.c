@@ -6,6 +6,7 @@
 #include "image_desc.h"
 #include "log.h"
 #include "radio.h"
+#include "server_mode.h"
 #include "session.h"
 
 #include "FreeRTOS.h"
@@ -52,6 +53,13 @@ static struct {
 static enum fwupd_rc res;
 static char          res_why[96];
 static volatile bool abort_req, restart_req;
+
+/* What session_ready() stands for (src/session.h). */
+#if SERVER_MODE_NONE
+#define HEALTHY "the network up, upload.py signed in"
+#else
+#define HEALTHY "the server session ready"
+#endif
 
 #define BARRIER() __asm__ volatile("dmb" ::: "memory")
 
@@ -240,7 +248,7 @@ static void task(void *arg) {
             fwupd_info(&in);
             fwupd_abort();
             if (in.active) {
-                LOG("update: transfer dropped at block %lu: the server session ended",
+                LOG("update: transfer dropped at block %lu: its connection ended",
                     (unsigned long)in.next);
             }
         }
@@ -254,7 +262,7 @@ static void task(void *arg) {
             enum fwupd_event e = fwupd_tick(t, session_ready() && radio_up());
             if (e == FWUPD_EV_CONFIRMED) {
                 LOG("update: running image %s... confirmed (boot state CONFIRMED) after %u s "
-                    "with the server session ready and the radio up",
+                    "with " HEALTHY " and the radio up",
                     run,
                     FWUPD_CONFIRM_MS / 1000u);
             } else if (e != FWUPD_EV_NONE) {

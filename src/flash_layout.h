@@ -11,10 +11,11 @@
  * device list's writes and erase alone in the device list area,
  * src/devlist.c), the update in the slots or the boot state, so none can
  * reach another's sectors. The identity sectors, the server record
- * sectors (0x10C000-0x10DFFF, #93) and 0x110000-0x1FFFFF lie in no area
+ * sectors (0x10C000-0x10DFFF, #93) and 0x132000-0x1FFFFF lie in no area
  * and are never written by the firmware (#21, #93). The local
  * framework's record (0x10E000-0x10FFFF) is written only by a
- * LOCAL_FRAMEWORK=1 image.
+ * LOCAL_FRAMEWORK=1 image, the zones'
+ * schedules (0x110000-0x131FFF) only by a SERVER_MODE=none image.
  *
  * Erase unit 4 KB sector, program unit 256-byte page (mx25r1635f.txt:219,
  * 2136-2139, 2308-2316). */
@@ -111,19 +112,27 @@
 #define FLASH_LOCAL_A 0x10E000u
 #define FLASH_LOCAL_B 0x10F000u
 
+/* The zones' schedules with no server (src/local/coordinator/schedule_store.h): two
+ * sectors for each of 17 zones, so that an edit writes only its own zone
+ * and a power cut leaves the schedule before. Only a SERVER_MODE=none image
+ * selects the area. Blank in the bench unit's stock image, as above. */
+#define FLASH_SCHEDULES_A 0x110000u
+
 /* The writable areas (exclusive ends), src/mx25r.h mx25r_area(). */
-#define FLASH_SLOTS_BEGIN   FLASH_SLOT_CAND                     /* 0x000000 */
-#define FLASH_SLOTS_END     (FLASH_SLOT_PREV + FLASH_SLOT_SIZE) /* 0x100000 */
-#define FLASH_RECORDS_BEGIN FLASH_NET_A                         /* 0x102000 */
-#define FLASH_RECORDS_END   (FLASH_CTR_B + FLASH_SECTOR)        /* 0x106000 */
-#define FLASH_BOOT_BEGIN    FLASH_BOOT_A                        /* 0x106000 */
-#define FLASH_BOOT_END      (FLASH_BOOT_B + FLASH_SECTOR)       /* 0x108000 */
-#define FLASH_ETAG_BEGIN    FLASH_ETAG_A                        /* 0x108000 */
-#define FLASH_ETAG_END      (FLASH_ETAG_B + FLASH_SECTOR)       /* 0x10A000 */
-#define FLASH_DEVLIST_BEGIN FLASH_DEVLIST_A                     /* 0x10A000 */
-#define FLASH_DEVLIST_END   (FLASH_DEVLIST_B + FLASH_SECTOR)    /* 0x10C000 */
-#define FLASH_LOCAL_BEGIN   FLASH_LOCAL_A                       /* 0x10E000 */
-#define FLASH_LOCAL_END     (FLASH_LOCAL_B + FLASH_SECTOR)      /* 0x110000 */
+#define FLASH_SLOTS_BEGIN     FLASH_SLOT_CAND                     /* 0x000000 */
+#define FLASH_SLOTS_END       (FLASH_SLOT_PREV + FLASH_SLOT_SIZE) /* 0x100000 */
+#define FLASH_RECORDS_BEGIN   FLASH_NET_A                         /* 0x102000 */
+#define FLASH_RECORDS_END     (FLASH_CTR_B + FLASH_SECTOR)        /* 0x106000 */
+#define FLASH_BOOT_BEGIN      FLASH_BOOT_A                        /* 0x106000 */
+#define FLASH_BOOT_END        (FLASH_BOOT_B + FLASH_SECTOR)       /* 0x108000 */
+#define FLASH_ETAG_BEGIN      FLASH_ETAG_A                        /* 0x108000 */
+#define FLASH_ETAG_END        (FLASH_ETAG_B + FLASH_SECTOR)       /* 0x10A000 */
+#define FLASH_DEVLIST_BEGIN   FLASH_DEVLIST_A                     /* 0x10A000 */
+#define FLASH_DEVLIST_END     (FLASH_DEVLIST_B + FLASH_SECTOR)    /* 0x10C000 */
+#define FLASH_LOCAL_BEGIN     FLASH_LOCAL_A                       /* 0x10E000 */
+#define FLASH_LOCAL_END       (FLASH_LOCAL_B + FLASH_SECTOR)      /* 0x110000 */
+#define FLASH_SCHEDULES_BEGIN FLASH_SCHEDULES_A                   /* 0x110000 */
+#define FLASH_SCHEDULES_END   (FLASH_SCHEDULES_A + 0x22000u)      /* 0x132000 */
 
 _Static_assert(FLASH_SLOT_PREV == FLASH_SLOT_CAND + FLASH_SLOT_SIZE, "slots adjacent");
 _Static_assert(FLASH_SLOT_PREV + FLASH_SLOT_SIZE == FLASH_ID_A, "identity after the slots");
@@ -180,5 +189,8 @@ _Static_assert(FLASH_LOCAL_BEGIN == 0x10E000u && FLASH_LOCAL_END == 0x110000u,
                "the framework's record at 0x10E000-0x10FFFF");
 _Static_assert(FLASH_DEVLIST_END <= FLASH_SRV_A && FLASH_SRV_B + FLASH_SECTOR <= FLASH_LOCAL_BEGIN,
                "the framework's area cannot reach the server record");
+_Static_assert(FLASH_SCHEDULES_BEGIN == FLASH_LOCAL_END && FLASH_SCHEDULES_END == 0x132000u
+                   && FLASH_SCHEDULES_END <= FLASH_SIZE,
+               "the schedules at 0x110000-0x131FFF, after the framework's record");
 
 #endif

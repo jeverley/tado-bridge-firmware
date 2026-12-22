@@ -91,6 +91,11 @@ static void guard(uint32_t addr, size_t n) {
         lo = FLASH_LOCAL_BEGIN;
         hi = FLASH_LOCAL_END;
 #endif
+#if SERVER_MODE_NONE
+    } else if (area == MX25R_AREA_SCHEDULES) {
+        lo = FLASH_SCHEDULES_BEGIN;
+        hi = FLASH_SCHEDULES_END;
+#endif
     } else if (area != MX25R_AREA_RECORDS) {
         lo = hi = 0; /* no such area: nothing is writable */
     }

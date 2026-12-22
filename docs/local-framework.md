@@ -2,7 +2,7 @@
 
 Status: built and tested on the host, 2026-12-22. **It has not run on a bridge yet.** It is off by default, and an image without it has none of what this page describes.
 
-With the local framework the bridge keeps what its devices report: each room's target, temperature, humidity and demand, each device's readings and battery, and the hot water. It can show that on a status page and take commands from code on the bridge.
+With the local framework the bridge keeps what its devices report: each room's target, temperature, humidity and demand, each device's readings and battery, and the hot water. It can show that on a status page and take commands from code on the bridge. With `SERVER_MODE=none` it also runs the home without a server ([`coordinator.md`](coordinator.md)).
 
 Citations follow `README.md`, "Conventions".
 
@@ -10,13 +10,15 @@ Citations follow `README.md`, "Conventions".
 
 Two independent options, because they answer different questions:
 
-- `SERVER_MODE` says where the logic lives: tanoclo or tado's cloud. A third, `none`, where the bridge runs the home itself, comes with the local coordinator.
-- `LOCAL_FRAMEWORK` (default 0) adds the framework to an image with a server.
+- `SERVER_MODE` says where the logic lives: tanoclo, tado's cloud, or with `none` the bridge itself.
+- `LOCAL_FRAMEWORK` (default 0) adds the framework to an image with a server. With no server it is always there.
 
 | `SERVER_MODE` | `LOCAL_FRAMEWORK` | Use |
 | :--- | :--- | :--- |
 | `tanoclo`, `tado` | 0 | As before |
 | `tanoclo`, `tado` | 1 | The server as before; the bridge also keeps the home's state and shows it on the status page |
+| `none` | 1, the default there | The bridge runs the home itself |
+| `none` | 0 | Refused by the Makefile and CMake |
 
 `LOCAL_SEND=1` lets the framework's commands reach the devices. With 0, the default, they are only logged. Nothing gives a command yet, as no local protocol is built in.
 
@@ -69,6 +71,7 @@ Files, in `src/local/`:
 | `model/local_learn.h`, `.c` | What running with no server needs, learned beside a server, and what is still missing (`coordinator.md`, "Adopting a network") | The C library, `src/coap.h` |
 | `model/kvs_flash.c` | The storage port on this board: the record at `FLASH_LOCAL_A` and `FLASH_LOCAL_B`, through `src/store.h` | The MX25R store |
 | `no_protocol.c` | The calls the core makes on a local protocol, for an image with none | The store |
+| `coordinator/` | Answers, zones, schedules, clock and updates with no server (`coordinator.md`) | The local model; its three port files FreeRTOS, lwIP and the flash |
 
 The status page is in `src/status/` (`status_page.c` its text, `status_tcp.c` port 80 on this board; `coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface.
 
@@ -152,3 +155,4 @@ Static RAM counts what the linker places; an image must stay at or under 126976 
 | :--- | :--- | :--- |
 | Default | 230280 B | 108140 B |
 | `LOCAL_FRAMEWORK=1` | 249788 B | 114144 B |
+| `SERVER_MODE=none` | 202000 B | 108028 B |

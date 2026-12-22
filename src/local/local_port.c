@@ -49,10 +49,30 @@ void local_kvs_port_unlock(void) {
 #ifndef LOCAL_SEND
 #define LOCAL_SEND 0
 #endif
+#if SERVER_MODE_NONE
+#include "local/coordinator/coord_schedule.h"
+bool coord_schedule_port_write(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
+    const bool sent = !LOCAL_SEND || zone_feed_program_set(zone, on, c100, resume, now_s);
+    if (sent) { /* else it is tried again each second */
+        LOG("schedule: zone %u: %s, 0.01 C %d%s: %s",
+            (unsigned)zone,
+            on ? "on" : "off",
+            (int)c100,
+            resume ? ", ending the manual change" : "",
+            LOCAL_SEND ? "written to the zone's owner" : "not sent (built with LOCAL_SEND=0)");
+    }
+    return sent;
+}
+#endif
 
 bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value) {
     if (what == ZONE_CMD_RESUME) {
+#if SERVER_MODE_NONE
+        return coord_schedule_resume(zone, xTaskGetTickCount() * portTICK_PERIOD_MS)
+               == COORD_SCHEDULE_OK;
+#else
         return false; /* the server has the schedule */
+#endif
     }
 #if LOCAL_SEND
     bool sent = zone_feed_command(zone, what, value, xTaskGetTickCount() / configTICK_RATE_HZ);

@@ -96,6 +96,12 @@
 #else
 #define LOCAL_DUE(now) false
 #endif
+#if SERVER_MODE_NONE
+#include "local/coordinator/schedule_store.h"
+#define SCHEDULES_DUE() schedule_store_due()
+#else
+#define SCHEDULES_DUE() false
+#endif
 
 #include "airtime.h"
 #include "anchor_err.h"
@@ -650,6 +656,9 @@ void radio_task_run(void) {
     /* The net task waits for local_kvs_ready(). Reads only. */
     local_flash_boot(flash_ok);
 #endif
+#if SERVER_MODE_NONE
+    schedule_flash_boot(flash_ok);
+#endif
     /* Before network_boot(), which binds it to the network (#61). Reads
      * only. */
     devlist_flash_boot(flash_ok, (uint32_t)xTaskGetTickCount());
@@ -788,8 +797,8 @@ void radio_task_run(void) {
         bool pairing = link_pair_engaged((uint32_t)now);
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
-                 || LOCAL_DUE(now));
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
+                 || SCHEDULES_DUE());
         if (flash_due && flash_quiet()) {
             flash_due = false;
             flash_check();
@@ -823,10 +832,15 @@ void radio_task_run(void) {
             local_flash_run((uint32_t)now);
         }
 #endif
+#if SERVER_MODE_NONE
+        if (schedule_store_due() && flash_quiet()) {
+            schedule_flash_run();
+        }
+#endif
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
-                 || LOCAL_DUE(now));
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
+                 || SCHEDULES_DUE());
         if (quiet()) {
             if ((int32_t)(now - next_health) >= 0) {
                 next_health = now + pdMS_TO_TICKS(HEALTH_PERIOD_MS);

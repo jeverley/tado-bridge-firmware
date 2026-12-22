@@ -32,8 +32,8 @@ MBEDTLS_CFLAGS := -std=c11 -O1 -g -fsanitize=address,undefined -I. -I$(MBEDTLS)/
 AES_OBJS := $(OUT)/aes.o $(OUT)/platform_util.o $(OUT)/sha256.o
 
 TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
-         test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap \
-         test_mx25r test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
+         test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coord \
+         test_mx25r test_mx25r_none test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
          test_freqoff test_pair_found test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
          test_cloud_guard test_members test_members_tado test_zone test_extui test_devlist \
@@ -62,6 +62,9 @@ test_pair_SRCS := pair.c mac.c ccm.c
 # CoAP codec, the bridge's answer to PUT d/config (refs #19) and to the
 # control requests d/identify, d/info, d/reboot, d/rfkey (#59).
 test_coap_SRCS := coap.c bridge_cmd.c
+# With no server (SERVER_MODE=none): what a device gets for each request,
+# and the time.
+test_coord_SRCS := local/coordinator/coord_answer.c local/coordinator/coord_clock.c coap.c
 # The server's remote pairing trigger (#40): path, payload, outcomes,
 # duplicates and the hand-over to the radio task.
 test_pair_remote_SRCS := pair_remote.c coap.c
@@ -122,6 +125,11 @@ test_devlist_SRCS := devlist.c store.c
 # port.
 test_mx25r_SRCS := store.c store_port.c fwupd.c fwimg.c etag.c devlist.c
 test_mx25r_DEPS := $(SRC)/mx25r.c
+test_mx25r_none_MAIN := test_mx25r.c
+test_mx25r_none_SRCS := $(test_mx25r_SRCS)
+test_mx25r_none_DEPS := $(test_mx25r_DEPS)
+test_mx25r_none_LOCAL := 1
+test_mx25r_none_NONE := 1
 # Bootloader decisions and the image and boot-state formats (#24), against
 # models of the external and internal flash with power cuts.
 test_boot_SRCS := store.c fwimg.c boot/bootctl.c
@@ -305,8 +313,9 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # schedule_flash.c. check_layers.sh then checks who includes whom.
 LOCAL_NEUTRAL := $(addprefix local/,local.c local_configure.c) \
     $(addprefix local/model/,zone_model.c zone_view.c zone_feed.c local_kvs.c local_keep.c local_learn.c) \
+    $(addprefix local/coordinator/,coord_answer.c coord_zones.c coord_clock.c coord_update.c coord_tz.c coord_schedule.c schedule_store.c) \
     status/status_page.c
-LOCAL_HDRS := $(wildcard $(SRC)/local/*.h $(SRC)/local/model/*.h $(SRC)/status/*.h)
+LOCAL_HDRS := $(wildcard $(SRC)/local/*.h $(SRC)/local/model/*.h $(SRC)/local/coordinator/*.h $(SRC)/status/*.h)
 $(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/status/*.c) check_layers.sh | $(OUT)
 	./check_layers.sh $(SRC)
 	for f in $(LOCAL_NEUTRAL); do \
@@ -316,12 +325,16 @@ $(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) 
 	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with src/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_zone_model $(OUT)/test_zone_feed $(OUT)/test_local_configure_server $(OUT)/test_status_tcp identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_zone_model $(OUT)/test_zone_feed $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_zone_model || fail=1; \
 	$(OUT)/test_zone_feed || fail=1; \
+	$(OUT)/test_coord_zones || fail=1; \
+	$(OUT)/test_coord_schedule || fail=1; \
+	$(OUT)/test_local_configure || fail=1; \
 	$(OUT)/test_local_configure_server || fail=1; \
 	$(OUT)/test_status_tcp || fail=1; \
+	$(OUT)/test_coord_update || fail=1; \
 	./test_tls_trust.sh $(OUT)/test_tls_trust $(OUT)/tls-trust || fail=1; \
 	./test_identity_tool.sh $(IDENTITY_TOOL) $(OUT)/identity-tool || fail=1; \
 	./test_server_tool.sh $(SERVER_TOOL) $(OUT)/server-tool || fail=1; \
@@ -330,6 +343,7 @@ run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_tr
 	./test_restore_tool.sh $(OUT)/restore-tool || fail=1; \
 	./test_flash_tool.sh $(OUT)/flash-tool || fail=1; \
 	./test_upload_tool.sh $(OUT)/test_fwupd $(OUT)/upload-tool || fail=1; \
+	./test_direct_tool.sh $(OUT)/test_coord_update $(OUT)/direct-tool || fail=1; \
 	./test_channel_build.sh $(OUT)/channel-build || fail=1; \
 	./test_config_isolation.sh $(OUT)/config-isolation || fail=1; \
 	./test_server_mode.sh $(OUT)/server-mode || fail=1; \
@@ -387,9 +401,24 @@ ZONE_FEED_SRCS := $(SRC)/local/model/zone_feed.c $(SRC)/local/model/zone_model.c
 $(OUT)/test_zone_feed: test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(LOCAL_HDRS) | $(OUT)
 	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) -o $@
 
-# How a local protocol configures the home beside a server: not here.
+# Setting up zones with no server, with the feed's test for its ports.
+COORD_SCHEDULE_SRCS := $(SRC)/local/coordinator/coord_schedule.c $(SRC)/local/coordinator/coord_tz.c $(SRC)/local/coordinator/schedule_store.c
+$(OUT)/test_coord_zones: test_coord_zones.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(SRC)/local/coordinator/coord_zones.c $(SRC)/local/coordinator/coord_zones.h $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_schedule.h $(SRC)/local/coordinator/coord_tz.h $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(SRC)/local/coordinator/coord_zones.c $(COORD_SCHEDULE_SRCS) -o $@
+
+# The zones' schedules, over the real feed and a flash that can lose power.
+$(OUT)/test_coord_schedule: test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_schedule.h $(SRC)/local/coordinator/coord_tz.h $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wconversion \
+	    -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) -o $@
+
+# How a local protocol configures the home: over the coordinator with no server, and
+# beside a server with nothing of it linked.
+$(OUT)/test_local_configure: test_local_configure.c test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_zones.c $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wconversion \
+	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(ZONE_FEED_SRCS) \
+	    $(COORD_SCHEDULE_SRCS) $(SRC)/local/coordinator/coord_zones.c -o $@
 $(OUT)/test_local_configure_server: test_local_configure.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_TADO=1 -Wconversion \
+	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function $< $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c -o $@
 
 # The status page's TCP port (src/status/status_tcp.c), over the real lwIP
@@ -403,15 +432,26 @@ STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c
 $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(SRC)/status/status_page.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DLOCAL_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
-	    -DSERVER_MODE_TADO=1 \
+	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c $(STATUS_LWIP) -o $@
+
+# The update with no server (src/local/coordinator/coord_update.h): with the
+# firmware's signature check, and the update logic, bootloader and flash
+# models of test_fwupd.c, which it includes. test_direct_tool.sh runs the
+# real tool against it.
+COORD_UPDATE_SRCS := $(addprefix $(SRC)/,local/coordinator/coord_update.c \
+    local/coordinator/coord_update_sig.c fwupd.c store.c fwimg.c \
+    boot/bootctl.c coap.c)
+$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h $(SRC)/local/coordinator/*.h) $(TLS_OBJS) | $(OUT)
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DLOCAL_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 .SECONDEXPANSION:
 $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
 	$(CC) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
-	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) \
+	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
 	    -DLOCAL_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \

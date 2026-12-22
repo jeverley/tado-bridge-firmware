@@ -25,6 +25,9 @@
 #include "local/local.h"
 #include "local/model/local_kvs.h"
 #endif
+#if SERVER_MODE_NONE
+#include "local/coordinator/schedule_store.h"
+#endif
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -122,8 +125,9 @@ bool flash_ready; /* flash_boot() succeeded: the records may be read and written
 
 /* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
  * and the counter log, keep the identity, restart. With the local framework
- * the zones and all that belongs to them go first (src/local/model/local_keep.h).
- * At a quiet moment; the network's erases (four
+ * the zones and all that belongs to them go first (src/local/model/local_keep.h),
+ * and with no server the zones' schedules (34 sectors, about 2 s if all were
+ * used and 8 s at worst). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
  * key, are not acknowledged. The restart makes the next
  * boot read what the flash holds: no network after a complete reset
@@ -167,6 +171,10 @@ void factory_reset(void) {
     bool ok = true;
     /* The network last: after a power cut before it the devices are still
      * paired, and holding the button again finishes the reset. */
+#if SERVER_MODE_NONE
+    LOG("factory reset: erasing the zones' schedules");
+    ok = schedule_store_erase_all();
+#endif
 #if LOCAL_FRAMEWORK
     ok = local_clear(true) && ok;
 #endif
@@ -391,5 +399,22 @@ void local_flash_run(uint32_t now_ms) {
     /* LOCAL_KVS_SAME: the change was undone, nothing was written.
      * LOCAL_KVS_CHANGED: it changed meanwhile; the next quiet moment
      * writes it, not logged. */
+}
+#endif
+
+#if SERVER_MODE_NONE
+void schedule_flash_boot(bool flash_ok) {
+    unsigned n = 0;
+    schedule_store_boot(flash_ok);
+    for (unsigned i = 0; i < SCHEDULE_STORE_SLOTS; i++) {
+        n += schedule_store_zone(i) != SCHEDULE_STORE_NONE;
+    }
+    LOG("schedules: %u in the flash%s", n, flash_ok ? "" : " (not ready: none can be kept)");
+}
+
+void schedule_flash_run(void) {
+    if (schedule_store_run()) {
+        LOG("schedules: record written");
+    }
 }
 #endif

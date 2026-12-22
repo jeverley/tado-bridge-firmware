@@ -723,6 +723,16 @@ static void test_guard(void) {
         }
         transactions = fl.transactions;
     }
+    (void)mx25r_area(MX25R_AREA_SCHEDULES);
+#if SERVER_MODE_NONE
+    CHECK(mx25r_erase_sector(FLASH_SCHEDULES_BEGIN));
+    CHECK(mx25r_erase_sector(FLASH_SCHEDULES_END - FLASH_SECTOR));
+    PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_END), p);
+    CHECK(p);
+#else
+    PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_BEGIN), p);
+    CHECK(p);
+#endif
     PANICS((void)mx25r_erase_sector(FLASH_LOCAL_B), p);
     CHECK(p);
     /* The update's operations select their area and leave the default. */

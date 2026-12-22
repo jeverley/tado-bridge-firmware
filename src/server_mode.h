@@ -7,6 +7,11 @@
  * CMake fixes NET_SERVER_HOST and NET_SERVER_PORT to ingress.tado.com:443
  * and builds in tado's root CA as the one trust anchor (cmake/CMakeLists.txt).
  *
+ * SERVER_MODE=none passes SERVER_MODE_NONE as 1 (and SERVER_MODE_TADO as
+ * 0): no server at all, the bridge runs its network itself
+ * (docs/coordinator.md). src/local/coordinator takes the place of session.c,
+ * tls.c and ws.c there.
+ *
  * Code that differs by mode tests `#if SERVER_MODE_TADO`, so that the
  * default (tanoclo) image is the same as before the option existed, except
  * for what the owner chose for both modes since (the downlink filter of
@@ -17,6 +22,15 @@
 #endif
 #if SERVER_MODE_TADO != 0 && SERVER_MODE_TADO != 1
 #error "SERVER_MODE_TADO must be 0 (tanoclo) or 1 (tado)"
+#endif
+#ifndef SERVER_MODE_NONE
+#error "SERVER_MODE_NONE comes from the build (cmake/CMakeLists.txt, SERVER_MODE)"
+#endif
+#if SERVER_MODE_NONE != 0 && SERVER_MODE_NONE != 1
+#error "SERVER_MODE_NONE must be 0 or 1"
+#endif
+#if SERVER_MODE_NONE && SERVER_MODE_TADO
+#error "SERVER_MODE_NONE and SERVER_MODE_TADO are two modes"
 #endif
 
 #endif

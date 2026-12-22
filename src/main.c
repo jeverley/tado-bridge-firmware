@@ -98,6 +98,9 @@ int main(void) {
 #if SERVER_MODE_TADO
     LOG("tado-bridge: Ethernet with lwIP (DHCP, DNS), PA3 entropy and CTR_DRBG, TLS and "
         "WebSocket to TADO'S CLOUD directly (SERVER_MODE=tado)");
+#elif SERVER_MODE_NONE
+    LOG("tado-bridge: Ethernet with lwIP (DHCP, DNS, time server), PA3 entropy and CTR_DRBG, NO "
+        "SERVER (SERVER_MODE=none): the bridge runs its network itself");
 #else
     LOG("tado-bridge: Ethernet with lwIP (DHCP, DNS), PA3 entropy and CTR_DRBG, TLS and "
         "WebSocket to tanoclo");

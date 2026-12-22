@@ -1,0 +1,112 @@
+#ifndef COORD_ZONES_H
+#define COORD_ZONES_H
+
+/* Setting up zones with no server (docs/coordinator.md "Zones and devices",
+ * stage H6c). A device never chooses its zone or the zone's owner: two
+ * documents tell it, which a server writes otherwise, and from then on the
+ * zone's devices run it between themselves (freedo docs/PROTOCOL.md:
+ * 1670-1725):
+ *   d/<serial>/config      its zone and its role in it: the owner, which
+ *                          measures and controls, or a member;
+ *   h/<home>/z/<N>/config  where the zone's devices reach each other.
+ * So creating a zone, moving a device and choosing the measuring device are
+ * edits of these two. The names stay in the bridge.
+ *
+ * Built on freedo's builders (tado/build_zone_config.go, build_resources.go,
+ * Apache-2.0; copyright 2026 The freedo contributors), which match the
+ * cloud's documents byte for byte. Here in C, made as they are sent.
+ *
+ * Adopted devices keep the documents they hold until an edit touches their
+ * zone; every device of a zone that was edited then gets this file's. Such
+ * a valve homes its motor once, so they are told one a minute; each also
+ * looks by itself every hour.
+ *
+ * A new document first empties the device's store, so it must hold all the
+ * device had. An edit is refused until that is known of each device it
+ * reaches (src/local/model/local_learn.h): the offset, and of the wall thermostat
+ * that drives the boiler its interface, the circuit's document and whether
+ * it drives the hot water. That thermostat has a record for every zone, so
+ * every edit reaches it, and its boiler pauses for the seconds it takes to
+ * read. Without its interface it would drive no boiler, and with a wrong
+ * one it stops (PROTOCOL.md:626-645).
+ *
+ * Not possible here, as no document of theirs is known: a wall thermostat
+ * that only measures, and a wireless receiver, which is of an unknown kind.
+ * With one in the network every edit is refused.
+ *
+ * Net task only. Hardware independent; host test
+ * tests/host/test_coord_zones.c. */
+
+#include "coap.h"
+#include "local/model/zone_model.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+enum coord_zones_rc {
+    COORD_ZONES_OK,
+    COORD_ZONES_NO_ZONE,
+    COORD_ZONES_NO_DEVICE,    /* not in the network, or not of a known kind */
+    COORD_ZONES_NOT_IN_ZONE,  /* the measuring device must be of the zone */
+    COORD_ZONES_FULL,         /* ZONE_ROOMS_MAX zones, or COORD_ZONE_MEMBERS_MAX devices */
+    COORD_ZONES_NAME,         /* empty, too long, or with control characters */
+    COORD_ZONES_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
+    COORD_ZONES_WALL,         /* a wall thermostat that does not drive the boiler */
+    COORD_ZONES_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
+    COORD_ZONES_NOT_LEARNED,  /* something a device would lose is not known yet */
+    COORD_ZONES_OFFSET,       /* more than 10 C either way */
+};
+#define COORD_ZONE_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
+
+/* --- Commands: what a local protocol reaches through src/local/local.h -------- */
+enum coord_zones_rc coord_zones_create(const char *name, uint8_t *zone);
+enum coord_zones_rc coord_zones_rename(uint8_t zone, const char *name);
+enum coord_zones_rc coord_zones_delete(uint8_t zone);
+/* Puts the device in the zone, out of the one it is in. The first device of
+ * a zone measures it until it leaves or the owner chooses another, as with
+ * the cloud (PROTOCOL.md:1695): a wireless sensor that joins is a member,
+ * and its readings do nothing for the zone until it is chosen. */
+enum coord_zones_rc coord_zones_assign(uint8_t dev, uint8_t zone);
+enum coord_zones_rc coord_zones_measuring(uint8_t zone, uint8_t dev);
+/* The device's temperature offset, 0.01 C, where it cannot be learned: a
+ * wireless sensor's readings do not tell it. A device that has its documents
+ * from here gets it; any other keeps what it has. */
+enum coord_zones_rc coord_zones_offset(uint8_t dev, int16_t c100);
+
+/* What an edit is refused with whatever its zone, or COORD_ZONES_OK. */
+enum coord_zones_rc coord_zones_ready(void);
+
+/* --- The devices' side ------------------------------------------------------------ */
+/* Header 4, token 8, ETag 1 + 8, Block2 2 + 3, marker 1, a block of 128. */
+#define COORD_ZONES_ANSWER_MAX 155u
+/* The answer to a read of one of the documents, or of a zone's state by a
+ * device that has just been told its zone. False if it is not one, or the
+ * device keeps what it has: src/local/coordinator/coord_answer.h answers then. */
+bool coord_zones_answer(uint8_t                dev,
+                        const struct coap_msg *m,
+                        uint8_t                out[COORD_ZONES_ANSWER_MAX],
+                        size_t                *len);
+
+/* After local_keep_boot(). */
+void coord_zones_boot(void);
+/* Every pass of the net task's loop once the device list is loaded, as a
+ * device that is not in it has left the network: tells the next device that its
+ * documents have changed, and keeps an edit over a restart. */
+#define COORD_ZONES_TELL_MS  60000u
+#define COORD_ZONES_TELL_MAX 5u /* then its own hourly look */
+void coord_zones_poll(uint32_t now_ms);
+
+/* Devices still to read their new documents, a bit per slot. */
+uint64_t coord_zones_due(void);
+
+/* --- Kept over a restart -----------------------------------------------------------
+ * In the local framework's domain, beside the layout and written with it:
+ * version u8 | the devices whose documents are this file's, a bit per slot,
+ * u64 little endian | then for each zone with something to keep: number u8
+ * | measuring device's slot u8 | the name's length u8 | the name. */
+#define COORD_ZONES_KEY          0x03u
+#define COORD_ZONES_SAVE_VERSION 1u
+#define COORD_ZONES_SAVE_MAX     (9u + ZONE_ROOMS_MAX * (3u + ZONE_NAME_MAX - 1u))
+
+#endif

@@ -225,7 +225,11 @@ bool zone_model_command(uint8_t zone, enum zone_command what, int32_t value);
 /* --- Configure: what it answers ----------------------------------- */
 /* 1 if this image owns the schedules and the zones. Fixed by the build, so a
  * protocol can leave out what it could never do. */
+#if defined(SERVER_MODE_NONE) && SERVER_MODE_NONE
+#define LOCAL_CONFIGURABLE 1
+#else
 #define LOCAL_CONFIGURABLE 0
+#endif
 
 enum local_rc {
     LOCAL_OK,

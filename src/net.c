@@ -25,6 +25,10 @@
 #include "rng.h"
 #include "server_cfg.h"
 #include "server_mode.h"
+#if SERVER_MODE_NONE
+#include "local/coordinator/coord_schedule.h"
+#include "local/coordinator/coord_zones.h"
+#endif
 #include "session.h"
 #include "watchdog.h"
 
@@ -103,7 +107,10 @@ static TickType_t   next_blink;
 /* Server name lookup, once per lease; retried every RETRY_PERIOD_MS. */
 static enum { DNS_IDLE, DNS_PENDING, DNS_DONE } dns_state;
 static ip_addr_t  server_ip;
-static TickType_t dns_t0, dns_retry_at;
+static TickType_t dns_retry_at;
+#if !SERVER_MODE_NONE
+static TickType_t dns_t0;
+#endif
 
 /* Router LED: off without link, blinking with link but
  * no address, on with a DHCP lease (prototype-plan.md P3: "the router LED
@@ -340,6 +347,7 @@ static bool rx_frames(unsigned *count) {
 }
 
 /* --- Address and server name ----------------------------------------------- */
+#if !SERVER_MODE_NONE
 static void dns_found(const char *name, const ip_addr_t *addr, void *arg) {
     (void)arg;
     uint32_t ms = (uint32_t)(xTaskGetTickCount() - dns_t0);
@@ -374,6 +382,7 @@ static void dns_start(void) {
         dns_retry_at = dns_t0 + pdMS_TO_TICKS(RETRY_PERIOD_MS);
     }
 }
+#endif
 
 static void log_address(void) {
     const struct dhcp *d = netif_dhcp_data(&eth);
@@ -403,16 +412,19 @@ static void address_check(void) {
 #if LOCAL_FRAMEWORK
             local_protocol_address_changed();
 #endif
-            dns_state    = DNS_IDLE;
+            /* With no server there is no name to look up. */
+            dns_state    = SERVER_MODE_NONE ? DNS_DONE : DNS_IDLE;
             dns_retry_at = xTaskGetTickCount();
         } else {
             LOG("ip: address lost (DHCP state %u)",
                 (unsigned)(netif_dhcp_data(&eth) ? netif_dhcp_data(&eth)->state : 0u));
         }
     }
+#if !SERVER_MODE_NONE
     if (have_addr && dns_state == DNS_IDLE && (int32_t)(xTaskGetTickCount() - dns_retry_at) >= 0) {
         dns_start();
     }
+#endif
 }
 
 /* --- Counters -------------------------------------------------------------- */
@@ -469,7 +481,12 @@ static void minute_step(unsigned step) {
         if (dns_state == DNS_DONE) {
             ipaddr_ntoa_r(&server_ip, srv, sizeof srv);
         }
+#if SERVER_MODE_NONE
+        (void)srv;
+        LOG("ip: 60 s: address %s", ip);
+#else
         LOG("ip: 60 s: address %s, server %s is %s", ip, server_cfg_host(), srv);
+#endif
     } else {
         session_log_minute();
     }
@@ -477,7 +494,8 @@ static void minute_step(unsigned step) {
 
 #if LOCAL_FRAMEWORK
 /* The devices' zone pushes to the bridge, for the local model, and the
- * commands that are due again. */
+ * commands that are due again. With no server the bridge also reads the
+ * zones it does not know (src/local/model/zone_feed.h zone_feed_poll()). */
 static void zone_pushes(void) {
     uint8_t  b[LINK_PUSH_MAX];
     size_t   n;
@@ -486,7 +504,7 @@ static void zone_pushes(void) {
         zone_feed_push(b, b + LINK_PUSH_HDR, n - LINK_PUSH_HDR, now_s);
         link_push_pop();
     }
-    zone_feed_poll(now_s, false);
+    zone_feed_poll(now_s, SERVER_MODE_NONE != 0);
 }
 #endif
 
@@ -511,6 +529,10 @@ void net_task_run(void) {
      * first start then has the heap to itself. */
     local_protocol_boot();
     unsigned kept = local_keep_boot();
+#if SERVER_MODE_NONE
+    coord_zones_boot();
+    coord_schedule_boot();
+#endif
     if (kept & LOCAL_KEEP_LOADED_LAYOUT) {
         LOG("local: layout of the last run loaded");
     }
@@ -528,7 +550,11 @@ void net_task_run(void) {
     if (dhcp_start(&eth) != ERR_OK) { /* waits for link up */
         fw_panic("dhcp_start", __FILE__, __LINE__);
     }
+#if SERVER_MODE_NONE
+    LOG("ip: lwIP %s, DHCP as %s, no server", LWIP_VERSION_STRING, NET_HOSTNAME);
+#else
     LOG("ip: lwIP %s, DHCP as %s, server %s", LWIP_VERSION_STRING, NET_HOSTNAME, server_cfg_host());
+#endif
 
     bring_up();
 

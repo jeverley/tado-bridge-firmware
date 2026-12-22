@@ -9,6 +9,7 @@ When a version is tagged, its section below becomes the release notes on GitHub.
 ### Added
 
 - The local framework, a build option that is off by default (`LOCAL_FRAMEWORK=1`): the bridge keeps what its devices report and shows it on a read-only status page on port 80. See [`docs/local-framework.md`](https://github.com/aavdiere/tado-bridge-firmware/blob/main/docs/local-framework.md). Tested on the host only.
+- `SERVER_MODE=none`, a build without a server: the bridge answers its devices itself, keeps their zones and schedules, and takes updates over the home network signed with the owner's key. Tested on the host only.
 
 ### Changed
 

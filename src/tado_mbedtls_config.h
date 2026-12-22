@@ -31,7 +31,7 @@
  * cloud's time from an earlier session of the boot (src/tls.c
  * verify_expiry()). */
 
-/* All allocations from the FreeRTOS heap (src/tls.c), not newlib malloc:
+/* All allocations from the FreeRTOS heap (src/mbed_heap.c), not newlib malloc:
  * docs/build.md P1 "Heap and malloc". */
 #define MBEDTLS_PLATFORM_C
 #define MBEDTLS_PLATFORM_MEMORY

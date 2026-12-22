@@ -39,12 +39,25 @@ Commands:
                                  2-byte big-endian length, to OUT (tests)
   status [--bridge SERIAL]       GET b/fw
   upload IMAGE [--bridge SERIAL] [--blind] [--watch]
+
+A bridge with no server (SERVER_MODE=none) takes updates over the home
+network instead, signed with the owner's key (src/local/coordinator/coord_update.h,
+docs/coordinator.md "Updating the bridge"):
+  keygen [--key FILE]            make the key once; prints the UPDATE_KEY
+                                 to build the bridge's image with
+  direct IMAGE HOST [--key FILE] send an image and stay until the bridge has
+                                 kept it, or has gone back to the old one;
+                                 --watch-only: the staying alone
+  direct-status HOST             what it runs, and the update's state
 """
 import argparse
 import hashlib
+import hmac
 import ipaddress
 import json
+import os
 import secrets
+import socket
 import struct
 import subprocess
 import sys
@@ -273,6 +286,212 @@ def status(link):
     return p.decode(errors="replace")
 
 
+# --- ECDSA on P-256 with SHA-256, so that the tool needs Python alone ------------
+# FIPS 186-4 D.1.2.3, with the deterministic k of RFC 6979 3.2.
+P = 2**256 - 2**224 + 2**192 + 2**96 - 1
+N = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551
+G = (0x6B17D1F2E12C4247F8BCE6E563A440F277037D812DEB33A0F4A13945D898C296,
+     0x4FE342E2FE1A7F9B8EE7EB4A7C0F9E162BCE33576B315ECECBB6406837BF51F5)
+
+
+def _add(a, b):
+    """Two points of the curve; None is the point at infinity."""
+    if a is None or b is None:
+        return a or b
+    (x1, y1), (x2, y2) = a, b
+    if x1 == x2 and (y1 + y2) % P == 0:
+        return None
+    if a == b:
+        m = 3 * (x1 * x1 - 1) * pow(2 * y1, -1, P)  # the curve's a is -3
+    else:
+        m = (y2 - y1) * pow(x2 - x1, -1, P)
+    x = (m * m - x1 - x2) % P
+    return x, (m * (x1 - x) - y1) % P
+
+
+def _mul(s):
+    """s times the base point."""
+    q, b = None, G
+    while s:
+        if s & 1:
+            q = _add(q, b)
+        b = _add(b, b)
+        s >>= 1
+    return q
+
+
+def _ks(d, h):
+    """The candidates for k, RFC 6979 3.2, from the key and the hash."""
+    def mac(k, *parts):
+        return hmac.new(k, b"".join(parts), hashlib.sha256).digest()
+    x = d.to_bytes(32, "big") + (int.from_bytes(h, "big") % N).to_bytes(32, "big")
+    v = b"\1" * 32
+    k = mac(bytes(32), v, b"\0", x)
+    v = mac(k, v)
+    k = mac(k, v, b"\1", x)
+    v = mac(k, v)
+    while True:
+        v = mac(k, v)
+        yield int.from_bytes(v, "big")
+        k = mac(k, v, b"\0")
+        v = mac(k, v)
+
+
+def ecdsa(key, msg=None):
+    """The public key (x, y) of a 32-byte private key, or with msg its signature (r, s)."""
+    d = int.from_bytes(key, "big")
+    if msg is None:
+        pair = _mul(d)
+    else:
+        h = hashlib.sha256(msg).digest()
+        for k in _ks(d, h):
+            if 0 < k < N:
+                r = _mul(k)[0] % N
+                s = pow(k, -1, N) * (int.from_bytes(h, "big") + r * d) % N
+                if r and s:
+                    break
+        pair = r, s
+    return b"".join(v.to_bytes(32, "big") for v in pair)
+
+
+# --- The bridge itself, with no server (src/local/coordinator/coord_update.h) -----------
+DIRECT_PORT = 47110
+DIRECT_MAGIC = b"TBU1"
+OK, DONE, REFUSED = 0, 1, 2
+DEFAULT_KEY = os.path.join(os.path.expanduser("~"), ".config", "tado-bridge", "update-key")
+
+
+def read_key(path):
+    try:
+        with open(path) as f:
+            key = bytes.fromhex(f.read().strip())
+    except (OSError, ValueError) as e:
+        raise Fail(f"key file {path}: {e} (make one with keygen)") from e
+    if len(key) != 32 or not 0 < int.from_bytes(key, "big") < N:
+        raise Fail(f"key file {path}: not a key of keygen's")
+    return key
+
+
+class Refused(Fail):
+    pass
+
+
+class Direct:
+    """One connection: a signed request and its answers."""
+
+    def __init__(self, host, port, key, cmd, hdr):
+        self.s = socket.create_connection((host, port), timeout=10)
+        try:
+            hello = self.take(len(DIRECT_MAGIC) + 32)
+            if hello[:4] != DIRECT_MAGIC:
+                raise Fail(f"{host}:{port} is not a bridge that takes updates")
+            c = cmd + bytes(3)
+            self.s.sendall(c + hdr + ecdsa(key, DIRECT_MAGIC + c + hello[4:] + hdr))
+        except BaseException:
+            self.s.close()
+            raise
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        self.s.close()
+
+    def take(self, n):
+        b = b""
+        while len(b) < n:
+            k = self.s.recv(n - len(b))
+            if not k:
+                raise ConnectionError("the bridge closed the connection")
+            b += k
+        return b
+
+    def answer(self, timeout):
+        self.s.settimeout(timeout)
+        code, n = self.take(2)
+        text = self.take(n).decode(errors="replace")
+        if code not in (OK, DONE):
+            raise Refused(f"the bridge refused: {text}")
+        return code, text
+
+
+def sign_in(a, key, hdr=bytes(HDR_LEN)):
+    with Direct(a.host, a.port, key, b"S", hdr) as d:
+        return d.answer(10)[1]
+
+
+def cmd_keygen(a):
+    if os.path.exists(a.key):
+        print(f"{a.key} exists and is kept; its public key:")
+    else:
+        os.makedirs(os.path.dirname(os.path.abspath(a.key)), exist_ok=True)
+        fd = os.open(a.key, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(fd, "w") as f:
+            f.write((secrets.randbelow(N - 1) + 1).to_bytes(32, "big").hex() + "\n")
+        print(f"private key written to {a.key}: keep a copy somewhere safe, and out of git")
+    print(f"UPDATE_KEY={ecdsa(read_key(a.key)).hex()}")
+
+
+def cmd_direct_status(a):
+    print(sign_in(a, read_key(a.key)))
+
+
+def cmd_direct(a):
+    img = open(a.image, "rb").read()
+    bl, sha = blocks(img)
+    key = read_key(a.key)
+    hdr, new_id = bl[0][:HDR_LEN], sha[:ID_LEN].hex()
+    ours = ecdsa(key).hex().encode() in img
+    if not ours and not a.other_key:
+        raise Fail("the image was not built with this key (make UPDATE_KEY=...). One with no server "
+                   "would be taken back out, and one for a server cannot be updated this way "
+                   "again. --other-key sends it all the same")
+    print(f"image {len(img)} bytes, id {new_id}, {len(bl) - 1} blocks")
+    if a.watch_only:
+        watch_direct(a, key, hdr, new_id)
+        return
+    print(f"before: {sign_in(a, key)}")
+    t0 = time.time()
+    with Direct(a.host, a.port, key, b"U", hdr) as d:
+        # The first answer may follow a save of the running image, the last
+        # one a check of both slots: as cmd_upload().
+        print(f"  {d.answer(180)[1]} ({time.time() - t0:.1f} s)")
+        for n, b in enumerate(bl[1:], 1):
+            d.s.sendall(b)
+            code, text = d.answer(180 if n == len(bl) - 1 else 35)
+            if n % 32 == 0 or code == DONE:
+                print(f"  block {n}/{len(bl) - 1} ({time.time() - t0:.1f} s) {text}")
+    if code != DONE:
+        raise Fail("the bridge did not finish the update")
+    if not ours:
+        print("sent. The image has another key or none, so what follows cannot be seen from here")
+        return
+    print("sent; the bridge restarts. Leave this running until it says the image is kept")
+    watch_direct(a, key, hdr, new_id)
+
+
+def watch_direct(a, key, hdr, new_id):
+    # On trial: the bridge keeps it a minute after the sign-in below, or goes
+    # back after 3 starts of 10 minutes each (src/fwupd.h).
+    t1, last = time.time(), ""
+    while time.time() - t1 < a.watch_s:
+        time.sleep(a.poll_s)
+        try:
+            st = sign_in(a, key, hdr)
+        except (OSError, Refused) as e:
+            st = f"no sign-in yet ({e})"
+        runs_new = st.startswith(f"run {new_id} ")
+        if runs_new and " boot confirmed " in st:
+            print(f"kept: the new image runs and can be updated again ({time.time() - t1:.0f} s)")
+            return
+        if any(f" boot {s} " in st for s in ("rolled_back", "rejected", "no_rollback")):
+            raise Fail(f"the new image was not kept: {st}")
+        if st != last:
+            print(f"  {time.time() - t1:5.0f} s: {st}")
+            last = st
+    raise Fail("the new image was neither kept nor taken back within the time given")
+
+
 # --- Commands -------------------------------------------------------------------
 def cmd_info(a):
     img = open(a.image, "rb").read()
@@ -407,11 +626,27 @@ def main():
     p.add_argument("--pace0", type=float, default=120.0, help="blind: seconds after block 0")
     p.add_argument("--watch", action="store_true", help="follow the test until CONFIRMED")
     p.add_argument("--watch-s", type=float, default=2400.0)
+    for name in ("keygen", "direct", "direct-status"):
+        p = sub.add_parser(name)
+        p.add_argument("--key", default=DEFAULT_KEY, help=f"the private key file ({DEFAULT_KEY})")
+        if name == "direct":
+            p.add_argument("image")
+            p.add_argument("--other-key", action="store_true",
+                           help="send an image that was not built with this key")
+            p.add_argument("--watch-only", action="store_true",
+                           help="send nothing: sign in to this image until it is kept, after an "
+                                "interrupted 'direct' or an update through tanoclo")
+            p.add_argument("--watch-s", type=float, default=2700.0)
+            p.add_argument("--poll-s", type=float, default=5.0)
+        if name != "keygen":
+            p.add_argument("host", help="the bridge's address on the home network")
+            p.add_argument("--port", type=int, default=DIRECT_PORT)
     a = ap.parse_args()
     try:
         {"info": cmd_info, "body": cmd_body, "frames": cmd_frames, "status": cmd_status,
-         "upload": cmd_upload}[a.cmd](a)
-    except Fail as e:
+         "upload": cmd_upload, "keygen": cmd_keygen, "direct": cmd_direct,
+         "direct-status": cmd_direct_status}[a.cmd](a)
+    except (Fail, OSError) as e:
         print(f"error: {e}", file=sys.stderr)
         sys.exit(1)
 

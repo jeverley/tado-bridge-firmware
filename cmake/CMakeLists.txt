@@ -22,16 +22,42 @@ set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/mbedtls")
 # by stage 0 (direct-cloud-plan.md, "Stage 0 result, rerun with the stock
 # login"). A tado build needs tado's root CA as SERVER_CA_PEM, checked
 # below. Passed to every application source as SERVER_MODE_TADO=0 or 1
-# (src/server_mode.h). From the top-level Makefile: `make SERVER_MODE=tado
+# (src/server_mode.h). `none` is no server at all: the bridge runs its
+# network itself (docs/coordinator.md, SERVER_MODE_NONE=1), which needs
+# LOCAL_FRAMEWORK=1. From the top-level Makefile: `make SERVER_MODE=tado
 # SERVER_CA_PEM=<root>` (docs/build.md "Build options").
-set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default) or tado (tado's cloud directly)")
-set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado)
+set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default), tado (tado's cloud directly) or none")
+set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado none)
 if(SERVER_MODE STREQUAL "tanoclo")
     set(SERVER_MODE_TADO_DEF 0)
+    set(SERVER_MODE_NONE_DEF 0)
 elseif(SERVER_MODE STREQUAL "tado")
     set(SERVER_MODE_TADO_DEF 1)
+    set(SERVER_MODE_NONE_DEF 0)
+elseif(SERVER_MODE STREQUAL "none")
+    set(SERVER_MODE_TADO_DEF 0)
+    set(SERVER_MODE_NONE_DEF 1)
 else()
-    message(FATAL_ERROR "SERVER_MODE '${SERVER_MODE}' must be tanoclo or tado")
+    message(FATAL_ERROR "SERVER_MODE '${SERVER_MODE}' must be tanoclo, tado or none")
+endif()
+
+# SERVER_MODE=none: the public time server, asked when the router names none
+# (DHCP option 42) or its own does not answer.
+set(NTP_SERVER "pool.ntp.org" CACHE STRING "Time server with SERVER_MODE=none")
+
+# SERVER_MODE=none: the owner's public key, 128 hex digits, which signs the
+# bridge's updates (src/local/coordinator/coord_update.h); `upload.py keygen` makes
+# it. Without one the image can only be replaced with the debug probe.
+set(UPDATE_KEY "" CACHE STRING "Public key for updates with SERVER_MODE=none (128 hex digits)")
+string(TOLOWER "${UPDATE_KEY}" UPDATE_KEY_LC)
+if(NOT UPDATE_KEY STREQUAL "")
+    if(NOT SERVER_MODE_NONE_DEF)
+        message(FATAL_ERROR "UPDATE_KEY is only for SERVER_MODE=none: other images are updated through their server")
+    endif()
+    string(LENGTH "${UPDATE_KEY}" UPDATE_KEY_LEN)
+    if(NOT UPDATE_KEY_LEN EQUAL 128 OR NOT UPDATE_KEY_LC MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "UPDATE_KEY must be the 128 hex digits that tools/update/upload.py keygen prints")
+    endif()
 endif()
 
 # Server host name or address the firmware resolves and connects to
@@ -59,6 +85,11 @@ if(SERVER_MODE_TADO_DEF)
     set(NET_SERVER_HOST "ingress.tado.com")
     set(NET_SERVER_PORT 443)
     message("Server: tado cloud directly, wss://${NET_SERVER_HOST}:${NET_SERVER_PORT}/hw/v2 (SERVER_MODE=tado)")
+elseif(SERVER_MODE_NONE_DEF)
+    message("Server: none, the bridge answers its devices itself; time from ${NTP_SERVER} (SERVER_MODE=none)")
+    if(UPDATE_KEY STREQUAL "")
+        message(WARNING "no UPDATE_KEY: this image takes no update over the network, only the debug probe can replace it")
+    endif()
 else()
     message("Server: tanoclo, from the server record in flash; without one ${NET_SERVER_HOST}:${NET_SERVER_PORT} (SERVER_MODE=tanoclo)")
 endif()
@@ -363,8 +394,9 @@ include(${FAMILY_CMAKE})
 
 ################################################################################
 # The local framework (docs/local-framework.md): ON keeps what the devices
-# report in the bridge, with a status page, beside a server. Passed to every
-# application source as LOCAL_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
+# report in the bridge, with a status page, beside a server or with none
+# (SERVER_MODE=none needs it). Passed to every application source as
+# LOCAL_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
 # `make LOCAL_FRAMEWORK=1`.
 option(LOCAL_FRAMEWORK "The local framework: the home's state kept in the bridge" OFF)
 string(TOUPPER "${LOCAL_FRAMEWORK}" local_framework_on)
@@ -375,6 +407,9 @@ elseif(local_framework_on STREQUAL "OFF" OR local_framework_on STREQUAL "0" OR l
     set(LOCAL_FRAMEWORK_DEF 0)
 else()
     message(FATAL_ERROR "LOCAL_FRAMEWORK '${LOCAL_FRAMEWORK}' must be ON or OFF (1 or 0)")
+endif()
+if(SERVER_MODE_NONE_DEF AND NOT LOCAL_FRAMEWORK_DEF)
+    message(FATAL_ERROR "SERVER_MODE=none needs LOCAL_FRAMEWORK=1")
 endif()
 # Its commands pushed to the zone's owner (src/local/model/zone_feed.h
 # "Commands"); 0 only logs them. `make LOCAL_SEND=1`.
@@ -501,12 +536,9 @@ add_executable(${BINARY}
     ../src/pa3_adc.c
     ../src/entropy.c
     ../src/rng.c
-    ../src/tls.c
-    ../src/ws.c
-    ../src/ws_ping.c
+    ../src/mbed_heap.c
     ../src/coap.c
     ../src/bridge_cmd.c
-    ../src/session.c
     ../src/members.c
     ../src/session_req.c
     ../src/ccm.c
@@ -543,6 +575,31 @@ add_executable(${BINARY}
     ${LWIP_SRCS}
     ${MBEDTLS_SRCS}
 )
+# The server session, or with no server what stands in for it.
+if(SERVER_MODE_NONE_DEF)
+    target_sources(${BINARY} PRIVATE
+        ../src/local/coordinator/coord_answer.c
+        ../src/local/coordinator/coord_zones.c
+        ../src/local/coordinator/coord_tz.c
+        ../src/local/coordinator/coord_schedule.c
+        ../src/local/coordinator/schedule_store.c
+        ../src/local/coordinator/schedule_flash.c
+        ../src/local/coordinator/coord_clock.c
+        ../src/local/coordinator/coord_port.c
+        ../src/local/coordinator/coord_update.c
+        ../src/local/coordinator/coord_update_port.c
+        ../src/local/coordinator/coord_update_sig.c
+    )
+    target_compile_definitions(${BINARY} PRIVATE
+        NTP_SERVER="${NTP_SERVER}" UPDATE_KEY="${UPDATE_KEY_LC}")
+else()
+    target_sources(${BINARY} PRIVATE
+        ../src/tls.c
+        ../src/ws.c
+        ../src/ws_ping.c
+        ../src/session.c
+    )
+endif()
 # Tado mode only (#46, src/cloud_guard.h): what the bridge refuses from the
 # cloud. The tanoclo image does not compile it.
 if(SERVER_MODE_TADO_DEF)
@@ -551,7 +608,8 @@ endif()
 
 # The local framework (src/local): its interface (local.h) with the start-up
 # code and ports of this board, the local model, and the status page
-# (src/status), which uses the interface as a local protocol does.
+# (src/status), which uses the interface as a local protocol does. The local
+# coordinator is above, with no server.
 if(LOCAL_FRAMEWORK_DEF)
     target_sources(${BINARY} PRIVATE
         ../src/local/local.c
@@ -586,6 +644,7 @@ target_compile_definitions(${BINARY} PRIVATE
     NET_SERVER_HOST="${NET_SERVER_HOST}"
     NET_SERVER_PORT=${NET_SERVER_PORT}
     SERVER_MODE_TADO=${SERVER_MODE_TADO_DEF}
+    SERVER_MODE_NONE=${SERVER_MODE_NONE_DEF}
     RADIO_TX_ALLOWED=${RADIO_TX_ALLOWED_DEF}
     RADIO_NET_CHANNEL=${RADIO_NET_CHANNEL}
     RADIO_ALLOW_CH26=${RADIO_ALLOW_CH26_DEF}

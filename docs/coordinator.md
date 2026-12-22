@@ -1,0 +1,356 @@
+# Coordinator: running the network with no server (H6)
+
+Design (2026-12-22). Built so far, and tested on the host only: listening (H6.0), the first image with no server (H6a, `make SERVER_MODE=none`), the zones' state (H6b) and setting up zones, of valves and sensors (H6c) and with the wall thermostat that drives the boiler (H6d), and running each zone's week (H7a). It covers `SERVER_MODE=none`: what a server does for the network today, and how the bridge takes each part over. The local framework is in [`local-framework.md`](local-framework.md); schedules are in [`schedules.md`](schedules.md).
+
+Status tags: **[V]** seen on hardware, **[D]** stated in a repo, **[I]** our own inference. `:N` alone is a line of `freedo/docs/PROTOCOL.md`.
+
+## In short
+
+- The devices of a zone run it between themselves: they share its target, its temperature and its heat demand, and the bridge passes that on. What is missing with no server is the part that **answers** the devices and **writes the documents** that say which device is in which zone.
+- **Adopt the network, do not rebuild it.** Devices keep the configuration they have. The bridge answers their checks with "unchanged" until the owner edits something.
+- **The devices hold the state.** The bridge follows it and carries commands out. It keeps no wanted state of its own, and a target stays until something changes it.
+- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. The framework reports the facts and carries out commands.
+- **Two documents can do harm** if served wrong: the wall thermostat's (it can stop the boiler interface) and any valve's (each new one homes the motor). Both have rules of their own below.
+
+## What moves into the bridge
+
+```mermaid
+flowchart LR
+  subgraph today["Today: tado or tanoclo"]
+    D1[Devices] <-->|radio| B1[Bridge: radio, pairing, relay between devices]
+    B1 <-->|session| S1[Server: answers, decides, remembers]
+  end
+  subgraph none["No server"]
+    D2[Devices] <-->|radio| B2[Bridge: radio, pairing, relay between devices]
+    B2 <--> C2[Coordinator: answers, sets up zones]
+    C2 <--> H2[Local framework]
+  end
+```
+
+The coordinator sits where the session is. An uplink the net task gives to the server today (`relay_uplinks()`, `src/session.c`) goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `zone_feed` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`local-framework.md`, "Commands"), and the owner tells the others.
+
+## Everything to manage
+
+| Area | What it involves | Today | Stage |
+| :--- | :--- | :--- | :--- |
+| Sign-in | Answer `auth/token` with a session ID and its lifetime | Server | H6a |
+| Clock | Answer `GET time`; the UTC offset in `02b2` | Server | H6a |
+| Reports | Acknowledge every report, or the device repeats it | Server | H6a |
+| Device configuration | `d/config`: zones and roles, temperature offset, boiler interface | Server | H6a keeps it, H6c and H6d edit it |
+| Zone configuration | `h/<home>/z/N/config`: members, open window detection, controller gains | Server | H6a keeps it, H6c and H6d edit it |
+| Zone state | Follow it, and get a command to the owner | Server, and the zone's owner | H6b |
+| Open window, end of a manual change, away | Functionality, above the framework | Server | Not in this plan |
+| Zones | Create, rename, delete, move a device, choose the measuring device | Server | H6c |
+| New and removed devices | Pairing works; the new device needs a zone, and a removed one leaves a gap | Server | H6c |
+| Own memory | Zones and roles over a restart; a backup | Server | H6c |
+| Bridge updates and support | Updating the firmware, reading logs | Server | Before H6 leaves the bench |
+| Schedules | The week and the block changes | Server | H7: the bridge runs the week (H7a, built) |
+| Boiler | Flow limit, interface, fault codes | Server and thermostat | H8 |
+| Hot water | On, off, target, timer | Server | H8 |
+| Child lock, identify | `d/lock`, `d/identify` | Server | After H8 |
+| Device firmware | Acknowledge `fw/state`, offer nothing | Server | H6a; no updates, see "What is lost" |
+
+Radio, network key, Router Advertisements, pairing, `z/extui` and the forwarding between a zone's devices stay as they are (`server-api.md`, "Who does what") **[D]**.
+
+## Parts
+
+```mermaid
+flowchart TB
+  HK[Local protocol] -->|commands| ZF
+  HK -->|configure| CZ[coord_zones: zones and documents]
+  UP[Traffic from devices, and between them] --> ZF[zone_feed: reads it, sends commands again until answered]
+  UP --> AN[coord_answer: replies to each request]
+  UP --> CZ
+  ZF -->|facts| ZM[Zone model and view]
+  CZ -->|zone, measuring device, name| ZM
+  ZF & AN & CZ --> DOWN[Downlinks to devices]
+  CLK[coord_clock] --> AN
+```
+
+In `src/local/coordinator/`, beside the local model and portable like it, reached by a protocol only through `src/local/local.h`:
+
+| File | Job |
+| :--- | :--- |
+| `coord_answer` | Replies to a device's request |
+| `coord_zones` | Zones: the edits, the two documents, and telling the devices |
+| `coord_clock` | The time |
+| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h` |
+
+The commands exist; nothing configures zones yet (see "Zones and devices").
+
+## What each request gets
+
+| Request from a device | Answer | Source |
+| :--- | :--- | :--- |
+| `POST auth/token` | 2.05: an 8-byte ID (`025e`) made from the device's address, lifetime 1440 (`025f`). The credential in `0007` cannot be checked and does not need to be: only a holder of the network key gets this far **[I]** | `:500-530`, `server-api.md` |
+| `GET time` | 2.05: `0D` and Unix seconds, no options | `:1385-1390` |
+| `GET d/<serial>/config`, `h/<home>/z/N/config`, `h/<home>/c/N/config` | See "Adopting a network" | `:596-735`, `:1961-2030` |
+| `GET h/<home>/z/N/s` | 2.05 with the zone's block. Not known yet: an empty 2.05, which changes nothing in the device | `:1285-1340` |
+| `PUT h/<home>/z/N/overlay`, `DELETE` | 2.05. The dial was turned, or the change ended | `:309-345` |
+| `PUT h/<home>/z/N/ow` | 2.05. The open window is a status in the model; nothing is written back | `:1345-1361` |
+| `GET h/<home>/z/N/sched` | 2.03 until H7, with or without an ETag. An empty body or one without all seven days would stop the stored week | `:582-585` |
+| `GET d/<serial>/lock` | 2.03 with or without an ETag, as the lock's state is not known here. 2.05 with it once the bridge manages the lock | `:843-846` |
+| `sen`, `act`, `mnt`, `err`, `fallback`, `fw/state`, `hvac/...` | 2.04 | `server-api.md` |
+| Anything else | 4.04, and a log line, so gaps show on the bench | |
+
+The wall thermostat sends no reports until its `d/config` read gets a 2.05 or 2.03; an error keeps it silent (`:715-720`) **[D]**. A thermostat that was reset gets its document from the bridge only if everything in it was learned before ("Adopting a network"). Otherwise it stays silent.
+
+**As built in H6a [V host]:**
+
+- An answer depends only on the request and the time, so a repeated request gets the same answer and nothing has to be remembered.
+- A configuration read with no ETag, or for a later block, gets 5.03 and a log line. That device is new, was reset, or was cut off in the middle of a server's document. Since H6c a valve or a sensor in a zone gets its document instead ("Zones and devices"); one in no zone gets the 5.03 until it is given one. **Do not reset or pair a wall thermostat** while the log names something missing for it: it would stay silent.
+- `auth/key`, which a device sends when it holds no credential, gets the same answer as `auth/token`, as freedo does. No capture shows it **[I]**.
+- The dial and an open window are answered and shown in the model, and nothing is written back. The owner tells the other devices of a dial change itself. An open window does not turn the heating off.
+- Commands reach the devices as beside a server, as a push to the zone's owner, and only in an image built with `LOCAL_SEND=1`.
+- The cloud LED is on with the network and the time, blinks without the time, and is off without the network.
+
+## Adopting a network
+
+A device asks for its configuration with the tag (ETag) of what it holds. A 2.03 with the same tag means "unchanged": it keeps everything (`:638`, `:727-729`) **[D]**.
+
+```mermaid
+flowchart TD
+  Q[Device asks for its configuration] --> E{Has the owner edited it here?}
+  E -- no --> T{Did it send an ETag?}
+  T -- yes --> K[2.03: keep what you have]
+  T -- no, it was reset or is new --> N{What is it?}
+  E -- yes --> N
+  N -- valve or sensor in a zone --> M[2.05: the document from the record]
+  N -- wall thermostat --> B{Does it drive the boiler, and is all of its document known?}
+  B -- yes --> M
+  B -- no --> W[5.03: it keeps what it has, or stays silent if that is nothing]
+```
+
+So a network that ran on tado or tanoclo with this firmware can go to no server with **no new pairing and no change on any device**, as the network key stays in the bridge **[I]**. freedo has to pair every device again (`freedo/README.md`, "Scope and limits") **[D]**. Going back works the same way: the server compares its own tags and sends its documents again where they differ **[I]**. A device keeps the session ID it got here until it signs in again, at most a day later, and tado's cloud may refuse it until then, as it does for a bridge with an ID it did not give out (`server-api.md`, "Option 2048") **[I]**. Taking a valve's batteries out and in should make it sign in at once **[I]**.
+
+**What must be learned first**, by listening while a server still runs:
+
+- each zone's devices, owner and kind (kept today by `local_keep` and `zone_feed`);
+- the home number, from any `h/<home>/...` path;
+- the thermostat's boiler interface, `015d`, which it also reports in `hvac/codes` (`:685-687`);
+- the circuit document, with the flow limit `2040` (`:1877-1895`);
+- which device drives the boiler, and which the hot water, if any;
+- each device's temperature offset, `0140`: writing 0 would clear one the owner set (`:770-771`), and so would leaving it out, as a new document first empties the device's store (`:2697-2699`).
+
+**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`src/local/model/local_learn.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
+
+- Zones are watched for all devices, owners and offsets too. Owners are heard again after each restart, or kept with the zones once one was set up here.
+- The thermostat's `hvac/codes` comes about every 30 minutes, so its interface should be known within the hour.
+- **The offset** comes from a document, or from a valve's or thermostat's own reports. They carry the temperature with the offset and without (`012d`, `012e`), 0.01 to 0.03 °C off (`:2115`, `:2507`) **[D]**. Three reports in a row that agree on a tenth of a degree settle it.
+- **A wireless sensor's reports do not tell its offset.** freedo saw its two readings differ by up to 0.22 °C with none set (`:2634`) **[D]**. Without a document, the owner states it with `coord_zones_offset`, as the app shows it.
+- **The heat source** is the device that reads the circuit's document or reports `h/<home>/c/N/act`. The hot water is its own if its document or its requests name zone 0. If they do not for 50 minutes, a whole round of its hourly reads, there is none.
+- **The circuit's document** passes only after the thermostat got a new one of its own (`:639`), which may be long ago. A change of the thermostat's offset in the server's app and back makes that happen.
+- 0, 112, 200 and `7fff` name no boiler and are not taken as an interface. tanoclo lists 200 as a room unit that only measures. Such a thermostat stays on the missing list.
+- One circuit is kept, up to 48 bytes. The log says if the real one is longer.
+- **Wireless receivers and extension kits are not watched.** How they name themselves on the air is not known (Q8), so "nothing missing" does not cover a boiler or hot water driven by one.
+
+The documents themselves pass only when they change. What was never seen stays "unchanged" in the device, and an edit that needs it is refused with the reason, not guessed.
+
+**Rules for the two dangerous documents:**
+
+1. **Wall thermostat.** A 2.05 first wipes its stored configuration, so a document without `015d` stops the boiler interface, and a wrong ID makes it rewrite its interface chip (`:635-665`) **[D]**. It then reads the circuit's document with no tag, and only when it has that one does the interface start. So it gets a new document only when everything in it is known, and `015d` is never typed in by guess. The circuit's document is answered from what was learned whenever it asks for it with no tag, whoever its own came from.
+2. **Valves.** Each new document homes the motor (`:754-756`) **[D]**, which costs battery and makes noise. Edits are gathered, and valves get theirs one a minute.
+
+## Who decides a zone's state
+
+The zone's owner, the device that measures it, does. The bridge only gives it commands. What the devices do between themselves, with the bridge passing it on **[D]**:
+
+- **A dial change** on any device goes to the owner, which tells every member (`:1363-1366`).
+- **The owner sends a new state** to each member, again after 10 to 15 s and up to 4 times, and once more every 8 minutes until it is acknowledged (`:1473-1479`).
+- **Temperature and demand** pass between them too, and the wall thermostat drives the boiler from each owner's demand.
+
+So a table of rules in the bridge, its own record of the wanted state and a delivery mark for every device were dropped from this design (2026-12-22). They would have done the owner's work a second time.
+
+## Following the state and getting a command through (H6b)
+
+Built and host-tested 2026-12-22, not on hardware yet (`src/local/model/zone_feed.h`) **[V host]**:
+
+- **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the local framework.
+- **A command is sent again** until the owner answers: the same message after 10, 30, 70 and 150 s, given up after 230 s. Only the newest command of a zone waits. A turn of the dial or a server's write ends it, so an old target is never sent after a newer one. An answer of 5.03 means the device is reading its configuration, and the next try is a new message.
+- **After a restart**, with no server, the bridge asks each zone's owner once with `GET z/s?lid=N`, as another device of the zone does (`:1421-1422`) **[D]**: from 20 s after the start, a zone every 5 s, three tries a minute apart, then every hour until one is answered. It also asks after a command that was given up.
+- An empty answer to a device's state read changes nothing. H6a took it for the zone's new state and then refused commands to that zone.
+
+The repos answer whether that works. The handler for a push tests neither the sender nor its own role (`:1757-1775`), and a sensor answered the same question from freedo (`SENSOR.md`) **[D]**. Our bridge asking has not run on hardware. Commands are sent only in an image built with `LOCAL_SEND=1`; the questions are sent in every no-server image.
+
+## After a restart or a power cut
+
+1. Load the zones, their kinds and measuring devices, the names, and which devices have this bridge's documents. The documents come out the same, so their tags match and the devices keep them.
+2. Get the time.
+3. Ask each zone's owner for its state. Nothing is written: the devices kept it, and a dial turned meanwhile stands.
+
+**While the bridge is off** the devices keep their last target, and the valves of a room keep heating to it. With offline schedules on they also run the week alone after 25 minutes (`:585-586`) **[D]**. A multi-valve room also needs the bridge to pass the measured temperature on; without it each valve goes to its own sensor after 30 minutes (`:1424-1427`) **[D]**.
+
+## Zones and devices
+
+Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`src/local/coordinator/coord_zones.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
+
+| Document | Says |
+| :--- | :--- |
+| `d/<serial>/config` | The device's zone and its role in it: owner or member |
+| `h/<home>/z/N/config` | The addresses of the zone's devices, for state, temperature and valve position |
+
+| Command | What it does |
+| :--- | :--- |
+| `coord_zones_create`, `_rename`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
+| `coord_zones_assign` | Puts a device in a zone, out of the one it was in |
+| `coord_zones_measuring` | Chooses the measuring device |
+| `coord_zones_offset` | States a device's temperature offset, where it cannot be learned |
+
+- **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
+- **The wall thermostat that drives the boiler** has a record for every zone, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit reaches it, and the boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
+- **Not with a wireless receiver, nor with a second wall thermostat that only measures.** No repo has a capture of their documents, so every edit is refused. **The live home has a receiver.** What it is sent must be heard first ("The wireless receiver").
+- **Each zone needs exactly one measuring device** (role bit 3). With none, the valves fall back to their own sensors, and no device moves the role by itself (`:1680-1685`, `:1819-1832`) **[D]**. The bridge chooses again when that device leaves.
+- **The device that measures stays the one that does** until it leaves or the owner chooses another, and then the first device takes over. The cloud does the same (`:1695`) **[D]**. A wireless sensor that joins is only a member, and its readings do nothing for the zone until it is chosen.
+- **Who gets a document:** every device of an edited zone from then on, the thermostat that drives the boiler, and a device with none that is in a zone. All others keep hearing "unchanged".
+- **Telling them:** a valve gets a `PUT d/config` with its whole document and its tag (`015a`), as the cloud writes it (`:1700-1706`). The others take a document only as the answer to their own read, so they get an empty one, which makes them read (`:1748-1760`) **[D]**. One device a minute, as each valve homes its motor, and 5 times at most. After that its own hourly look finds the change. So an edit of a zone with four valves takes about four minutes.
+- **In between** a moved device still reports as its old zone's. Those reports do not move it back in the model.
+- **A new zone** starts on at 20 °C. A device that has just read its documents gets its zone's state from the bridge, until it reports for that zone.
+- **Block sizes:** a wireless sensor asks for 128 bytes at a time but is served 64, and counts its blocks in those (`:2640-2662`) **[D]**. All others get 128.
+- **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
+- **A new home** gets a random home number with its first device.
+- **Leaving** needs the button on the device; nothing sent by radio can do it (`:1251-1252`) **[D]**.
+- **Nothing calls them yet.** The local interface offers them as its configure part (`src/local/local.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
+
+The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
+
+## The clock
+
+Devices ask for the time when they sign in, so the clock is needed in H6 and not only for schedules. Today it comes from the server. All three are built **[V host]**:
+
+1. SNTP from the time server the router names (DHCP option 42), in turn with a public one while there is no answer (`NTP_SERVER`, `pool.ntp.org` unless the build says otherwise). Every hour, and from 15 s to 16 minutes apart while there is no answer. An answer from a server that is not synchronised itself, or that does not return the request's random number, is not taken.
+2. A stored time zone rule for local and summer time. The devices get their week in UTC, so a clock change writes no document (`schedules.md`).
+3. With no time yet, `GET time` gets no answer, so the device asks again. What a device does without one for long is not known and is a bench check.
+
+## What is kept
+
+| What | Where | About |
+| :--- | :--- | --: |
+| Each device's zone and kind, each room's slot | The local store, `local_keep` | 2 B a device or room |
+| Each zone's name and measuring device, and which devices have this bridge's documents | The local store, `coord_zones` | 9 B, and 27 B a zone at most |
+| Offsets, the interface, the circuit, the home number | The local store, `local_learn` | |
+| Each zone's kind | The local store, `zone_feed` | |
+| Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |
+| The time zone rule | The local store, `coord_schedule` | 47 B at most |
+
+The documents are not kept: they are made from this each time. A backup is this store and the week, without the network key; the owner's own system could hold it.
+
+**Wear.** Flash is written only for a real change:
+
+- **What was learned** is compared with the store every 30 s, and written when it differs and was the same at two looks in a row. After 16 such writes there is one an hour at most, whatever a device keeps changing. At 24 a day over two sectors of 100,000 erases each that is more than 20 years. A power cut loses about the last minute, or the last hour once the 16 are used up.
+- **An edit by the owner** is written at once.
+- **The whole store** is compared with its newest record before a sector is erased, so a change that was undone costs nothing.
+- **A write that fails** is tried again after 2 s, then after twice as long each time, up to 10 minutes.
+- **The other records** (network, counters, device list, config ETag, update) already skip a write that would change nothing, or write only when they must (`design.md`).
+
+**RAM.** With no server the session's heap is free: 7976 B in steady use and 11232 B more in a handshake (`design.md`, "RAM measured", before the later radio work) **[V]**. The coordinator needs roughly 1 to 2 KB **[I]**. The image with no server uses 202000 B of flash and 108028 B of static RAM (`local-framework.md`, "Resources").
+
+## What is lost, and what takes its place
+
+| Lost with the server | Instead |
+| :--- | :--- |
+| **Updating the bridge.** Updates come through tanoclo (`b/fw`), and in tado mode there is no path | An upload over the home network, signed with the owner's key ("Updating the bridge" below) |
+| Opening pairing from an app | The bridge's button, later a local protocol |
+| Device firmware updates | None. A device needing one goes back to tado for it |
+| History, energy, geofencing, weather, notifications | Home Assistant |
+| Logs from afar | The status page shows the present state; the log itself needs the debug probe ("Logs and the status page" below) |
+
+## Logs and the status page
+
+**Today every log line goes to the debug probe and nowhere else**, in every image, with a server or without. `log_printf()` writes to a 1 KB buffer in RAM (RTT, `src/rtt.c`), which `tools/rtt.sh` reads through an ST-Link on the SWD pads (`build.md`). With no probe attached the buffer fills after about 2 minutes and new lines are dropped (`build.md`, "Start `tools/rtt.sh` before testing") **[V]**. Nothing is written to flash or sent over the network, and a power cut empties the buffer. So wherever this document says that the bridge logs something, an owner with no probe attached never sees it.
+
+What was **learned** is different: it is kept in the local store over restarts and updates ("Adopting a network"). The status page shows it.
+
+**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the local framework (`src/status/status_page.h`, `src/status/status_tcp.c`):
+
+```mermaid
+flowchart LR
+  D[Traffic between devices and server] --> L[Local model: what was learned]
+  L --> K[(Local store, kept)]
+  L --> P[Status page, home network, read only]
+  F[Log lines] --> R[1 KB in RAM] --> S[Debug probe]
+```
+
+- **It shows the present state, not a history.** The facts are kept already, so nothing has to be collected and no log is stored. The text is made as it is sent.
+- **Contents:** the image and its uptime; whether zones can be configured, or why not; whether everything learned is saved, and how often the store was written; what is missing for running with no server; and for each device its kind, zone, offset and boiler interface, and which one drives the boiler and the hot water.
+- **Read only, and with no sign-in**, so it holds nothing private: no home number, serial, device address, key or room name. Devices are named by kind and number, zones by number.
+- **Crashes** stay on the debug probe.
+- **It gives way.** One connection at a time, 20 s at most, at the lowest priority: when all connections are in use, the server's, a local protocol's or the update's takes the page's.
+- **Memory.** 68 B of RAM beside a server and 100 B with none.
+
+## The wireless receiver
+
+The live home has a wireless receiver, which probably drives the boiler and the hot water, and a wall thermostat that then only measures **[I]**. Every zone edit is refused there today.
+
+**What the repos say.** freedo does not support a receiver, for want of a complete capture (`freedo/README.md:139-141`) **[D]**. tanoclo registers a `BP` or `BR` serial as an RU02 and gives it the thermostat's roles: `02` for each zone it heats and `0d` for the hot water (`tanoclo/ws-server/api/routes/devices.js:434`, `lib/db-zones/state.js:541-620`). It lists interface 200 as a room unit that only measures (`tanoclo/docs/coap_tlv.md:558`). No capture or test of a receiver backs this, so it is a hypothesis here. Two parts are not to be copied:
+
+- An interface that is not known becomes 71 there (`lib/db-utils.js:195`). A wrong one makes a wall thermostat rewrite its interface chip (`:635-665`) **[D]**; what a receiver does is not known.
+- A thermostat with 200 gets the roles of a controller too, although the document of the same repo names `09` for one that only measures (`docs/coap_tlv.md`, 6.1b).
+
+**Proposed, not built: record what tado sends the two devices.** With this firmware in tado mode the cloud stays in charge, and the bridge reads what it relays anyway. For the receiver and for the wall thermostat it would keep, and show on the status page:
+
+| Fact | Settles |
+| :--- | :--- |
+| The interface, `015d`, also 112 and 200 | Which device drives the boiler |
+| The records `015e`: role and zone | Whether the receiver has the thermostat's roles, and the thermostat `09` or another |
+| Who reads `h/<home>/c/N/config` | The heat source |
+| Who reports for zone 0 | The hot water |
+| Numbers and lengths of the other tags in their documents | Anything tanoclo's model lacks |
+
+The cloud sends a document only when it changes, so each device's offset is changed in tado's app and back once. If the facts match the hypothesis, the thermostat's documents (H6d) serve the receiver too.
+
+**Before it can run:** the live home is on channel 26, where the rules allow this firmware nothing yet (C5), and a tado image goes on with the debug probe and takes no update over the network afterwards. Both need the owner's decision, and the image a `fw-reviewer` verdict.
+
+## Updating the bridge
+
+Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/local/coordinator/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
+
+1. `tools/update/upload.py keygen` makes the key, once, in `~/.config/tado-bridge/update-key`, and prints its public half. Keep a copy of the file: without it only the debug probe can update the bridge.
+2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The first such image goes on with the debug probe or through tanoclo.
+3. `tools/update/upload.py direct build-none/tado-bridge.bin <address>` sends an image and stays until the bridge has kept it or gone back. `direct-status <address>` shows what runs.
+
+**The rules [V host]:**
+
+- The script signs the image's header, which holds its SHA-256, together with a random number the bridge has just made up (ECDSA on P-256 with SHA-256, checked by the mbedTLS the firmware already has). So no byte of an image can change, and a recorded update cannot be sent again. Nothing is written before the signature is checked.
+- After the restart the script signs in to the new image. Without that the image is not confirmed, and the old one is back after 3 starts of 10 minutes each. This holds for an image that crashes, one built with another key or none, and a script that was stopped too early. **It also holds for a no-server image sent through tanoclo:** run `upload.py direct --watch-only <image> <address>`, which also takes over after an interrupted update.
+- The script refuses an image without its own key, unless `--other-key` is given. An image for a server has none: it is kept by its server's connection. One for tado's cloud then takes no update at all.
+- The upload is not encrypted. An image holds no secret of the owner's.
+- One connection at a time, 10 s for its request and 30 s for each block. Someone on the home network can keep the port busy, and with that hold up an update, but not write anything.
+
+This changes the earlier decision that update images are not signed for this path alone; updates through a server stay as they are.
+
+## Safety
+
+- **A new image counts as good** once `upload.py` has signed in to it with the owner's key and it has had an identity, the network and the radio for a minute since (`src/session.h`). So an image that could not be updated again is not kept. The time is not asked for, so that an outage of the internet never undoes an update.
+- **Never two coordinators on one network.** Going to no server means the other server is off for this bridge. A stock bridge on the same network key must be off.
+- **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a room.
+- **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.
+- **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be, before H8 takes hot water over.
+- **Channel 26 stays closed.** The rules here allow our firmware on channel 16 only, and the owner's live network is on 26. H6 runs with the spare valve on 16. Moving the live home is a separate decision.
+
+## Stages
+
+| Stage | Content | Exit |
+| :--- | :--- | :--- |
+| H6.0 | Built and host-tested 2026-12-22, not on hardware yet. Listening only, with a server: learn `015d`, offsets, the circuit and the home number, and log what is still missing | The log names nothing missing for the bench network |
+| H6a | Built and host-tested 2026-12-22, not on hardware yet. `SERVER_MODE=none`: sign-in, clock, reports, "unchanged" | The spare valve goes from tanoclo to no server and back, 24 h each, with no new configuration and no motor homing |
+| H6b | Built and host-tested 2026-12-22, not on hardware yet. Following the state, commands sent again, asking after a restart | A target from Home Assistant and from the dial, both seen in the bridge after a power cut |
+| H6c | Built and host-tested 2026-12-22 for valves and sensors, not on hardware yet. Zones and documents | The spare valve reset, paired and set up with no server ever involved |
+| H6d | Built and host-tested 2026-12-22, not on hardware yet. The same with the wall thermostat that drives the boiler | A thermostat takes the bridge's document and still drives its boiler |
+| H6e | The status page: built 2026-12-22 **[V host]**. Recording what tado sends the receiver and the wall thermostat: proposed | The facts of the live home read from the page |
+| H7 | Schedules | `schedules.md` |
+| H8 | Boiler, hot water and the wireless receiver | Needs captures from the owner's own set-up (Q8) |
+
+Each stage that transmits something new needs a `fw-reviewer` verdict, and so do the new records. Host tests replay freedo's documented messages against each part.
+
+## Decisions for the owner
+
+| # | Question | Proposed |
+| :--- | :--- | :--- |
+| C1 | Adopt devices as they are, or write every document anew? | **Decided: adopt** (fork owner, 2026-12-22) |
+| C2 | Where does the time come from? | **Decided: SNTP** (fork owner, 2026-12-22), the router's server first, then a public one. The time zone is a setting in the bridge, needed from H7. A controller that offers the time, as Matter's can, is a bonus and never required |
+| C3 | When does a manual change end, once schedules exist? | **Decided: not the framework's** (fork owner, 2026-12-22). A target stays until something changes it; the functionality above may end it. Proposed as a setting for each room (`schedules.md`, S1) |
+| C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-22): a signed upload on the home network**, no button press; a new image is kept once `upload.py` has signed in to it; only images with no server take it |
+| C5 | How does the live home on channel 26 move over? | Open, and needed for H6e: recording there means running this firmware on channel 26 beside tado's cloud |
+| C6 | How does an owner without a debug probe see what the bridge knows? | **Decided (fork owner, 2026-12-22): a read-only status page** on the home network, with nothing private on it. The log itself stays on the probe |
+
+A later possibility, not planned: the same coordinator could take over while tado's cloud cannot be reached. It would need rules for handing the zones back.

@@ -23,11 +23,12 @@
 _Static_assert(STORE_SRV_HOST_MAX < DNS_MAX_NAME_LENGTH, "a record's host can be looked up");
 _Static_assert(NET_SERVER_PORT > 0 && NET_SERVER_PORT <= 65535, "build port");
 
-#if !SERVER_MODE_TADO
+#if !SERVER_MODE_TADO && !SERVER_MODE_NONE
 /* What the record says and is kept: the host and port, used at every lookup
  * and connection. The whole record is in a block of the heap from
  * server_cfg_boot() to server_cfg_ca_done(), as its CA (up to 1.5 KB) is
- * needed once. Not in a tado image, which never reads the record. */
+ * needed once. Not in a tado image or one with no server, which never read
+ * the record. */
 static char              rec_host[STORE_SRV_HOST_FIELD];
 static uint16_t          rec_port;
 static struct store_srv *rec;
@@ -44,6 +45,8 @@ void server_cfg_boot(bool flash_ok) {
     LOG("server: tado mode: %s:%u and tado's root CA fixed by the build; server record not read",
         NET_SERVER_HOST,
         (unsigned)NET_SERVER_PORT);
+#elif SERVER_MODE_NONE
+    (void)flash_ok;
 #else
     uint32_t seq = 0;
     if (!flash_ok) {
@@ -87,7 +90,7 @@ enum server_cfg_src server_cfg_src(void) {
     return __atomic_load_n(&src, __ATOMIC_ACQUIRE);
 }
 
-#if SERVER_MODE_TADO
+#if SERVER_MODE_TADO || SERVER_MODE_NONE
 const char *server_cfg_host(void) {
     return NET_SERVER_HOST;
 }
