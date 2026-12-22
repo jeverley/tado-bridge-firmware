@@ -2,6 +2,7 @@
  * two storage slots (framework/storage/kvs.h). */
 #include "storage/kvs.h"
 
+#include "framework_internal.h"
 #include "framework_port.h"
 
 #include <string.h>
@@ -148,13 +149,18 @@ void kvs_boot(bool flash, struct kvs_boot_info *info) {
     __atomic_store_n(&ready, true, __ATOMIC_RELEASE);
 }
 
+/* The other task may have noted `since` after now_ms was read. */
+static bool passed(uint32_t now_ms, uint32_t since, uint32_t ms) {
+    return !framework_is_older(now_ms, since) && now_ms - since >= ms;
+}
+
 bool kvs_is_due(uint32_t now_ms) {
     if (!flash_ok || !__atomic_load_n(&ready, __ATOMIC_ACQUIRE)
-        || (retry_ms != 0 && now_ms - failed_at < retry_ms)) {
+        || (retry_ms != 0 && !passed(now_ms, failed_at, retry_ms))) {
         return false;
     }
     port_lock();
-    bool due = gen != written_gen && now_ms - changed_at >= KVS_SETTLE_MS;
+    bool due = gen != written_gen && passed(now_ms, changed_at, KVS_SETTLE_MS);
     port_unlock();
     return due;
 }

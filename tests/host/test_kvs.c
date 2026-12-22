@@ -209,6 +209,7 @@ static void test_ops(void) {
 
     /* The settle time: not due until KVS_SETTLE_MS after the last change. */
     CHECK(!kvs_is_due(now + KVS_SETTLE_MS - 1));
+    CHECK(!kvs_is_due(now - 1)); /* a time read before the change */
     CHECK(kvs_is_due(now + KVS_SETTLE_MS));
 
     /* Pairings: each, remove during each, purge. */

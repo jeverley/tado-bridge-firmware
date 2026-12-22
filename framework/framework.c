@@ -177,7 +177,7 @@ bool framework_uplink_receive(const uint8_t  ipv6[16],
     return false;
 }
 
-static void learn_log(uint32_t now_ms) {
+static void system_log(uint32_t now_ms) {
     struct local_system_missing m;
     char                        a[28], b[28];
     if (!system_missing_is_due(now_ms, &m)) {
@@ -214,7 +214,7 @@ void framework_poll(uint32_t now_ms) {
 #endif
     exchange_poll(framework_seconds_get(), FRAMEWORK_COORDINATOR);
     snapshot_poll(now_ms);
-    learn_log(now_ms);
+    system_log(now_ms);
 }
 
 void framework_minute_log(void) {

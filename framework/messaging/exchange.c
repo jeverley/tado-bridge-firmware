@@ -519,8 +519,8 @@ static void command_done(uint8_t z) {
     }
 }
 
-/* The zone's whole block, from its owner or for it: a heating zone is a
- * zone, and its owner is in it. */
+/* The zone's whole block, from its owner or for it. A heating zone is
+ * added if it is new, and its owner put in it. */
 static void owner_state(uint8_t z, uint8_t dev, const struct coap_msg *m) {
     uint32_t kind = 0;
     if (z != EXCHANGE_HOT_WATER && tag_uint(m, TAG_ZONE_KIND, &kind) ? kind != ZONE_HOT_WATER

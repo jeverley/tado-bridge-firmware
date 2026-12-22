@@ -1,5 +1,5 @@
-#ifndef ZONE_H
-#define ZONE_H
+#ifndef MODEL_ZONE_H
+#define MODEL_ZONE_H
 
 /* The zones and the hot water of the local model (docs/local-framework.md
  * "The local framework"). A zone holds what tado keeps for it: its target,

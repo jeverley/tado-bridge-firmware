@@ -351,10 +351,10 @@ void local_device_name_get(uint8_t dev, char *buf, size_t n) {
         snprintf(buf, n, "tado %s %s", local_device_model_get(dev), sn);
         return;
     }
-    const char *room = local_zone_get(device_list[dev].zone)->name;
+    const char *zone_name = local_zone_get(device_list[dev].zone)->name;
     if (same == 1) {
-        snprintf(buf, n, "%s %s", room, label(device_list[dev].kind));
+        snprintf(buf, n, "%s %s", zone_name, label(device_list[dev].kind));
     } else {
-        snprintf(buf, n, "%s %s %u", room, label(device_list[dev].kind), same);
+        snprintf(buf, n, "%s %s %u", zone_name, label(device_list[dev].kind), same);
     }
 }

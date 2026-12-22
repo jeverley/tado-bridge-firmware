@@ -82,7 +82,7 @@ framework/
   docs/                 step 4: local-framework.md, schedules.md, the shared part of coordinator.md
 ```
 
-The folder says what kind of work it is, and the file says what it is about. The model, messaging and storage are in every image, and none of them uses the coordinator. `tests/host/check_layers.sh` checks that.
+The folder says what kind of work it is, and the file says what it is about. The model, messaging and storage are in every image with the framework, but for the weekly schedules, which only an image with no server has. None of them uses the coordinator. `tests/host/check_layers.sh` checks that.
 
 ### Names
 
@@ -95,11 +95,12 @@ These are the project's own rules [I]:
 | Prefix | Who | Example |
 | :--- | :--- | :--- |
 | `local_` | A local protocol or the status page calls it (`local.h`) | `local_zone_get()` |
-| `framework_` | The firmware calls it (`framework.h`) | `framework_uplink_receive()` |
+| `framework_` | The firmware calls it (`framework.h`), or every part of the framework shares it (`framework_internal.h`) | `framework_uplink_receive()` |
 | `port_` | The board provides it (`framework_port.h`) | `port_message_send()` |
 | The file's name | The framework's own files call it | `device_battery_set()` |
 
-- The verbs mean one thing each. `get` reads and `set` writes a value. `take` reads what changed and clears it. `receive` hands over a message, `send` sends one. `poll` is called again and again. `load` and `save` are for what is kept over a restart.
+- The verbs mean one thing each. `get` reads and `set` writes a value. `take` reads what changed and clears it. `receive` hands over a message, `send` sends one. `read` takes in a message or a record. `poll` is called again and again. `load` and `save` are for what is kept over a restart.
+- `coap.h` keeps the names it had, as the rest of the firmware uses it too, and the counters (`exchange_counts()`, `schedule_counts()`) have no verb.
 - A zone is a zone everywhere in the code. "Room" stays only in names that people read, such as "Room 3".
 
 ### Where the files came from
@@ -238,7 +239,7 @@ This repository's MIT licence and copyright notice go with the files. `framework
 3. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
 4. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
-After step 2 the files were sorted into the layout above and renamed by the rules above, with no change in what they do or keep (2026-12-22) **[V host]**.
+After step 2 the files were sorted into the layout above and renamed by the rules above, with no change in what they do or keep (2026-12-22) **[V host]**. A second review compared the code before and after and found the same three images safe to flash.
 
 Steps 1 and 2 change every image with the framework. A review of both on 2026-12-22 found them safe to flash with `LOCAL_SEND=0`: the default image, the framework beside a server, and no server. It did not cover an image built for tado's cloud, `LOCAL_SEND=1` or HomeKit, and nothing has run on hardware. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
 
