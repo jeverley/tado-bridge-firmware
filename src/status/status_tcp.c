@@ -1,5 +1,5 @@
 /* The status page's TCP port and the image's facts on the bridge
- * (src/status/status_page.h). As src/local/coordinator/coord_update_port.c, lwIP's
+ * (framework/include/status_page.h). As src/update_direct/coord_update_port.c, lwIP's
  * callbacks only record what happened, and the net task's pass does the
  * work.
  *
@@ -14,7 +14,7 @@
 #include "build_id.h"
 #include "log.h"
 
-#include "local/framework_port.h"
+#include "framework_port.h"
 #include "server_mode.h"
 
 #include "lwip/tcp.h"

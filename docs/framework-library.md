@@ -1,6 +1,6 @@
 # The local framework as a library
 
-Design, 2026-12-22. Step 1 is built: the port and the calls below are in the code, and no file has moved yet ("Steps"). The aim is one copy of the local framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `local-framework.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
+Design, 2026-12-22. Steps 1 and 2 are built: the port and the calls below are in the code, and the files are in `framework/` ("Steps"). The aim is one copy of the local framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `local-framework.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. Statements about our own code were read from the code on the day above.
 
@@ -44,18 +44,21 @@ flowchart TB
 
 ```text
 framework/
-  CMakeLists.txt        a plain library here, a component under ESP-IDF
-  LICENSE, NOTICE
+  CMakeLists.txt        step 3: a component under ESP-IDF
+  LICENSE, NOTICE       step 4
   include/
     local.h             what HomeKit, Matter or a page uses
     framework.h         what the firmware calls
     framework_port.h    what the board provides
+    status_page.h       the page's text, for the board to serve
+    coap.h              the CoAP codec, which the firmware uses too
+  framework.c, command.c, local.c, local_configure.c, framework_internal.h, framework_crc32.h
   model/                zone_model, zone_view, zone_feed, local_kvs, local_keep, local_learn
   coordinator/          coord_answer, coord_zones, coord_clock, coord_schedule, coord_tz, schedule_store
   status/               status_page
-  coap/                 the CoAP codec, CRC-32
-  tests/                the host tests, with a board made of plain RAM
-  docs/                 local-framework.md, schedules.md, the shared part of coordinator.md
+  coap/                 coap
+  tests/                step 3: the host tests, with a board made of plain RAM
+  docs/                 step 4: local-framework.md, schedules.md, the shared part of coordinator.md
 ```
 
 The left column is the code before step 1.
@@ -66,7 +69,7 @@ The left column is the code before step 1.
 | `src/local/local.h`, "What a protocol provides", and `no_protocol.c` | The firmware: it names lwIP's `struct netif`, which an ESP32 firmware may not share |
 | The neutral files of `src/local/model/` and `src/local/coordinator/` | `framework/model/`, `framework/coordinator/` |
 | `src/local/local_port.c` | Split. Choosing what becomes of a command, noticing a reused device slot and the log lines go to the framework; reading the device list and the locks stay |
-| `src/local/coordinator/coord_port.c` | Split. The order in which a device's message is answered goes to the framework; members, joiners, the time server and the LED stay |
+| `src/local/coordinator/coord_port.c` | Split. The order in which a device's message is answered goes to the framework; members, joiners, the time server and the LED stay, in `src/local/` |
 | `src/local/model/kvs_flash.c`, `src/local/coordinator/schedule_flash.c` | One file in the firmware, behind the five storage functions |
 | `src/local/coordinator/coord_update*` | Stays in the firmware, in `src/update_direct/` |
 | `src/status/status_page.*` | `framework/status/` |
@@ -75,11 +78,11 @@ The left column is the code before step 1.
 
 **Updates stay out [I].** `coord_update.c` builds without the board, but it is written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the library.
 
-**CRC-32 [I].** `src/crc32.h` is one function of ten lines, which the firmware's own records and relay use too. The framework gets a copy under its own name, so that neither side needs the other for it.
+**CRC-32 [I].** `src/crc32.h` is one function of ten lines, which the firmware's own records and relay use too. The framework has a copy under its own name (`framework_crc32.h`), so that neither side needs the other for it.
 
 ## What a board provides
 
-The whole of `src/local/framework_port.h`, comments shortened:
+The whole of `framework/include/framework_port.h`, comments shortened:
 
 ```c
 /* --- Storage: raw flash, in erase units of 4096 bytes ------------------------ */
@@ -188,11 +191,11 @@ This repository's MIT licence and copyright notice go with the files. `zone_mode
 ## Steps
 
 1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `framework.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_framework.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
-2. **Move the files** into `framework/` with `git mv` and nothing else, so that the history follows them.
+2. **Move the files. Built 2026-12-22 [V host].** Into `framework/` as renames, with only the includes and the build files changed, so that the history follows them. The firmware's include path has only `framework/include/`, so it cannot use what is behind it. The framework builds without `src/`. Not run on hardware.
 3. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
 4. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
-Steps 1 and 2 change every image with the framework, so they need a `fw-reviewer` verdict before the next flash. Step 1 has none yet. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
+Steps 1 and 2 change every image with the framework, so they need a `fw-reviewer` verdict before the next flash. Neither has one yet. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
 
 The HomeKit branch builds on this one. It uses `local.h` alone, so it changes only in its includes and its build files.
 

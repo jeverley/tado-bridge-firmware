@@ -111,7 +111,7 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 - Written only when a week or its rule for manual changes really changes. The time zone goes into the local store. A local protocol's own reset leaves them, a factory reset clears both.
 - 1.2 KB of RAM and 6 KB of code. The image with no server then has 7.0 KB above its reserve.
 
-**Reading the flash.** The flash shares its bus with the radio, and a frame must be acknowledged within microseconds, so the radio task alone drives it. Any other task asks. The net task posts one read or write (`src/local/coordinator/schedule_store.h`), the radio task does it at its next quiet moment, and the net task finds the result at a later pass of its loop. That takes up to 100 ms, and about 2 s more while a device is being reached **[I]**. Nothing waits for it:
+**Reading the flash.** The flash shares its bus with the radio, and a frame must be acknowledged within microseconds, so the radio task alone drives it. Any other task asks. The net task posts one read or write (`framework/coordinator/schedule_store.h`), the radio task does it at its next quiet moment, and the net task finds the result at a later pass of its loop. That takes up to 100 ms, and about 2 s more while a device is being reached **[I]**. Nothing waits for it:
 
 - between two blocks each zone's target is in RAM. Its week is read when a block ends, and each half hour, as the clock may change then;
 - a caller that reads a week gets "busy" until it is there, and asks again;
@@ -128,9 +128,9 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 | Read or set the time zone | None is set, or not a valid rule |
 | Give the devices their copy, or stop it | As a zone edit |
 
-A local protocol reaches all but the last through the local interface (`src/local/local.h`), resume as the command `ZONE_CMD_RESUME`. It is told when a week, its rule for manual changes or the time zone changed.
+A local protocol reaches all but the last through the local interface (`framework/include/local.h`), resume as the command `ZONE_CMD_RESUME`. It is told when a week, its rule for manual changes or the time zone changed.
 
-A local protocol gives these commands through `src/local/local.h`. None does yet.
+A local protocol gives these commands through `framework/include/local.h`. None does yet.
 
 ## Steps
 

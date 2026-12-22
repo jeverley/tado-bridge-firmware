@@ -67,7 +67,7 @@ flowchart TB
   CLK[coord_clock] --> AN
 ```
 
-In `src/local/coordinator/`, beside the local model and portable like it, reached by a protocol only through `src/local/local.h`:
+In `framework/coordinator/`, beside the local model and portable like it, reached by a protocol only through `framework/include/local.h`. The last two are the bridge's own, in `src/local/`:
 
 | File | Job |
 | :--- | :--- |
@@ -75,7 +75,7 @@ In `src/local/coordinator/`, beside the local model and portable like it, reache
 | `coord_zones` | Zones: the edits, the two documents, and telling the devices |
 | `coord_clock` | The time |
 | `coord_sntp` | A time server's packets; the bridge's own |
-| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h`: it hands each message to `src/local/framework.h`, which has it answered, and asks for the time |
+| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h`: it hands each message to `framework/include/framework.h`, which has it answered, and asks for the time |
 
 The commands exist; nothing configures zones yet (see "Zones and devices").
 
@@ -133,7 +133,7 @@ So a network that ran on tado or tanoclo with this firmware can go to no server 
 - which device drives the boiler, and which the hot water, if any;
 - each device's temperature offset, `0140`: writing 0 would clear one the owner set (`:770-771`), and so would leaving it out, as a new document first empties the device's store (`:2697-2699`).
 
-**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`src/local/model/local_learn.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
+**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`framework/model/local_learn.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
 
 - Zones are watched for all devices, owners and offsets too. Owners are heard again after each restart, or kept with the zones once one was set up here.
 - The thermostat's `hvac/codes` comes about every 30 minutes, so its interface should be known within the hour.
@@ -164,7 +164,7 @@ So a table of rules in the bridge, its own record of the wanted state and a deli
 
 ## Following the state and getting a command through (H6b)
 
-Built and host-tested 2026-12-22, not on hardware yet (`src/local/model/zone_feed.h`) **[V host]**:
+Built and host-tested 2026-12-22, not on hardware yet (`framework/model/zone_feed.h`) **[V host]**:
 
 - **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the local framework.
 - **A command is sent again** until the owner answers: the same message after 10, 30, 70 and 150 s, given up after 230 s. Only the newest command of a zone waits. A turn of the dial or a server's write ends it, so an old target is never sent after a newer one. An answer of 5.03 means the device is reading its configuration, and the next try is a new message.
@@ -183,7 +183,7 @@ The repos answer whether that works. The handler for a push tests neither the se
 
 ## Zones and devices
 
-Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`src/local/coordinator/coord_zones.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
+Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`framework/coordinator/coord_zones.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
 
 | Document | Says |
 | :--- | :--- |
@@ -210,7 +210,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
 - **A new home** gets a random home number with its first device.
 - **Leaving** needs the button on the device; nothing sent by radio can do it (`:1251-1252`) **[D]**.
-- **Nothing calls them yet.** The local interface offers them as its configure part (`src/local/local.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
+- **Nothing calls them yet.** The local interface offers them as its configure part (`framework/include/local.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
 
 The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
 
@@ -261,7 +261,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 
 What was **learned** is different: it is kept in the local store over restarts and updates ("Adopting a network"). The status page shows it.
 
-**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the local framework (`src/status/status_page.h`, `src/status/status_tcp.c`):
+**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the local framework (`framework/include/status_page.h`, `src/status/status_tcp.c`):
 
 ```mermaid
 flowchart LR
@@ -303,7 +303,7 @@ The cloud sends a document only when it changes, so each device's offset is chan
 
 ## Updating the bridge
 
-Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/local/coordinator/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
+Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/update_direct/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
 
 1. `tools/update/upload.py keygen` makes the key, once, in `~/.config/tado-bridge/update-key`, and prints its public half. Keep a copy of the file: without it only the debug probe can update the bridge.
 2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The build refuses a mistyped key. It cannot tell another person's key from yours. The first such image goes on with the debug probe or through tanoclo.

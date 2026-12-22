@@ -1,4 +1,4 @@
-/* Host test for src/local/coordinator/coord_zones.c: zones set up with no server.
+/* Host test for framework/coordinator/coord_zones.c: zones set up with no server.
  * The device's document is the cloud's, from freedo
  * (tado/build_resources_test.go captureConfigBody, with made-up numbers);
  * the zones' follow tado/build_zone_config_test.go, which pins them to the
@@ -8,9 +8,9 @@ int feed_main(void);
 #include "test_zone_feed.c"
 #undef main
 
-#include "local/coordinator/coord_schedule.h"
-#include "local/coordinator/coord_zones.h"
-#include "local/coordinator/schedule_store.h"
+#include "coordinator/coord_schedule.h"
+#include "coordinator/coord_zones.h"
+#include "coordinator/schedule_store.h"
 
 bool framework_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
     return zone_feed_program_set(zone, on, c100, resume, 0);

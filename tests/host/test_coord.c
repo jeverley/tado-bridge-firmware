@@ -1,10 +1,10 @@
 /* With no server (SERVER_MODE=none): what a device gets for each request
- * (src/local/coordinator/coord_answer.h) and the time (coord_clock.h). The
+ * (framework/coordinator/coord_answer.h) and the time (coord_clock.h). The
  * expected bytes follow freedo's docs/PROTOCOL.md, "Zone read path" and
  * "d/config write". */
-#include "local/coordinator/coord_answer.h"
-#include "local/coordinator/coord_clock.h"
-#include "local/coordinator/coord_sntp.h"
+#include "coordinator/coord_answer.h"
+#include "coordinator/coord_clock.h"
+#include "local/coord_sntp.h"
 
 #include "test.h"
 

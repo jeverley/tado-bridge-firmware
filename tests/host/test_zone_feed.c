@@ -1,18 +1,18 @@
-/* Host test for src/local/model/zone_feed.c: the local model fed from the relayed
+/* Host test for framework/model/zone_feed.c: the local model fed from the relayed
  * traffic. The messages are built in the shapes freedo documents
  * (docs/PROTOCOL.md "Setpoint write path", "Zone read path", "Heat demand
  * chain"; tado/tlv.go:260-380, freedo 2f598cc). */
 #include "coap.h"
-#include "local/framework_internal.h"
-#include "local/framework_port.h"
-#include "local/model/devices.h"
-#include "local/model/local_keep.h"
-#include "local/model/local_kvs.h"
-#include "local/model/local_learn.h"
-#include "local/model/zone_feed.h"
-#include "local/model/zone_model.h"
-#include "local/model/zone_view.h"
-#include "status/status_page.h"
+#include "framework_internal.h"
+#include "framework_port.h"
+#include "model/devices.h"
+#include "model/local_keep.h"
+#include "model/local_kvs.h"
+#include "model/local_learn.h"
+#include "model/zone_feed.h"
+#include "model/zone_model.h"
+#include "model/zone_view.h"
+#include "status_page.h"
 
 #include "test.h"
 
@@ -43,7 +43,7 @@ void device_offline(uint8_t dev, bool on) {
     offline.on  = on;
 }
 
-/* The device list's serials (src/local/model/devices.c): kept
+/* The device list's serials (framework/model/devices.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
 static uint8_t port_serials[ZONE_DEVICES_MAX][8];
 void           device_serial_get(uint8_t dev, uint8_t packed[8]) {
@@ -78,7 +78,7 @@ bool            device_iid(uint8_t slot, uint8_t iid[8]) {
     return true;
 }
 
-/* The key-value store (src/local/model/local_kvs.h) for src/local/model/local_keep.c:
+/* The key-value store (framework/model/local_kvs.h) for framework/model/local_keep.c:
  * a few entries, and a count of writes. */
 #define KVS_MAX 4u
 static struct {
@@ -140,7 +140,7 @@ void port_image(struct status_page_image *out) {
         .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
 }
 
-/* The device list slots' generations (src/local/model/devices.c). */
+/* The device list slots' generations (framework/model/devices.c). */
 static uint8_t port_gens[8];
 static bool    port_gens_set;
 void           device_gens_get(uint8_t out[8]) {
@@ -1336,7 +1336,7 @@ static void test_status(void) {
     }
 }
 
-/* What running with no server needs (src/local/model/local_learn.h). */
+/* What running with no server needs (framework/model/local_learn.h). */
 static const uint8_t learn_tok[4] = {4, 3, 2, 1};
 
 static void device_document(uint8_t slot, const char *path, struct msg *m) {

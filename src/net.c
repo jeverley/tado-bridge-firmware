@@ -9,7 +9,7 @@
 
 #if LOCAL_FRAMEWORK
 #include "devlist.h"
-#include "local/framework.h"
+#include "framework.h"
 #include "local_protocol.h"
 #include "status/status_tcp.h"
 #endif
@@ -489,7 +489,7 @@ static void minute_step(unsigned step) {
 
 #if LOCAL_FRAMEWORK
 /* The devices' zone pushes to the bridge, then all that the framework does
- * by itself (src/local/framework.h). */
+ * by itself (framework/include/framework.h). */
 static void framework_pass(void) {
     uint8_t  b[LINK_PUSH_MAX];
     size_t   n;

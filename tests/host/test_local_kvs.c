@@ -1,4 +1,4 @@
-/* Host tests for the framework's key-value store (src/local/model/local_kvs.h) against a
+/* Host tests for the framework's key-value store (framework/model/local_kvs.h) against a
  * NOR flash model with power cuts and failing programs. Checked: the store
  * operations the ADK relies on; nothing is written while nothing changed or
  * before the settle time; after a cut at any step of a write a boot loads
@@ -8,7 +8,7 @@
  * while the framework's area is selected; no byte is programmed twice without
  * an erase. The module is included whole, so a "reboot" can clear its
  * state. */
-#include "../../src/local/model/local_kvs.c"
+#include "model/local_kvs.c"
 
 #include "flash_layout.h"
 #include "mx25r.h"

@@ -1,11 +1,11 @@
-/* Host tests for the local model (src/local/model/zone_model.h, zone_view.h):
+/* Host tests for the local model (framework/model/zone_model.h, zone_view.h):
  * one copy of each value, change bits only on a change, where a room's values
  * come from, commands, names, serials, batteries and the configuration
  * hash. */
-#include "local/framework_internal.h"
-#include "local/model/devices.h"
-#include "local/model/zone_model.h"
-#include "local/model/zone_view.h"
+#include "framework_internal.h"
+#include "model/devices.h"
+#include "model/zone_model.h"
+#include "model/zone_view.h"
 
 #include "test.h"
 
@@ -21,7 +21,7 @@ static struct {
     bool              refuse;
 } cmd;
 
-/* The device list's serials (src/local/model/devices.c): kept
+/* The device list's serials (framework/model/devices.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
 static uint8_t port_serials[ZONE_DEVICES_MAX][8];
 void           device_serial_get(uint8_t dev, uint8_t packed[8]) {
@@ -104,7 +104,7 @@ static void test_room_changes(void) {
 
 /* A room's temperature, humidity and demand: from its measuring device,
  * else the zone's own temperature, else its first device in slot order
- * (src/local/model/zone_model.h). A room's change bits are its own, apart from
+ * (framework/model/zone_model.h). A room's change bits are its own, apart from
  * its devices'. */
 static void test_room_values(void) {
     zone_model_reset();
@@ -415,7 +415,7 @@ static void test_config_hash(void) {
 }
 
 /* Battery level and low battery from the voltage and a valve's fault
- * word (src/local/model/zone_model.h, "Battery"; freedo tado/config.go:298-349,
+ * word (framework/model/zone_model.h, "Battery"; freedo tado/config.go:298-349,
  * tado/battery.go). */
 static void test_battery(void) {
     zone_model_reset();

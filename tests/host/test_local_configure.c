@@ -1,11 +1,11 @@
-/* Host test for src/local/local.h: how a local protocol configures the home,
+/* Host test for framework/include/local.h: how a local protocol configures the home,
  * with no server and beside one. Built twice (tests/host/Makefile). With no
  * server it runs on the real coordinator, with the week test's flash and
  * the feed test's ports; beside one it runs on the feed alone, and links
  * nothing of the coordinator. */
 #if FRAMEWORK_COORDINATOR
 #define _DEFAULT_SOURCE
-#include "local/local_configure.c" /* with its static functions */
+#include "local_configure.c" /* with its static functions */
 
 #undef _DEFAULT_SOURCE
 #define SCHEDULE_TEST_PART
@@ -164,7 +164,7 @@ int feed_main(void);
 #include "test_zone_feed.c"
 #undef main
 
-#include "local/local.h"
+#include "local.h"
 
 /* The cloud's writes to a zone tell its scheduled target. */
 static void test_schedule_now(void) {

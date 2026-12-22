@@ -102,7 +102,7 @@
 #define FLASH_SRV_B 0x10D000u
 
 /* The local framework's record, slots A and B (docs/local-framework.md,
- * src/local/model/local_kvs.h): the key-value store, of what the framework
+ * framework/model/local_kvs.h): the key-value store, of what the framework
  * learned and a local protocol's keys. Its own writable area, so its writes
  * can never reach another record. Only an image built with
  * LOCAL_FRAMEWORK=1 selects the area; every other image never writes there. Blank in the bench
@@ -112,7 +112,7 @@
 #define FLASH_LOCAL_A 0x10E000u
 #define FLASH_LOCAL_B 0x10F000u
 
-/* The zones' schedules with no server (src/local/coordinator/schedule_store.h): two
+/* The zones' schedules with no server (framework/coordinator/schedule_store.h): two
  * sectors for each of 17 zones, so that an edit writes only its own zone
  * and a power cut leaves the schedule before. Only a SERVER_MODE=none image
  * selects the area. Blank in the bench unit's stock image, as above. */

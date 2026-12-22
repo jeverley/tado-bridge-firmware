@@ -1,5 +1,5 @@
 /* Host test for the zones' weeks with no server: local time
- * (src/local/coordinator/coord_tz.c) against the C library's, the week run over
+ * (framework/coordinator/coord_tz.c) against the C library's, the week run over
  * the real feed (coord_schedule.c), and its records on a flash that can lose
  * power at any step (schedule_store.c). The feed's ports are the feed test's. */
 #define _DEFAULT_SOURCE
@@ -10,9 +10,9 @@ int feed_main(void);
 #include "test_zone_feed.c"
 #undef main
 
-#include "local/coordinator/coord_schedule.h"
-#include "local/coordinator/coord_tz.h"
-#include "local/coordinator/schedule_store.h"
+#include "coordinator/coord_schedule.h"
+#include "coordinator/coord_tz.h"
+#include "coordinator/schedule_store.h"
 
 /* --- The flash -------------------------------------------------------------------- */
 #define SECTORS (2u * SCHEDULE_STORE_SLOTS)

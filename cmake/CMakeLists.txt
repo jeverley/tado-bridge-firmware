@@ -46,7 +46,7 @@ endif()
 set(NTP_SERVER "pool.ntp.org" CACHE STRING "Time server with SERVER_MODE=none")
 
 # SERVER_MODE=none: the owner's public key, 128 hex digits, which signs the
-# bridge's updates (src/local/coordinator/coord_update.h); `upload.py keygen` makes
+# bridge's updates (src/update_direct/coord_update.h); `upload.py keygen` makes
 # it. Without one the image can only be replaced with the debug probe.
 set(UPDATE_KEY "" CACHE STRING "Public key for updates with SERVER_MODE=none (128 hex digits)")
 string(TOLOWER "${UPDATE_KEY}" UPDATE_KEY_LC)
@@ -422,7 +422,7 @@ endif()
 if(SERVER_MODE_NONE_DEF AND NOT LOCAL_FRAMEWORK_DEF)
     message(FATAL_ERROR "SERVER_MODE=none needs LOCAL_FRAMEWORK=1")
 endif()
-# Its commands pushed to the zone's owner (src/local/model/zone_feed.h
+# Its commands pushed to the zone's owner (framework/model/zone_feed.h
 # "Commands"); 0 logs and refuses them. `make LOCAL_SEND=1`.
 set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
 if(NOT LOCAL_SEND MATCHES "^[01]$")
@@ -551,7 +551,7 @@ add_executable(${BINARY}
     ../src/entropy.c
     ../src/rng.c
     ../src/mbed_heap.c
-    ../src/coap.c
+    ../framework/coap/coap.c
     ../src/bridge_cmd.c
     ../src/members.c
     ../src/session_req.c
@@ -592,17 +592,17 @@ add_executable(${BINARY}
 # The server session, or with no server what stands in for it.
 if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
-        ../src/local/coordinator/coord_answer.c
-        ../src/local/coordinator/coord_zones.c
-        ../src/local/coordinator/coord_tz.c
-        ../src/local/coordinator/coord_schedule.c
-        ../src/local/coordinator/schedule_store.c
-        ../src/local/coordinator/coord_clock.c
-        ../src/local/coordinator/coord_sntp.c
-        ../src/local/coordinator/coord_port.c
-        ../src/local/coordinator/coord_update.c
-        ../src/local/coordinator/coord_update_port.c
-        ../src/local/coordinator/coord_update_sig.c
+        ../framework/coordinator/coord_answer.c
+        ../framework/coordinator/coord_zones.c
+        ../framework/coordinator/coord_tz.c
+        ../framework/coordinator/coord_schedule.c
+        ../framework/coordinator/schedule_store.c
+        ../framework/coordinator/coord_clock.c
+        ../src/local/coord_sntp.c
+        ../src/local/coord_port.c
+        ../src/update_direct/coord_update.c
+        ../src/update_direct/coord_update_port.c
+        ../src/update_direct/coord_update_sig.c
     )
     target_compile_definitions(${BINARY} PRIVATE
         NTP_SERVER="${NTP_SERVER}" UPDATE_KEY="${UPDATE_KEY_LC}")
@@ -620,34 +620,39 @@ if(SERVER_MODE_TADO_DEF)
     target_sources(${BINARY} PRIVATE ../src/cloud_guard.c)
 endif()
 
-# The local framework (src/local): its interface (local.h) with the start-up
-# code and ports of this board, the local model, and the status page
-# (src/status), which uses the interface as a local protocol does. The local
-# coordinator is above, with no server.
+# The local framework (framework/, docs/framework-library.md), this board's
+# side of it (src/local) and the status page's port. The local coordinator is
+# above, with no server.
 if(LOCAL_FRAMEWORK_DEF)
     target_sources(${BINARY} PRIVATE
-        ../src/local/framework.c
-        ../src/local/command.c
-        ../src/local/local.c
-        ../src/local/local_configure.c
+        ../framework/framework.c
+        ../framework/command.c
+        ../framework/local.c
+        ../framework/local_configure.c
+        ../framework/model/devices.c
+        ../framework/model/local_keep.c
+        ../framework/model/local_kvs.c
+        ../framework/model/local_learn.c
+        ../framework/model/zone_feed.c
+        ../framework/model/zone_model.c
+        ../framework/model/zone_view.c
+        ../framework/status/status_page.c
         ../src/local/local_port.c
         ../src/local/no_protocol.c
         ../src/local/port_flash.c
-        ../src/local/model/devices.c
-        ../src/local/model/local_keep.c
-        ../src/local/model/local_kvs.c
-        ../src/local/model/local_learn.c
-        ../src/local/model/zone_feed.c
-        ../src/local/model/zone_model.c
-        ../src/local/model/zone_view.c
-        ../src/status/status_page.c
         ../src/status/status_tcp.c
     )
 endif()
+# Only the framework's own files see its other headers.
+get_target_property(FRAMEWORK_SRCS ${BINARY} SOURCES)
+list(FILTER FRAMEWORK_SRCS INCLUDE REGEX "^\\.\\./framework/")
+set_source_files_properties(${FRAMEWORK_SRCS} PROPERTIES
+    INCLUDE_DIRECTORIES "${REPO_ROOT}/framework")
 
 target_include_directories(${BINARY} PRIVATE
     ${OPENCM3_DIR}/include
     ../src
+    ../framework/include # all that the firmware sees of it
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F
     ${LWIP_DIR}/src/include

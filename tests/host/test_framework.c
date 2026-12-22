@@ -1,11 +1,11 @@
-/* Host test for the local framework as a whole (src/local/framework.h), on a
- * board made of plain RAM (src/local/framework_port.h): nothing else of the
+/* Host test for the local framework as a whole (framework/include/framework.h), on a
+ * board made of plain RAM (framework/include/framework_port.h): nothing else of the
  * bridge is linked. Built beside a server and with none (tests/host/Makefile). */
 #include "coap.h"
-#include "local/framework.h"
-#include "local/framework_port.h"
-#include "local/local.h"
-#include "status/status_page.h"
+#include "framework.h"
+#include "framework_port.h"
+#include "local.h"
+#include "status_page.h"
 
 #include "test.h"
 

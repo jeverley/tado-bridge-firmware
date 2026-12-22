@@ -71,8 +71,8 @@
 #endif
 
 #if LOCAL_FRAMEWORK
-#include "local/framework.h"
-#include "local/framework_port.h"
+#include "framework.h"
+#include "framework_port.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -1362,7 +1362,7 @@ static void on_message(const uint8_t *d, size_t n) {
             return;
         }
 #if LOCAL_FRAMEWORK
-        /* The framework reads the zone state the server writes (src/local/framework.h). */
+        /* The framework reads the zone state the server writes (framework/include/framework.h). */
         framework_downlink(d + 3, d + FRAME_HDR, clen);
 #endif
         bool queued = link_downlink_put(d, FRAME_HDR + clen);
@@ -1521,7 +1521,7 @@ static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
 }
 
 #if LOCAL_FRAMEWORK
-/* The framework's own message to a device (src/local/framework_port.h): the
+/* The framework's own message to a device (framework/include/framework_port.h): the
  * bridge's own downlink, through the radio task's queue as the cloud's are,
  * and only to a device of our network (src/members.h). */
 bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
@@ -1570,7 +1570,7 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
 #endif
 #if LOCAL_FRAMEWORK
     /* The framework reads the device's reports on the way
-     * (src/local/framework.h), with or without a session. */
+     * (framework/include/framework.h), with or without a session. */
     {
         size_t cl = n >= FRAME_HDR ? (size_t)(msg[26] << 8 | msg[27]) : 0u;
         /* The answer to a message of the framework's own is not relayed:

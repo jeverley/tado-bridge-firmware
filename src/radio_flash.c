@@ -22,7 +22,7 @@
 #include "watchdog.h"
 
 #if LOCAL_FRAMEWORK
-#include "local/framework.h"
+#include "framework.h"
 #include "local_protocol.h"
 #endif
 
@@ -122,7 +122,7 @@ bool flash_ready; /* flash_boot() succeeded: the records may be read and written
 
 /* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
  * and the counter log, keep the identity, restart. With the local framework
- * the zones and all that belongs to them go first (src/local/model/local_keep.h),
+ * the zones and all that belongs to them go first (framework/model/local_keep.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were
  * used and 8 s at worst). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a

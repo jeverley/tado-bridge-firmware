@@ -4,7 +4,7 @@
  * An image with a protocol builds that protocol's own calls instead. */
 #include "local_protocol.h"
 
-#include "local/local.h"
+#include "local.h"
 
 #include "watchdog.h"
 

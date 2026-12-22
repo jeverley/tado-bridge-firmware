@@ -68,7 +68,7 @@ LOCAL_FRAMEWORK	?= $(if $(filter none,$(SERVER_MODE)),1,0)
 ifeq ($(filter 0 1,$(LOCAL_FRAMEWORK)),)
 $(error LOCAL_FRAMEWORK must be 0 or 1, not '$(LOCAL_FRAMEWORK)')
 endif
-# Commands of the local framework sent to the devices (src/local/model/zone_feed.h
+# Commands of the local framework sent to the devices (framework/model/zone_feed.h
 # "Commands"): 0 (default) logs and refuses them; 1 pushes each to the zone's
 # owner, which reports it to the server. Only with LOCAL_FRAMEWORK=1.
 LOCAL_SEND		?= 0
@@ -107,7 +107,7 @@ OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 all: build
 build: $(FIRMWARE)
 
-SRCS := $(shell find src -name '*.[ch]' -or -name '*.[ch]pp')
+SRCS := $(shell find src framework -name '*.[ch]' -or -name '*.[ch]pp')
 format: $(addsuffix .format, $(SRCS))
 
 %.format: %

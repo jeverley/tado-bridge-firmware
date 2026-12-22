@@ -91,7 +91,7 @@
 #include "radio_internal.h"
 
 #if LOCAL_FRAMEWORK
-#include "local/framework.h"
+#include "framework.h"
 #define FRAMEWORK_DUE(now) framework_flash_due((uint32_t)(now))
 #else
 #define FRAMEWORK_DUE(now) false

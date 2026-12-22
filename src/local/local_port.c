@@ -1,5 +1,5 @@
 /* What the bridge provides to the local framework
- * (src/local/framework_port.h), but for the storage (port_flash.c), sending
+ * (framework/include/framework_port.h), but for the storage (port_flash.c), sending
  * (src/session.c, or coordinator/coord_port.c with no server) and the status
  * page's facts (src/status/status_tcp.c). */
 #include "framework.h"

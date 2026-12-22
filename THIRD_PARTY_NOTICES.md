@@ -54,7 +54,7 @@ Copyright by the libopencm3 contributors (per-file headers). LGPL-3.0-or-later; 
 
 ## freedo-derived code
 
-Ported from freedo (Go and Arduino sources) to C. Apache-2.0, with changes noted in each file header. Derived files: `src/ccm.c`, `src/mac.c`, `src/lowpan.c`, `src/pair.c`, `src/icmp6.c`, `src/zone.c`, `src/extui.c`, `src/csl.c`, `src/relay.c`, and the battery rules of `src/local/model/zone_model.c` (each carries a "freedo contributors" header) plus their headers. freedo's NOTICE, verbatim:
+Ported from freedo (Go and Arduino sources) to C. Apache-2.0, with changes noted in each file header. Derived files: `src/ccm.c`, `src/mac.c`, `src/lowpan.c`, `src/pair.c`, `src/icmp6.c`, `src/zone.c`, `src/extui.c`, `src/csl.c`, `src/relay.c`, and the battery rules of `framework/model/zone_model.c` (each carries a "freedo contributors" header) plus their headers. freedo's NOTICE, verbatim:
 
     freedo
     Copyright 2026 The freedo contributors

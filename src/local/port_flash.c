@@ -1,4 +1,4 @@
-/* The framework's storage (src/local/framework_port.h) on the bridge's
+/* The framework's storage (framework/include/framework_port.h) on the bridge's
  * external flash: the two areas of src/flash_layout.h, through src/store.h,
  * with the flash driver's writes allowed in the one area alone
  * (src/mx25r.h). Radio task only. */

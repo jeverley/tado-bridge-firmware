@@ -1,11 +1,11 @@
-/* Host test for src/local/command.c: what becomes of a command. With
+/* Host test for framework/command.c: what becomes of a command. With
  * FRAMEWORK_SEND=0 every command is refused and the model keeps what the
  * devices have; with 1 it goes to the zone's owner. Built for both, and
  * with no server for both (tests/host/Makefile). */
-#include "../../src/local/command.c"
+#include "command.c"
 
-#include "local/model/devices.h"
-#include "local/model/zone_model.h"
+#include "model/devices.h"
+#include "model/zone_model.h"
 
 #include "test.h"
 

@@ -3,7 +3,7 @@
 
 /* What a local protocol, such as HomeKit, provides to the bridge: src/net.c
  * and src/radio_flash.c call these. An image with no protocol has
- * src/local/no_protocol.c. What a protocol uses is src/local/local.h. */
+ * src/local/no_protocol.c. What a protocol uses is framework/include/local.h. */
 
 #include <stdbool.h>
 #include <stdint.h>
