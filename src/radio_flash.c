@@ -122,7 +122,7 @@ bool flash_ready; /* flash_boot() succeeded: the records may be read and written
 
 /* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
  * and the counter log, keep the identity, restart. With the local framework
- * the zones and all that belongs to them go first (framework/model/local_keep.h),
+ * the zones and all that belongs to them go first (framework/storage/snapshot.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were
  * used and 8 s at worst). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
@@ -143,7 +143,7 @@ static bool local_clear(bool everything) {
     LOG("reset: clearing the local protocol's pairings%s",
         everything ? ", the zones and what was learned about the devices" : "");
     local_protocol_reset_request(everything);
-    for (unsigned waited = 0; !local_kvs_reset_applied() && waited < LOCAL_RESET_WAIT_MS;
+    for (unsigned waited = 0; !local_kvs_reset_is_applied() && waited < LOCAL_RESET_WAIT_MS;
          waited += 10u) {
         vTaskDelay(pdMS_TO_TICKS(10));
         watchdog_checkin(WDG_RADIO);

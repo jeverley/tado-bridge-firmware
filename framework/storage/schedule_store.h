@@ -9,7 +9,7 @@
  * (docs/design.md "Sharing SPI1 with the radio"). So the net task asks: it
  * fills in the one job there is and posts it, and the radio task does it at
  * its next quiet moment, like its other flash work. Nobody waits: the net
- * task looks at schedule_store_busy() at a later pass. The radio task's loop
+ * task looks at schedule_store_is_busy() at a later pass. The radio task's loop
  * looks every 100 ms at the latest, and a device being reached holds it up
  * for about 2 s more.
  *
@@ -34,29 +34,29 @@
 /* --- Net task ---------------------------------------------------------------------- */
 /* The radio task has looked at the flash; before that nothing else here may
  * be called. */
-bool schedule_store_ready(void);
+bool schedule_store_is_ready(void);
 /* A job is posted and not done. The rest here only while there is none. */
-bool schedule_store_busy(void);
+bool schedule_store_is_busy(void);
 /* Whose schedule the slot holds, SCHEDULE_STORE_NONE for nobody's. */
-uint8_t schedule_store_zone(unsigned slot);
+uint8_t schedule_store_zone_get(unsigned slot);
 /* The payload of the last job, which stays until the next one. For a write
  * it is filled in first. */
-uint8_t *schedule_store_payload(void);
+uint8_t *schedule_store_payload_get(void);
 void     schedule_store_read(unsigned slot);
 /* n 0 empties the slot. */
 void schedule_store_write(unsigned slot, size_t n);
 /* How the last job went, and the payload's length. */
-bool schedule_store_ok(size_t *n);
+bool schedule_store_is_ok(size_t *n);
 
 /* --- Radio task -------------------------------------------------------------------- */
 void schedule_store_boot(bool flash_ok);
-bool schedule_store_due(void);
+bool schedule_store_is_due(void);
 /* At a quiet moment. True if it erased a sector. */
 bool schedule_store_run(void);
 /* Factory reset: every schedule goes, whatever the net task has asked for, and
  * the bridge restarts next. Of a zone's two records the older goes first,
  * so a power cut leaves the zone its schedule or none, never an earlier one.
  * Blank sectors are left alone. False if one could not be erased. */
-bool schedule_store_erase_all(void);
+bool schedule_store_erase(void);
 
 #endif

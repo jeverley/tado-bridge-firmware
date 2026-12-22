@@ -1,10 +1,10 @@
 /* What the bridge must know to run its network with no server
- * (framework/model/local_learn.h). */
-#include "local_learn.h"
+ * (framework/model/system.h). */
+#include "model/system.h"
 
 #include "coap.h"
-#include "devices.h"
-#include "zone_feed.h"
+#include "messaging/exchange.h"
+#include "model/devices.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -24,13 +24,13 @@ static struct {
     uint32_t home;
     uint8_t  home_flags;
     uint8_t  circuit, circuit_len;
-    uint8_t  circuit_doc[LOCAL_LEARN_CIRCUIT_MAX];
+    uint8_t  circuit_doc[SYSTEM_CIRCUIT_MAX];
     struct {
         uint8_t  slot;
         uint16_t id;
-    } wall[LOCAL_LEARN_WALLS_MAX];
+    } wall[SYSTEM_WALLS_MAX];
     uint64_t offset_known;
-    int16_t  offset[ZONE_DEVICES_MAX];
+    int16_t  offset[LOCAL_DEVICES_MAX];
     uint8_t  source, hot; /* slots */
 } got;
 static uint64_t blank;
@@ -38,7 +38,7 @@ static uint64_t blank;
 static struct {
     int8_t  tenths;
     uint8_t n;
-} seen[ZONE_DEVICES_MAX];
+} seen[LOCAL_DEVICES_MAX];
 #define SEEN_ENOUGH 3u
 #define RESIDUAL    4    /* 0.01 C; 1 to 3 on the air (PROTOCOL.md:2507) */
 static uint32_t cycle_s; /* the heat source's first read of its document */
@@ -46,14 +46,14 @@ static bool     cycle_timed;
 
 static bool circuit_long;
 
-static struct local_learn_missing logged;
-static uint32_t                   look_due;
-static unsigned                   looks; /* since the last log; 0: none yet */
-static bool                       look_timed;
+static struct local_system_missing logged;
+static uint32_t                    look_due;
+static unsigned                    looks; /* since the last log; 0: none yet */
+static bool                        look_timed;
 
-void local_learn_reset(void) {
+void system_reset(void) {
     memset(&got, 0, sizeof got);
-    for (unsigned i = 0; i < LOCAL_LEARN_WALLS_MAX; i++) {
+    for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         got.wall[i].slot = SLOT_NONE;
     }
     got.source = got.hot = SLOT_NONE;
@@ -78,7 +78,7 @@ static bool find_uint(const uint8_t *tlv, size_t n, uint16_t tag, uint32_t *v) {
     return true;
 }
 
-void local_learn_home(const char *path) {
+void system_home_read(const char *path) {
     uint32_t v = 0;
     if (got.home_flags != 0 || *path == 0) {
         return;
@@ -102,11 +102,11 @@ static bool usable(uint32_t id) {
 
 static void interface_is(uint8_t dev, const uint8_t *tlv, size_t n) {
     uint32_t id;
-    unsigned at = LOCAL_LEARN_WALLS_MAX;
+    unsigned at = SYSTEM_WALLS_MAX;
     if (!find_uint(tlv, n, TAG_INTERFACE, &id) || !usable(id)) {
         return;
     }
-    for (unsigned i = LOCAL_LEARN_WALLS_MAX; i-- > 0;) {
+    for (unsigned i = SYSTEM_WALLS_MAX; i-- > 0;) {
         if (got.wall[i].slot == dev) {
             at = i;
             break;
@@ -115,18 +115,18 @@ static void interface_is(uint8_t dev, const uint8_t *tlv, size_t n) {
             at = i;
         }
     }
-    if (at < LOCAL_LEARN_WALLS_MAX) {
+    if (at < SYSTEM_WALLS_MAX) {
         got.wall[at].slot = dev;
         got.wall[at].id   = (uint16_t)id;
     }
 }
 
-void local_learn_document(uint8_t dev, const uint8_t *tlv, size_t n) {
+void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     uint32_t       v;
     const uint8_t *p;
     size_t         l;
     /* An empty write only asks the device to read again. */
-    if (dev >= ZONE_DEVICES_MAX || !find_uint(tlv, n, TAG_FIRST, &v)) {
+    if (dev >= LOCAL_DEVICES_MAX || !find_uint(tlv, n, TAG_FIRST, &v)) {
         return;
     }
     if (find_uint(tlv, n, TAG_HOME_ID, &v) && v != 0) {
@@ -144,7 +144,7 @@ void local_learn_document(uint8_t dev, const uint8_t *tlv, size_t n) {
         good = good && (l == 2u || p[0] == 0);
     }
     if (good) {
-        local_learn_offset_set(dev, c100);
+        system_offset_set(dev, c100);
     }
     blank &= ~((uint64_t)1 << dev);
     interface_is(dev, tlv, n);
@@ -162,31 +162,31 @@ void local_learn_document(uint8_t dev, const uint8_t *tlv, size_t n) {
     }
 }
 
-void local_learn_offset_set(uint8_t dev, int16_t c100) {
-    if (dev < ZONE_DEVICES_MAX) {
+void system_offset_set(uint8_t dev, int16_t c100) {
+    if (dev < LOCAL_DEVICES_MAX) {
         got.offset[dev] = c100;
         got.offset_known |= (uint64_t)1 << dev;
         seen[dev].n = 0;
     }
 }
 
-void local_learn_blank(uint8_t dev) {
-    if (dev < ZONE_DEVICES_MAX) {
+void system_blank_set(uint8_t dev) {
+    if (dev < LOCAL_DEVICES_MAX) {
         blank |= (uint64_t)1 << dev;
         if (!(got.offset_known >> dev & 1u)) {
-            local_learn_offset_set(dev, 0);
+            system_offset_set(dev, 0);
         }
     }
 }
 
-bool local_learn_is_blank(uint8_t dev) {
-    return dev < ZONE_DEVICES_MAX && (blank >> dev & 1u);
+bool system_is_blank(uint8_t dev) {
+    return dev < LOCAL_DEVICES_MAX && (blank >> dev & 1u);
 }
 
-void local_learn_readings(uint8_t dev, int16_t with_c100, int16_t without_c100) {
+void system_readings_read(uint8_t dev, int16_t with_c100, int16_t without_c100) {
     int d = with_c100 - without_c100;
     int t = (d + (d < 0 ? -5 : 5)) / 10;
-    if (dev >= ZONE_DEVICES_MAX || t < -100 || t > 100 || d - 10 * t > RESIDUAL
+    if (dev >= LOCAL_DEVICES_MAX || t < -100 || t > 100 || d - 10 * t > RESIDUAL
         || 10 * t - d > RESIDUAL) {
         return; /* 10 C either way is the most the app sets */
     }
@@ -197,49 +197,49 @@ void local_learn_readings(uint8_t dev, int16_t with_c100, int16_t without_c100) 
         /* The document's own value may be finer: it stays if they agree. */
         int16_t held;
         int     o = 10 * t;
-        if (!local_learn_offset(dev, &held) || held - o > 9 || o - held > 9) {
+        if (!local_device_offset_get(dev, &held) || held - o > 9 || o - held > 9) {
             got.offset[dev] = (int16_t)o;
             got.offset_known |= (uint64_t)1 << dev;
         }
     }
 }
 
-void local_learn_source(uint8_t dev) {
-    if (dev < ZONE_DEVICES_MAX && got.source != dev) {
+void system_heat_source_set(uint8_t dev) {
+    if (dev < LOCAL_DEVICES_MAX && got.source != dev) {
         got.source  = dev;
         cycle_timed = false;
     }
 }
 
-void local_learn_hot_water(uint8_t dev) {
-    if (dev < ZONE_DEVICES_MAX) {
+void system_hot_water_device_set(uint8_t dev) {
+    if (dev < LOCAL_DEVICES_MAX) {
         got.hot = dev;
     }
 }
 
-void local_learn_cycle(uint8_t dev, uint32_t now_s) {
+void system_cycle_read(uint8_t dev, uint32_t now_s) {
     if (dev != got.source || got.hot != SLOT_NONE) {
         return;
     }
     if (!cycle_timed) {
         cycle_timed = true;
         cycle_s     = now_s;
-    } else if (now_s - cycle_s >= LOCAL_LEARN_CYCLE_S) {
+    } else if (now_s - cycle_s >= SYSTEM_CYCLE_S) {
         got.hot = NOTHING;
     }
 }
 
-void local_learn_codes(uint8_t dev, const uint8_t *tlv, size_t n) {
-    if (dev < ZONE_DEVICES_MAX) {
+void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n) {
+    if (dev < LOCAL_DEVICES_MAX) {
         interface_is(dev, tlv, n);
     }
 }
 
-void local_learn_circuit(uint8_t circuit, const uint8_t *tlv, size_t n, bool more) {
+void system_circuit_read(uint8_t circuit, const uint8_t *tlv, size_t n, bool more) {
     if (circuit == 0 || tlv == NULL || n == 0 || (got.circuit != 0 && circuit > got.circuit)) {
         return;
     }
-    circuit_long = more || n > LOCAL_LEARN_CIRCUIT_MAX;
+    circuit_long = more || n > SYSTEM_CIRCUIT_MAX;
     /* The document kept is out of date once a longer one was seen. */
     memset(got.circuit_doc, 0, sizeof got.circuit_doc);
     got.circuit     = circuit_long ? 0 : circuit;
@@ -247,8 +247,8 @@ void local_learn_circuit(uint8_t circuit, const uint8_t *tlv, size_t n, bool mor
     memcpy(got.circuit_doc, tlv, got.circuit_len);
 }
 
-void local_learn_device_clear(uint8_t dev) {
-    if (dev >= ZONE_DEVICES_MAX) {
+void system_device_clear(uint8_t dev) {
+    if (dev >= LOCAL_DEVICES_MAX) {
         return;
     }
     got.offset_known &= ~((uint64_t)1 << dev);
@@ -260,7 +260,7 @@ void local_learn_device_clear(uint8_t dev) {
         cycle_timed = false;
     }
     got.hot = got.hot == dev ? SLOT_NONE : got.hot;
-    for (unsigned i = 0; i < LOCAL_LEARN_WALLS_MAX; i++) {
+    for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         if (got.wall[i].slot == dev) {
             got.wall[i].slot = SLOT_NONE;
             got.wall[i].id   = 0;
@@ -268,38 +268,38 @@ void local_learn_device_clear(uint8_t dev) {
     }
 }
 
-bool local_learn_home_get(uint32_t *home) {
+bool system_home_get(uint32_t *home) {
     if (home) {
         *home = got.home;
     }
     return got.home_flags != 0;
 }
 
-bool local_learn_offset(uint8_t dev, int16_t *c100) {
-    if (dev >= ZONE_DEVICES_MAX || !(got.offset_known >> dev & 1u)) {
+bool local_device_offset_get(uint8_t dev, int16_t *c100) {
+    if (dev >= LOCAL_DEVICES_MAX || !(got.offset_known >> dev & 1u)) {
         return false;
     }
     *c100 = got.offset[dev];
     return true;
 }
 
-uint8_t local_learn_source_get(void) {
+uint8_t local_system_heat_source_get(void) {
     return got.source;
 }
 
-bool local_learn_hot_water_get(uint8_t *dev) {
-    *dev = got.hot == NOTHING ? ZONE_DEV_NONE : got.hot;
+bool local_system_hot_water_device_get(uint8_t *dev) {
+    *dev = got.hot == NOTHING ? LOCAL_DEVICE_NONE : got.hot;
     return got.hot != SLOT_NONE;
 }
 
-uint8_t local_learn_circuit_get(const uint8_t **doc, size_t *n) {
+uint8_t local_system_circuit_get(const uint8_t **doc, size_t *n) {
     *doc = got.circuit_doc;
     *n   = got.circuit_len;
     return got.circuit;
 }
 
-bool local_learn_interface(uint8_t dev, uint16_t *id) {
-    for (unsigned i = 0; dev < ZONE_DEVICES_MAX && i < LOCAL_LEARN_WALLS_MAX; i++) {
+bool local_device_interface_get(uint8_t dev, uint16_t *id) {
+    for (unsigned i = 0; dev < LOCAL_DEVICES_MAX && i < SYSTEM_WALLS_MAX; i++) {
         if (got.wall[i].slot == dev) {
             *id = got.wall[i].id;
             return true;
@@ -308,41 +308,41 @@ bool local_learn_interface(uint8_t dev, uint16_t *id) {
     return false;
 }
 
-bool local_learn_missing(struct local_learn_missing *out) {
+bool local_system_missing_get(struct local_system_missing *out) {
     bool wall = false;
     memset(out, 0, sizeof *out);
     uint32_t rooms = 0; /* with a device in them */
-    for (uint8_t i = 0; i < ZONE_DEVICES_MAX; i++) {
-        const struct zone_device *d   = zone_model_device(i);
-        uint64_t                  bit = (uint64_t)1 << i;
-        uint8_t                   iid[8];
-        int16_t                   c100;
-        uint16_t                  id;
-        if (d->kind == ZONE_KIND_NONE || !device_iid(i, iid)) {
+    for (uint8_t i = 0; i < LOCAL_DEVICES_MAX; i++) {
+        const struct local_device *d   = local_device_get(i);
+        uint64_t                   bit = (uint64_t)1 << i;
+        uint8_t                    iid[8];
+        int16_t                    c100;
+        uint16_t                   id;
+        if (d->kind == LOCAL_KIND_NONE || !device_iid_get(i, iid)) {
             continue;
         }
         out->devices++;
-        if (d->zone == 0 && d->kind != ZONE_KIND_WALL && !local_learn_is_blank(i)) {
+        if (d->zone == 0 && d->kind != LOCAL_KIND_WALL && !system_is_blank(i)) {
             out->zone |= bit;
         }
-        if (!local_learn_offset(i, &c100)) {
+        if (!local_device_offset_get(i, &c100)) {
             out->offset |= bit;
         }
-        if (d->kind == ZONE_KIND_WALL) {
+        if (d->kind == LOCAL_KIND_WALL) {
             wall = true;
-            if (!local_learn_interface(i, &id)) {
+            if (!local_device_interface_get(i, &id)) {
                 out->interface |= bit;
             }
         }
-        for (unsigned r = 0; r < ZONE_ROOMS_MAX && d->zone != 0; r++) {
-            const struct zone_room *room = zone_model_slot(r);
+        for (unsigned r = 0; r < LOCAL_ZONES_MAX && d->zone != 0; r++) {
+            const struct local_zone *room = local_zone_slot_get(r);
             if (room->used && room->zone == d->zone) {
                 rooms |= (uint32_t)1 << r;
             }
         }
     }
-    for (unsigned r = 0; r < ZONE_ROOMS_MAX; r++) {
-        if ((rooms >> r & 1u) && zone_model_slot(r)->measuring == ZONE_DEV_NONE) {
+    for (unsigned r = 0; r < LOCAL_ZONES_MAX; r++) {
+        if ((rooms >> r & 1u) && local_zone_slot_get(r)->measuring == LOCAL_DEVICE_NONE) {
             out->measuring |= (uint32_t)1 << r;
         }
     }
@@ -355,24 +355,24 @@ bool local_learn_missing(struct local_learn_missing *out) {
            || out->zone || out->offset || out->interface || out->measuring;
 }
 
-static bool same(const struct local_learn_missing *a, const struct local_learn_missing *b) {
+static bool same(const struct local_system_missing *a, const struct local_system_missing *b) {
     return a->devices == b->devices && a->home == b->home && a->circuit == b->circuit
            && a->circuit_long == b->circuit_long && a->source == b->source
            && a->hot_water == b->hot_water && a->zone == b->zone && a->offset == b->offset
            && a->interface == b->interface && a->measuring == b->measuring;
 }
 
-bool local_learn_due(uint32_t now_ms, struct local_learn_missing *out) {
+bool system_missing_is_due(uint32_t now_ms, struct local_system_missing *out) {
     if (!look_timed) {
         look_timed = true;
-        look_due   = now_ms + LOCAL_LEARN_LOOK_MS;
+        look_due   = now_ms + SYSTEM_LOOK_MS;
     }
     if ((int32_t)(now_ms - look_due) < 0) {
         return false;
     }
-    look_due = now_ms + LOCAL_LEARN_LOOK_MS;
-    (void)local_learn_missing(out);
-    if (looks != 0 && looks < LOCAL_LEARN_LOOKS && same(out, &logged)) {
+    look_due = now_ms + SYSTEM_LOOK_MS;
+    (void)local_system_missing_get(out);
+    if (looks != 0 && looks < SYSTEM_LOOKS && same(out, &logged)) {
         looks++;
         return false;
     }
@@ -381,7 +381,7 @@ bool local_learn_due(uint32_t now_ms, struct local_learn_missing *out) {
     return true;
 }
 
-void local_learn_list(uint64_t bits, char *out, size_t n) {
+void system_slots_format(uint64_t bits, char *out, size_t n) {
     size_t at = 0;
     if (n < 8u) {
         if (n) {
@@ -407,18 +407,18 @@ void local_learn_list(uint64_t bits, char *out, size_t n) {
 }
 
 /* --- Kept over a restart ------------------------------------------------------ */
-void local_learn_save(uint8_t out[LOCAL_LEARN_SAVE_LEN]) {
+void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
     uint8_t *p = out;
-    *p++       = LOCAL_LEARN_SAVE_VERSION;
+    *p++       = SYSTEM_SAVE_VERSION;
     *p++       = got.home_flags;
     for (unsigned i = 0; i < 4u; i++) {
         *p++ = (uint8_t)(got.home >> (8u * i));
     }
     *p++ = got.circuit;
     *p++ = got.circuit_len;
-    memcpy(p, got.circuit_doc, LOCAL_LEARN_CIRCUIT_MAX);
-    p += LOCAL_LEARN_CIRCUIT_MAX;
-    for (unsigned i = 0; i < LOCAL_LEARN_WALLS_MAX; i++) {
+    memcpy(p, got.circuit_doc, SYSTEM_CIRCUIT_MAX);
+    p += SYSTEM_CIRCUIT_MAX;
+    for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         *p++ = got.wall[i].slot;
         *p++ = (uint8_t)got.wall[i].id;
         *p++ = (uint8_t)(got.wall[i].id >> 8);
@@ -426,7 +426,7 @@ void local_learn_save(uint8_t out[LOCAL_LEARN_SAVE_LEN]) {
     for (unsigned i = 0; i < 8u; i++) {
         *p++ = (uint8_t)(got.offset_known >> (8u * i));
     }
-    for (unsigned i = 0; i < ZONE_DEVICES_MAX; i++) {
+    for (unsigned i = 0; i < LOCAL_DEVICES_MAX; i++) {
         uint16_t v = (uint16_t)got.offset[i];
         *p++       = (uint8_t)v;
         *p++       = (uint8_t)(v >> 8);
@@ -435,25 +435,25 @@ void local_learn_save(uint8_t out[LOCAL_LEARN_SAVE_LEN]) {
     *p   = got.hot;
 }
 
-bool local_learn_load(const uint8_t *in, size_t len) {
-    const uint8_t *w = in + 8u + LOCAL_LEARN_CIRCUIT_MAX;
-    if (len != LOCAL_LEARN_SAVE_LEN || in[0] != LOCAL_LEARN_SAVE_VERSION
-        || in[1] > (HOME_KNOWN | HOME_DOCUMENT) || in[7] > LOCAL_LEARN_CIRCUIT_MAX
+bool system_load(const uint8_t *in, size_t len) {
+    const uint8_t *w = in + 8u + SYSTEM_CIRCUIT_MAX;
+    if (len != SYSTEM_SAVE_LEN || in[0] != SYSTEM_SAVE_VERSION
+        || in[1] > (HOME_KNOWN | HOME_DOCUMENT) || in[7] > SYSTEM_CIRCUIT_MAX
         || (in[6] == 0) != (in[7] == 0)) {
         return false;
     }
-    for (unsigned i = 0; i < LOCAL_LEARN_WALLS_MAX; i++) {
+    for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         uint32_t id = (uint32_t)w[3u * i + 1u] | (uint32_t)w[3u * i + 2u] << 8;
-        if (w[3u * i] != SLOT_NONE && (w[3u * i] >= ZONE_DEVICES_MAX || !usable(id))) {
+        if (w[3u * i] != SLOT_NONE && (w[3u * i] >= LOCAL_DEVICES_MAX || !usable(id))) {
             return false;
         }
     }
     const uint8_t source = in[len - 2u], hot = in[len - 1u];
-    if ((source != SLOT_NONE && source >= ZONE_DEVICES_MAX)
-        || (hot < NOTHING && hot >= ZONE_DEVICES_MAX)) {
+    if ((source != SLOT_NONE && source >= LOCAL_DEVICES_MAX)
+        || (hot < NOTHING && hot >= LOCAL_DEVICES_MAX)) {
         return false;
     }
-    local_learn_reset();
+    system_reset();
     got.source     = source;
     got.hot        = hot;
     got.home_flags = in[1];
@@ -462,17 +462,17 @@ bool local_learn_load(const uint8_t *in, size_t len) {
     }
     got.circuit     = in[6];
     got.circuit_len = in[7];
-    memcpy(got.circuit_doc, in + 8, LOCAL_LEARN_CIRCUIT_MAX);
-    for (unsigned i = 0; i < LOCAL_LEARN_WALLS_MAX; i++) {
+    memcpy(got.circuit_doc, in + 8, SYSTEM_CIRCUIT_MAX);
+    for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         got.wall[i].slot = w[3u * i];
         got.wall[i].id   = (uint16_t)(w[3u * i + 1u] | w[3u * i + 2u] << 8);
     }
-    const uint8_t *o = w + 3u * LOCAL_LEARN_WALLS_MAX;
+    const uint8_t *o = w + 3u * SYSTEM_WALLS_MAX;
     for (unsigned i = 0; i < 8u; i++) {
         got.offset_known |= (uint64_t)o[i] << (8u * i);
     }
     o += 8;
-    for (unsigned i = 0; i < ZONE_DEVICES_MAX; i++) {
+    for (unsigned i = 0; i < LOCAL_DEVICES_MAX; i++) {
         got.offset[i] = (int16_t)(uint16_t)(o[2u * i] | o[2u * i + 1u] << 8);
     }
     return true;

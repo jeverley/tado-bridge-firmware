@@ -25,11 +25,11 @@ enum {
 
 static const char *kind_name(uint8_t kind) {
     switch (kind) {
-        case ZONE_KIND_VALVE:
+        case LOCAL_KIND_VALVE:
             return "valve";
-        case ZONE_KIND_WALL:
+        case LOCAL_KIND_WALL:
             return "wall thermostat";
-        case ZONE_KIND_SENSOR:
+        case LOCAL_KIND_SENSOR:
             return "wireless sensor";
         default:
             return "kind not known (a wireless receiver, or it has not reported yet)";
@@ -37,23 +37,23 @@ static const char *kind_name(uint8_t kind) {
 }
 
 static int device_line(uint8_t dev, char *out, size_t max) {
-    const struct zone_device *d        = zone_model_device(dev);
-    char                      zone[24] = "no zone", offset[24] = "offset missing", wire[28] = "";
-    int16_t                   c100;
-    uint16_t                  id;
-    if (!local_device_present(dev)) {
+    const struct local_device *d        = local_device_get(dev);
+    char                       zone[24] = "no zone", offset[24] = "offset missing", wire[28] = "";
+    int16_t                    c100;
+    uint16_t                   id;
+    if (!local_device_is_present(dev)) {
         return 0;
     }
-    const struct zone_room *r = d->zone != 0 ? zone_model_room(d->zone) : NULL;
+    const struct local_zone *r = d->zone != 0 ? local_zone_get(d->zone) : NULL;
     if (d->zone != 0) {
         snprintf(zone, sizeof zone, "zone %u", (unsigned)d->zone);
     }
-    if (local_learn_offset(dev, &c100)) {
+    if (local_device_offset_get(dev, &c100)) {
         const unsigned a = (unsigned)(c100 < 0 ? -c100 : c100);
         snprintf(
             offset, sizeof offset, "offset %s%u.%02u C", c100 < 0 ? "-" : "", a / 100u, a % 100u);
     }
-    if (local_learn_interface(dev, &id)) {
+    if (local_device_interface_get(dev, &id)) {
         snprintf(wire, sizeof wire, ", boiler interface %u", (unsigned)id);
     }
     return snprintf(out,
@@ -69,13 +69,13 @@ static int device_line(uint8_t dev, char *out, size_t max) {
 
 /* A device's number, or what stands in its place. */
 static int device_or(char *out, size_t max, const char *what, uint8_t dev, const char *none) {
-    return dev < ZONE_DEVICES_MAX ? snprintf(out, max, "%s: device %u\n", what, (unsigned)dev)
-                                  : snprintf(out, max, "%s: %s\n", what, none);
+    return dev < LOCAL_DEVICES_MAX ? snprintf(out, max, "%s: device %u\n", what, (unsigned)dev)
+                                   : snprintf(out, max, "%s: %s\n", what, none);
 }
 
 /* Whether zones can be configured here, or why not. */
 static const char *configure(void) {
-    switch (local_zones_ready()) {
+    switch (local_zones_check()) {
         case LOCAL_NOT_HERE:
             return "done through the server";
         case LOCAL_OK:
@@ -92,23 +92,23 @@ static const char *configure(void) {
 /* Whether the bridge can run the zones' schedules. */
 static const char *schedules(void) {
     char rule[LOCAL_TIME_ZONE_MAX];
-    return local_schedule_count() == 0             ? "none set"
+    return local_schedule_count_get() == 0         ? "none set"
            : local_time_zone_get(rule) != LOCAL_OK ? "waiting for the time zone"
-           : !local_time_known()                   ? "waiting for the time"
+           : !local_time_is_known()                ? "waiting for the time"
                                                    : "running";
 }
 
 static int line(unsigned at, char *out, size_t max) {
-    struct status_page_image   im;
-    struct local_learn_missing m;
-    const uint8_t             *doc;
-    size_t                     len;
-    uint8_t                    hot = ZONE_DEV_NONE;
+    struct status_page_image    im;
+    struct local_system_missing m;
+    const uint8_t              *doc;
+    size_t                      len;
+    uint8_t                     hot = LOCAL_DEVICE_NONE;
     if (at >= L_DEVICE) {
         return device_line((uint8_t)(at - L_DEVICE), out, max);
     }
-    port_image(&im);
-    const bool missing = local_learn_missing(&m);
+    port_image_get(&im);
+    const bool missing = local_system_missing_get(&m);
     switch (at) {
         case L_TITLE:
             return snprintf(out, max, "Bridge status\n\n");
@@ -129,8 +129,8 @@ static int line(unsigned at, char *out, size_t max) {
             return snprintf(out,
                             max,
                             "Saved in flash: %s, written %lu times so far\n\n",
-                            local_saved() ? "everything" : "not the latest changes yet",
-                            (unsigned long)local_kvs_writes());
+                            local_is_saved() ? "everything" : "not the latest changes yet",
+                            (unsigned long)local_kvs_writes_get());
         case L_MISSING:
             return snprintf(out,
                             max,
@@ -144,7 +144,7 @@ static int line(unsigned at, char *out, size_t max) {
             return snprintf(out,
                             max,
                             "Heating circuit: %s\n",
-                            local_learn_circuit_get(&doc, &len) != 0 ? "known"
+                            local_system_circuit_get(&doc, &len) != 0 ? "known"
                             : m.circuit_long ? "missing, longer than can be kept"
                             : m.circuit      ? "missing"
                                              : "none heard of");
@@ -152,23 +152,23 @@ static int line(unsigned at, char *out, size_t max) {
             return device_or(out,
                              max,
                              "Drives the boiler",
-                             local_learn_source_get(),
+                             local_system_heat_source_get(),
                              m.source ? "missing" : "none heard of");
         case L_HOT:
             return device_or(out,
                              max,
                              "Drives the hot water",
-                             local_learn_hot_water_get(&hot) ? hot : ZONE_DEV_NONE,
-                             local_learn_hot_water_get(&hot) ? "none"
-                             : m.hot_water                   ? "missing"
-                                                             : "none heard of");
+                             local_system_hot_water_device_get(&hot) ? hot : LOCAL_DEVICE_NONE,
+                             local_system_hot_water_device_get(&hot) ? "none"
+                             : m.hot_water                           ? "missing"
+                                                                     : "none heard of");
         default:
             return snprintf(out, max, "\nDevices:\n");
     }
 }
 
 size_t status_page_next(unsigned *at, char *out) {
-    while (*at < L_DEVICE + ZONE_DEVICES_MAX) {
+    while (*at < L_DEVICE + LOCAL_DEVICES_MAX) {
         const int n = line((*at)++, out, STATUS_PAGE_LINE_MAX);
         if (n > 0) {
             return (size_t)n < STATUS_PAGE_LINE_MAX ? (size_t)n : STATUS_PAGE_LINE_MAX - 1u;

@@ -1,6 +1,6 @@
 /* What a device gets for a request with no server
- * (framework/coordinator/coord_answer.h). */
-#include "coord_answer.h"
+ * (framework/coordinator/request.h). */
+#include "coordinator/request.h"
 
 #include <string.h>
 
@@ -88,7 +88,7 @@ static bool report(const struct path *p) {
 }
 
 static void begin(struct coap_writer *w, uint8_t *out, const struct coap_msg *m, uint8_t code) {
-    coap_begin(w, out, COORD_ANSWER_MAX, COAP_ACK, code, m->mid, m->token, m->tkl);
+    coap_begin(w, out, REQUEST_ANSWER_MAX, COAP_ACK, code, m->mid, m->token, m->tkl);
 }
 
 static size_t bare(uint8_t *out, const struct coap_msg *m, uint8_t code) {
@@ -149,17 +149,17 @@ static bool holds(const struct coap_msg *m, const uint8_t **tag, size_t *tl) {
            && num == 0;
 }
 
-enum coord_kind coord_answer(const uint8_t          iid[8],
-                             const struct coap_msg *m,
-                             const uint32_t        *unix_s,
-                             uint8_t                out[COORD_ANSWER_MAX],
-                             size_t                *len) {
+enum request_kind request_answer(const uint8_t          iid[8],
+                                 const struct coap_msg *m,
+                                 const uint32_t        *unix_s,
+                                 uint8_t                out[REQUEST_ANSWER_MAX],
+                                 size_t                *len) {
     struct path    p;
     const uint8_t *tag = NULL;
     size_t         tl  = 0;
     *len               = 0;
     if (m->type != COAP_CON) {
-        return COORD_NOTHING;
+        return REQUEST_NOTHING;
     }
     if (m->code == 0 || m->code >> 5 >= 2u) {
         /* A ping (RFC 7252 4.3) or a separate response (5.2.2), such as
@@ -167,14 +167,14 @@ enum coord_kind coord_answer(const uint8_t          iid[8],
         struct coap_writer w;
         coap_begin(&w,
                    out,
-                   COORD_ANSWER_MAX,
+                   REQUEST_ANSWER_MAX,
                    m->code == 0 ? COAP_RST : COAP_ACK,
                    0,
                    m->mid,
                    (const uint8_t *)"",
                    0);
         *len = w.len;
-        return COORD_CLOSED;
+        return REQUEST_CLOSED;
     }
     path_of(m, &p);
     const bool get = m->code == COAP_GET, put = m->code == COAP_PUT || m->code == COAP_POST;
@@ -183,14 +183,14 @@ enum coord_kind coord_answer(const uint8_t          iid[8],
     if (m->code == COAP_POST && p.n == 2u && is(&p, 0, "auth")
         && (is(&p, 1, "token") || is(&p, 1, "key"))) {
         *len = sign_in(out, m, iid);
-        return COORD_SIGN_IN;
+        return REQUEST_SIGN_IN;
     }
     if (get && p.n == 1u && is(&p, 0, "time")) {
         if (unix_s == NULL) {
-            return COORD_NO_TIME;
+            return REQUEST_NO_TIME;
         }
         *len = time_is(out, m, *unix_s);
-        return COORD_TIME;
+        return REQUEST_TIME;
     }
     if (get
         && ((p.n == 3u && is(&p, 0, "d"))
@@ -198,10 +198,10 @@ enum coord_kind coord_answer(const uint8_t          iid[8],
         && last_is(&p, "config")) {
         if (!holds(m, &tag, &tl)) {
             *len = bare(out, m, COAP_UNAVAILABLE);
-            return COORD_NO_DOCUMENT;
+            return REQUEST_NO_DOCUMENT;
         }
         *len = valid(out, m, tag, tl, true);
-        return COORD_KEEP;
+        return REQUEST_KEEP;
     }
     /* The schedule and the child lock: 2.03 with or without an ETag. An empty
      * schedule would stop the stored one (PROTOCOL.md:582-585), and a lock
@@ -211,26 +211,26 @@ enum coord_kind coord_answer(const uint8_t          iid[8],
             tl = 0;
         }
         *len = valid(out, m, tag, tl, last_is(&p, "lock"));
-        return COORD_KEEP;
+        return REQUEST_KEEP;
     }
     if (get && zone && is(&p, 4, "s")) {
         *len = bare(out, m, COAP_CONTENT);
-        return COORD_ZONE_STATE;
+        return REQUEST_ZONE_STATE;
     }
     if (zone && (m->code == COAP_PUT || m->code == COAP_DELETE)
         && (is(&p, 4, "overlay") || is(&p, 4, "ow"))) {
         *len = bare(out, m, COAP_CONTENT);
-        return is(&p, 4, "ow") ? COORD_WINDOW : COORD_DIAL;
+        return is(&p, 4, "ow") ? REQUEST_WINDOW : REQUEST_DIAL;
     }
     if (put && report(&p)) {
         *len = bare(out, m, COAP_CHANGED);
-        return COORD_REPORT;
+        return REQUEST_REPORT;
     }
     *len = bare(out, m, COAP_NOT_FOUND);
-    return COORD_UNKNOWN;
+    return REQUEST_UNKNOWN;
 }
 
-void coord_path(const struct coap_msg *m, char *out, size_t cap) {
+void request_path_format(const struct coap_msg *m, char *out, size_t cap) {
     size_t         pos = 0, vl, n = 0;
     unsigned       num = 0;
     const uint8_t *v;

@@ -22,22 +22,28 @@
 #include <stdint.h>
 
 /* --- The framework's task (net on the bridge) ---------------------------------- */
-/* Once, when framework_flash_boot() has run (local_kvs_ready()) and before
+/* Once, when framework_flash_boot() has run (local_kvs_is_ready()) and before
  * any message. */
 void framework_boot(void);
 /* A device's message. True if it answers one of the framework's own, and so
  * goes no further. With a server the caller relays every other; with none
- * the framework has answered it through port_send(). */
-bool framework_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
+ * the framework has answered it through port_message_send(). */
+bool framework_uplink_receive(const uint8_t  ipv6[16],
+                              const uint8_t *coap,
+                              size_t         len,
+                              uint32_t       now_ms);
 /* A server's message to a device, as it is relayed. */
-void framework_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
+void framework_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
 /* What a device pushes to its zone and to the bridge. */
-void framework_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
+void framework_push_receive(const uint8_t  ipv6[16],
+                            const uint8_t *coap,
+                            size_t         len,
+                            uint32_t       now_ms);
 /* At least every second, once the device list can be read: before that every
  * device would look gone. */
 void framework_poll(uint32_t now_ms);
 /* Logs what the last minute brought. */
-void framework_log_minute(void);
+void framework_minute_log(void);
 #if FRAMEWORK_COORDINATOR
 /* The time, UTC, each time the board learns it. False, changing nothing, if
  * it cannot be right. */
@@ -51,11 +57,11 @@ bool framework_clock_get(uint32_t now_ms, uint32_t *unix_s);
  * learned is then lost at the next restart). Reads only. */
 void framework_flash_boot(bool flash_ok);
 /* There is something to read or write. */
-bool framework_flash_due(uint32_t now_ms);
+bool framework_flash_is_due(uint32_t now_ms);
 /* One job of it, at a moment when an erase may take its time. */
 void framework_flash_run(uint32_t now_ms);
 /* The last step of a reset: the framework's task has dropped what was asked
- * for (local_kvs_reset_applied()), or does not answer, and this does it.
+ * for (local_kvs_reset_is_applied()), or does not answer, and this does it.
  * With everything the schedules go too. The bridge restarts next. False if
  * something could not be erased. */
 bool framework_reset(bool everything, uint32_t now_ms);

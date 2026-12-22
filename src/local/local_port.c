@@ -32,7 +32,7 @@ void port_unlock(void) {
     taskEXIT_CRITICAL();
 }
 
-bool port_device(unsigned slot, struct port_device *out) {
+bool port_device_get(unsigned slot, struct port_device *out) {
     struct devlist_slot s;
     if (slot >= devlist_count()) {
         return false;
@@ -53,14 +53,14 @@ bool port_device(unsigned slot, struct port_device *out) {
 
 /* tado's serials live with the device list, which keeps them over a
  * restart. The radio task takes a new one at its next loop. */
-void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
+void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     (void)devlist_serial(slot, iid, serial);
 }
 
-void port_random(uint8_t *out, size_t n) {
+void port_random_get(uint8_t *out, size_t n) {
     rng_bytes(out, n);
 }
 
-void port_log(const char *line) {
+void port_log_write(const char *line) {
     log_line(line);
 }

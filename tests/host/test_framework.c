@@ -72,12 +72,12 @@ static void device(uint8_t slot, uint8_t which, bool gen) {
     list[slot].used  = true;
     list[slot].d.gen = gen;
 }
-bool port_device(unsigned slot, struct port_device *out) {
+bool port_device_get(unsigned slot, struct port_device *out) {
     CHECK(slot < 64u);
     *out = list[slot].d;
     return list[slot].used;
 }
-void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
+void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     CHECK_MEM(list[slot].d.iid, iid, 8);
     memcpy(list[slot].d.serial, serial, 8);
 }
@@ -88,7 +88,7 @@ static struct {
     uint8_t  iid[8], b[PORT_SEND_MAX];
     size_t   len;
 } sent;
-bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
     CHECK(len <= PORT_SEND_MAX);
     if (sent.full) {
         return false;
@@ -99,7 +99,7 @@ bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
     sent.len = len;
     return true;
 }
-void port_random(uint8_t *out, size_t n) {
+void port_random_get(uint8_t *out, size_t n) {
     static uint8_t next;
     while (n-- > 0) {
         *out++ = next++;
@@ -114,14 +114,14 @@ static unsigned lines(const char *what) {
     }
     return n;
 }
-void port_log(const char *line) {
+void port_log_write(const char *line) {
     const size_t at = strlen(logged);
     CHECK(strchr(line, '\n') == NULL && strlen(line) + 1u < 192u);
     /* Nothing private is ever logged. */
     CHECK(strstr(line, "123456789") == NULL && strstr(line, "424242") == NULL);
     snprintf(logged + at, sizeof logged - at, "%s\n", line);
 }
-void port_image(struct status_page_image *out) {
+void port_image_get(struct status_page_image *out) {
     *out = (struct status_page_image){.build = "abc1234", .server = "in a test"};
 }
 
@@ -168,12 +168,12 @@ static void address(uint8_t a[16], uint8_t slot) {
 static bool up(uint8_t slot, uint32_t ms) {
     uint8_t a[16];
     address(a, slot);
-    return framework_uplink(a, msg, msg_len, ms);
+    return framework_uplink_receive(a, msg, msg_len, ms);
 }
 static void down(uint8_t slot) {
     uint8_t a[16];
     address(a, slot);
-    framework_downlink(a, msg, msg_len);
+    framework_downlink_receive(a, msg, msg_len);
 }
 #if FRAMEWORK_SEND
 /* The device confirms the last message sent to it. */
@@ -221,7 +221,7 @@ static void polls(uint32_t for_ms) {
     for (uint32_t i = 0; i < for_ms; i += 250u) {
         ms += 250u;
         framework_poll(ms);
-        if (framework_flash_due(ms)) {
+        if (framework_flash_is_due(ms)) {
             framework_flash_run(ms);
         }
     }
@@ -230,12 +230,12 @@ static void polls(uint32_t for_ms) {
 static void test_boot(void) {
     memset(record, 0xFF, sizeof record);
     memset(schedules, 0xFF, sizeof schedules);
-    CHECK(!local_kvs_ready());
+    CHECK(!local_kvs_is_ready());
     framework_flash_boot(true);
-    CHECK(local_kvs_ready() && lines("no record in the flash") == 1);
+    CHECK(local_kvs_is_ready() && lines("no record in the flash") == 1);
     framework_boot();
     CHECK_EQ(lines("the last run loaded"), 0);
-    CHECK_EQ(local_learn_source_get(), ZONE_DEV_NONE);
+    CHECK_EQ(local_system_heat_source_get(), LOCAL_DEVICE_NONE);
 }
 
 /* A device is known by its slot; when the slot goes to another device,
@@ -247,11 +247,11 @@ static void test_devices(void) {
     make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2153, 0);
     CHECK(!up(3, ms));
     CHECK(!up(4, ms)); /* removed: not read */
-    CHECK(zone_model_device(3)->kind == ZONE_KIND_VALVE && zone_model_device(3)->temp_c100 == 2153);
-    CHECK_EQ(zone_model_device(4)->kind, ZONE_KIND_NONE);
-    CHECK(local_device_present(3) && !local_device_present(4) && !local_device_present(5));
-    char sn[ZONE_SERIAL_MAX];
-    CHECK(zone_model_device_serial(3, sn, sizeof sn) && strcmp(sn, "VA1234567890") == 0);
+    CHECK(local_device_get(3)->kind == LOCAL_KIND_VALVE && local_device_get(3)->temp_c100 == 2153);
+    CHECK_EQ(local_device_get(4)->kind, LOCAL_KIND_NONE);
+    CHECK(local_device_is_present(3) && !local_device_is_present(4) && !local_device_is_present(5));
+    char sn[LOCAL_SERIAL_MAX];
+    CHECK(local_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA1234567890") == 0);
 
     /* The offline schedule enable is logged at first sight and at a change. */
     static const int on[] = {0, 0, 1, 1};
@@ -264,8 +264,8 @@ static void test_devices(void) {
     device(3, 1, true);
     make(COAP_PUT, "d/VA9876543210/err", NULL, 0x01A3, 0, 0);
     CHECK(!up(3, ms));
-    CHECK_EQ(zone_model_device(3)->temp_c100, 0);
-    CHECK(zone_model_device_serial(3, sn, sizeof sn) && strcmp(sn, "VA9876543210") == 0);
+    CHECK_EQ(local_device_get(3)->temp_c100, 0);
+    CHECK(local_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA9876543210") == 0);
     make(COAP_PUT, "d/config", NULL, 0x02B3, 1, 0);
     down(3);
     CHECK_EQ(lines("device 3 (zone 0): offline schedules (02b3) on"), 2);
@@ -275,12 +275,12 @@ static void test_devices(void) {
  * also when the uptime starts again meanwhile. */
 static void test_command(void) {
     zone_5(ms);
-    CHECK(zone_model_room(5) != NULL && zone_model_room(5)->setpoint_c100 == 2000);
+    CHECK(local_zone_get(5) != NULL && local_zone_get(5)->target_c100 == 2000);
     polls(ms > 0x80000000u ? 0xFFFFFFFFu - ms - 3000u : 0); /* 3 s before it does */
     CHECK(ms > 0xFFFFFFFFu - 4000u);
     sent.n = 0;
 #if FRAMEWORK_SEND
-    CHECK(zone_model_command(5, ZONE_CMD_SETPOINT, 2100));
+    CHECK(local_command_send(5, LOCAL_COMMAND_TARGET, 2100));
     CHECK_EQ(sent.n, 1);
     polls(8000);
     CHECK_EQ(sent.n, 1);
@@ -290,15 +290,15 @@ static void test_command(void) {
     CHECK(!confirm(3, ms)); /* nobody waits for this one */
     polls(60000);
     CHECK_EQ(sent.n, 2);
-    CHECK_EQ(zone_model_room(5)->setpoint_c100, 2100);
+    CHECK_EQ(local_zone_get(5)->target_c100, 2100);
     CHECK_EQ(lines("command 0 value 2100: pushed"), 1);
 #else
-    CHECK(!zone_model_command(5, ZONE_CMD_SETPOINT, 2100));
+    CHECK(!local_command_send(5, LOCAL_COMMAND_TARGET, 2100));
     polls(72000);
-    CHECK(sent.n == 0 && zone_model_room(5)->setpoint_c100 == 2000);
+    CHECK(sent.n == 0 && local_zone_get(5)->target_c100 == 2000);
     CHECK_EQ(lines("command 0 value 2100 refused"), 1);
 #endif
-    framework_log_minute();
+    framework_minute_log();
 #if FRAMEWORK_COORDINATOR
     CHECK_EQ(lines("coord: 60 s: sign-ins 0"), 1);
 #else
@@ -314,8 +314,8 @@ static void test_answers(void) {
     sent.n = 0;
     make(COAP_GET, "time", NULL, 0);
     CHECK(!up(3, ms) && sent.n == 0 && !framework_clock_get(ms, &t)); /* not known yet */
-    CHECK(!framework_clock_set(1000u, ms) && !local_time_known());
-    CHECK(framework_clock_set(1800000000u, ms) && local_time_known());
+    CHECK(!framework_clock_set(1000u, ms) && !local_time_is_known());
+    CHECK(framework_clock_set(1800000000u, ms) && local_time_is_known());
     CHECK(framework_clock_get(ms + 5000u, &t) && t == 1800000005u);
     make(COAP_GET, "time", NULL, 0);
     CHECK(!up(3, ms) && sent.n == 1);
@@ -331,7 +331,7 @@ static void test_answers(void) {
     msg_len   = 2;
     CHECK(!up(3, ms) && lines("is not CoAP (2 bytes)") == 1);
     logged[0] = '\0';
-    framework_log_minute();
+    framework_minute_log();
     CHECK(lines("time 2 (not known yet 1)") == 1 && lines("(queue full) 1") == 1);
 }
 
@@ -339,9 +339,9 @@ static void test_answers(void) {
 static void test_schedule(void) {
     uint8_t s[5] = {0x7F, 1};
     CHECK_EQ(local_time_zone_set("UTC0", ms), LOCAL_OK);
-    local_schedule_block(s + 2, 0, 180);
+    local_schedule_block_put(s + 2, 0, 180);
     CHECK_EQ(local_schedule_set(5, s, sizeof s), LOCAL_OK);
-    CHECK(framework_flash_due(ms));
+    CHECK(framework_flash_is_due(ms));
     logged[0] = '\0';
     polls(5000);
     CHECK_EQ(lines("schedules: record written"), 1);
@@ -364,14 +364,14 @@ static void test_schedule(void) {
 static void test_reset(void) {
     CHECK(local_kvs_set(0x40, 1, "kept", 4, ms));
     polls(120000);
-    CHECK(local_saved() && lines("written, ") >= 1);
+    CHECK(local_is_saved() && lines("written, ") >= 1);
     logged[0] = '\0';
     framework_flash_boot(true); /* a restart */
     framework_boot();
     CHECK_EQ(lines("the last run loaded"), 3);
     CHECK_EQ(lines("no record in the flash"), 0);
 
-    static const uint8_t drop[] = {LOCAL_KEEP_DOMAIN};
+    static const uint8_t drop[] = {LOCAL_KVS_DOMAIN_FRAMEWORK};
     local_kvs_reset_request(drop, sizeof drop);
     CHECK(framework_reset(true, ms)); /* the framework's task never answered */
     CHECK_EQ(lines("did not answer"), 1);
@@ -395,18 +395,18 @@ static void test_reset(void) {
  * later one it would be 49 days on. */
 static void test_older_time(void) {
     framework_poll(ms);
-    const uint32_t s = framework_seconds();
+    const uint32_t s = framework_seconds_get();
     framework_poll(ms - 1500u);
-    CHECK_EQ(framework_seconds(), s);
+    CHECK_EQ(framework_seconds_get(), s);
     framework_poll(ms + 1000u);
-    CHECK_EQ(framework_seconds(), s + 1u);
+    CHECK_EQ(framework_seconds_get(), s + 1u);
     ms += 1000u;
 #if FRAMEWORK_COORDINATOR
     uint32_t t, u;
     CHECK(framework_clock_set(1800000000u, ms));
     CHECK(framework_clock_get(ms + 2500u, &t) && t == 1800000002u);
     CHECK(framework_clock_get(ms, &u) && u == t);
-    framework_log_minute(); /* it may come before the next pass */
+    framework_minute_log(); /* it may come before the next pass */
     CHECK(framework_clock_get(ms + 3000u, &u) && u == t + 1u);
 #endif
 }
@@ -416,11 +416,11 @@ static void test_older_time(void) {
 static void test_reused_slot(void) {
     device(3, 0, false);
     zone_5(ms);
-    CHECK(zone_model_room(5) != NULL && local_device_present(3));
+    CHECK(local_zone_get(5) != NULL && local_device_is_present(3));
     device(3, 1, true);
-    CHECK(!local_device_present(3));
+    CHECK(!local_device_is_present(3));
     sent.n = 0;
-    (void)zone_model_command(5, ZONE_CMD_SETPOINT, 1900);
+    (void)local_command_send(5, LOCAL_COMMAND_TARGET, 1900);
     polls(30000);
     CHECK_EQ(sent.n, 0);
 }

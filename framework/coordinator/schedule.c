@@ -1,18 +1,18 @@
-/* Schedules with no server (framework/coordinator/coord_schedule.h). */
-#include "coord_schedule.h"
+/* Schedules with no server (framework/coordinator/schedule.h). */
+#include "coordinator/schedule.h"
 
-#include "coord_tz.h"
-#include "schedule_store.h"
+#include "coordinator/time_zone.h"
+#include "storage/schedule_store.h"
 
 #include "framework_internal.h"
-#include "model/local_keep.h"
-#include "model/local_kvs.h"
-#include "model/zone_feed.h"
-#include "model/zone_model.h"
+#include "messaging/exchange.h"
+#include "model/device.h"
+#include "storage/kvs.h"
+#include "storage/snapshot.h"
 
 #include <string.h>
 
-#define ROOM_MIN      50u /* 0.1 C, as framework/model/zone_feed.c */
+#define ROOM_MIN      50u /* 0.1 C, as framework/messaging/exchange.c */
 #define ROOM_MAX      250u
 #define HOT_WATER_MIN 300u /* freedo docs/API.md, 30 to 65 C */
 #define HOT_WATER_MAX 650u
@@ -24,21 +24,21 @@
 
 #define HDR 2u /* zone and flags before the schedule */
 _Static_assert(HDR + LOCAL_SCHEDULE_MAX == SCHEDULE_STORE_MAX, "a schedule fits its record");
-_Static_assert(ZONE_ROOMS_MAX + 1u == SCHEDULE_STORE_SLOTS, "a slot for every zone");
+_Static_assert(LOCAL_ZONES_MAX + 1u == SCHEDULE_STORE_SLOTS, "a slot for every zone");
 
 /* A zone with a schedule, in the store's slot of the same number. */
 static struct run {
     bool     used;
     bool     drop;      /* its record is to be emptied */
     bool     flags_due; /* its record is to take until_changed */
-    bool     wanted;    /* coord_schedule_get() asked for it */
+    bool     wanted;    /* schedule_get() asked for it */
     bool     known;     /* what follows is what the schedule says, until next */
     bool     on;
     bool     owed; /* the block change is to end the manual change */
     bool     until_changed;
     bool     rule_known; /* until_changed is the record's, or newer */
     uint8_t  zone;
-    uint8_t  changes; /* owed only if this is still the manual change (zone_feed_program) */
+    uint8_t  changes; /* owed only if this is still the manual change (exchange_program) */
     int16_t  c100;
     uint16_t block; /* the block in force, day << 11 | minute, or NOTHING */
     uint16_t sent;  /* the target last written, or NOTHING */
@@ -47,15 +47,15 @@ static struct run {
     bool     flash_failed;
 } runs[SCHEDULE_STORE_SLOTS];
 
-static struct coord_tz tz;
-static bool            tz_known;
-static uint32_t        looked_ms, time_now;
-static bool            started, looked, timed, waiting;
-static bool            setting;   /* the job writes a new schedule */
-static unsigned        job, held; /* slots: of the job, and whose schedule the buffer has */
-static struct coord_schedule_counts counts;
-static uint8_t                      changed[ZONE_NUM_MAX / 8u + 1u]; /* a bit per zone */
-static bool                         tz_changed;
+static struct time_zone       tz;
+static bool                   tz_known;
+static uint32_t               looked_ms, time_now;
+static bool                   started, looked, timed, waiting;
+static bool                   setting;   /* the job writes a new schedule */
+static unsigned               job, held; /* slots: of the job, and whose schedule the buffer has */
+static struct schedule_counts counts;
+static uint8_t                changed[LOCAL_ZONE_NUMBER_MAX / 8u + 1u]; /* a bit per zone */
+static bool                   tz_changed;
 
 /* --- A schedule ----------------------------------------------------------------------- */
 static uint32_t block_at(const uint8_t *b) {
@@ -108,7 +108,7 @@ static uint32_t in_force(const uint8_t *w, size_t n, uint8_t day, uint16_t minut
 
 /* --- The zones -------------------------------------------------------------------- */
 static bool zone_exists(uint8_t zone) {
-    return zone == 0 ? zone_model_hot_water() != NULL : zone_model_room(zone) != NULL;
+    return zone == 0 ? local_hot_water_get() != NULL : local_zone_get(zone) != NULL;
 }
 
 static struct run *run_of(uint8_t zone) {
@@ -120,10 +120,8 @@ static struct run *run_of(uint8_t zone) {
     return NULL;
 }
 
-static enum coord_schedule_rc missing(uint8_t zone) {
-    return !zone_exists(zone) ? COORD_SCHEDULE_NO_ZONE
-           : !started         ? COORD_SCHEDULE_BUSY
-                              : COORD_SCHEDULE_NO_SCHEDULE;
+static enum schedule_rc missing(uint8_t zone) {
+    return !zone_exists(zone) ? SCHEDULE_NO_ZONE : !started ? SCHEDULE_BUSY : SCHEDULE_NO_SCHEDULE;
 }
 
 static void changes(uint8_t zone) {
@@ -139,18 +137,18 @@ static void afresh(struct run *r) {
 }
 
 /* --- Commands --------------------------------------------------------------------- */
-enum coord_schedule_rc coord_schedule_set(uint8_t zone, const uint8_t *schedule, size_t n) {
+enum schedule_rc schedule_set(uint8_t zone, const uint8_t *schedule, size_t n) {
     if (!zone_exists(zone)) {
-        return COORD_SCHEDULE_NO_ZONE;
+        return SCHEDULE_NO_ZONE;
     }
     if (!valid(zone, schedule, n)) {
-        return COORD_SCHEDULE_INVALID;
+        return SCHEDULE_INVALID;
     }
     if (!tz_known) {
-        return COORD_SCHEDULE_NO_TIME_ZONE;
+        return SCHEDULE_NO_TIME_ZONE;
     }
     if (!started || waiting) {
-        return COORD_SCHEDULE_BUSY;
+        return SCHEDULE_BUSY;
     }
     /* The slot the zone has, or had: two records of one zone would leave a
      * restart to choose. */
@@ -161,7 +159,7 @@ enum coord_schedule_rc coord_schedule_set(uint8_t zone, const uint8_t *schedule,
         }
     }
     if (r == NULL) {
-        return COORD_SCHEDULE_BUSY; /* one that was deleted still has its slot */
+        return SCHEDULE_BUSY; /* one that was deleted still has its slot */
     }
     if (!r->used || r->drop) {
         *r = (struct run){
@@ -170,51 +168,50 @@ enum coord_schedule_rc coord_schedule_set(uint8_t zone, const uint8_t *schedule,
     /* The record to be replaced also says when a manual change ends. */
     if (!r->rule_known && !r->flash_failed) {
         r->wanted = true;
-        return COORD_SCHEDULE_BUSY;
+        return SCHEDULE_BUSY;
     }
-    uint8_t *p = schedule_store_payload();
+    uint8_t *p = schedule_store_payload_get();
     p[0]       = zone;
-    p[1]       = r->until_changed ? COORD_SCHEDULE_UNTIL_CHANGED : 0u;
+    p[1]       = r->until_changed ? SCHEDULE_UNTIL_CHANGED : 0u;
     memcpy(p + HDR, schedule, n);
     r->flags_due = false;
     job          = (unsigned)(r - runs);
     waiting = setting = true;
     schedule_store_write(job, HDR + n);
-    return COORD_SCHEDULE_OK;
+    return SCHEDULE_OK;
 }
 
-enum coord_schedule_rc
-coord_schedule_get(uint8_t zone, uint8_t out[LOCAL_SCHEDULE_MAX], size_t *n) {
+enum schedule_rc schedule_get(uint8_t zone, uint8_t out[LOCAL_SCHEDULE_MAX], size_t *n) {
     struct run *r = run_of(zone);
     *n            = 0;
     if (r == NULL) {
         return missing(zone);
     }
     size_t len;
-    if (waiting || held != (unsigned)(r - runs) || !schedule_store_ok(&len)) {
+    if (waiting || held != (unsigned)(r - runs) || !schedule_store_is_ok(&len)) {
         if (r->flash_failed) {
-            return COORD_SCHEDULE_NOT_KEPT;
+            return SCHEDULE_NOT_KEPT;
         }
         r->wanted = true;
-        return COORD_SCHEDULE_BUSY;
+        return SCHEDULE_BUSY;
     }
     *n = len - HDR;
-    memcpy(out, schedule_store_payload() + HDR, *n);
-    return COORD_SCHEDULE_OK;
+    memcpy(out, schedule_store_payload_get() + HDR, *n);
+    return SCHEDULE_OK;
 }
 
-enum coord_schedule_rc coord_schedule_clear(uint8_t zone) {
+enum schedule_rc schedule_clear(uint8_t zone) {
     struct run *r = run_of(zone);
     if (r == NULL) {
         return missing(zone);
     }
     r->drop = true;
     changes(zone);
-    (void)zone_model_set_follows(zone, false);
-    return COORD_SCHEDULE_OK;
+    (void)zone_follows_set(zone, false);
+    return SCHEDULE_OK;
 }
 
-enum coord_schedule_rc coord_schedule_until_changed(uint8_t zone, bool on) {
+enum schedule_rc schedule_until_changed_set(uint8_t zone, bool on) {
     struct run *r = run_of(zone);
     if (r == NULL) {
         return missing(zone);
@@ -225,10 +222,10 @@ enum coord_schedule_rc coord_schedule_until_changed(uint8_t zone, bool on) {
         changes(zone);
         r->owed = r->owed && !on;
     }
-    return COORD_SCHEDULE_OK;
+    return SCHEDULE_OK;
 }
 
-enum coord_schedule_rc coord_schedule_until_changed_get(uint8_t zone, bool *on) {
+enum schedule_rc schedule_until_changed_get(uint8_t zone, bool *on) {
     struct run *r = run_of(zone);
     *on           = false;
     if (r == NULL) {
@@ -236,14 +233,14 @@ enum coord_schedule_rc coord_schedule_until_changed_get(uint8_t zone, bool *on) 
     }
     if (!r->rule_known) {
         r->wanted = !r->flash_failed;
-        return r->flash_failed ? COORD_SCHEDULE_NOT_KEPT : COORD_SCHEDULE_BUSY;
+        return r->flash_failed ? SCHEDULE_NOT_KEPT : SCHEDULE_BUSY;
     }
     *on = r->until_changed;
-    return COORD_SCHEDULE_OK;
+    return SCHEDULE_OK;
 }
 
-bool coord_schedule_take(uint8_t zone) {
-    if (zone > ZONE_NUM_MAX) {
+bool schedule_changes_take(uint8_t zone) {
+    if (zone > LOCAL_ZONE_NUMBER_MAX) {
         return false;
     }
     const uint8_t bit = (uint8_t)(1u << zone % 8u);
@@ -262,31 +259,31 @@ static bool send(struct run *r, bool on, int16_t c100, bool resume, uint32_t now
     return true;
 }
 
-enum coord_schedule_rc coord_schedule_resume(uint8_t zone, uint32_t now_ms) {
-    struct zone_feed_program p;
-    struct run              *r = run_of(zone);
+enum schedule_rc schedule_resume(uint8_t zone, uint32_t now_ms) {
+    struct exchange_program p;
+    struct run             *r = run_of(zone);
     if (r == NULL) {
         return missing(zone);
     }
-    if (!zone_feed_program_get(zone, &p)) {
-        return COORD_SCHEDULE_NOT_SENT;
+    if (!exchange_program_get(zone, &p)) {
+        return SCHEDULE_NOT_SENT;
     }
     if (r->known && timed) {
         p.on   = r->on;
         p.c100 = r->c100;
     } else if (p.on && !p.c100_known) {
-        return COORD_SCHEDULE_NOT_SENT; /* else back to the scheduled target it last had */
+        return SCHEDULE_NOT_SENT; /* else back to the scheduled target it last had */
     }
-    return send(r, p.on, p.c100, true, now_ms) ? COORD_SCHEDULE_OK : COORD_SCHEDULE_NOT_SENT;
+    return send(r, p.on, p.c100, true, now_ms) ? SCHEDULE_OK : SCHEDULE_NOT_SENT;
 }
 
-enum coord_schedule_rc coord_schedule_time_zone(const char *rule, uint32_t now_ms) {
-    struct coord_tz t;
-    if (!coord_tz_parse(rule, &t)) {
-        return COORD_SCHEDULE_INVALID;
+enum schedule_rc schedule_time_zone_set(const char *rule, uint32_t now_ms) {
+    struct time_zone t;
+    if (!time_zone_parse(rule, &t)) {
+        return SCHEDULE_INVALID;
     }
-    if (!local_kvs_set(LOCAL_KEEP_DOMAIN, COORD_SCHEDULE_TZ_KEY, rule, strlen(rule), now_ms)) {
-        return COORD_SCHEDULE_NOT_KEPT;
+    if (!local_kvs_set(LOCAL_KVS_DOMAIN_FRAMEWORK, SCHEDULE_TZ_KEY, rule, strlen(rule), now_ms)) {
+        return SCHEDULE_NOT_KEPT;
     }
     if (!tz_known || memcmp(&t, &tz, sizeof t) != 0) {
         for (unsigned i = 0; i < SCHEDULE_STORE_SLOTS; i++) {
@@ -296,10 +293,10 @@ enum coord_schedule_rc coord_schedule_time_zone(const char *rule, uint32_t now_m
     }
     tz       = t;
     tz_known = true;
-    return COORD_SCHEDULE_OK;
+    return SCHEDULE_OK;
 }
 
-bool coord_schedule_time_zone_known(void) {
+bool schedule_time_zone_is_known(void) {
     return tz_known;
 }
 
@@ -307,26 +304,30 @@ static bool rule_kept(char out[LOCAL_TIME_ZONE_MAX]) {
     size_t n     = 0;
     bool   found = false;
     memset(out, 0, LOCAL_TIME_ZONE_MAX);
-    return local_kvs_get(
-               LOCAL_KEEP_DOMAIN, COORD_SCHEDULE_TZ_KEY, out, LOCAL_TIME_ZONE_MAX - 1u, &n, &found)
+    return local_kvs_get(LOCAL_KVS_DOMAIN_FRAMEWORK,
+                         SCHEDULE_TZ_KEY,
+                         out,
+                         LOCAL_TIME_ZONE_MAX - 1u,
+                         &n,
+                         &found)
            && found && n < LOCAL_TIME_ZONE_MAX;
 }
 
-enum coord_schedule_rc coord_schedule_time_zone_get(char out[LOCAL_TIME_ZONE_MAX]) {
+enum schedule_rc schedule_time_zone_get(char out[LOCAL_TIME_ZONE_MAX]) {
     if (tz_known && rule_kept(out)) {
-        return COORD_SCHEDULE_OK;
+        return SCHEDULE_OK;
     }
     out[0] = '\0';
-    return COORD_SCHEDULE_NO_TIME_ZONE;
+    return SCHEDULE_NO_TIME_ZONE;
 }
 
-bool coord_schedule_time_zone_take(void) {
+bool schedule_time_zone_changes_take(void) {
     const bool was = tz_changed;
     tz_changed     = false;
     return was;
 }
 
-struct coord_schedule_counts coord_schedule_counts(void) {
+struct schedule_counts schedule_counts(void) {
     counts.schedules = 0;
     for (unsigned i = 0; i < SCHEDULE_STORE_SLOTS; i++) {
         counts.schedules += runs[i].used && !runs[i].drop;
@@ -335,17 +336,17 @@ struct coord_schedule_counts coord_schedule_counts(void) {
 }
 
 /* --- The flash -------------------------------------------------------------------- */
-void coord_schedule_boot(void) {
+void schedule_boot(void) {
     char rule[LOCAL_TIME_ZONE_MAX];
     memset(changed, 0, sizeof changed);
     tz_changed = false;
     memset(runs, 0, sizeof runs);
-    counts  = (struct coord_schedule_counts){0};
+    counts  = (struct schedule_counts){0};
     started = looked = timed = tz_known = waiting = setting = false;
     time_now                                                = 0;
     held                                                    = SCHEDULE_STORE_SLOTS;
     if (rule_kept(rule)) {
-        tz_known = coord_tz_parse(rule, &tz);
+        tz_known = time_zone_parse(rule, &tz);
     }
 }
 
@@ -357,7 +358,7 @@ static void work_out(struct run *r, const uint8_t *schedule, size_t n) {
     if (!timed || !tz_known) {
         return;
     }
-    coord_tz_local(&tz, time_now, &day, &minute);
+    time_zone_local_get(&tz, time_now, &day, &minute);
     const uint32_t v     = in_force(schedule, n, day, minute, &next);
     const uint16_t block = (uint16_t)((unsigned)day << 11 | (v & 0x7FFu));
     const uint32_t half  = time_now - time_now % LOOK_AGAIN_S + LOOK_AGAIN_S;
@@ -371,9 +372,9 @@ static void work_out(struct run *r, const uint8_t *schedule, size_t n) {
     r->c100            = c100;
     r->known           = true;
     if (block != r->block) {
-        struct zone_feed_program p;
+        struct exchange_program p;
         if (r->block != NOTHING && !goes_on && !r->until_changed
-            && zone_feed_program_get(r->zone, &p) && p.manual) {
+            && exchange_program_get(r->zone, &p) && p.manual) {
             r->owed    = true;
             r->changes = p.changes;
             r->sent    = NOTHING;
@@ -386,8 +387,8 @@ static void work_out(struct run *r, const uint8_t *schedule, size_t n) {
 static void job_done(uint32_t now_ms) {
     struct run    *r = &runs[job];
     size_t         n;
-    const uint8_t *p     = schedule_store_payload();
-    const bool     ok    = schedule_store_ok(&n);
+    const uint8_t *p     = schedule_store_payload_get();
+    const bool     ok    = schedule_store_is_ok(&n);
     const bool     whole = ok && n > HDR && p[0] == r->zone && valid(r->zone, p + HDR, n - HDR);
     waiting              = false;
     if (setting) {
@@ -398,11 +399,10 @@ static void job_done(uint32_t now_ms) {
     r->flash_ms     = now_ms;
     counts.failed += r->flash_failed;
     if (whole) {
-        r->wanted = false;
-        r->until_changed =
-            r->flags_due ? r->until_changed : (p[1] & COORD_SCHEDULE_UNTIL_CHANGED) != 0;
-        r->rule_known = true;
-    } else if (schedule_store_zone(job) == SCHEDULE_STORE_NONE) {
+        r->wanted        = false;
+        r->until_changed = r->flags_due ? r->until_changed : (p[1] & SCHEDULE_UNTIL_CHANGED) != 0;
+        r->rule_known    = true;
+    } else if (schedule_store_zone_get(job) == SCHEDULE_STORE_NONE) {
         *r = (struct run){0}; /* emptied, or a first schedule that could not be written */
     }
     if (whole && setting) {
@@ -424,9 +424,9 @@ static void next_job(uint32_t now_ms) {
         if (r->drop) {
             schedule_store_write(i, 0);
         } else if (held == i && r->flags_due) {
-            (void)schedule_store_ok(&n);
-            schedule_store_payload()[1] = r->until_changed ? COORD_SCHEDULE_UNTIL_CHANGED : 0u;
-            r->flags_due                = false;
+            (void)schedule_store_is_ok(&n);
+            schedule_store_payload_get()[1] = r->until_changed ? SCHEDULE_UNTIL_CHANGED : 0u;
+            r->flags_due                    = false;
             schedule_store_write(i, n);
         } else {
             schedule_store_read(i);
@@ -438,11 +438,11 @@ static void next_job(uint32_t now_ms) {
 
 /* --- Running it ------------------------------------------------------------------- */
 static void run_one(struct run *r, uint32_t now_ms) {
-    struct zone_feed_program p;
-    if (!zone_exists(r->zone) || !zone_feed_program_get(r->zone, &p)) {
+    struct exchange_program p;
+    if (!zone_exists(r->zone) || !exchange_program_get(r->zone, &p)) {
         return;
     }
-    (void)zone_model_set_follows(r->zone, !p.manual);
+    (void)zone_follows_set(r->zone, !p.manual);
     /* Done, or the manual change is another one by now, made after the
      * block began. */
     if (r->owed && (r->changes != p.changes || (p.settled && !p.manual))) {
@@ -451,7 +451,7 @@ static void run_one(struct run *r, uint32_t now_ms) {
     if (!r->known || !timed || !p.settled
         || (!r->owed && p.on == r->on && (!r->on || (p.c100_known && p.c100 == r->c100)))
         || (r->sent == (uint16_t)((unsigned)r->c100 << 1 | r->owed)
-            && now_ms - r->sent_ms < COORD_SCHEDULE_AGAIN_S * 1000u)) {
+            && now_ms - r->sent_ms < SCHEDULE_AGAIN_S * 1000u)) {
         return;
     }
     (void)send(r, r->on, r->c100, r->owed, now_ms);
@@ -475,14 +475,14 @@ static void take_time(const uint32_t *unix_s) {
     }
 }
 
-void coord_schedule_poll(uint32_t now_ms, const uint32_t *unix_s) {
+void schedule_poll(uint32_t now_ms, const uint32_t *unix_s) {
     if (!started) {
-        if (!schedule_store_ready()) {
+        if (!schedule_store_is_ready()) {
             return;
         }
         started = true;
         for (unsigned i = 0; i < SCHEDULE_STORE_SLOTS; i++) {
-            const uint8_t zone = schedule_store_zone(i);
+            const uint8_t zone = schedule_store_zone_get(i);
             if (zone != SCHEDULE_STORE_NONE) {
                 runs[i] =
                     (struct run){.used = true, .zone = zone, .block = NOTHING, .sent = NOTHING};
@@ -490,18 +490,18 @@ void coord_schedule_poll(uint32_t now_ms, const uint32_t *unix_s) {
         }
     }
     take_time(unix_s);
-    if (waiting && !schedule_store_busy()) {
+    if (waiting && !schedule_store_is_busy()) {
         job_done(now_ms);
     }
     if (!waiting && held < SCHEDULE_STORE_SLOTS && runs[held].used && !runs[held].known) {
         size_t n;
-        (void)schedule_store_ok(&n);
-        work_out(&runs[held], schedule_store_payload() + HDR, n - HDR);
+        (void)schedule_store_is_ok(&n);
+        work_out(&runs[held], schedule_store_payload_get() + HDR, n - HDR);
     }
     if (!waiting) {
         next_job(now_ms);
     }
-    if (looked && now_ms - looked_ms < COORD_SCHEDULE_LOOK_MS) {
+    if (looked && now_ms - looked_ms < SCHEDULE_LOOK_MS) {
         return;
     }
     looked    = true;

@@ -154,7 +154,7 @@ void status_page_poll(uint32_t now_ms) {
     }
 }
 
-void port_image(struct status_page_image *out) {
+void port_image_get(struct status_page_image *out) {
     out->build  = build_id;
     out->up_s   = (uint32_t)(up_ms / 1000u);
     out->server = SERVER_MODE_NONE   ? "with no server"

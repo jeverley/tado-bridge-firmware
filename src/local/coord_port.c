@@ -69,7 +69,7 @@ bool session_unix_time(uint32_t *now) {
 
 /* --- To the devices ----------------------------------------------------------- */
 /* As the session's: only to a device of our network (src/members.h). */
-bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
     uint8_t         f[FRAME_HDR + PORT_SEND_MAX];
     struct coap_msg m;
     uint8_t         ipv6[16] = {0xFE, 0x80};
@@ -98,7 +98,7 @@ static void take(const uint8_t *msg, size_t n) {
         LOG("coord: a device's message is cut short (%u bytes)", (unsigned)cl);
         return;
     }
-    (void)framework_uplink(msg + 3, msg + FRAME_HDR, cl, now_ms());
+    (void)framework_uplink_receive(msg + 3, msg + FRAME_HDR, cl, now_ms());
 }
 
 /* A device that has just paired is one of ours. Nobody is told: with a
@@ -280,5 +280,5 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
 }
 
 void session_log_minute(void) {
-    framework_log_minute();
+    framework_minute_log();
 }

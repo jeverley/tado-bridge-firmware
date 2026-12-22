@@ -1,11 +1,11 @@
-/* The local model fed from the relayed traffic (framework/model/zone_feed.h). */
-#include "zone_feed.h"
+/* The local model fed from the relayed traffic (framework/messaging/exchange.h). */
+#include "messaging/exchange.h"
 
 #include "coap.h"
-#include "devices.h"
 #include "framework_port.h"
-#include "local_learn.h"
-#include "zone_model.h"
+#include "model/device.h"
+#include "model/devices.h"
+#include "model/system.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -22,7 +22,7 @@
 #define CODE_DELETE 0x04u
 #define CODE_205    0x45u /* 2.05 Content */
 
-/* Tags (framework/model/zone_feed.h). */
+/* Tags (framework/messaging/exchange.h). */
 #define TAG_TEMP       0x012Du
 #define TAG_TEMP_RAW   0x012Eu
 #define TAG_HUMIDITY   0x0135u
@@ -53,7 +53,7 @@
 #define SETPOINT_MIN_C100  500 /* tado's range for a room, 5 to 25 C */
 #define SETPOINT_MAX_C100  2500
 
-/* The last block of each zone (framework/model/zone_feed.h "Commands"), one per
+/* The last block of each zone (framework/messaging/exchange.h "Commands"), one per
  * room and one for the hot water, and the zone's owner. The one-byte tags
  * by index, then 6200 and 6280. */
 enum { B_HOME, B_6180, B_KIND, B_POWER, B_OVERLAY, B_ENABLE, B_WINDOW, B_BYTES };
@@ -64,7 +64,7 @@ static const uint16_t byte_tag[B_BYTES] = {
 /* The head a push needs: the cloud's writes always carry these. */
 #define HAS_HEAD \
     ((1u << B_HOME) | (1u << B_6180) | (1u << B_KIND) | (1u << B_POWER) | (1u << B_WINDOW))
-#define BLOCKS_MAX (ZONE_ROOMS_MAX + 1u)
+#define BLOCKS_MAX (LOCAL_ZONES_MAX + 1u)
 #define OWNER_NONE 0xFFu
 static struct block {
     uint8_t  zone;  /* 0: unused */
@@ -75,7 +75,7 @@ static struct block {
     /* The command that waits for the owner's answer: how often it went, 0
      * for none, when it is due again, and the message it is. */
     uint8_t  sends;
-    bool     by_id;   /* it is a scheduled target (zone_feed_program_set()) */
+    bool     by_id;   /* it is a scheduled target (exchange_program_set()) */
     uint8_t  changes; /* manual changes so far */
     uint8_t  token[TOKEN_LEN];
     uint16_t mid;
@@ -93,9 +93,9 @@ static struct block {
 #define ASK_AGAIN_S 60u
 #define ASK_QUICK   3u
 #define ASK_SLOW_S  3600u
-static uint32_t                ask_next_s;
-static struct zone_feed_counts counts;
-static uint64_t                placed; /* zone_feed_placed() */
+static uint32_t               ask_next_s;
+static struct exchange_counts counts;
+static uint64_t               placed; /* exchange_zones_read() */
 
 /* Pushes in flight, by the slot they went to: their answer is the
  * bridge's. A device answers within seconds; a CON separate response could
@@ -150,7 +150,7 @@ static void get_note(enum get_what what, uint8_t dev, uint8_t z, const struct co
     memcpy(g->token, m->token, m->tkl);
 }
 
-void zone_feed_reset(void) {
+void exchange_reset(void) {
     memset(gets, 0, sizeof gets);
     get_next       = 0;
     hot_water_zone = 0;
@@ -166,7 +166,7 @@ void zone_feed_reset(void) {
     placed = 0;
 }
 
-const struct zone_feed_counts *zone_feed_counts(void) {
+const struct exchange_counts *exchange_counts(void) {
     return &counts;
 }
 
@@ -196,30 +196,30 @@ static struct block *block_of(uint8_t z, bool make) {
  * docs/PROTOCOL.md:1405-1411), which the model takes the room's
  * temperature, humidity and demand from. */
 static void owner_is(uint8_t z, uint8_t dev) {
-    const struct zone_room *r = zone_model_room(z);
-    if (z != ZONE_FEED_HOT_WATER && (placed >> dev & 1u) && (r == NULL || r->measuring != dev)) {
+    const struct local_zone *r = local_zone_get(z);
+    if (z != EXCHANGE_HOT_WATER && (placed >> dev & 1u) && (r == NULL || r->measuring != dev)) {
         return;
     }
     struct block *k = block_of(z, true);
-    if (z == ZONE_FEED_HOT_WATER) {
-        local_learn_hot_water(dev);
+    if (z == EXCHANGE_HOT_WATER) {
+        system_hot_water_device_set(dev);
     }
     if (k) {
         k->owner = dev;
     }
-    (void)zone_model_set_measuring(z, dev);
+    (void)zone_measuring_set(z, dev);
 }
 
 /* The zone's owner: a room's measuring device, which may have been chosen
- * here (framework/coordinator/coord_zones.h), else the one heard. */
+ * here (framework/coordinator/zone_config.h), else the one heard. */
 static uint8_t owner_of(const struct block *k) {
-    const struct zone_room *r = zone_model_room(k->zone);
-    uint8_t                 dev;
-    if (k->zone == ZONE_FEED_HOT_WATER && k->owner == OWNER_NONE && local_learn_hot_water_get(&dev)
-        && dev != ZONE_DEV_NONE) {
+    const struct local_zone *r = local_zone_get(k->zone);
+    uint8_t                  dev;
+    if (k->zone == EXCHANGE_HOT_WATER && k->owner == OWNER_NONE
+        && local_system_hot_water_device_get(&dev) && dev != LOCAL_DEVICE_NONE) {
         return dev; /* kept over a restart */
     }
-    return r && r->measuring != ZONE_DEV_NONE ? r->measuring : k->owner;
+    return r && r->measuring != LOCAL_DEVICE_NONE ? r->measuring : k->owner;
 }
 
 struct path {
@@ -249,7 +249,7 @@ static bool path_of(const struct coap_msg *m, struct path *p) {
     return true;
 }
 
-/* A zone number, 1 to ZONE_NUM_MAX, ZONE_FEED_HOT_WATER for the hot
+/* A zone number, 1 to LOCAL_ZONE_NUMBER_MAX, EXCHANGE_HOT_WATER for the hot
  * water's, which is 0 on the air, or 0 if it is none. */
 static uint8_t zone_num(const char *s) {
     unsigned z = 0;
@@ -262,25 +262,25 @@ static uint8_t zone_num(const char *s) {
         }
         z = z * 10u + (unsigned)(*s - '0');
     }
-    return (uint8_t)(z == 0 ? ZONE_FEED_HOT_WATER : z); /* two digits at most: up to 99 */
+    return (uint8_t)(z == 0 ? EXCHANGE_HOT_WATER : z); /* two digits at most: up to 99 */
 }
 
 /* The kind a serial names (freedo tado/serial_learn.go:30-42: VA, RU, SU
  * and 9 to 11 of 0-9 A-Z after them, tado/tlv.go:60). */
-static enum zone_kind kind_of(const char *s) {
+static enum local_device_kind kind_of(const char *s) {
     size_t n = strlen(s);
     if (n < 11u || n > 13u) {
-        return ZONE_KIND_NONE;
+        return LOCAL_KIND_NONE;
     }
     for (size_t i = 2; i < n; i++) {
         if (!((s[i] >= '0' && s[i] <= '9') || (s[i] >= 'A' && s[i] <= 'Z'))) {
-            return ZONE_KIND_NONE;
+            return LOCAL_KIND_NONE;
         }
     }
-    return strncmp(s, "VA", 2) == 0   ? ZONE_KIND_VALVE
-           : strncmp(s, "RU", 2) == 0 ? ZONE_KIND_WALL
-           : strncmp(s, "SU", 2) == 0 ? ZONE_KIND_SENSOR
-                                      : ZONE_KIND_NONE;
+    return strncmp(s, "VA", 2) == 0   ? LOCAL_KIND_VALVE
+           : strncmp(s, "RU", 2) == 0 ? LOCAL_KIND_WALL
+           : strncmp(s, "SU", 2) == 0 ? LOCAL_KIND_SENSOR
+                                      : LOCAL_KIND_NONE;
 }
 
 static bool tag_uint(const struct coap_msg *m, uint16_t tag, uint32_t *v) {
@@ -309,15 +309,15 @@ static bool tag_c100(const struct coap_msg *m, uint16_t tag, int16_t *v) {
 
 /* The device is in zone z: its room is made if it is new. */
 static void member(uint8_t dev, uint8_t z) {
-    const struct zone_device *d = zone_model_device(dev);
+    const struct local_device *d = local_device_get(dev);
     if (placed >> dev & 1u) {
         return;
     }
-    if (zone_model_room_ensure(z) == NULL) {
-        return; /* ZONE_ROOMS_MAX rooms already */
+    if (zone_ensure(z) == NULL) {
+        return; /* LOCAL_ZONES_MAX rooms already */
     }
     if (d->zone != z) {
-        zone_model_device_set(dev, z, (enum zone_kind)d->kind);
+        device_zone_set(dev, z, (enum local_device_kind)d->kind);
     }
 }
 
@@ -353,16 +353,16 @@ static void config_doc(uint8_t dev, const struct coap_msg *m, unsigned block_opt
     }
     const uint8_t *p = m->payload;
     size_t         n = m->payload ? m->payload_len : 0u;
-    local_learn_document(dev, p, n);
+    system_document_read(dev, p, n);
     for (size_t i = 0; i + 3u <= n && i + 3u + p[i + 2] <= n; i += 3u + p[i + 2]) {
         uint16_t tag = (uint16_t)(p[i] << 8 | p[i + 1]);
         if (tag == TAG_OFFLINE && p[i + 2] == 1u) {
-            device_offline(dev, p[i + 3] != 0u);
+            device_offline_set(dev, p[i + 3] != 0u);
         }
         /* Role 02 alone: a wall thermostat that only drives the boiler for
          * the zone (PROTOCOL.md:1829). */
-        if (tag == TAG_ZONE_REC && p[i + 2] == 2u && p[i + 4] != 0u && p[i + 4] <= ZONE_NUM_MAX
-            && p[i + 3] != 0x02u) {
+        if (tag == TAG_ZONE_REC && p[i + 2] == 2u && p[i + 4] != 0u
+            && p[i + 4] <= LOCAL_ZONE_NUMBER_MAX && p[i + 3] != 0x02u) {
             member(dev, p[i + 4]);
             return;
         }
@@ -405,7 +405,7 @@ static void block_keep(uint8_t z, const struct coap_msg *m, bool whole) {
         k->setpoint = c100;
         k->has |= HAS_SETPOINT;
     }
-    if (z == ZONE_FEED_HOT_WATER) {
+    if (z == EXCHANGE_HOT_WATER) {
         k->b[B_KIND] = ZONE_HOT_WATER; /* whatever it says */
         k->has |= (uint16_t)(1u << B_KIND);
     }
@@ -425,18 +425,18 @@ static void block_keep(uint8_t z, const struct coap_msg *m, bool whole) {
  * read, and it is a heating zone, not the hot water. */
 static bool kind_known(uint8_t z) {
     const struct block *k = block_of(z, false);
-    if (z == ZONE_FEED_HOT_WATER) {
+    if (z == EXCHANGE_HOT_WATER) {
         return true;
     }
     return k && (k->has & (1u << B_KIND));
 }
 
 static bool heating_zone(uint8_t z) {
-    return z != ZONE_FEED_HOT_WATER && kind_known(z)
+    return z != EXCHANGE_HOT_WATER && kind_known(z)
            && block_of(z, false)->b[B_KIND] != ZONE_HOT_WATER;
 }
 
-/* A zone state body (framework/model/zone_feed.h): its power and target. */
+/* A zone state body (framework/messaging/exchange.h): its power and target. */
 static void zone_state(uint8_t z, const struct coap_msg *m, bool whole) {
     uint32_t overlay = 0, on = 1, kind = 0;
     int16_t  c100;
@@ -452,31 +452,31 @@ static void zone_state(uint8_t z, const struct coap_msg *m, bool whole) {
     bool has_overlay = tag_uint(m, TAG_OVERLAY, &overlay);
     /* The owner's overlay may not restate 6020: the hot water's zone is
      * known from its block by then. */
-    if ((tag_uint(m, TAG_ZONE_KIND, &kind) && kind == ZONE_HOT_WATER) || z == ZONE_FEED_HOT_WATER
+    if ((tag_uint(m, TAG_ZONE_KIND, &kind) && kind == ZONE_HOT_WATER) || z == EXCHANGE_HOT_WATER
         || (hot_water_zone != 0u && z == hot_water_zone)) {
-        if (zone_model_hot_water() == NULL) {
-            zone_model_hot_water_add();
+        if (local_hot_water_get() == NULL) {
+            zone_hot_water_add();
         }
         if (has_overlay && overlay != 0u) {
             (void)tag_uint(m, TAG_ENABLE, &on);
-            zone_model_set_hot_water(on != 0u);
+            zone_hot_water_set(on != 0u);
         } else if (tag_uint(m, TAG_POWER, &on)) {
-            zone_model_set_hot_water(on != 0u);
+            zone_hot_water_set(on != 0u);
         }
         return;
     }
     if (has_overlay && overlay != 0u) {
         (void)tag_uint(m, TAG_ENABLE, &on); /* an overlay without 6260 is on */
-        zone_model_set_mode(z, on != 0u);
+        zone_mode_set(z, on != 0u);
         if (tag_c100(m, TAG_SETPOINT, &c100)) {
-            zone_model_set_setpoint(z, c100);
+            zone_target_set(z, c100);
         }
     } else if (has_overlay) {
         if (tag_uint(m, TAG_POWER, &on)) {
-            zone_model_set_mode(z, on != 0u);
+            zone_mode_set(z, on != 0u);
         }
         if (tag_c100(m, TAG_PROGRAM, &c100)) {
-            zone_model_set_setpoint(z, c100);
+            zone_target_set(z, c100);
         }
     }
 }
@@ -522,8 +522,8 @@ static void command_done(uint8_t z) {
  * room, and its owner is in it. */
 static void owner_state(uint8_t z, uint8_t dev, const struct coap_msg *m) {
     uint32_t kind = 0;
-    if (z != ZONE_FEED_HOT_WATER && tag_uint(m, TAG_ZONE_KIND, &kind) ? kind != ZONE_HOT_WATER
-                                                                      : heating_zone(z)) {
+    if (z != EXCHANGE_HOT_WATER && tag_uint(m, TAG_ZONE_KIND, &kind) ? kind != ZONE_HOT_WATER
+                                                                     : heating_zone(z)) {
         member(dev, z); /* first, so that the room is there to take the state */
     }
     zone_state(z, m, true);
@@ -533,24 +533,27 @@ static bool is_request(const struct coap_msg *m) {
     return m->code >= CODE_GET && m->code <= CODE_DELETE;
 }
 
-void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s) {
+void exchange_uplink_receive(const uint8_t  ipv6[16],
+                             const uint8_t *coap,
+                             size_t         len,
+                             uint32_t       now_s) {
     struct coap_msg m;
     struct path     p;
-    int             slot = device_slot(ipv6 + 8);
+    int             slot = device_slot_find(ipv6 + 8);
     if (slot < 0 || !coap_parse(coap, len, &m) || !is_request(&m) || !path_of(&m, &p)) {
         return;
     }
     uint8_t dev = (uint8_t)slot;
     if (p.n >= 2u && strcmp(p.seg[0], "d") == 0) {
-        enum zone_kind k = kind_of(p.seg[1]);
-        if (k == ZONE_KIND_NONE) {
+        enum local_device_kind k = kind_of(p.seg[1]);
+        if (k == LOCAL_KIND_NONE) {
             return;
         }
-        const struct zone_device *d = zone_model_device(dev);
+        const struct local_device *d = local_device_get(dev);
         if (d->kind != (uint8_t)k) {
-            zone_model_device_set(dev, d->zone, k);
+            device_zone_set(dev, d->zone, k);
         }
-        (void)zone_model_device_set_serial(dev, p.seg[1]);
+        (void)device_serial_set(dev, p.seg[1]);
         if (p.n == 3u && m.code == CODE_GET && strcmp(p.seg[2], "config") == 0) {
             size_t         pos = 0, vl;
             unsigned       num = 0;
@@ -560,9 +563,9 @@ void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
                 tagged = tagged || (num == COAP_OPT_ETAG && vl != 0);
             }
             if (tagged) {
-                local_learn_cycle(dev, now_s);
+                system_cycle_read(dev, now_s);
             } else if (block_value(&m, OPT_BLOCK2) >> 4 == 0u) {
-                local_learn_blank(dev);
+                system_blank_set(dev);
             }
             get_note(GET_CONFIG, dev, 0, &m);
             return;
@@ -575,46 +578,46 @@ void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
         if (strcmp(p.seg[2], "sen") == 0) {
             if (tag_c100(&m, TAG_TEMP, &c100)) {
                 int16_t raw;
-                zone_model_device_temp(dev, c100);
+                device_temp_set(dev, c100);
                 /* Not while the bridge writes its documents: a report may
                  * still be from before the last one. */
-                if (k != ZONE_KIND_SENSOR && !(placed >> dev & 1u)
+                if (k != LOCAL_KIND_SENSOR && !(placed >> dev & 1u)
                     && tag_c100(&m, TAG_TEMP_RAW, &raw)) {
-                    local_learn_readings(dev, c100, raw);
+                    system_readings_read(dev, c100, raw);
                 }
             }
             if (tag_uint(&m, TAG_HUMIDITY, &v) && v <= 1000u) {
-                zone_model_device_humidity(dev, (uint16_t)(v * 10u));
+                device_humidity_set(dev, (uint16_t)(v * 10u));
             }
             if (tag_uint(&m, TAG_BATTERY, &v) && v <= 0xFFFFu) {
-                zone_model_device_battery_mv(dev, (uint16_t)v, now_s);
+                device_battery_set(dev, (uint16_t)v, now_s);
             }
         } else if (strcmp(p.seg[2], "err") == 0 && tag_uint(&m, TAG_FAULT, &v)) {
-            zone_model_device_fault_word(dev, v);
+            device_fault_set(dev, v);
         }
         return;
     }
     if (p.n < 4u || strcmp(p.seg[0], "h") != 0) {
         return;
     }
-    local_learn_home(p.seg[1]);
+    system_home_read(p.seg[1]);
     if (p.n == 4u && m.code == CODE_PUT && strcmp(p.seg[2], "hvac") == 0
         && strcmp(p.seg[3], "codes") == 0) {
-        local_learn_codes(dev, m.payload, m.payload ? m.payload_len : 0u);
+        system_codes_read(dev, m.payload, m.payload ? m.payload_len : 0u);
         return;
     }
     if (p.n == 5u && m.code == CODE_GET && strcmp(p.seg[2], "c") == 0
         && strcmp(p.seg[4], "config") == 0) {
         uint8_t c = zone_num(p.seg[3]);
-        if (c != 0 && c <= ZONE_NUM_MAX) {
-            local_learn_source(dev);
+        if (c != 0 && c <= LOCAL_ZONE_NUMBER_MAX) {
+            system_heat_source_set(dev);
             get_note(GET_CIRCUIT, dev, c, &m);
         }
         return;
     }
     if (p.n == 5u && m.code == CODE_PUT && strcmp(p.seg[2], "c") == 0
         && strcmp(p.seg[4], "act") == 0) {
-        local_learn_source(dev);
+        system_heat_source_set(dev);
         return;
     }
     if (p.n != 5u || strcmp(p.seg[2], "z") != 0) {
@@ -630,17 +633,17 @@ void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
      * be a heating one. A valve or a sensor joins at once, as neither
      * drives the hot water. The device's document and the cloud's writes
      * place it otherwise. */
-    uint8_t kind = zone_model_device(dev)->kind;
-    if (z == ZONE_FEED_HOT_WATER) {
-        local_learn_hot_water(dev);
+    uint8_t kind = local_device_get(dev)->kind;
+    if (z == EXCHANGE_HOT_WATER) {
+        system_hot_water_device_set(dev);
     }
     /* Every device of a zone reads its document, and so does the heat
      * source of each zone it heats, in which it need not be. */
-    if (kind != ZONE_KIND_VALVE && kind != ZONE_KIND_SENSOR && strcmp(p.seg[4], "config") == 0) {
+    if (kind != LOCAL_KIND_VALVE && kind != LOCAL_KIND_SENSOR && strcmp(p.seg[4], "config") == 0) {
         return;
     }
     if (heating_zone(z)
-        || (!kind_known(z) && (kind == ZONE_KIND_VALVE || kind == ZONE_KIND_SENSOR))) {
+        || (!kind_known(z) && (kind == LOCAL_KIND_VALVE || kind == LOCAL_KIND_SENSOR))) {
         member(dev, z);
     }
     uint32_t v;
@@ -648,10 +651,10 @@ void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
         owner_is(z, dev);
         int16_t c100;
         if (tag_c100(&m, TAG_ZONE_TEMP, &c100)) {
-            zone_model_set_zone_temp(z, c100); /* no room for the hot water: nothing */
+            zone_temp_set(z, c100); /* no room for the hot water: nothing */
         }
-        if (tag_uint(&m, TAG_DEMAND, &v) && zone_model_device(dev)->zone == z) {
-            zone_model_device_demand(dev, v < 100u ? (uint8_t)v : 100u);
+        if (tag_uint(&m, TAG_DEMAND, &v) && local_device_get(dev)->zone == z) {
+            device_demand_set(dev, v < 100u ? (uint8_t)v : 100u);
         }
     } else if (strcmp(p.seg[4], "overlay") == 0) {
         owner_is(z, dev);
@@ -678,14 +681,14 @@ void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
     } else if (strcmp(p.seg[4], "sched") == 0 && m.code == CODE_GET) {
         /* Sent only with 02b3 = 1 (PROTOCOL.md:559-564): this tells even
          * when the device's document is unchanged and comes as a 2.03. */
-        device_offline(dev, true);
+        device_offline_set(dev, true);
     }
 }
 
-void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
+void exchange_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
     struct coap_msg m;
     struct path     p;
-    int             slot = device_slot(ipv6 + 8);
+    int             slot = device_slot_find(ipv6 + 8);
     if (slot < 0 || !coap_parse(coap, len, &m)) {
         return;
     }
@@ -700,7 +703,7 @@ void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len)
                 } else if (g->what == GET_CIRCUIT) {
                     uint32_t b = block_value(&m, OPT_BLOCK2);
                     if (b >> 4 == 0u) {
-                        local_learn_circuit(
+                        system_circuit_read(
                             g->zone, m.payload, m.payload ? m.payload_len : 0u, (b & 8u) != 0u);
                     }
                 } else {
@@ -741,10 +744,13 @@ void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len)
     zone_state(z, &m, true);
 }
 
-void zone_feed_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s) {
+void exchange_push_receive(const uint8_t  ipv6[16],
+                           const uint8_t *coap,
+                           size_t         len,
+                           uint32_t       now_s) {
     struct coap_msg m;
     struct path     p;
-    int             slot = device_slot(ipv6 + 8);
+    int             slot = device_slot_find(ipv6 + 8);
     (void)now_s;
     if (slot < 0 || !coap_parse(coap, len, &m) || m.code != CODE_PUT || !path_of(&m, &p)
         || p.n != 2u || strcmp(p.seg[0], "z") != 0 || strncmp(p.query, "lid=", 4) != 0) {
@@ -765,18 +771,18 @@ void zone_feed_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uin
         int16_t  c100;
         counts.pushes++;
         if (tag_c100(&m, TAG_ZONE_TEMP, &c100)) {
-            zone_model_set_zone_temp(z, c100);
+            zone_temp_set(z, c100);
         }
-        if (tag_uint(&m, TAG_DEMAND, &v) && zone_model_device((uint8_t)slot)->zone == z) {
-            zone_model_device_demand((uint8_t)slot, v < 100u ? (uint8_t)v : 100u);
+        if (tag_uint(&m, TAG_DEMAND, &v) && local_device_get((uint8_t)slot)->zone == z) {
+            device_demand_set((uint8_t)slot, v < 100u ? (uint8_t)v : 100u);
         }
     }
 }
 
 /* --- Commands (H3 step B) --------------------------------------------------------- */
-/* The push's body: the block in the cloud's tag order (framework/model/zone_feed.h
+/* The push's body: the block in the cloud's tag order (framework/messaging/exchange.h
  * "Commands"). 9 tags of at most 2 bytes: 45 bytes. */
-#define BODY_MAX ZONE_FEED_BLOCK_MAX
+#define BODY_MAX EXCHANGE_BLOCK_MAX
 static size_t body_of(const struct block *k, uint8_t out[BODY_MAX]) {
     size_t  n = 0;
     uint8_t c[2];
@@ -803,11 +809,11 @@ static size_t body_of(const struct block *k, uint8_t out[BODY_MAX]) {
     return n;
 }
 
-void zone_feed_placed(uint64_t devs) {
+void exchange_zones_read(uint64_t devs) {
     placed = devs;
 }
 
-size_t zone_feed_block(uint8_t zone, uint8_t out[ZONE_FEED_BLOCK_MAX]) {
+size_t exchange_state_get(uint8_t zone, uint8_t out[EXCHANGE_BLOCK_MAX]) {
     const struct block *k = zone != 0 ? block_of(zone, false) : NULL;
     if (k == NULL || (k->has & HAS_HEAD) != HAS_HEAD) {
         return 0;
@@ -815,7 +821,7 @@ size_t zone_feed_block(uint8_t zone, uint8_t out[ZONE_FEED_BLOCK_MAX]) {
     return body_of(k, out);
 }
 
-bool zone_feed_block_new(uint8_t zone) {
+bool exchange_state_create(uint8_t zone) {
     struct block *k = zone != 0 && zone != hot_water_zone ? block_of(zone, true) : NULL;
     if (k == NULL) {
         return false;
@@ -828,16 +834,16 @@ bool zone_feed_block_new(uint8_t zone) {
     return true;
 }
 
-void zone_feed_block_drop(uint8_t zone) {
+void exchange_state_delete(uint8_t zone) {
     struct block *k = zone != 0 ? block_of(zone, false) : NULL;
     if (k) {
         *k = (struct block){.owner = OWNER_NONE};
     }
 }
 
-void zone_feed_save(uint8_t out[ZONE_FEED_SAVE_LEN]) {
-    memset(out, 0, ZONE_FEED_SAVE_LEN);
-    out[0]     = ZONE_FEED_SAVE_VERSION;
+void exchange_save(uint8_t out[EXCHANGE_SAVE_LEN]) {
+    memset(out, 0, EXCHANGE_SAVE_LEN);
+    out[0]     = EXCHANGE_SAVE_VERSION;
     out[1]     = hot_water_zone;
     unsigned n = 0;
     for (unsigned i = 0; i < BLOCKS_MAX; i++) {
@@ -849,15 +855,14 @@ void zone_feed_save(uint8_t out[ZONE_FEED_SAVE_LEN]) {
     }
 }
 
-bool zone_feed_load(const uint8_t *in, size_t len) {
-    if (len != ZONE_FEED_SAVE_LEN || in[0] != ZONE_FEED_SAVE_VERSION
-        || in[1] > ZONE_FEED_HOT_WATER) {
+bool exchange_load(const uint8_t *in, size_t len) {
+    if (len != EXCHANGE_SAVE_LEN || in[0] != EXCHANGE_SAVE_VERSION || in[1] > EXCHANGE_HOT_WATER) {
         return false;
     }
     bool hot_water_found = in[1] == 0;
     for (unsigned i = 0; i < BLOCKS_MAX; i++) {
         uint8_t z = in[2u + 2u * i], kind = in[3u + 2u * i];
-        if (z > ZONE_FEED_HOT_WATER || (z == 0) != (kind == 0)) {
+        if (z > EXCHANGE_HOT_WATER || (z == 0) != (kind == 0)) {
             return false;
         }
         for (unsigned j = 0; j < i; j++) { /* a zone once only */
@@ -929,10 +934,10 @@ static void push_note(const struct block *k,
 }
 
 static uint16_t mid_new(uint8_t token[TOKEN_LEN]) {
-    port_random(token, TOKEN_LEN);
+    port_random_get(token, TOKEN_LEN);
     if (!mid_seeded) {
         uint8_t m2[2];
-        port_random(m2, sizeof m2);
+        port_random_get(m2, sizeof m2);
         mid_next   = (uint16_t)(m2[0] << 8 | m2[1]);
         mid_seeded = true;
     }
@@ -947,10 +952,10 @@ static bool send_block(
     uint8_t              z = k->zone, slot = owner_of(k), iid[8];
     char                 q[8] = "lid=";
     char                *num  = q + 4;
-    if (slot == OWNER_NONE || !device_iid(slot, iid)) {
+    if (slot == OWNER_NONE || !device_iid_get(slot, iid)) {
         return false;
     }
-    z = z == ZONE_FEED_HOT_WATER ? 0u : z;
+    z = z == EXCHANGE_HOT_WATER ? 0u : z;
     if (k->by_id && !ask) {
         memcpy(q, "id=", 4);
         num = q + 3;
@@ -971,7 +976,7 @@ static bool send_block(
         uint8_t body[BODY_MAX];
         coap_payload(&w, body, body_of(k, body));
     }
-    if (w.overflow || !port_send(iid, buf, w.len)) {
+    if (w.overflow || !port_message_send(iid, buf, w.len)) {
         return false;
     }
     push_note(k, slot, ask, mid, token, now_s);
@@ -991,8 +996,8 @@ static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
     return true;
 }
 
-bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint32_t now_s) {
-    uint8_t z = what == ZONE_CMD_HOT_WATER ? hot_water_zone : zone;
+bool exchange_command_send(uint8_t zone, enum local_command what, int32_t value, uint32_t now_s) {
+    uint8_t z = what == LOCAL_COMMAND_HOT_WATER ? hot_water_zone : zone;
     if (z == 0) {
         return false;
     }
@@ -1004,9 +1009,9 @@ bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint
     struct block nb = *k;
     nb.b[B_OVERLAY] = OVERLAY_MANUAL;
     nb.has |= (uint16_t)((1u << B_OVERLAY) | (1u << B_ENABLE));
-    const struct zone_room *r = zone_model_room(z);
+    const struct local_zone *r = local_zone_get(z);
     switch (what) {
-        case ZONE_CMD_SETPOINT:
+        case LOCAL_COMMAND_TARGET:
             if (value < SETPOINT_MIN_C100 || value > SETPOINT_MAX_C100) {
                 return false;
             }
@@ -1015,17 +1020,17 @@ bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint
             nb.setpoint    = (int16_t)value;
             nb.has |= HAS_SETPOINT;
             break;
-        case ZONE_CMD_MODE:
+        case LOCAL_COMMAND_MODE:
             nb.b[B_ENABLE] = value != 0 ? 1u : 0u;
             if (value != 0) {
                 if (r == NULL) {
                     return false;
                 }
-                nb.setpoint = r->setpoint_c100;
+                nb.setpoint = r->target_c100;
                 nb.has |= HAS_SETPOINT;
             }
             break;
-        case ZONE_CMD_HOT_WATER:
+        case LOCAL_COMMAND_HOT_WATER:
             nb.b[B_ENABLE] = value != 0 ? 1u : 0u;
             break;
         default:
@@ -1044,21 +1049,21 @@ static struct block *known_block(uint8_t zone) {
     return k && (k->has & HAS_HEAD) == HAS_HEAD ? k : NULL;
 }
 
-bool zone_feed_program_get(uint8_t zone, struct zone_feed_program *p) {
+bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
     const struct block *k = known_block(zone);
     if (k == NULL) {
         return false;
     }
-    *p = (struct zone_feed_program){.on         = k->b[B_POWER] != 0,
-                                    .c100_known = (k->has & HAS_PROGRAM) != 0,
-                                    .c100       = k->program,
-                                    .manual     = k->b[B_OVERLAY] != 0,
-                                    .changes    = k->changes,
-                                    .settled    = k->sends == 0 && !k->unsure};
+    *p = (struct exchange_program){.on         = k->b[B_POWER] != 0,
+                                   .c100_known = (k->has & HAS_PROGRAM) != 0,
+                                   .c100       = k->program,
+                                   .manual     = k->b[B_OVERLAY] != 0,
+                                   .changes    = k->changes,
+                                   .settled    = k->sends == 0 && !k->unsure};
     return true;
 }
 
-bool zone_feed_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
+bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
     struct block *k = known_block(zone);
     if (k == NULL) {
         return false;
@@ -1081,11 +1086,11 @@ bool zone_feed_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uin
     }
     /* What the zone is on now, unless a manual change stands. */
     if (nb.b[B_OVERLAY] == 0 && zone == 0) {
-        (void)zone_model_set_hot_water(on);
+        (void)zone_hot_water_set(on);
     } else if (nb.b[B_OVERLAY] == 0) {
-        (void)zone_model_set_mode(zone, on);
+        (void)zone_mode_set(zone, on);
         if (on) {
-            (void)zone_model_set_setpoint(zone, c100);
+            (void)zone_target_set(zone, c100);
         }
     }
     return true;
@@ -1129,8 +1134,8 @@ static void ask_zones(uint32_t now_s) {
     if ((int32_t)(now_s - ask_next_s) < 0) {
         return;
     }
-    for (size_t i = 0; i < ZONE_ROOMS_MAX; i++) { /* the layout's rooms */
-        const struct zone_room *r = zone_model_slot(i);
+    for (size_t i = 0; i < LOCAL_ZONES_MAX; i++) { /* the layout's rooms */
+        const struct local_zone *r = local_zone_slot_get(i);
         if (r && r->zone != 0) {
             (void)block_of(r->zone, true);
         }
@@ -1156,7 +1161,7 @@ static void ask_zones(uint32_t now_s) {
     }
 }
 
-void zone_feed_poll(uint32_t now_s, bool ask) {
+void exchange_poll(uint32_t now_s, bool ask) {
     for (unsigned i = 0; i < BLOCKS_MAX; i++) {
         struct block *k = &blocks[i];
         if (k->zone == 0 || k->sends == 0 || (int32_t)(now_s - k->due_s) < 0) {
@@ -1175,12 +1180,15 @@ void zone_feed_poll(uint32_t now_s, bool ask) {
     if (ask) {
         ask_zones(now_s);
     }
-    zone_model_battery_tick(now_s);
+    device_battery_update(now_s);
 }
 
-bool zone_feed_answer(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s) {
+bool exchange_reply_receive(const uint8_t  ipv6[16],
+                            const uint8_t *coap,
+                            size_t         len,
+                            uint32_t       now_s) {
     struct coap_msg m;
-    int             slot = device_slot(ipv6 + 8);
+    int             slot = device_slot_find(ipv6 + 8);
     if (slot < 0 || !coap_parse(coap, len, &m) || is_request(&m)) {
         return false;
     }
@@ -1210,7 +1218,7 @@ bool zone_feed_answer(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
             if (m.type == 0u /* CON: a separate response, or its repeat */) {
                 uint8_t a[4] = {
                     0x60u /* ACK, no token */, CODE_EMPTY, (uint8_t)(m.mid >> 8), (uint8_t)m.mid};
-                (void)port_send(ipv6 + 8, a, sizeof a);
+                (void)port_message_send(ipv6 + 8, a, sizeof a);
             }
             return true;
         }

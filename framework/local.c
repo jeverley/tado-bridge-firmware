@@ -2,27 +2,27 @@
  * one part of the local model. The others are the model's own. */
 #include "local.h"
 
+#include "messaging/exchange.h"
 #include "model/devices.h"
-#include "model/local_keep.h"
-#include "model/local_kvs.h"
-#include "model/zone_feed.h"
+#include "storage/kvs.h"
+#include "storage/snapshot.h"
 
-bool local_device_present(uint8_t dev) {
+bool local_device_is_present(uint8_t dev) {
     uint8_t iid[8];
-    return device_iid(dev, iid);
+    return device_iid_get(dev, iid);
 }
 
-bool local_saved(void) {
-    return local_kvs_saved() && local_keep_saved();
+bool local_is_saved(void) {
+    return kvs_is_saved() && snapshot_is_saved();
 }
 
-enum local_rc local_schedule_now(uint8_t zone, struct local_schedule_now *s) {
-    struct zone_feed_program p;
+enum local_rc local_schedule_now_get(uint8_t zone, struct local_schedule_now *s) {
+    struct exchange_program p;
     *s = (struct local_schedule_now){0};
-    if (zone == 0 ? zone_model_hot_water() == NULL : zone_model_room(zone) == NULL) {
+    if (zone == 0 ? local_hot_water_get() == NULL : local_zone_get(zone) == NULL) {
         return LOCAL_NO_ZONE;
     }
-    if (!zone_feed_program_get(zone, &p)) {
+    if (!exchange_program_get(zone, &p)) {
         return LOCAL_NOT_KNOWN;
     }
     *s = (struct local_schedule_now){

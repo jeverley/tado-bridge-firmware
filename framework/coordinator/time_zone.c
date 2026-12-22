@@ -1,5 +1,5 @@
-/* Local time for schedules (framework/coordinator/coord_tz.h). */
-#include "coord_tz.h"
+/* Local time for schedules (framework/coordinator/time_zone.h). */
+#include "coordinator/time_zone.h"
 
 #define DAY_S 86400
 
@@ -56,7 +56,7 @@ static bool hms(const char **s, unsigned hours, int32_t *v) {
 }
 
 /* ,Mm.w.d[/time] */
-static bool date(const char **s, struct coord_tz_date *d) {
+static bool date(const char **s, struct time_zone_date *d) {
     unsigned m, w, wd;
     if (*(*s)++ != ',') {
         return false;
@@ -65,20 +65,20 @@ static bool date(const char **s, struct coord_tz_date *d) {
         || w == 0 || *(*s)++ != '.' || !number(s, 6u, &wd)) {
         return false;
     }
-    *d = (struct coord_tz_date){
+    *d = (struct time_zone_date){
         .month = (uint8_t)m, .week = (uint8_t)w, .weekday = (uint8_t)wd, .at = 2 * 3600};
     return **s != '/' || (++*s, hms(s, 167u, &d->at));
 }
 
-bool coord_tz_parse(const char *s, struct coord_tz *tz) {
+bool time_zone_parse(const char *s, struct time_zone *tz) {
     int32_t west;
     size_t  n = 0;
     while (s[n] != 0) {
-        if (++n >= COORD_TZ_MAX) {
+        if (++n >= TIME_ZONE_MAX) {
             return false;
         }
     }
-    *tz = (struct coord_tz){0};
+    *tz = (struct time_zone){0};
     if (!name(&s) || !hms(&s, 24u, &west)) {
         return false;
     }
@@ -113,7 +113,7 @@ static int32_t weekday_of(int32_t days) { /* 0 Sunday; 1970-01-01 was a Thursday
 }
 
 /* The date's moment that year, in seconds of the clock that runs until then. */
-static int64_t moment(int32_t year, const struct coord_tz_date *d) {
+static int64_t moment(int32_t year, const struct time_zone_date *d) {
     int32_t first = days_to(year, d->month);
     int32_t next  = d->month == 12u ? days_to(year + 1, 1) : days_to(year, d->month + 1u);
     int32_t day   = first + (d->weekday - weekday_of(first) + 7) % 7 + 7 * (d->week - 1);
@@ -123,7 +123,10 @@ static int64_t moment(int32_t year, const struct coord_tz_date *d) {
     return (int64_t)day * DAY_S + d->at;
 }
 
-void coord_tz_local(const struct coord_tz *tz, uint32_t unix_s, uint8_t *day, uint16_t *minute) {
+void time_zone_local_get(const struct time_zone *tz,
+                         uint32_t                unix_s,
+                         uint8_t                *day,
+                         uint16_t               *minute) {
     int64_t t = unix_s, local = t + tz->std;
     if (tz->dst != tz->std) {
         int32_t days = (int32_t)(local / DAY_S), year = 1970 + days / 366;

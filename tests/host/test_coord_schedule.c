@@ -1,7 +1,7 @@
 /* Host test for the zones' weeks with no server: local time
- * (framework/coordinator/coord_tz.c) against the C library's, the week run over
- * the real feed (coord_schedule.c), and its records on a flash that can lose
- * power at any step (schedule_store.c). The feed's ports are the feed test's. */
+ * (framework/coordinator/time_zone.c) against the C library's, the week run over
+ * the real feed (coordinator/schedule.c), and its records on a flash that can lose
+ * power at any step (storage/schedule_store.c). The feed's ports are the feed test's. */
 #define _DEFAULT_SOURCE
 #include <stdlib.h>
 #include <time.h>
@@ -10,9 +10,9 @@ int feed_main(void);
 #include "test_zone_feed.c"
 #undef main
 
-#include "coordinator/coord_schedule.h"
-#include "coordinator/coord_tz.h"
-#include "coordinator/schedule_store.h"
+#include "coordinator/schedule.h"
+#include "coordinator/time_zone.h"
+#include "storage/schedule_store.h"
 
 /* --- The flash -------------------------------------------------------------------- */
 #define SECTORS (2u * SCHEDULE_STORE_SLOTS)
@@ -77,13 +77,13 @@ static void confirm(uint8_t slot) {
     addr(a, slot);
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint8_t ack[4] = {0x60, 0x44, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
-    CHECK(zone_feed_answer(a, ack, sizeof ack, now_ms / 1000u));
+    CHECK(exchange_reply_receive(a, ack, sizeof ack, now_ms / 1000u));
 }
 
 static unsigned writes; /* scheduled targets */
 static bool     no_time, silent;
 bool            framework_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
-    const bool ok = zone_feed_program_set(zone, on, c100, resume, now_ms / 1000u);
+    const bool ok = exchange_program_set(zone, on, c100, resume, now_ms / 1000u);
     writes += ok;
     if (ok && !silent) {
         confirm(sent.iid[7]);
@@ -96,7 +96,7 @@ static void second(void) {
     now_ms += 1000u;
     utc++;
     for (unsigned i = 0; i < 4u; i++) {
-        coord_schedule_poll(now_ms, no_time ? NULL : &utc);
+        schedule_poll(now_ms, no_time ? NULL : &utc);
         (void)schedule_store_run();
     }
 }
@@ -119,7 +119,7 @@ static void skip_to(uint32_t t) {
 
 static void boot(void) {
     schedule_store_boot(true);
-    coord_schedule_boot();
+    schedule_boot();
 }
 
 /* Zone 3, owned by slot 5, on 20 C, and the hot water on 7. */
@@ -134,11 +134,11 @@ static void start(uint32_t t) {
     now_ms                       = 1000u;
     utc                          = t;
     port_gone                    = 0;
-    zone_model_room_add(3, "Lounge");
+    zone_add(3, "Lounge");
     cloud_room_write(5, 3, 0);
     boot();
     second();
-    CHECK_EQ(coord_schedule_time_zone(LONDON, now_ms), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_time_zone_set(LONDON, now_ms), SCHEDULE_OK);
 }
 
 /* Weekdays 06:30 21.0, 09:00 16.0, 17:00 20.5, 22:00 off; Saturday and
@@ -159,38 +159,38 @@ static size_t pack(uint8_t *w, const struct day *d, size_t days) {
         w[at++] = d[k].days;
         w[at++] = d[k].n;
         for (unsigned i = 0; i < d[k].n; i++, at += 3u) {
-            local_schedule_block(w + at, d[k].b[i].minute, d[k].b[i].c10);
+            local_schedule_block_put(w + at, d[k].b[i].minute, d[k].b[i].c10);
         }
     }
     return at;
 }
-static enum coord_schedule_rc set(uint8_t zone, const struct day *d, size_t days) {
+static enum schedule_rc set(uint8_t zone, const struct day *d, size_t days) {
     uint8_t w[600];
-    return coord_schedule_set(zone, w, pack(w, d, days));
+    return schedule_set(zone, w, pack(w, d, days));
 }
 /* Waits for the flash as a caller would. */
-static enum coord_schedule_rc get(uint8_t zone, uint8_t *w, size_t *n) {
-    enum coord_schedule_rc rc = coord_schedule_get(zone, w, n);
-    for (unsigned i = 0; i < 8u && rc == COORD_SCHEDULE_BUSY; i++) {
+static enum schedule_rc get(uint8_t zone, uint8_t *w, size_t *n) {
+    enum schedule_rc rc = schedule_get(zone, w, n);
+    for (unsigned i = 0; i < 8u && rc == SCHEDULE_BUSY; i++) {
         (void)schedule_store_run();
-        coord_schedule_poll(now_ms, no_time ? NULL : &utc);
-        rc = coord_schedule_get(zone, w, n);
+        schedule_poll(now_ms, no_time ? NULL : &utc);
+        rc = schedule_get(zone, w, n);
     }
     return rc;
 }
 static bool holds(uint8_t zone, const struct day *d, size_t days) {
     uint8_t w[600], got[LOCAL_SCHEDULE_MAX];
     size_t  n = pack(w, d, days), m;
-    return get(zone, got, &m) == COORD_SCHEDULE_OK && m == n && memcmp(w, got, n) == 0;
+    return get(zone, got, &m) == SCHEDULE_OK && m == n && memcmp(w, got, n) == 0;
 }
 
-static struct zone_feed_program prog(uint8_t zone) {
-    struct zone_feed_program p = {0};
-    CHECK(zone_feed_program_get(zone, &p));
+static struct exchange_program prog(uint8_t zone) {
+    struct exchange_program p = {0};
+    CHECK(exchange_program_get(zone, &p));
     return p;
 }
 static bool is(uint8_t zone, int c10) {
-    const struct zone_feed_program p = prog(zone);
+    const struct exchange_program p = prog(zone);
     return p.on == (c10 != 0) && (c10 == 0 || p.c100 == c10 * 10);
 }
 
@@ -209,10 +209,10 @@ static void test_tz(void) {
         "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", /* Nuuk: the day before */
     };
     for (size_t r = 0; r < sizeof rules / sizeof rules[0]; r++) {
-        struct coord_tz tz;
+        struct time_zone tz;
         unsigned        bad = 0, held = 0;
         uint16_t        before = 0;
-        CHECK(coord_tz_parse(rules[r], &tz));
+        CHECK(time_zone_parse(rules[r], &tz));
         setenv("TZ", rules[r], 1);
         tzset();
         for (uint32_t t = MONDAY - 6u * 86400u; t < MONDAY + 1100u * 86400u; t += 600u) {
@@ -223,7 +223,7 @@ static void test_tz(void) {
             localtime_r(&tt, &lt);
             localtime_r(&was, &l1);
             localtime_r(&half, &l2);
-            coord_tz_local(&tz, t, &day, &minute);
+            time_zone_local_get(&tz, t, &day, &minute);
             /* The hour that comes twice, the second time. */
             if ((l1.tm_gmtoff == lt.tm_gmtoff + 3600) || (l2.tm_gmtoff == lt.tm_gmtoff + 1800)) {
                 held++;
@@ -253,15 +253,15 @@ static void test_tz(void) {
                                         "<+03",
                                         "<+0300000000000000000000000000000000000000000000>-3"};
     for (size_t i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
-        struct coord_tz tz;
-        CHECK(!coord_tz_parse(wrong[i], &tz));
+        struct time_zone tz;
+        CHECK(!time_zone_parse(wrong[i], &tz));
     }
 }
 
 /* Every minute of two weeks, against the blocks read plainly. */
 static void test_each_minute(void) {
     start(MONDAY - 60u);
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(5);
     unsigned bad = 0;
     for (unsigned m = 0; m < 2u * 7u * 1440u; m++) {
@@ -278,13 +278,13 @@ static void test_each_minute(void) {
      * and off on each day of the weekend, and Sunday evening's at the start. */
     CHECK_EQ(writes, 1u + 2u * (5u * 4u + 2u * 2u));
     CHECK_EQ(fl.erases, 1);
-    CHECK(zone_model_room(3)->follows);
+    CHECK(local_zone_get(3)->follows);
 }
 
 /* The message is the cloud's block change, PROTOCOL.md:267-271. */
 static void test_message(void) {
     start(AT(0, 6, 0));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     CHECK(is(3, 0));
     skip_to(AT(0, 6, 30));
@@ -292,7 +292,7 @@ static void test_message(void) {
                                    1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x08,
                                    0x34, 0x62, 0x40, 1,    0,    0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "id=3", body, sizeof body));
-    CHECK(zone_model_room(3)->setpoint_c100 == 2100 && zone_model_room(3)->heat);
+    CHECK(local_zone_get(3)->target_c100 == 2100 && local_zone_get(3)->heat);
 }
 
 /* Both nights in London. A block at 01:30 starts once in October, and when
@@ -301,7 +301,7 @@ static void test_clock_change(void) {
     static const struct day D[] = {{0x7F, 3, {{0, 150}, {90, 180}, {150, 210}}}};
     const uint32_t          oct = 1792886400u; /* Sunday 2026-10-25 00:00 UTC, 01:00 BST */
     start(oct - 7200u);                        /* 23:00 BST */
-    CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
     seconds(3);
     CHECK(is(3, 210));
     const unsigned w = writes;
@@ -319,7 +319,7 @@ static void test_clock_change(void) {
     CHECK_EQ(writes, w + 3u);
     const uint32_t mar = 1774742400u; /* Sunday 2026-03-29 00:00 UTC */
     start(mar - 60u);
-    CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
     seconds(3);
     skip_to(mar + 3599u); /* 00:59:59, then 02:00 */
     seconds(3);
@@ -341,16 +341,16 @@ static void wheel(int16_t c100) {
 static void test_manual(void) {
     /* Until the next block, the one message ends it. */
     start(AT(0, 8, 0));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     wheel(2350);
     seconds(3);
-    CHECK(prog(3).manual && !zone_model_room(3)->follows);
+    CHECK(prog(3).manual && !local_zone_get(3)->follows);
     unsigned w = writes;
     skip_to(AT(0, 9, 0));
     CHECK(!prog(3).manual && is(3, 160) && writes == w + 1u);
     second();
-    CHECK(zone_model_room(3)->follows && zone_model_room(3)->setpoint_c100 == 1600);
+    CHECK(local_zone_get(3)->follows && local_zone_get(3)->target_c100 == 1600);
     /* Made after the block began: it stays, also if the owner is slow to
      * answer the block's message. */
     wheel(2200);
@@ -361,22 +361,22 @@ static void test_manual(void) {
     wheel(2300);
     silent = false;
     seconds(1000);
-    CHECK(prog(3).manual && zone_model_room(3)->setpoint_c100 == 2300 && is(3, 205));
+    CHECK(prog(3).manual && local_zone_get(3)->target_c100 == 2300 && is(3, 205));
 
     /* Until changed: the scheduled target goes on under it. */
-    CHECK_EQ(coord_schedule_until_changed(3, true), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
     seconds(3);
     skip_to(AT(0, 22, 0));
-    CHECK(prog(3).manual && is(3, 0) && zone_model_room(3)->setpoint_c100 == 2300);
-    CHECK(zone_model_room(3)->heat);
+    CHECK(prog(3).manual && is(3, 0) && local_zone_get(3)->target_c100 == 2300);
+    CHECK(local_zone_get(3)->heat);
     /* ... over a restart too. */
     boot();
     seconds(5);
     bool on;
-    CHECK(coord_schedule_until_changed_get(3, &on) == COORD_SCHEDULE_OK && on);
+    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && on);
     skip_to(AT(1, 6, 30));
     CHECK(prog(3).manual && is(3, 210));
-    CHECK_EQ(coord_schedule_until_changed(3, false), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_until_changed_set(3, false), SCHEDULE_OK);
     seconds(3);
     CHECK(prog(3).manual);
     skip_to(AT(1, 9, 0));
@@ -404,20 +404,20 @@ static void test_manual(void) {
     /* A new week in the middle ends none, but has its target at once. */
     static const struct day D[] = {{0x7F, 1, {{0, 175}}}};
     wheel(2100);
-    CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
     seconds(3);
     CHECK(prog(3).manual && is(3, 175));
 }
 
 static void test_restart(void) {
     start(AT(0, 8, 0));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     CHECK(is(3, 210));
     /* In the same block: nothing to say. */
     const unsigned w = writes;
     boot();
-    CHECK(coord_schedule_time_zone_known());
+    CHECK(schedule_time_zone_is_known());
     seconds(5);
     CHECK_EQ(writes, w);
     /* A block missed: caught up, and a manual change stays. */
@@ -437,45 +437,45 @@ static void test_rule_unread(void) {
     static const struct day D[] = {{0x7F, 1, {{0, 175}}}};
     bool                    on;
     start(AT(0, 8, 0));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK_EQ(coord_schedule_until_changed(3, true), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
     seconds(3);
     no_time = true; /* so nothing reads the record by itself */
     boot();
-    coord_schedule_poll(now_ms, NULL);
-    CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_BUSY);
+    schedule_poll(now_ms, NULL);
+    CHECK_EQ(set(3, D, 1), SCHEDULE_BUSY);
     seconds(3);
-    CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
     seconds(3);
-    CHECK(coord_schedule_until_changed_get(3, &on) == COORD_SCHEDULE_OK && on && holds(3, D, 1));
+    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && on && holds(3, D, 1));
 
     boot();
-    coord_schedule_poll(now_ms, NULL);
-    CHECK_EQ(coord_schedule_until_changed_get(3, &on), COORD_SCHEDULE_BUSY);
+    schedule_poll(now_ms, NULL);
+    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_BUSY);
     seconds(3);
-    CHECK(coord_schedule_until_changed_get(3, &on) == COORD_SCHEDULE_OK && on);
+    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && on);
 
     boot();
-    coord_schedule_poll(now_ms, NULL);
-    CHECK_EQ(coord_schedule_until_changed(3, false), COORD_SCHEDULE_OK);
+    schedule_poll(now_ms, NULL);
+    CHECK_EQ(schedule_until_changed_set(3, false), SCHEDULE_OK);
     seconds(3);
-    CHECK(coord_schedule_until_changed_get(3, &on) == COORD_SCHEDULE_OK && !on);
+    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && !on);
     boot();
     seconds(3);
-    CHECK_EQ(coord_schedule_until_changed_get(3, &on), COORD_SCHEDULE_BUSY);
+    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_BUSY);
     seconds(3);
-    CHECK(coord_schedule_until_changed_get(3, &on) == COORD_SCHEDULE_OK && !on && holds(3, D, 1));
+    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && !on && holds(3, D, 1));
 
     /* A record that cannot be read does not stop a new week. */
     boot();
-    coord_schedule_poll(now_ms, NULL);
+    schedule_poll(now_ms, NULL);
     fl.broken = true;
-    CHECK_EQ(coord_schedule_until_changed_get(3, &on), COORD_SCHEDULE_BUSY);
+    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_BUSY);
     seconds(3);
-    CHECK_EQ(coord_schedule_until_changed_get(3, &on), COORD_SCHEDULE_NOT_KEPT);
+    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_NOT_KEPT);
     fl.broken = false;
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     CHECK(holds(3, USUAL, 2));
 }
@@ -487,7 +487,7 @@ static void test_not_yet(void) {
     /* No time. */
     no_time = true;
     second();
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(5);
     CHECK(writes == 0 && holds(3, USUAL, 2));
     no_time = false;
@@ -498,19 +498,19 @@ static void test_not_yet(void) {
     memset(&kvs, 0, sizeof kvs);
     boot();
     second();
-    CHECK_EQ(coord_schedule_set(3, w, n), COORD_SCHEDULE_NO_TIME_ZONE);
-    CHECK_EQ(coord_schedule_time_zone("Europe/London", now_ms), COORD_SCHEDULE_INVALID);
+    CHECK_EQ(schedule_set(3, w, n), SCHEDULE_NO_TIME_ZONE);
+    CHECK_EQ(schedule_time_zone_set("Europe/London", now_ms), SCHEDULE_INVALID);
     /* No such zone, no week. */
-    CHECK_EQ(coord_schedule_time_zone(LONDON, now_ms), COORD_SCHEDULE_OK);
-    CHECK_EQ(coord_schedule_set(4, w, n), COORD_SCHEDULE_NO_ZONE);
-    CHECK_EQ(coord_schedule_clear(4), COORD_SCHEDULE_NO_ZONE);
-    CHECK_EQ(coord_schedule_clear(3), COORD_SCHEDULE_NO_SCHEDULE);
-    CHECK_EQ(coord_schedule_resume(3, now_ms), COORD_SCHEDULE_NO_SCHEDULE);
-    CHECK_EQ(coord_schedule_get(3, w, &n), COORD_SCHEDULE_NO_SCHEDULE);
-    CHECK(!zone_model_room(3)->follows && writes == 0);
+    CHECK_EQ(schedule_time_zone_set(LONDON, now_ms), SCHEDULE_OK);
+    CHECK_EQ(schedule_set(4, w, n), SCHEDULE_NO_ZONE);
+    CHECK_EQ(schedule_clear(4), SCHEDULE_NO_ZONE);
+    CHECK_EQ(schedule_clear(3), SCHEDULE_NO_SCHEDULE);
+    CHECK_EQ(schedule_resume(3, now_ms), SCHEDULE_NO_SCHEDULE);
+    CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
+    CHECK(!local_zone_get(3)->follows && writes == 0);
     /* Nothing known of the zone's state: it waits for it. */
-    zone_model_room_add(6, "Hall");
-    CHECK_EQ(set(6, USUAL, 2), COORD_SCHEDULE_OK);
+    zone_add(6, "Hall");
+    CHECK_EQ(set(6, USUAL, 2), SCHEDULE_OK);
     seconds(5);
     CHECK_EQ(writes, 0);
     cloud_room_write(8, 6, 0);
@@ -520,14 +520,14 @@ static void test_not_yet(void) {
 
 static void test_owner_silent(void) {
     start(AT(0, 9, 30));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     silent           = true;
     const unsigned n = sent.n;
     /* Seven hours with no answer: the feed's resends, and the week's again
      * at most every ten minutes. */
     for (unsigned s = 0; s < 7u * 3600u; s++) {
         second();
-        zone_feed_poll(now_ms / 1000u, true);
+        exchange_poll(now_ms / 1000u, true);
     }
     CHECK(writes >= 1u && writes <= 1u + 7u * 6u);
     CHECK(sent.n - n <= 7u * 6u * 8u);
@@ -541,7 +541,7 @@ static void test_owner_silent(void) {
         if (sent.n != k) {
             continue; /* the week's, confirmed */
         }
-        zone_feed_poll(now_ms / 1000u, true);
+        exchange_poll(now_ms / 1000u, true);
         CHECK(coap_parse(sent.b, sent.len, &p));
         if (sent.n != k && p.code == 0x01u) {
             struct msg m = {0};
@@ -555,7 +555,7 @@ static void test_owner_silent(void) {
             tlv(&m, 0x6240, 0, 1);
             tlv(&m, 0x62E0, 0, 1);
             answer(&m, p.token, p.tkl);
-            CHECK(zone_feed_answer(a, m.b, m.len, now_ms / 1000u));
+            CHECK(exchange_reply_receive(a, m.b, m.len, now_ms / 1000u));
         } else if (sent.n != k) {
             confirm(5);
         }
@@ -567,7 +567,7 @@ static void test_owner_silent(void) {
  * target: told again every ten minutes, no more. */
 static void test_owner_disagrees(void) {
     start(AT(0, 9, 30));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     unsigned w = writes;
     for (unsigned s = 0; s < 3600u; s++) {
         second();
@@ -580,10 +580,10 @@ static void test_owner_disagrees(void) {
  * message goes after the answer, and ends that manual change. */
 static void test_command_waits(void) {
     start(AT(0, 8, 59));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     const unsigned w = writes;
-    CHECK(zone_feed_command(3, ZONE_CMD_SETPOINT, 2300, now_ms / 1000u));
+    CHECK(exchange_command_send(3, LOCAL_COMMAND_TARGET, 2300, now_ms / 1000u));
     skip_to(AT(0, 9, 0));
     seconds(3);
     CHECK(writes == w && prog(3).manual);
@@ -595,7 +595,7 @@ static void test_command_waits(void) {
 /* The time is lost: the last target is not repeated as if it were now. */
 static void test_time_lost(void) {
     start(AT(0, 8, 0));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     const unsigned w = writes;
     no_time          = true;
@@ -610,7 +610,7 @@ static void test_time_lost(void) {
 
 static void test_clock_back(void) {
     start(AT(0, 8, 59) + 50u);
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(10);
     CHECK(is(3, 160));
     const unsigned w = writes;
@@ -627,20 +627,20 @@ static void test_clock_back(void) {
 
 static void test_resume(void) {
     start(AT(0, 8, 0));
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     wheel(1500);
     second();
-    CHECK_EQ(coord_schedule_resume(3, now_ms), COORD_SCHEDULE_OK);
-    CHECK(!prog(3).manual && is(3, 210) && zone_model_room(3)->setpoint_c100 == 2100);
+    CHECK_EQ(schedule_resume(3, now_ms), SCHEDULE_OK);
+    CHECK(!prog(3).manual && is(3, 210) && local_zone_get(3)->target_c100 == 2100);
     second();
-    CHECK(zone_model_room(3)->follows);
+    CHECK(local_zone_get(3)->follows);
     /* While the time is not known: back to the scheduled target it had. */
     boot();
     no_time = true;
     seconds(3);
     wheel(1500);
-    CHECK_EQ(coord_schedule_resume(3, now_ms), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_resume(3, now_ms), SCHEDULE_OK);
     CHECK(!prog(3).manual && is(3, 210));
 }
 
@@ -656,15 +656,15 @@ static void test_away(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=3", NULL, 0);
     down(5, &m);
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK(is(3, 210) && zone_model_room(3)->heat);
+    CHECK(is(3, 210) && local_zone_get(3)->heat);
 }
 
 static void test_hot_water_schedule(void) {
     static const struct day W[] = {{0x7F, 3, {{0, 0}, {360, 550}, {480, 0}}}};
     start(AT(0, 5, 0));
-    CHECK_EQ(set(0, W, 1), COORD_SCHEDULE_NO_ZONE);
+    CHECK_EQ(set(0, W, 1), SCHEDULE_NO_ZONE);
     struct msg m = {0};
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6180, 0, 1);
@@ -675,14 +675,14 @@ static void test_hot_water_schedule(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=7", NULL, 0);
     down(2, &m);
-    CHECK_EQ(set(0, USUAL, 2), COORD_SCHEDULE_INVALID); /* a room's temperatures */
-    CHECK_EQ(set(0, W, 1), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(0, USUAL, 2), SCHEDULE_INVALID); /* a room's temperatures */
+    CHECK_EQ(set(0, W, 1), SCHEDULE_OK);
     seconds(3);
-    CHECK(!zone_model_hot_water()->on);
+    CHECK(!local_hot_water_get()->on);
     skip_to(AT(0, 6, 0));
-    CHECK(zone_model_hot_water()->on && is(0, 550));
+    CHECK(local_hot_water_get()->on && is(0, 550));
     skip_to(AT(0, 8, 0));
-    CHECK(!zone_model_hot_water()->on);
+    CHECK(!local_hot_water_get()->on);
 }
 
 static void test_invalid(void) {
@@ -699,15 +699,15 @@ static void test_invalid(void) {
         {{0xFF, 1, {{0, 200}}}, {0}},
     };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-        CHECK_EQ(set(3, bad[i], bad[i][1].n ? 2 : 1), COORD_SCHEDULE_INVALID);
+        CHECK_EQ(set(3, bad[i], bad[i][1].n ? 2 : 1), SCHEDULE_INVALID);
     }
     uint8_t w[600];
     size_t  n = pack(w, USUAL, 2);
     for (size_t k = 0; k < n; k++) {
-        CHECK_EQ(coord_schedule_set(3, w, k), COORD_SCHEDULE_INVALID); /* cut short */
+        CHECK_EQ(schedule_set(3, w, k), SCHEDULE_INVALID); /* cut short */
     }
     memset(w + n, 0, sizeof w - n);
-    CHECK_EQ(coord_schedule_set(3, w, n + 1u), COORD_SCHEDULE_INVALID);
+    CHECK_EQ(schedule_set(3, w, n + 1u), SCHEDULE_INVALID);
     seconds(3);
     CHECK_EQ(fl.erases, 0);
     /* The largest there is. */
@@ -720,7 +720,7 @@ static void test_invalid(void) {
         }
     }
     CHECK_EQ(pack(w, big, 7), LOCAL_SCHEDULE_MAX);
-    CHECK_EQ(set(3, big, 7), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, big, 7), SCHEDULE_OK);
     CHECK(holds(3, big, 7));
 }
 
@@ -729,47 +729,47 @@ static void test_store(void) {
     uint8_t w[LOCAL_SCHEDULE_MAX];
     size_t  n;
     /* One job at a time: the caller asks again. */
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_BUSY);
-    CHECK_EQ(coord_schedule_get(3, w, &n), COORD_SCHEDULE_BUSY);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_BUSY);
+    CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_BUSY);
     seconds(3);
     CHECK_EQ(fl.erases, 1);
     /* The same week again: the flash is left alone. */
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     CHECK_EQ(fl.erases, 1);
-    CHECK_EQ(coord_schedule_until_changed(3, false), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_until_changed_set(3, false), SCHEDULE_OK);
     seconds(3);
     CHECK_EQ(fl.erases, 1);
     /* Cleared, and gone after a restart; the target stays. */
-    CHECK_EQ(coord_schedule_clear(3), COORD_SCHEDULE_OK);
-    CHECK_EQ(coord_schedule_get(3, w, &n), COORD_SCHEDULE_NO_SCHEDULE);
+    CHECK_EQ(schedule_clear(3), SCHEDULE_OK);
+    CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
     seconds(3);
-    CHECK(fl.erases == 2u && coord_schedule_counts().schedules == 0
-          && !zone_model_room(3)->follows);
+    CHECK(fl.erases == 2u && schedule_counts().schedules == 0
+          && !local_zone_get(3)->follows);
     boot();
     seconds(3);
-    CHECK_EQ(coord_schedule_get(3, w, &n), COORD_SCHEDULE_NO_SCHEDULE);
+    CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
     CHECK(is(3, 210));
     /* Cleared and set again before its record went: the new one, alone. */
     static const struct day D[] = {{0x7F, 1, {{0, 175}}}};
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK_EQ(coord_schedule_clear(3), COORD_SCHEDULE_OK);
-    CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_OK);
+    CHECK_EQ(schedule_clear(3), SCHEDULE_OK);
+    CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
     seconds(3);
-    CHECK(holds(3, D, 1) && coord_schedule_counts().schedules == 1u);
+    CHECK(holds(3, D, 1) && schedule_counts().schedules == 1u);
     boot();
     seconds(3);
-    CHECK(holds(3, D, 1) && coord_schedule_counts().schedules == 1u);
+    CHECK(holds(3, D, 1) && schedule_counts().schedules == 1u);
 
     /* A flash that fails: the week before stays, and is said not to be the
      * new one. */
     fl.broken = true;
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK_EQ(coord_schedule_get(3, w, &n), COORD_SCHEDULE_NOT_KEPT);
-    CHECK(coord_schedule_counts().failed != 0);
+    CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NOT_KEPT);
+    CHECK(schedule_counts().failed != 0);
     const unsigned r = fl.reads;
     skip_to(AT(0, 12, 0));
     seconds(300);
@@ -779,11 +779,11 @@ static void test_store(void) {
     CHECK(holds(3, D, 1) && is(3, 175));
     /* A flash that did not answer at the start: no week is taken. */
     schedule_store_boot(false);
-    coord_schedule_boot();
+    schedule_boot();
     second();
-    CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK_EQ(coord_schedule_get(3, w, &n), COORD_SCHEDULE_NO_SCHEDULE);
+    CHECK_EQ(schedule_get(3, w, &n), SCHEDULE_NO_SCHEDULE);
 }
 
 /* The power goes at each step of a write: after the restart the week is
@@ -793,10 +793,10 @@ static void test_power(void) {
     unsigned                before = 0, after = 0;
     for (int cut = 1; cut < 12; cut++) {
         start(AT(0, 8, 0));
-        CHECK_EQ(set(3, D, 1), COORD_SCHEDULE_OK);
+        CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
         seconds(3);
         fl.left = cut;
-        CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+        CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
         (void)schedule_store_run();
         fl.left = -1;
         boot();
@@ -806,7 +806,7 @@ static void test_power(void) {
         before += old;
         after += new;
         /* And it can be written again. */
-        CHECK_EQ(set(3, USUAL, 2), COORD_SCHEDULE_OK);
+        CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
         seconds(3);
         boot();
         seconds(3);
@@ -824,7 +824,7 @@ static void test_factory_reset(void) {
             start(AT(0, 8, 0));
             for (unsigned i = 0; i < 2u + flip; i++) { /* the last in either sector */
                 CHECK_EQ(set(3, (i ^ flip) & 1u ? USUAL : D, (i ^ flip) & 1u ? 2 : 1),
-                         COORD_SCHEDULE_OK);
+                         SCHEDULE_OK);
                 seconds(3);
             }
             CHECK(holds(3, USUAL, 2) || holds(3, D, 1));
@@ -832,18 +832,18 @@ static void test_factory_reset(void) {
             fl.b[33][4095]    = 0; /* what another firmware left */
             fl.left           = cut;
             const unsigned e  = fl.erases;
-            const bool     ok = schedule_store_erase_all();
+            const bool     ok = schedule_store_erase();
             CHECK_EQ(ok, cut == 4);
             CHECK(!ok || fl.erases == e + 3u); /* the blank ones are left */
             fl.left = -1;
             boot();
             seconds(3);
-            const unsigned weeks = coord_schedule_counts().schedules;
+            const unsigned weeks = schedule_counts().schedules;
             CHECK_EQ(weeks, cut == 1);
             if (weeks) {
                 CHECK(usual ? holds(3, USUAL, 2) : holds(3, D, 1));
             }
-            CHECK(schedule_store_erase_all());
+            CHECK(schedule_store_erase());
             for (unsigned s = 0; s < SECTORS; s++) {
                 for (unsigned i = 0; i < 4096u; i += 1u) {
                     if (fl.b[s][i] != 0xFFu) {
@@ -857,33 +857,33 @@ static void test_factory_reset(void) {
     start(AT(0, 8, 0));
     fl.b[2][0] = 0;
     fl.broken  = true;
-    CHECK(!schedule_store_erase_all());
+    CHECK(!schedule_store_erase());
     fl.broken = false;
     schedule_store_boot(false);
-    CHECK(!schedule_store_erase_all() && fl.b[2][0] == 0);
+    CHECK(!schedule_store_erase() && fl.b[2][0] == 0);
 }
 
 /* Every zone at once, all their blocks at the same minute. */
 static void test_all_zones(void) {
     start(AT(0, 8, 0));
-    for (uint8_t z = 1; z <= ZONE_ROOMS_MAX; z++) {
-        (void)zone_model_room_add(z, "Room");
+    for (uint8_t z = 1; z <= LOCAL_ZONES_MAX; z++) {
+        (void)zone_add(z, "Room");
         cloud_room_write((uint8_t)(20u + z), z, 0);
-        CHECK_EQ(set(z, USUAL, 2), COORD_SCHEDULE_OK);
+        CHECK_EQ(set(z, USUAL, 2), SCHEDULE_OK);
         seconds(2);
     }
-    CHECK_EQ(coord_schedule_counts().schedules, ZONE_ROOMS_MAX);
+    CHECK_EQ(schedule_counts().schedules, LOCAL_ZONES_MAX);
     skip_to(AT(0, 9, 0));
     seconds(20);
-    for (uint8_t z = 1; z <= ZONE_ROOMS_MAX; z++) {
+    for (uint8_t z = 1; z <= LOCAL_ZONES_MAX; z++) {
         CHECK(is(z, 160) && holds(z, USUAL, 2));
     }
     boot();
     seconds(20);
-    CHECK_EQ(coord_schedule_counts().schedules, ZONE_ROOMS_MAX);
+    CHECK_EQ(schedule_counts().schedules, LOCAL_ZONES_MAX);
     skip_to(AT(0, 17, 0));
     seconds(20);
-    for (uint8_t z = 1; z <= ZONE_ROOMS_MAX; z++) {
+    for (uint8_t z = 1; z <= LOCAL_ZONES_MAX; z++) {
         CHECK(is(z, 205));
     }
 }

@@ -1,4 +1,4 @@
-/* Host test for framework/coordinator/coord_zones.c: zones set up with no server.
+/* Host test for framework/coordinator/zone_config.c: zones set up with no server.
  * The device's document is the cloud's, from freedo
  * (tado/build_resources_test.go captureConfigBody, with made-up numbers);
  * the zones' follow tado/build_zone_config_test.go, which pins them to the
@@ -8,12 +8,12 @@ int feed_main(void);
 #include "test_zone_feed.c"
 #undef main
 
-#include "coordinator/coord_schedule.h"
-#include "coordinator/coord_zones.h"
-#include "coordinator/schedule_store.h"
+#include "coordinator/schedule.h"
+#include "coordinator/zone_config.h"
+#include "storage/schedule_store.h"
 
 bool framework_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
-    return zone_feed_program_set(zone, on, c100, resume, 0);
+    return exchange_program_set(zone, on, c100, resume, 0);
 }
 
 /* The weeks' records in RAM, enough of each sector for a small week. */
@@ -75,7 +75,7 @@ static void is_new(uint8_t slot, const char *serial) {
 static void start(void) {
     fresh();
     memset(&kvs, 0, sizeof kvs);
-    coord_zones_boot();
+    zone_config_boot();
     LIVE(1, 2, 3);
     is_new(1, "VA1234567891");
     is_new(2, "VA1234567892");
@@ -83,7 +83,7 @@ static void start(void) {
 }
 
 /* One GET, with an ETag and a Block2 value if given. */
-static uint8_t         out[COORD_ZONES_ANSWER_MAX];
+static uint8_t         out[ZONE_CONFIG_ANSWER_MAX];
 static struct coap_msg ans;
 static bool            get(uint8_t slot, const char *path, const uint8_t *tag, int block) {
     uint8_t            b[128], v = (uint8_t)block;
@@ -103,7 +103,7 @@ static bool            get(uint8_t slot, const char *path, const uint8_t *tag, i
         coap_option(&w, 23, &v, 1);
     }
     CHECK(!w.overflow && coap_parse(b, w.len, &m));
-    if (!coord_zones_answer(slot, &m, out, &len)) {
+    if (!zone_config_document_answer(slot, &m, out, &len)) {
         CHECK(len == 0);
         return false;
     }
@@ -119,7 +119,7 @@ static bool            get(uint8_t slot, const char *path, const uint8_t *tag, i
 static uint8_t doc[2048], etag[8];
 static size_t  doc_len;
 static bool    read_doc(uint8_t slot, const char *path, const uint8_t *tag) {
-    const bool     sensor = zone_model_device(slot)->kind == ZONE_KIND_SENSOR;
+    const bool     sensor = local_device_get(slot)->kind == LOCAL_KIND_SENSOR;
     const unsigned size   = sensor ? 64u : 128u;
     doc_len               = 0;
     for (unsigned n = 0; n < 16u; n++) {
@@ -223,13 +223,13 @@ static void test_from_nothing(void) {
     uint8_t a = 0, b = 0;
     /* A new device: no document before it has a zone. */
     CHECK(!get(1, "d/VA1234567891/config", NULL, 3));
-    CHECK_EQ(coord_zones_create("Lounge", &a), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_create("Study", &b), COORD_ZONES_OK);
-    CHECK(a == 1 && b == 2 && strcmp(zone_model_room(1)->name, "Lounge") == 0);
-    CHECK(!local_learn_home_get(NULL));
-    CHECK_EQ(coord_zones_assign(1, a), COORD_ZONES_OK);
-    CHECK(local_learn_home_get(NULL)); /* a home's number was made up */
-    CHECK(zone_model_device(1)->zone == 1 && zone_model_room(1)->measuring == 1);
+    CHECK_EQ(zone_config_create("Lounge", &a), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Study", &b), ZONE_CONFIG_OK);
+    CHECK(a == 1 && b == 2 && strcmp(local_zone_get(1)->name, "Lounge") == 0);
+    CHECK(!system_home_get(NULL));
+    CHECK_EQ(zone_config_device_set(1, a), ZONE_CONFIG_OK);
+    CHECK(system_home_get(NULL)); /* a home's number was made up */
+    CHECK(local_device_get(1)->zone == 1 && local_zone_get(1)->measuring == 1);
     CHECK_EQ(role(1), 0x0D01);
     w_zone(L(1), L(1));
     CHECK(read_doc(1, "h/9/z/1/config", NULL));
@@ -250,13 +250,13 @@ static void test_from_nothing(void) {
     size_t          len;
     tlv(&m, 0x40A0, 0, 1);
     request(&m, 0x03, "h/9/z/1/act", NULL, NULL, 0);
-    CHECK(coap_parse(m.b, m.len, &c) && !coord_zones_answer(1, &c, out, &len));
+    CHECK(coap_parse(m.b, m.len, &c) && !zone_config_document_answer(1, &c, out, &len));
     CHECK(!get(1, "h/9/z/1/s", NULL, 3));
     /* Not its zone's, or not a document. */
     CHECK(!get(1, "h/9/z/2/config", NULL, 3) && !get(1, "h/9/c/1/config", NULL, 3));
     CHECK(!get(1, "d/VA1234567891/lock", NULL, 3) && !get(63, "d/VA1/config", NULL, 3));
     /* A second valve: a member, and both documents name it. */
-    CHECK_EQ(coord_zones_assign(2, a), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(2, a), ZONE_CONFIG_OK);
     CHECK(role(1) == 0x0D01 && role(2) == 0x0501);
     w_zone(L(1, 2), L(1, 2));
     CHECK(read_doc(1, "h/9/z/1/config", held));
@@ -264,14 +264,14 @@ static void test_from_nothing(void) {
     CHECK(doc_len > 256u && read_doc(2, "h/9/z/1/config", NULL));
     DOC_IS_WANT();
     /* A sensor that joins is a member, until it is chosen. */
-    CHECK_EQ(coord_zones_assign(3, a), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(3, a), ZONE_CONFIG_OK);
     CHECK(role(3) == 0x0501 && role(1) == 0x0D01);
     w_zone(L(1, 2, 3), L(1, 2));
     CHECK(read_doc(2, "h/9/z/1/config", NULL));
     DOC_IS_WANT();
     CHECK(doc_len > 5u * 64u && read_doc(3, "h/9/z/1/config", NULL));
     DOC_IS_WANT();
-    CHECK_EQ(coord_zones_measuring(a, 3), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_measuring_set(a, 3), ZONE_CONFIG_OK);
     CHECK(role(3) == 0x0D01 && role(1) == 0x0501 && role(2) == 0x0501);
     w_zone(L(3, 1, 2), L(1, 2));
     CHECK(read_doc(1, "h/9/z/1/config", NULL));
@@ -284,9 +284,9 @@ static void test_from_nothing(void) {
     CHECK(get(3, "h/9/z/1/config", NULL, 0x11) && ans.payload_len == 32u
           && memcmp(ans.payload, want_b + 32, 32) == 0);
     /* The chosen one moves away: the first that is left. */
-    CHECK_EQ(coord_zones_assign(3, b), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(3, b), ZONE_CONFIG_OK);
     CHECK(role(3) == 0x0D02 && role(1) == 0x0D01 && role(2) == 0x0501);
-    CHECK_EQ(zone_model_room(1)->measuring, 1);
+    CHECK_EQ(local_zone_get(1)->measuring, 1);
 }
 
 static bool told_is(uint8_t slot, const uint8_t *body, size_t n) {
@@ -294,7 +294,7 @@ static bool told_is(uint8_t slot, const uint8_t *body, size_t n) {
     static const uint8_t cf[]   = {0x11, 0x2A, 0xFF};
     uint8_t              iid[8];
     const uint8_t       *b = sent.b + 8u + sizeof opts;
-    return device_iid(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
+    return device_iid_get(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
            && sent.b[1] == 0x03 && memcmp(sent.b + 8, opts, sizeof opts) == 0
            && sent.len == 8u + sizeof opts + (n != 0 ? sizeof cf + n : 0u)
            && (n == 0 || (memcmp(b, cf, sizeof cf) == 0 && memcmp(b + sizeof cf, body, n) == 0));
@@ -334,8 +334,8 @@ static void test_device_document(void) {
                                   0,    0x01, 0x5E, 2,    0x0D, 0x03, 0x01, 0x58, 2,    0x02, 0x00};
     CHECK(doc_len == sizeof cap && doc_len == 44u && memcmp(doc, cap, sizeof cap) == 0);
     /* The sensor's (PROTOCOL.md:2607), with its offset. */
-    CHECK_EQ(coord_zones_offset(3, -20), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_assign(3, 3), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_offset_set(3, -20), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(3, 3), ZONE_CONFIG_OK);
     CHECK(read_doc(3, "d/SU1234567893/config", NULL));
     static const uint8_t sen[] = {0x01, 0x43, 1,    0,    0x01, 0x40, 2,    0xFF, 0xEC, 0x01,
                                   0x5C, 4,    0x00, 0x74, 0xCB, 0xB1, 0x02, 0xB3, 1,    0,
@@ -344,20 +344,20 @@ static void test_device_document(void) {
     /* The edit reaches the adopted device whatever it holds: the whole
      * document, 55 bytes, as the cloud's. */
     CHECK(get(1, "d/VA1234567891/config", held, 3) && ans.code == 0x45);
-    coord_zones_poll(1000);
+    zone_config_poll(1000);
     CHECK(sent.n == 1 && told_valve(1) && doc_len + 11u == 55u);
     CHECK(memcmp(doc, cap, sizeof cap) == 0);
-    coord_zones_poll(61000);
+    zone_config_poll(61000);
     CHECK(sent.n == 2 && told_is(3, NULL, 0));
     /* Another offset for a device of ours reaches it too. */
     CHECK(read_doc(3, "h/9/z/3/config", NULL) && read_doc(1, "h/9/z/3/config", NULL));
-    CHECK_EQ(coord_zones_due(), 0u);
-    CHECK_EQ(coord_zones_offset(3, -20), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_due(), 0u);
-    CHECK_EQ(coord_zones_offset(3, 50), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_due(), 8u);
-    CHECK_EQ(coord_zones_offset(3, 1001), COORD_ZONES_OFFSET);
-    CHECK_EQ(coord_zones_offset(9, 0), COORD_ZONES_NO_DEVICE);
+    CHECK_EQ(zone_config_due_get(), 0u);
+    CHECK_EQ(zone_config_offset_set(3, -20), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 0u);
+    CHECK_EQ(zone_config_offset_set(3, 50), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 8u);
+    CHECK_EQ(zone_config_offset_set(3, 1001), ZONE_CONFIG_OFFSET);
+    CHECK_EQ(zone_config_offset_set(9, 0), ZONE_CONFIG_NO_DEVICE);
 }
 
 /* No edit until the offset of each device it reaches is known: the one
@@ -369,58 +369,58 @@ static void test_offsets_first(void) {
     is_a(5, "SU1234567895");
     acts(4, "h/7/z/5/act", 1);
     acts(1, "h/7/z/6/act", 1);
-    CHECK_EQ(coord_zones_assign(1, 5), COORD_ZONES_NOT_LEARNED);
-    CHECK_EQ(coord_zones_assign(4, 6), COORD_ZONES_NOT_LEARNED);
-    CHECK_EQ(coord_zones_measuring(5, 4), COORD_ZONES_NOT_LEARNED);
-    CHECK(zone_model_device(1)->zone == 6 && zone_model_device(4)->zone == 5);
+    CHECK_EQ(zone_config_device_set(1, 5), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_device_set(4, 6), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_measuring_set(5, 4), ZONE_CONFIG_NOT_LEARNED);
+    CHECK(local_device_get(1)->zone == 6 && local_device_get(4)->zone == 5);
     /* Another zone's edit is free. */
-    CHECK_EQ(coord_zones_assign(2, 6), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(2, 6), ZONE_CONFIG_OK);
     for (unsigned i = 0; i < 3u; i++) {
         reads(4, "d/VA1234567894/sen", 2000, 2160);
     }
-    CHECK_EQ(coord_zones_assign(1, 5), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(1, 5), ZONE_CONFIG_OK);
     CHECK(read_doc(4, "d/VA1234567894/config", NULL));
     CHECK(memcmp(doc + 4, "\x01\x40\x02\xFF\x60", 5) == 0);
     /* A sensor's comes from its owner. */
-    CHECK_EQ(coord_zones_assign(5, 5), COORD_ZONES_NOT_LEARNED);
-    CHECK_EQ(coord_zones_offset(5, 0), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_assign(5, 5), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(5, 5), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_offset_set(5, 0), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(5, 5), ZONE_CONFIG_OK);
 }
 
 static void test_refused(void) {
     start();
     uint8_t z = 0, y = 0;
-    CHECK_EQ(coord_zones_create("", &z), COORD_ZONES_NAME);
-    CHECK_EQ(coord_zones_create(NULL, &z), COORD_ZONES_NAME);
-    CHECK_EQ(coord_zones_create("A name of 24 characters.", &z), COORD_ZONES_NAME);
-    CHECK_EQ(coord_zones_create("a\nb", &z), COORD_ZONES_NAME);
-    CHECK_EQ(coord_zones_create("Hall", &z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_assign(1, 9), COORD_ZONES_NO_ZONE);
-    CHECK_EQ(coord_zones_assign(9, z), COORD_ZONES_NO_DEVICE);
-    CHECK_EQ(coord_zones_assign(200, z), COORD_ZONES_NO_DEVICE);
-    CHECK_EQ(coord_zones_measuring(z, 1), COORD_ZONES_NOT_IN_ZONE);
-    CHECK_EQ(coord_zones_rename(9, "x"), COORD_ZONES_NO_ZONE);
-    CHECK_EQ(coord_zones_rename(z, "Landing"), COORD_ZONES_OK);
-    CHECK(strcmp(zone_model_room(z)->name, "Landing") == 0);
-    CHECK_EQ(coord_zones_assign(1, z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_delete(z), COORD_ZONES_HAS_DEVICES);
-    CHECK_EQ(coord_zones_delete(9), COORD_ZONES_NO_ZONE);
+    CHECK_EQ(zone_config_create("", &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create(NULL, &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create("A name of 24 characters.", &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create("a\nb", &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(1, 9), ZONE_CONFIG_NO_ZONE);
+    CHECK_EQ(zone_config_device_set(9, z), ZONE_CONFIG_NO_DEVICE);
+    CHECK_EQ(zone_config_device_set(200, z), ZONE_CONFIG_NO_DEVICE);
+    CHECK_EQ(zone_config_measuring_set(z, 1), ZONE_CONFIG_NOT_IN_ZONE);
+    CHECK_EQ(zone_config_name_set(9, "x"), ZONE_CONFIG_NO_ZONE);
+    CHECK_EQ(zone_config_name_set(z, "Landing"), ZONE_CONFIG_OK);
+    CHECK(strcmp(local_zone_get(z)->name, "Landing") == 0);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_HAS_DEVICES);
+    CHECK_EQ(zone_config_delete(9), ZONE_CONFIG_NO_ZONE);
     /* Deleted once empty; the next of its number is another room. */
-    CHECK_EQ(coord_zones_create("Attic", &y), COORD_ZONES_OK);
-    uint8_t gen = zone_model_room(y)->gen, again = 0;
-    CHECK_EQ(coord_zones_delete(y), COORD_ZONES_OK);
-    CHECK(zone_model_room(y) == NULL);
-    CHECK(coord_zones_create("Cellar", &again) == COORD_ZONES_OK && again == y);
-    CHECK(zone_model_room(y)->gen != gen);
+    CHECK_EQ(zone_config_create("Attic", &y), ZONE_CONFIG_OK);
+    uint8_t gen = local_zone_get(y)->gen, again = 0;
+    CHECK_EQ(zone_config_delete(y), ZONE_CONFIG_OK);
+    CHECK(local_zone_get(y) == NULL);
+    CHECK(zone_config_create("Cellar", &again) == ZONE_CONFIG_OK && again == y);
+    CHECK(local_zone_get(y)->gen != gen);
     /* Every room taken. */
-    for (unsigned i = 2; i < ZONE_ROOMS_MAX; i++) {
-        CHECK_EQ(coord_zones_create("More", &y), COORD_ZONES_OK);
+    for (unsigned i = 2; i < LOCAL_ZONES_MAX; i++) {
+        CHECK_EQ(zone_config_create("More", &y), ZONE_CONFIG_OK);
     }
-    CHECK_EQ(coord_zones_create("Too many", &y), COORD_ZONES_FULL);
+    CHECK_EQ(zone_config_create("Too many", &y), ZONE_CONFIG_FULL);
     /* A device of a kind not known, as a receiver is: no edit. */
     LIVE(1, 2, 3, 4);
-    CHECK_EQ(coord_zones_assign(2, z), COORD_ZONES_UNKNOWN_KIND);
-    CHECK(!get(1, "d/VA1234567891/config", NULL, 3) && zone_model_device(2)->zone == 0);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_UNKNOWN_KIND);
+    CHECK(!get(1, "d/VA1234567891/config", NULL, 3) && local_device_get(2)->zone == 0);
 }
 
 static void number(uint8_t slot, uint8_t code, const char *path, uint16_t tag, uint32_t v) {
@@ -455,12 +455,12 @@ static void start_heated(void) {
 static void test_wall(void) {
     static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     start_heated();
-    CHECK(zone_model_device(4)->zone == 1 && zone_model_device(1)->zone == 2);
-    CHECK(zone_model_room(1)->measuring == 4 && zone_model_room(2)->measuring == 1);
+    CHECK(local_device_get(4)->zone == 1 && local_device_get(1)->zone == 2);
+    CHECK(local_zone_get(1)->measuring == 4 && local_zone_get(2)->measuring == 1);
     /* It keeps the cloud's until an edit. */
     CHECK(!get(4, "d/RU1234567894/config", held, 3));
-    CHECK_EQ(coord_zones_assign(2, 2), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_due(), 0x16u);
+    CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 0x16u);
     /* Its document in the cloud's order, with no 021a, 0149 or 015a. */
     CHECK(read_doc(4, "d/RU1234567894/config", held));
     static const uint8_t ru[] = {
@@ -474,7 +474,7 @@ static void test_wall(void) {
     CHECK(read_doc(4, "h/7654321/c/1/config", NULL) && doc_len == 5u
           && memcmp(doc, "\x20\x40\x02\x12\xC0", 5) == 0);
     CHECK(!get(4, "h/7654321/c/2/config", NULL, 3) && !get(1, "h/7654321/c/1/config", NULL, 3));
-    CHECK_EQ(coord_zones_due(), 0x06u);
+    CHECK_EQ(zone_config_due_get(), 0x06u);
     /* Two valves in a zone it only heats, as freedo's zone 5: 442 bytes
      * there, with longer addresses. */
     w_heated(L(1, 2), L(1, 2), 4);
@@ -500,7 +500,7 @@ static void test_wall(void) {
     /* Another owner of a zone it only heats: the same records, but it must
      * read again to follow that device. */
     CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x43);
-    CHECK_EQ(coord_zones_measuring(2, 2), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_measuring_set(2, 2), ZONE_CONFIG_OK);
     CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x45);
     CHECK(memcmp(doc, ru, sizeof ru) == 0 && memcmp(etag, own, 8) != 0);
     memcpy(own, etag, 8);
@@ -510,13 +510,13 @@ static void test_wall(void) {
     device_document(4, "h/7654321/c/1/config", &m);
     CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x45);
     /* A valve of its room measures it: role 03, never 0d or 05. */
-    CHECK_EQ(coord_zones_assign(1, 1), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_measuring(1, 1), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(1, 1), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_measuring_set(1, 1), ZONE_CONFIG_OK);
     /* It is told with an empty write, as it takes no other. */
     unsigned n = 0;
     for (uint32_t t = 1000; t < 400000u && !(sent.n != n && told_is(4, NULL, 0)); t += 60000u) {
         n = sent.n;
-        coord_zones_poll(t);
+        zone_config_poll(t);
     }
     CHECK(told_is(4, NULL, 0));
     CHECK(read_doc(4, "d/RU1234567894/config", own));
@@ -525,11 +525,11 @@ static void test_wall(void) {
     CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
     DOC_IS_WANT();
     /* It leaves: the zones no longer name it. */
-    coord_zones_poll(500000);
+    zone_config_poll(500000);
     LIVE(1, 2, 3);
-    coord_zones_poll(560000);
+    zone_config_poll(560000);
     CHECK(role(1) == 0x0D01 && role(2) == 0x0D02);
-    CHECK_EQ(coord_zones_due() & 0x10u, 0u);
+    CHECK_EQ(zone_config_due_get() & 0x10u, 0u);
     w_zone(L(2), L(2));
     CHECK(read_doc(2, "h/7654321/z/2/config", NULL));
     DOC_IS_WANT();
@@ -542,39 +542,39 @@ static void test_wall_refused(void) {
     LIVE(1, 2, 3, 4);
     is_new(4, "RU1234567894");
     acts(1, "h/7/z/5/act", 1);
-    CHECK_EQ(coord_zones_assign(2, 5), COORD_ZONES_NOT_LEARNED); /* what drives the boiler */
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_NOT_LEARNED); /* what drives the boiler */
     number(4, 0x03, "h/7/c/1/act", 0x40A0, 0);
-    CHECK_EQ(coord_zones_assign(2, 5), COORD_ZONES_NOT_LEARNED); /* its interface */
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_NOT_LEARNED); /* its interface */
     CHECK(!get(4, "h/7/c/1/config", NULL, 3));
     number(4, 0x03, "h/7/hvac/codes", 0x015D, 71);
     tlv(&m, 0x2040, 4800, 2);
     device_document(4, "h/7/c/1/config", &m);
-    CHECK_EQ(coord_zones_assign(2, 5), COORD_ZONES_NOT_LEARNED); /* the hot water */
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_NOT_LEARNED); /* the hot water */
     CHECK(!get(4, "d/RU1234567894/config", NULL, 3));
     /* The circuit's is answered all the same: without it nothing drives
      * the boiler. */
     CHECK(get(4, "h/7/c/1/config", NULL, 3) && ans.code == 0x45);
     number(4, 0x03, "h/7/z/0/act", 0x40A0, 0);
-    CHECK_EQ(coord_zones_assign(2, 5), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_OK);
     /* It was reset, and is in no zone: a record for the one it heats. */
     CHECK(read_doc(4, "d/RU1234567894/config", NULL));
     CHECK(memcmp(doc + 25, "\x01\x5E\x02\x0D\x00\x01\x5E\x02\x02\x05", 10) == 0);
     /* It joins the room. */
-    CHECK_EQ(coord_zones_assign(4, 5), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(4, 5), ZONE_CONFIG_OK);
     CHECK(read_doc(4, "d/RU1234567894/config", NULL));
     CHECK(memcmp(doc + 30, "\x01\x5E\x02\x03\x05", 5) == 0);
     /* A second one, which only measures: its document is not known. */
     LIVE(1, 2, 3, 4, 5);
     is_new(5, "RU1234567895");
-    CHECK_EQ(coord_zones_assign(3, 5), COORD_ZONES_WALL);
-    CHECK_EQ(coord_zones_measuring(5, 2), COORD_ZONES_WALL);
+    CHECK_EQ(zone_config_device_set(3, 5), ZONE_CONFIG_WALL);
+    CHECK_EQ(zone_config_measuring_set(5, 2), ZONE_CONFIG_WALL);
     uint8_t y = 0;
-    CHECK_EQ(coord_zones_create("x", &y), COORD_ZONES_WALL);
+    CHECK_EQ(zone_config_create("x", &y), ZONE_CONFIG_WALL);
     /* And nobody is told until it is gone. */
-    coord_zones_poll(1000);
+    zone_config_poll(1000);
     CHECK_EQ(sent.n, 0);
     LIVE(1, 2, 3, 4);
-    coord_zones_poll(2000);
+    zone_config_poll(2000);
     CHECK_EQ(sent.n, 1);
 }
 
@@ -583,42 +583,42 @@ static void test_old_reports(void) {
     start();
     acts(1, "h/7/z/5/act", 1);
     acts(2, "h/7/z/6/act", 1);
-    CHECK_EQ(coord_zones_assign(1, 6), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_device_set(1, 6), ZONE_CONFIG_OK);
     acts(1, "h/7/z/5/act", 2);
-    CHECK(zone_model_device(1)->zone == 6 && zone_model_room(5)->measuring == ZONE_DEV_NONE);
-    CHECK_EQ(zone_model_room(6)->measuring, 2);
+    CHECK(local_device_get(1)->zone == 6 && local_zone_get(5)->measuring == LOCAL_DEVICE_NONE);
+    CHECK_EQ(local_zone_get(6)->measuring, 2);
     acts(1, "h/7/z/6/act", 3); /* as if it still had its owner's role */
-    CHECK_EQ(zone_model_room(6)->measuring, 2);
+    CHECK_EQ(local_zone_get(6)->measuring, 2);
 }
 
 static void test_tell(void) {
     start();
     uint8_t z = 0;
-    CHECK_EQ(coord_zones_create("Hall", &z), COORD_ZONES_OK);
-    coord_zones_poll(1000);
+    CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
     CHECK_EQ(sent.n, 0);
-    CHECK_EQ(coord_zones_assign(1, z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_assign(2, z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_due(), 6u);
-    coord_zones_poll(1000);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 6u);
+    zone_config_poll(1000);
     CHECK(sent.n == 1 && told_valve(1));
-    coord_zones_poll(60999);
+    zone_config_poll(60999);
     CHECK_EQ(sent.n, 1);
-    coord_zones_poll(61000);
+    zone_config_poll(61000);
     CHECK(sent.n == 2 && told_valve(2));
     /* It reads them: done. */
     CHECK_EQ(role(2), 0x0501);
-    CHECK(coord_zones_due() == 6u && read_doc(2, "h/9/z/1/config", NULL));
-    CHECK_EQ(coord_zones_due(), 2u);
+    CHECK(zone_config_due_get() == 6u && read_doc(2, "h/9/z/1/config", NULL));
+    CHECK_EQ(zone_config_due_get(), 2u);
     /* The other never does: five times in all, then its own hourly look. */
     for (uint32_t t = 62000; t < 3000000u; t += 1000u) {
-        coord_zones_poll(t);
+        zone_config_poll(t);
     }
-    CHECK(sent.n == 6 && told_valve(1) && coord_zones_due() == 2u);
+    CHECK(sent.n == 6 && told_valve(1) && zone_config_due_get() == 2u);
     /* The owner leaves the network: another takes over and is told. */
     LIVE(2, 3);
-    coord_zones_poll(3000000u);
-    CHECK(zone_model_room(z)->measuring == 2 && coord_zones_due() == 4u);
+    zone_config_poll(3000000u);
+    CHECK(local_zone_get(z)->measuring == 2 && zone_config_due_get() == 4u);
     CHECK(sent.n == 7 && told_valve(2));
     CHECK_EQ(role(2), 0x0D01);
     w_zone(L(2), L(2));
@@ -629,38 +629,38 @@ static void test_tell(void) {
 static void test_kept(void) {
     start();
     uint8_t z = 0, e = 0;
-    CHECK_EQ(coord_zones_create("Hall", &z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_create("Empty", &e), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_assign(1, z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_assign(2, z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_measuring(z, 2), COORD_ZONES_OK);
+    CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Empty", &e), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_measuring_set(z, 2), ZONE_CONFIG_OK);
     CHECK(read_doc(1, "h/9/z/1/config", NULL));
     uint8_t held[8];
     memcpy(held, etag, 8);
-    local_keep_poll(5000); /* the zones' kinds */
-    coord_zones_poll(5000);
+    snapshot_poll(5000); /* the zones' kinds */
+    zone_config_poll(5000);
     unsigned n = kvs.sets;
-    coord_zones_poll(6000);
+    zone_config_poll(6000);
     CHECK_EQ(kvs.sets, n);
     /* A restart: the same documents, without waiting for a report. */
     fresh();
-    CHECK(local_keep_boot() & LOCAL_KEEP_LOADED_LAYOUT);
-    coord_zones_boot();
-    CHECK(strcmp(zone_model_room(z)->name, "Hall") == 0 && zone_model_room(z)->measuring == 2);
-    CHECK(zone_model_room(e) && strcmp(zone_model_room(e)->name, "Empty") == 0);
+    CHECK(snapshot_load() & SNAPSHOT_LOADED_LAYOUT);
+    zone_config_boot();
+    CHECK(strcmp(local_zone_get(z)->name, "Hall") == 0 && local_zone_get(z)->measuring == 2);
+    CHECK(local_zone_get(e) && strcmp(local_zone_get(e)->name, "Empty") == 0);
     CHECK(get(1, "h/9/z/1/config", held, 3) && ans.code == 0x43);
     CHECK(role(2) == 0x0D01 && role(1) == 0x0501);
     /* A sensor that joins does not take over. */
-    CHECK_EQ(coord_zones_assign(3, z), COORD_ZONES_OK);
-    CHECK_EQ(zone_model_room(z)->measuring, 2);
+    CHECK_EQ(zone_config_device_set(3, z), ZONE_CONFIG_OK);
+    CHECK_EQ(local_zone_get(z)->measuring, 2);
     /* A record cut short is not loaded. */
-    unsigned i = kvs_find(LOCAL_KEEP_DOMAIN, COORD_ZONES_KEY);
+    unsigned i = kvs_find(LOCAL_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY);
     CHECK(i < KVS_MAX);
     kvs.e[i].len--;
     fresh();
-    (void)local_keep_boot();
-    coord_zones_boot();
-    CHECK(strcmp(zone_model_room(z)->name, "Room 1") == 0);
+    (void)snapshot_load();
+    zone_config_boot();
+    CHECK(strcmp(local_zone_get(z)->name, "Room 1") == 0);
     CHECK(!get(1, "h/9/z/1/config", held, 3));
 }
 
@@ -673,26 +673,26 @@ static void test_schedule_goes(void) {
     start();
     memset(schedule_flash, 0xFF, sizeof schedule_flash);
     schedule_store_boot(true);
-    coord_schedule_boot();
-    CHECK_EQ(coord_zones_create("Lounge", &z), COORD_ZONES_OK);
-    coord_schedule_poll(t, NULL);
-    CHECK_EQ(coord_schedule_time_zone("GMT0", t), COORD_SCHEDULE_OK);
+    schedule_boot();
+    CHECK_EQ(zone_config_create("Lounge", &z), ZONE_CONFIG_OK);
+    schedule_poll(t, NULL);
+    CHECK_EQ(schedule_time_zone_set("GMT0", t), SCHEDULE_OK);
     uint8_t week[5] = {0x7F, 1};
-    local_schedule_block(week + 2, 0, 190);
-    CHECK_EQ(coord_schedule_set(z, week, sizeof week), COORD_SCHEDULE_OK);
+    local_schedule_block_put(week + 2, 0, 190);
+    CHECK_EQ(schedule_set(z, week, sizeof week), SCHEDULE_OK);
     CHECK(schedule_store_run());
-    coord_schedule_poll(t += 1000u, NULL);
-    CHECK(coord_schedule_get(z, w, &n) == COORD_SCHEDULE_OK && n == sizeof week);
-    CHECK_EQ(coord_zones_delete(z), COORD_ZONES_OK);
-    CHECK_EQ(coord_zones_create("Study", &again), COORD_ZONES_OK);
+    schedule_poll(t += 1000u, NULL);
+    CHECK(schedule_get(z, w, &n) == SCHEDULE_OK && n == sizeof week);
+    CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Study", &again), ZONE_CONFIG_OK);
     CHECK_EQ(again, z);
-    CHECK_EQ(coord_schedule_get(z, w, &n), COORD_SCHEDULE_NO_SCHEDULE);
-    coord_schedule_poll(t += 1000u, NULL);
+    CHECK_EQ(schedule_get(z, w, &n), SCHEDULE_NO_SCHEDULE);
+    schedule_poll(t += 1000u, NULL);
     CHECK(schedule_store_run());
     schedule_store_boot(true);
-    coord_schedule_boot();
-    coord_schedule_poll(t += 1000u, NULL);
-    CHECK_EQ(coord_schedule_get(z, w, &n), COORD_SCHEDULE_NO_SCHEDULE);
+    schedule_boot();
+    schedule_poll(t += 1000u, NULL);
+    CHECK_EQ(schedule_get(z, w, &n), SCHEDULE_NO_SCHEDULE);
 }
 
 int main(void) {

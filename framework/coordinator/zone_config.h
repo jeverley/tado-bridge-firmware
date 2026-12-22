@@ -1,5 +1,5 @@
-#ifndef COORD_ZONES_H
-#define COORD_ZONES_H
+#ifndef ZONE_CONFIG_H
+#define ZONE_CONFIG_H
 
 /* Setting up zones with no server (docs/coordinator.md "Zones and devices",
  * stage H6c). A device never chooses its zone or the zone's owner: two
@@ -23,7 +23,7 @@
  *
  * A new document first empties the device's store, so it must hold all the
  * device had. An edit is refused until that is known of each device it
- * reaches (framework/model/local_learn.h): the offset, and of the wall thermostat
+ * reaches (framework/model/system.h): the offset, and of the wall thermostat
  * that drives the boiler its interface, the circuit's document and whether
  * it drives the hot water. That thermostat has a record for every zone, so
  * every edit reaches it, and its boiler pauses for the seconds it takes to
@@ -38,75 +38,75 @@
  * tests/host/test_coord_zones.c. */
 
 #include "coap.h"
-#include "model/zone_model.h"
+#include "model/device.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-enum coord_zones_rc {
-    COORD_ZONES_OK,
-    COORD_ZONES_NO_ZONE,
-    COORD_ZONES_NO_DEVICE,    /* not in the network, or not of a known kind */
-    COORD_ZONES_NOT_IN_ZONE,  /* the measuring device must be of the zone */
-    COORD_ZONES_FULL,         /* ZONE_ROOMS_MAX zones, or COORD_ZONE_MEMBERS_MAX devices */
-    COORD_ZONES_NAME,         /* empty, too long, or with control characters */
-    COORD_ZONES_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    COORD_ZONES_WALL,         /* a wall thermostat that does not drive the boiler */
-    COORD_ZONES_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
-    COORD_ZONES_NOT_LEARNED,  /* something a device would lose is not known yet */
-    COORD_ZONES_OFFSET,       /* more than 10 C either way */
+enum zone_config_rc {
+    ZONE_CONFIG_OK,
+    ZONE_CONFIG_NO_ZONE,
+    ZONE_CONFIG_NO_DEVICE,    /* not in the network, or not of a known kind */
+    ZONE_CONFIG_NOT_IN_ZONE,  /* the measuring device must be of the zone */
+    ZONE_CONFIG_FULL,         /* LOCAL_ZONES_MAX zones, or ZONE_CONFIG_MEMBERS_MAX devices */
+    ZONE_CONFIG_NAME,         /* empty, too long, or with control characters */
+    ZONE_CONFIG_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
+    ZONE_CONFIG_WALL,         /* a wall thermostat that does not drive the boiler */
+    ZONE_CONFIG_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
+    ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
+    ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
 };
-#define COORD_ZONE_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
+#define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
 
 /* --- Commands: what a local protocol reaches through framework/include/local.h -------- */
-enum coord_zones_rc coord_zones_create(const char *name, uint8_t *zone);
-enum coord_zones_rc coord_zones_rename(uint8_t zone, const char *name);
-enum coord_zones_rc coord_zones_delete(uint8_t zone);
+enum zone_config_rc zone_config_create(const char *name, uint8_t *zone);
+enum zone_config_rc zone_config_name_set(uint8_t zone, const char *name);
+enum zone_config_rc zone_config_delete(uint8_t zone);
 /* Puts the device in the zone, out of the one it is in. The first device of
  * a zone measures it until it leaves or the owner chooses another, as with
  * the cloud (PROTOCOL.md:1695): a wireless sensor that joins is a member,
  * and its readings do nothing for the zone until it is chosen. */
-enum coord_zones_rc coord_zones_assign(uint8_t dev, uint8_t zone);
-enum coord_zones_rc coord_zones_measuring(uint8_t zone, uint8_t dev);
+enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone);
+enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev);
 /* The device's temperature offset, 0.01 C, where it cannot be learned: a
  * wireless sensor's readings do not tell it. A device that has its documents
  * from here gets it; any other keeps what it has. */
-enum coord_zones_rc coord_zones_offset(uint8_t dev, int16_t c100);
+enum zone_config_rc zone_config_offset_set(uint8_t dev, int16_t c100);
 
-/* What an edit is refused with whatever its zone, or COORD_ZONES_OK. */
-enum coord_zones_rc coord_zones_ready(void);
+/* What an edit is refused with whatever its zone, or ZONE_CONFIG_OK. */
+enum zone_config_rc zone_config_check(void);
 
 /* --- The devices' side ------------------------------------------------------------ */
 /* Header 4, token 8, ETag 1 + 8, Block2 2 + 3, marker 1, a block of 128. */
-#define COORD_ZONES_ANSWER_MAX 155u
+#define ZONE_CONFIG_ANSWER_MAX 155u
 /* The answer to a read of one of the documents, or of a zone's state by a
  * device that has just been told its zone. False if it is not one, or the
- * device keeps what it has: framework/coordinator/coord_answer.h answers then. */
-bool coord_zones_answer(uint8_t                dev,
-                        const struct coap_msg *m,
-                        uint8_t                out[COORD_ZONES_ANSWER_MAX],
-                        size_t                *len);
+ * device keeps what it has: framework/coordinator/request.h answers then. */
+bool zone_config_document_answer(uint8_t                dev,
+                                 const struct coap_msg *m,
+                                 uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
+                                 size_t                *len);
 
-/* After local_keep_boot(). */
-void coord_zones_boot(void);
+/* After snapshot_load(). */
+void zone_config_boot(void);
 /* Every pass of the net task's loop once the device list is loaded, as a
  * device that is not in it has left the network: tells the next device that its
  * documents have changed, and keeps an edit over a restart. */
-#define COORD_ZONES_TELL_MS  60000u
-#define COORD_ZONES_TELL_MAX 5u /* then its own hourly look */
-void coord_zones_poll(uint32_t now_ms);
+#define ZONE_CONFIG_TELL_MS  60000u
+#define ZONE_CONFIG_TELL_MAX 5u /* then its own hourly look */
+void zone_config_poll(uint32_t now_ms);
 
 /* Devices still to read their new documents, a bit per slot. */
-uint64_t coord_zones_due(void);
+uint64_t zone_config_due_get(void);
 
 /* --- Kept over a restart -----------------------------------------------------------
  * In the local framework's domain, beside the layout and written with it:
  * version u8 | the devices whose documents are this file's, a bit per slot,
  * u64 little endian | then for each zone with something to keep: number u8
  * | measuring device's slot u8 | the name's length u8 | the name. */
-#define COORD_ZONES_KEY          0x03u
-#define COORD_ZONES_SAVE_VERSION 1u
-#define COORD_ZONES_SAVE_MAX     (9u + ZONE_ROOMS_MAX * (3u + ZONE_NAME_MAX - 1u))
+#define ZONE_CONFIG_KEY          0x03u
+#define ZONE_CONFIG_SAVE_VERSION 1u
+#define ZONE_CONFIG_SAVE_MAX     (9u + LOCAL_ZONES_MAX * (3u + LOCAL_ZONE_NAME_MAX - 1u))
 
 #endif

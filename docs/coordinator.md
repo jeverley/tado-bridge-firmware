@@ -59,7 +59,7 @@ flowchart TB
   HK[Local protocol] -->|commands| ZF
   HK -->|configure| CZ[coord_zones: zones and documents]
   UP[Traffic from devices, and between them] --> ZF[zone_feed: reads it, sends commands again until answered]
-  UP --> AN[coord_answer: replies to each request]
+  UP --> AN[request_answer: replies to each request]
   UP --> CZ
   ZF -->|facts| ZM[Zone model and view]
   CZ -->|zone, measuring device, name| ZM
@@ -71,7 +71,7 @@ In `framework/coordinator/`, beside the local model and portable like it, reache
 
 | File | Job |
 | :--- | :--- |
-| `coord_answer` | Replies to a device's request |
+| `request_answer` | Replies to a device's request |
 | `coord_zones` | Zones: the edits, the two documents, and telling the devices |
 | `coord_clock` | The time |
 | `coord_sntp` | A time server's packets; the bridge's own |
@@ -133,12 +133,12 @@ So a network that ran on tado or tanoclo with this firmware can go to no server 
 - which device drives the boiler, and which the hot water, if any;
 - each device's temperature offset, `0140`: writing 0 would clear one the owner set (`:770-771`), and so would leaving it out, as a new document first empties the device's store (`:2697-2699`).
 
-**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`framework/model/local_learn.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
+**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`framework/model/system.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
 
 - Zones are watched for all devices, owners and offsets too. Owners are heard again after each restart, or kept with the zones once one was set up here.
 - The thermostat's `hvac/codes` comes about every 30 minutes, so its interface should be known within the hour.
 - **The offset** comes from a document, or from a valve's or thermostat's own reports. They carry the temperature with the offset and without (`012d`, `012e`), 0.01 to 0.03 °C off (`:2115`, `:2507`) **[D]**. Three reports in a row that agree on a tenth of a degree settle it.
-- **A wireless sensor's reports do not tell its offset.** freedo saw its two readings differ by up to 0.22 °C with none set (`:2634`) **[D]**. Without a document, the owner states it with `coord_zones_offset`, as the app shows it.
+- **A wireless sensor's reports do not tell its offset.** freedo saw its two readings differ by up to 0.22 °C with none set (`:2634`) **[D]**. Without a document, the owner states it with `zone_config_offset_set`, as the app shows it.
 - **The heat source** is the device that reads the circuit's document or reports `h/<home>/c/N/act`. The hot water is its own if its document or its requests name zone 0. If they do not for 50 minutes, a whole round of its hourly reads, there is none.
 - **The circuit's document** passes only after the thermostat got a new one of its own (`:639`), which may be long ago. A change of the thermostat's offset in the server's app and back makes that happen.
 - 0, 112, 200 and `7fff` name no boiler and are not taken as an interface. tanoclo lists 200 as a room unit that only measures. Such a thermostat stays on the missing list.
@@ -164,7 +164,7 @@ So a table of rules in the bridge, its own record of the wanted state and a deli
 
 ## Following the state and getting a command through (H6b)
 
-Built and host-tested 2026-12-22, not on hardware yet (`framework/model/zone_feed.h`) **[V host]**:
+Built and host-tested 2026-12-22, not on hardware yet (`framework/messaging/exchange.h`) **[V host]**:
 
 - **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the local framework.
 - **A command is sent again** until the owner answers: the same message after 10, 30, 70 and 150 s, given up after 230 s. Only the newest command of a zone waits. A turn of the dial or a server's write ends it, so an old target is never sent after a newer one. An answer of 5.03 means the device is reading its configuration, and the next try is a new message.
@@ -183,7 +183,7 @@ The repos answer whether that works. The handler for a push tests neither the se
 
 ## Zones and devices
 
-Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`framework/coordinator/coord_zones.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
+Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`framework/coordinator/zone_config.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
 
 | Document | Says |
 | :--- | :--- |
@@ -192,10 +192,10 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 
 | Command | What it does |
 | :--- | :--- |
-| `coord_zones_create`, `_rename`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
-| `coord_zones_assign` | Puts a device in a zone, out of the one it was in |
-| `coord_zones_measuring` | Chooses the measuring device |
-| `coord_zones_offset` | States a device's temperature offset, where it cannot be learned |
+| `zone_config_create`, `_rename`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
+| `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
+| `zone_config_measuring_set` | Chooses the measuring device |
+| `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
 
 - **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
 - **The wall thermostat that drives the boiler** has a record for every zone, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit reaches it, and the boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.

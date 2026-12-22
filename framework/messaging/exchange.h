@@ -1,10 +1,10 @@
-#ifndef ZONE_FEED_H
-#define ZONE_FEED_H
+#ifndef EXCHANGE_H
+#define EXCHANGE_H
 
 /* The local model fed from the traffic the bridge relays (docs/local-framework.md
  * "Beside a server"), whatever local protocol shows it. Nothing is sent: the
  * bridge reads the CoAP messages it passes between its devices and the server
- * anyway, and fills the model (framework/model/zone_model.h). Hardware independent; net task,
+ * anyway, and fills the model (framework/model/device.h). Hardware independent; net task,
  * called by src/session.c for each relayed message; host test tests/host/test_zone_feed.c.
  *
  * What is read (freedo docs/PROTOCOL.md, tado/tlv.go:260-380, freedo
@@ -41,7 +41,7 @@
  *     d/config              PUT: the whole document, as above
  *     the answers to the GETs above, by token.
  *   Also what the bridge must know to run the network with no server
- *   (framework/model/local_learn.h): the home, the devices' documents, the wall
+ *   (framework/model/system.h): the home, the devices' documents, the wall
  *   thermostat's h/<home>/hvac/codes and h/<home>/c/<N>/config.
  *   Of both, whether offline schedules are on for a device
  *   (model/devices.h).
@@ -52,37 +52,40 @@
  * Rooms take the name "Room <N>" until the bridge learns tado's names;
  * the Home app can rename them. */
 
-#include "zone_model.h"
+#include "model/device.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-void zone_feed_reset(void);
+void exchange_reset(void);
 
 /* A relayed uplink: ipv6 the device's link-local address, coap the CoAP
  * message. now_s is the net task's uptime in seconds. */
-void zone_feed_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s);
+void exchange_uplink_receive(const uint8_t  ipv6[16],
+                             const uint8_t *coap,
+                             size_t         len,
+                             uint32_t       now_s);
 /* A downlink relayed to the device at ipv6. */
-void zone_feed_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
+void exchange_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
 
 /* --- Kept over a restart ------------------------------------------------------------
  * Each zone's kind (6020: 1 a room, 2 the hot water) and the hot water's
  * zone number, so that after a restart the hot water's owner is not taken
  * into a room and the hot water switch has its zone before the cloud's
- * next write (framework/model/local_keep.h keeps them). The zones' blocks and
+ * next write (framework/storage/snapshot.h keeps them). The zones' blocks and
  * owners are not kept: a block from before a restart may be stale, and a
  * push must restate the zone as it is; the owner's next report or the
  * cloud's next write brings both again.
  *
  * A version byte, the hot water's zone (0 if none), then up to
- * ZONE_ROOMS_MAX + 1 pairs of zone and kind, the unused ones 0. */
-#define ZONE_FEED_SAVE_VERSION 1u
-#define ZONE_FEED_SAVE_LEN     (2u + 2u * (ZONE_ROOMS_MAX + 1u))
-void zone_feed_save(uint8_t out[ZONE_FEED_SAVE_LEN]);
+ * LOCAL_ZONES_MAX + 1 pairs of zone and kind, the unused ones 0. */
+#define EXCHANGE_SAVE_VERSION 1u
+#define EXCHANGE_SAVE_LEN     (2u + 2u * (LOCAL_ZONES_MAX + 1u))
+void exchange_save(uint8_t out[EXCHANGE_SAVE_LEN]);
 /* False, changing nothing, if it is not a record of this version or does
  * not hold together. A kind heard since the start is newer and stays. */
-bool zone_feed_load(const uint8_t *in, size_t len);
+bool exchange_load(const uint8_t *in, size_t len);
 
 /* --- Commands (docs/local-framework.md "Beside a server") ------------------------
  * A command goes to the zone's owner as a zone-plane push, CON PUT
@@ -105,7 +108,7 @@ bool zone_feed_load(const uint8_t *in, size_t len);
  * (none when off, PROTOCOL.md:352-357).
  *
  * The owner's answer (an ACK, by Message ID, or a response by token) is
- * the bridge's own and goes no further (zone_feed_answer()); a separate
+ * the bridge's own and goes no further (exchange_reply_receive()); a separate
  * response, a CON, gets the bridge's empty ACK.
  *
  * Without an answer the command is sent again, the same message, 10, 30, 70
@@ -119,11 +122,11 @@ bool zone_feed_load(const uint8_t *in, size_t len);
 
 /* Sends the command (framework/command.c). False, sending nothing, if
  * the zone has no known block or owner, or the port refused the push. */
-bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint32_t now_s);
+bool exchange_command_send(uint8_t zone, enum local_command what, int32_t value, uint32_t now_s);
 
-/* --- The scheduled target, with no server (framework/coordinator/coord_schedule.h) ----------
+/* --- The scheduled target, with no server (framework/coordinator/schedule.h) ----------
  * The part of a zone's state under a manual change: 61e0 and 6200. */
-struct zone_feed_program {
+struct exchange_program {
     bool    on;
     bool    c100_known;
     int16_t c100;
@@ -132,17 +135,20 @@ struct zone_feed_program {
     bool    settled; /* it is what the owner holds: no command waits, none was lost */
 };
 /* Zone 0 is the hot water. False if the zone's state is not known. */
-bool zone_feed_program_get(uint8_t zone, struct zone_feed_program *p);
+bool exchange_program_get(uint8_t zone, struct exchange_program *p);
 /* Writes it to the zone's owner as the cloud writes a block change, PUT
  * z/s?id=<N> with 6160 = 1 (home) and no 6440 (PROTOCOL.md:267-271): the
  * whole block, so a manual change is restated as it stands, or with resume
  * ends, 6240 = 0. While off, 6200 stays as it was. Sent again as a command
- * is. False, sending nothing, as zone_feed_command(). */
-bool zone_feed_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s);
+ * is. False, sending nothing, as exchange_command_send(). */
+bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s);
 
 /* An uplink before it is relayed: true if it answers one of the bridge's
  * pushes, which is then not relayed. */
-bool zone_feed_answer(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s);
+bool exchange_reply_receive(const uint8_t  ipv6[16],
+                            const uint8_t *coap,
+                            size_t         len,
+                            uint32_t       now_s);
 
 /* --- What the devices push to the bridge ---------------------------------------
  * Each device of a zone also pushes every change to the bridge itself
@@ -152,7 +158,7 @@ bool zone_feed_answer(const uint8_t ipv6[16], const uint8_t *coap, size_t len, u
  * device's can be an older block it still holds (PROTOCOL.md:1473-1479).
  * While a command waits for its answer, a block of the owner's without it
  * is such an older one too. */
-void zone_feed_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s);
+void exchange_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_s);
 
 /* Every pass of the net task's loop: sends the commands again that are due.
  * With ask, as there is no server whose answers would tell, it also reads a
@@ -160,33 +166,33 @@ void zone_feed_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uin
  * do (PROTOCOL.md:1420-1422), when the bridge does not know it: after a
  * start, or after a command was given up. One zone at a time, three tries a
  * minute apart, then hourly. */
-void zone_feed_poll(uint32_t now_s, bool ask);
+void exchange_poll(uint32_t now_s, bool ask);
 
-/* --- Zones set up here (framework/coordinator/coord_zones.h) --------------------------
+/* --- Zones set up here (framework/coordinator/zone_config.h) --------------------------
  * The devices, a bit per slot, whose zone and role the bridge decides: until
  * a device has read them it still reports as its old zone's, which then
  * moves nothing in the model. */
-void zone_feed_placed(uint64_t devs);
+void exchange_zones_read(uint64_t devs);
 /* A zone's state as its owner's read gets it (PROTOCOL.md:1285-1300); 0 if
  * it is not known. */
-#define ZONE_FEED_BLOCK_MAX 48u
-size_t zone_feed_block(uint8_t zone, uint8_t out[ZONE_FEED_BLOCK_MAX]);
+#define EXCHANGE_BLOCK_MAX 48u
+size_t exchange_state_get(uint8_t zone, uint8_t out[EXCHANGE_BLOCK_MAX]);
 /* A new zone's: a room, on, at 20 C. False if the number is the hot
  * water's or there is no space. */
-bool zone_feed_block_new(uint8_t zone);
+bool exchange_state_create(uint8_t zone);
 /* The hot water's zone, 0 on the air (PROTOCOL.md:376), as its number here:
  * 0 means none. */
-#define ZONE_FEED_HOT_WATER (ZONE_NUM_MAX + 1u)
-void zone_feed_block_drop(uint8_t zone);
+#define EXCHANGE_HOT_WATER (LOCAL_ZONE_NUMBER_MAX + 1u)
+void exchange_state_delete(uint8_t zone);
 
 /* For the log, since the start. */
-struct zone_feed_counts {
+struct exchange_counts {
     uint32_t pushes;   /* of an owner, read */
     uint32_t resent;   /* commands sent again */
     uint32_t given_up; /* commands never answered, or refused */
     uint32_t asked;    /* zone states asked for */
     uint32_t told;     /* ... and answered with one */
 };
-const struct zone_feed_counts *zone_feed_counts(void);
+const struct exchange_counts *exchange_counts(void);
 
 #endif

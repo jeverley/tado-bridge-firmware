@@ -30,8 +30,8 @@ void local_protocol_address_changed(void);
 /* Radio task, a reset: asks the net task to clear the local protocol's
  * keys and pairings and to stop it. What the owner pairs with, such as a
  * code on a label, stays. With everything, as for a factory reset, what the local
- * framework keeps goes too (model/local_keep.h): the zones, what was learned
- * about the devices, and the time zone. Once local_kvs_reset_applied(),
+ * framework keeps goes too (storage/snapshot.h): the zones, what was learned
+ * about the devices, and the time zone. Once local_kvs_reset_is_applied(),
  * framework_reset() finishes it. */
 void local_protocol_reset_request(bool everything);
 

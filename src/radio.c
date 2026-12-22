@@ -92,7 +92,7 @@
 
 #if LOCAL_FRAMEWORK
 #include "framework.h"
-#define FRAMEWORK_DUE(now) framework_flash_due((uint32_t)(now))
+#define FRAMEWORK_DUE(now) framework_flash_is_due((uint32_t)(now))
 #else
 #define FRAMEWORK_DUE(now) false
 #endif
@@ -647,7 +647,7 @@ void radio_task_run(void) {
      * etag_ready(). Reads only. */
     etag_flash_boot(flash_ok);
 #if LOCAL_FRAMEWORK
-    /* The net task waits for it (local_kvs_ready()). Reads only. */
+    /* The net task waits for it (local_kvs_is_ready()). Reads only. */
     framework_flash_boot(flash_ok);
 #endif
     /* Before network_boot(), which binds it to the network (#61). Reads
@@ -819,7 +819,7 @@ void radio_task_run(void) {
             devlist_flash_run((uint32_t)now, pairing);
         }
 #if LOCAL_FRAMEWORK
-        if (framework_flash_due((uint32_t)now) && flash_quiet()) {
+        if (framework_flash_is_due((uint32_t)now) && flash_quiet()) {
             framework_flash_run((uint32_t)now);
         }
 #endif

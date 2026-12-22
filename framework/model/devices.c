@@ -1,10 +1,10 @@
 /* The devices behind the model's slots (framework/model/devices.h). */
-#include "devices.h"
+#include "model/devices.h"
 
 #include "framework_internal.h"
 #include "framework_port.h"
-#include "local_learn.h"
-#include "zone_model.h"
+#include "model/device.h"
+#include "model/system.h"
 
 #include <string.h>
 
@@ -13,10 +13,10 @@ static uint64_t seen_gen, seen_valid;
 /* The offline schedule enable last logged, for the slots in offline_known. */
 static uint64_t offline_on, offline_known;
 
-int device_slot(const uint8_t iid[8]) {
-    for (unsigned i = 0; i < ZONE_DEVICES_MAX; i++) {
+int device_slot_find(const uint8_t iid[8]) {
+    for (unsigned i = 0; i < LOCAL_DEVICES_MAX; i++) {
         struct port_device d;
-        if (!port_device(i, &d) || memcmp(d.iid, iid, 8) != 0) {
+        if (!port_device_get(i, &d) || memcmp(d.iid, iid, 8) != 0) {
             continue;
         }
         if (d.removed) {
@@ -24,8 +24,8 @@ int device_slot(const uint8_t iid[8]) {
         }
         uint64_t bit = (uint64_t)1 << i;
         if ((seen_valid & bit) && ((seen_gen & bit) != 0) != d.gen) {
-            zone_model_device_clear((uint8_t)i);
-            local_learn_device_clear((uint8_t)i);
+            device_clear((uint8_t)i);
+            system_device_clear((uint8_t)i);
             offline_known &= ~bit;
         }
         seen_valid |= bit;
@@ -35,9 +35,9 @@ int device_slot(const uint8_t iid[8]) {
     return -1;
 }
 
-bool device_iid(uint8_t dev, uint8_t iid[8]) {
+bool device_iid_get(uint8_t dev, uint8_t iid[8]) {
     struct port_device d;
-    if (dev >= ZONE_DEVICES_MAX || !port_device(dev, &d) || d.removed) {
+    if (dev >= LOCAL_DEVICES_MAX || !port_device_get(dev, &d) || d.removed) {
         return false;
     }
     /* The slot went to another device, which has not spoken yet: what the
@@ -50,29 +50,29 @@ bool device_iid(uint8_t dev, uint8_t iid[8]) {
     return true;
 }
 
-void device_serial_get(uint8_t dev, uint8_t packed[8]) {
+void device_packed_serial_get(uint8_t dev, uint8_t packed[8]) {
     struct port_device d;
-    if (dev < ZONE_DEVICES_MAX && port_device(dev, &d)) {
+    if (dev < LOCAL_DEVICES_MAX && port_device_get(dev, &d)) {
         memcpy(packed, d.serial, 8);
     } else {
         memset(packed, 0, 8);
     }
 }
 
-void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
+void device_packed_serial_set(uint8_t dev, const uint8_t packed[8]) {
     uint8_t iid[8];
-    if (device_iid(dev, iid)) {
-        port_device_serial(dev, iid, packed);
+    if (device_iid_get(dev, iid)) {
+        port_device_serial_set(dev, iid, packed);
     }
 }
 
-void device_gens_get(uint8_t out[8]) {
+void device_generations_get(uint8_t out[8]) {
     for (unsigned i = 0; i < 8u; i++) {
         out[i] = (uint8_t)(seen_gen >> (8u * i));
     }
 }
 
-void device_gens_set(const uint8_t in[8]) {
+void device_generations_set(const uint8_t in[8]) {
     seen_gen = 0;
     for (unsigned i = 0; i < 8u; i++) {
         seen_gen |= (uint64_t)in[i] << (8u * i);
@@ -80,8 +80,8 @@ void device_gens_set(const uint8_t in[8]) {
     seen_valid = ~(uint64_t)0;
 }
 
-void device_offline(uint8_t dev, bool on) {
-    if (dev >= ZONE_DEVICES_MAX) {
+void device_offline_set(uint8_t dev, bool on) {
+    if (dev >= LOCAL_DEVICES_MAX) {
         return;
     }
     uint64_t bit = (uint64_t)1 << dev;
@@ -92,6 +92,6 @@ void device_offline(uint8_t dev, bool on) {
     offline_on = on ? offline_on | bit : offline_on & ~bit;
     framework_log("local: device %u (zone %u): offline schedules (02b3) %s",
                   (unsigned)dev,
-                  (unsigned)zone_model_device(dev)->zone,
+                  (unsigned)local_device_get(dev)->zone,
                   on ? "on" : "off");
 }

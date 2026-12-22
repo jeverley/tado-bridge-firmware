@@ -1,5 +1,5 @@
-/* The zones' schedules in the external flash (framework/coordinator/schedule_store.h). */
-#include "schedule_store.h"
+/* The zones' schedules in the external flash (framework/storage/schedule_store.h). */
+#include "storage/schedule_store.h"
 
 #include "framework_port.h"
 
@@ -131,13 +131,13 @@ static bool save(bool *erased) {
     return true;
 }
 
-bool schedule_store_due(void) {
+bool schedule_store_is_due(void) {
     return __atomic_load_n(&state, __ATOMIC_ACQUIRE) != 0;
 }
 
 bool schedule_store_run(void) {
     bool erased = false;
-    if (!schedule_store_due()) {
+    if (!schedule_store_is_due()) {
         return false;
     }
     const struct slot *s = &slots[job.slot];
@@ -162,7 +162,7 @@ static bool blank(unsigned sector) {
     return true;
 }
 
-bool schedule_store_erase_all(void) {
+bool schedule_store_erase(void) {
     bool ok = flash;
     port_flash_open(PORT_AREA_SCHEDULES);
     for (unsigned i = 0; i < 2u * SCHEDULE_STORE_SLOTS && flash; i++) {
@@ -176,19 +176,19 @@ bool schedule_store_erase_all(void) {
 }
 
 /* --- Net task --------------------------------------------------------------------- */
-bool schedule_store_ready(void) {
+bool schedule_store_is_ready(void) {
     return __atomic_load_n(&ready, __ATOMIC_ACQUIRE);
 }
 
-bool schedule_store_busy(void) {
-    return schedule_store_due();
+bool schedule_store_is_busy(void) {
+    return schedule_store_is_due();
 }
 
-uint8_t schedule_store_zone(unsigned slot) {
+uint8_t schedule_store_zone_get(unsigned slot) {
     return slots[slot].zone;
 }
 
-uint8_t *schedule_store_payload(void) {
+uint8_t *schedule_store_payload_get(void) {
     return rec + SCHEDULE_STORE_HDR;
 }
 
@@ -207,7 +207,7 @@ void schedule_store_write(unsigned slot, size_t n) {
     post(slot, true, n);
 }
 
-bool schedule_store_ok(size_t *n) {
+bool schedule_store_is_ok(size_t *n) {
     *n = job.ok ? job.n : 0u;
     return job.ok;
 }

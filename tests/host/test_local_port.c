@@ -5,7 +5,7 @@
 #include "command.c"
 
 #include "model/devices.h"
-#include "model/zone_model.h"
+#include "model/device.h"
 
 #include "test.h"
 
@@ -14,16 +14,16 @@
 /* --- Fakes ------------------------------------------------------------------ */
 static unsigned pushed, resumed;
 
-uint32_t framework_ms(void) {
+uint32_t framework_ms_get(void) {
     return 5000;
 }
-uint32_t framework_seconds(void) {
+uint32_t framework_seconds_get(void) {
     return 5;
 }
 void framework_log(const char *fmt, ...) {
     (void)fmt;
 }
-bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint32_t now_s) {
+bool exchange_command_send(uint8_t zone, enum local_command what, int32_t value, uint32_t now_s) {
     (void)zone;
     (void)what;
     (void)value;
@@ -32,7 +32,7 @@ bool zone_feed_command(uint8_t zone, enum zone_command what, int32_t value, uint
     return true;
 }
 #if FRAMEWORK_COORDINATOR
-bool zone_feed_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
+bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
     (void)zone;
     (void)on;
     (void)c100;
@@ -40,18 +40,18 @@ bool zone_feed_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uin
     (void)now_s;
     return true;
 }
-enum coord_schedule_rc coord_schedule_resume(uint8_t zone, uint32_t now_ms) {
+enum schedule_rc schedule_resume(uint8_t zone, uint32_t now_ms) {
     (void)zone;
     (void)now_ms;
     resumed++;
-    return COORD_SCHEDULE_OK;
+    return SCHEDULE_OK;
 }
 #endif
-void device_serial_get(uint8_t dev, uint8_t packed[8]) {
+void device_packed_serial_get(uint8_t dev, uint8_t packed[8]) {
     (void)dev;
     memset(packed, 0, 8);
 }
-void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
+void device_packed_serial_set(uint8_t dev, const uint8_t packed[8]) {
     (void)dev;
     (void)packed;
 }
@@ -59,23 +59,23 @@ void device_serial_set(uint8_t dev, const uint8_t packed[8]) {
 /* --- Test ------------------------------------------------------------------- */
 int main(void) {
     const bool sends = FRAMEWORK_SEND;
-    zone_model_reset();
-    CHECK(zone_model_room_add(3, "Lounge") != NULL);
-    CHECK(zone_model_set_setpoint(3, 2000) && zone_model_set_mode(3, true));
-    CHECK(zone_model_set_follows(3, true));
+    model_reset();
+    CHECK(zone_add(3, "Lounge") != NULL);
+    CHECK(zone_target_set(3, 2000) && zone_mode_set(3, true));
+    CHECK(zone_follows_set(3, true));
 
-    CHECK(zone_model_command(3, ZONE_CMD_SETPOINT, 2300) == sends);
-    CHECK_EQ(zone_model_room(3)->setpoint_c100, sends ? 2300 : 2000);
-    CHECK(zone_model_room(3)->follows == !sends);
-    CHECK(zone_model_command(3, ZONE_CMD_MODE, 0) == sends);
-    CHECK(zone_model_room(3)->heat == !sends);
+    CHECK(local_command_send(3, LOCAL_COMMAND_TARGET, 2300) == sends);
+    CHECK_EQ(local_zone_get(3)->target_c100, sends ? 2300 : 2000);
+    CHECK(local_zone_get(3)->follows == !sends);
+    CHECK(local_command_send(3, LOCAL_COMMAND_MODE, 0) == sends);
+    CHECK(local_zone_get(3)->heat == !sends);
     CHECK_EQ(pushed, sends ? 2 : 0);
 
     /* Back to the schedule: only the bridge's own, with no server. */
     const bool resumes = sends && FRAMEWORK_COORDINATOR;
-    CHECK(zone_model_set_follows(3, false));
-    CHECK(zone_model_command(3, ZONE_CMD_RESUME, 0) == resumes);
-    CHECK(zone_model_room(3)->follows == resumes);
+    CHECK(zone_follows_set(3, false));
+    CHECK(local_command_send(3, LOCAL_COMMAND_RESUME, 0) == resumes);
+    CHECK(local_zone_get(3)->follows == resumes);
     CHECK_EQ(resumed, resumes ? 1 : 0);
     CHECK_EQ(pushed, sends ? 2 : 0);
     return TEST_REPORT("test_local_port");

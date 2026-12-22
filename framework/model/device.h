@@ -8,7 +8,7 @@
  * The facts of the local model: the rooms, their devices and the hot water
  * as tado reports them (docs/local-framework.md "The local framework"). Each value is
  * kept once, here: the reports the bridge relays fill it in
- * (framework/model/zone_feed.h), the local protocol's read callbacks read it,
+ * (framework/messaging/exchange.h), the local protocol's read callbacks read it,
  * and each change sets a bit that the net task turns into an event (for
  * HomeKit, a HomeKit event). Nothing here knows the protocol, so another
  * local protocol, such as Matter, reads the same facts, and they could as
@@ -23,15 +23,15 @@
  * is worked out rather than reported, because it needs a memory of past
  * reports ("Battery" below); the readings it comes from stay beside it.
  *
- * The zone view (framework/model/zone_view.h) works out from these what a room
+ * The zone view (framework/model/zone.h) works out from these what a room
  * shows (its temperature, humidity, demand and heating, kept in struct
- * zone_room beside the facts so that a read costs nothing), which rooms
+ * local_zone beside the facts so that a read costs nothing), which rooms
  * and devices are shown, and the devices' names.
  *
  * Devices are kept by the device list's slot (src/devlist.h), so no EUI-64
  * is copied here, nor tado's serial, which the device list keeps over a
- * restart (device_serial_get()). Each costs 12 bytes;
- * ZONE_DEVICES_MAX matches the device list's STORE_DEVLIST_MAX.
+ * restart (device_packed_serial_get()). Each costs 12 bytes;
+ * LOCAL_DEVICES_MAX matches the device list's STORE_DEVLIST_MAX.
  *
  * Net task only. Hardware independent (tests/host/test_zone_model.c). */
 
@@ -44,7 +44,7 @@
 /* Battery, after freedo (tado/battery.go, tado/config.go:298-349, Apache
  * 2.0; freedo 2f598cc). A device reports its battery in mV in tag 0x0162
  * of its d/<serial>/sen uplink. The level is linear per cell from
- * ZONE_BATTERY_EMPTY_MV (0 %) to ZONE_BATTERY_FULL_MV (100 %): 2 AA in a
+ * DEVICE_BATTERY_EMPTY_MV (0 %) to DEVICE_BATTERY_FULL_MV (100 %): 2 AA in a
  * valve, 3 AAA in the wall thermostat and the sensor (freedo
  * tado/config.go:309). The highest reading counts, as one valve was seen
  * to dip 87 to 142 mV for minutes; freedo takes the highest of the last
@@ -59,62 +59,62 @@
  * reports only normal or low to its app. The level is kept with the facts
  * all the same: it needs the period's peaks and the low mark's hysteresis
  * as reports come in, and no consumer should work from the raw mV, which
- * dips under motor load. The peaks stay in struct zone_device for one
+ * dips under motor load. The peaks stay in struct local_device for one
  * that wants another curve. */
-#define ZONE_BATTERY_EMPTY_MV 1100u /* a cell */
-#define ZONE_BATTERY_FULL_MV  1500u
-#define ZONE_BATTERY_HYST_MV  50u
-#define ZONE_BATTERY_UNIT_MV  20u /* stored in a byte: up to 5100 mV */
-#define ZONE_BATTERY_PERIOD_S 10800u
+#define DEVICE_BATTERY_EMPTY_MV 1100u /* a cell */
+#define DEVICE_BATTERY_FULL_MV  1500u
+#define DEVICE_BATTERY_HYST_MV  50u
+#define DEVICE_BATTERY_UNIT_MV  20u /* stored in a byte: up to 5100 mV */
+#define DEVICE_BATTERY_PERIOD_S 10800u
 
 /* Empties the model. */
-void zone_model_reset(void);
+void model_reset(void);
 
 /* --- Rooms ------------------------------------------------------------------------ */
 /* Adds the zone (or renames it, if known) and returns it; NULL if zone is
- * 0 or above ZONE_NUM_MAX, or all ZONE_ROOMS_MAX are taken by rooms that
+ * 0 or above LOCAL_ZONE_NUMBER_MAX, or all LOCAL_ZONES_MAX are taken by rooms that
  * have devices. A room keeps its slot (a local protocol's accessory id may
  * follow it); a room with no device is given up when a new zone needs its
  * slot, and the slot's generation then flips. */
-struct zone_room *zone_model_room_add(uint8_t zone, const char *name);
+struct local_zone *zone_add(uint8_t zone, const char *name);
 /* Gives the room up. Its number may name another room later, which is then
  * a new one to the local protocol. */
-void zone_model_room_remove(uint8_t zone);
+void zone_remove(uint8_t zone);
 
 /* From the reports. A value that does not change sets no bit. False if the
  * zone is unknown. */
-bool zone_model_set_setpoint(uint8_t zone, int16_t c100);
-bool zone_model_set_mode(uint8_t zone, bool heat);
+bool zone_target_set(uint8_t zone, int16_t c100);
+bool zone_mode_set(uint8_t zone, bool heat);
 /* Whether it follows its schedule: never with a server, which has the schedule. */
-bool zone_model_set_follows(uint8_t zone, bool follows);
-/* The zone's owner, which measures for it (framework/model/zone_feed.h). */
-bool zone_model_set_measuring(uint8_t zone, uint8_t dev);
+bool zone_follows_set(uint8_t zone, bool follows);
+/* The zone's owner, which measures for it (framework/messaging/exchange.h). */
+bool zone_measuring_set(uint8_t zone, uint8_t dev);
 /* The zone temperature 4060 of a report, 0.01 °C. */
-bool zone_model_set_zone_temp(uint8_t zone, int16_t c100);
+bool zone_temp_set(uint8_t zone, int16_t c100);
 
 /* --- Devices ---------------------------------------------------------------------- */
 /* The device is of this kind and belongs to the zone (0: to none). Its
- * readings stay; its valve moves with it. False if dev >= ZONE_DEVICES_MAX. */
-bool zone_model_device_set(uint8_t dev, uint8_t zone, enum zone_kind kind);
+ * readings stay; its valve moves with it. False if dev >= LOCAL_DEVICES_MAX. */
+bool device_zone_set(uint8_t dev, uint8_t zone, enum local_device_kind kind);
 /* Forget the device's kind, room and readings: its slot now holds another
- * device (src/devlist.h, a slot reused). False if dev >= ZONE_DEVICES_MAX. */
-bool zone_model_device_clear(uint8_t dev);
+ * device (src/devlist.h, a slot reused). False if dev >= LOCAL_DEVICES_MAX. */
+bool device_clear(uint8_t dev);
 
-/* From the reports. False if dev >= ZONE_DEVICES_MAX. */
-bool zone_model_device_temp(uint8_t dev, int16_t c100);
-bool zone_model_device_humidity(uint8_t dev, uint16_t p100);
+/* From the reports. False if dev >= LOCAL_DEVICES_MAX. */
+bool device_temp_set(uint8_t dev, int16_t c100);
+bool device_humidity_set(uint8_t dev, uint16_t p100);
 /* Tag 0x0162 of the device's sen uplink, mV; now_s any clock in seconds
  * that runs on (the net task's uptime). */
-bool zone_model_device_battery_mv(uint8_t dev, uint16_t mv, uint32_t now_s);
+bool device_battery_set(uint8_t dev, uint16_t mv, uint32_t now_s);
 /* Tag 0x01a3 of the device's err uplink. */
-bool zone_model_device_fault_word(uint8_t dev, uint32_t word);
-/* A new period (ZONE_BATTERY_PERIOD_S) starts once now_s reaches it; also
- * done by zone_model_device_battery_mv(). */
-void zone_model_battery_tick(uint32_t now_s);
+bool device_fault_set(uint8_t dev, uint32_t word);
+/* A new period (DEVICE_BATTERY_PERIOD_S) starts once now_s reaches it; also
+ * done by device_battery_set(). */
+void device_battery_update(uint32_t now_s);
 /* Tag 40a0 of a report of the device, 0-100 % (above 100 reads as 100).
  * The room's demand and heating follow it if the device is the room's
  * measuring device, or the room has none known. */
-bool zone_model_device_demand(uint8_t dev, uint8_t pct);
+bool device_demand_set(uint8_t dev, uint8_t pct);
 
 /* tado's serial, as the device names itself in its own d/<serial>/...
  * requests: VA, RU or SU and 9 to 11 of 0-9 A-Z (freedo tado/tlv.go:60),
@@ -124,17 +124,17 @@ bool zone_model_device_demand(uint8_t dev, uint8_t pct);
  * (model/devices.h), which keeps it over a restart (src/store.h, device list version 3). False
  * for one of another form, which is not kept, or one already
  * kept. The serial is part of the configuration
- * (zone_view_config_hash()), as a protocol shows it in the device's name, so it changes the
+ * (local_layout_hash_get()), as a protocol shows it in the device's name, so it changes the
  * configuration once per device: when it is first heard, not after every restart. */
-bool zone_model_device_set_serial(uint8_t dev, const char *serial);
+bool device_serial_set(uint8_t dev, const char *serial);
 
 /* --- Hot water -------------------------------------------------------------------- */
-void zone_model_hot_water_add(void);
-bool zone_model_set_hot_water(bool on);
+void zone_hot_water_add(void);
+bool zone_hot_water_set(bool on);
 
 /* --- Layout ----------------------------------------------------------------------- */
 /* A room the bridge learned of by its zone number: "Room <N>" until tado's
- * names are known (framework/model/zone_feed.h). NULL if ZONE_ROOMS_MAX are used. */
-struct zone_room *zone_model_room_ensure(uint8_t zone);
+ * names are known (framework/messaging/exchange.h). NULL if LOCAL_ZONES_MAX are used. */
+struct local_zone *zone_ensure(uint8_t zone);
 
 #endif

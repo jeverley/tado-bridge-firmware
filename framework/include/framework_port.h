@@ -44,16 +44,16 @@ void port_unlock(void);
 /* --- The device list: slots 0 to 63, kept over a restart --------------------- */
 struct port_device {
     uint8_t iid[8];    /* the interface identifier, its address in the network */
-    uint8_t serial[8]; /* packed (model/zone_model.h); all 0 if not known */
+    uint8_t serial[8]; /* packed (model/device.h); all 0 if not known */
     bool    removed;   /* it has left the home */
     bool    gen;       /* flips each time the slot goes to another device */
 };
 /* False if the slot is empty or cannot be read. The framework's task. */
-bool port_device(unsigned slot, struct port_device *out);
+bool port_device_get(unsigned slot, struct port_device *out);
 /* The device named its serial. It may be kept a moment later, or dropped if
  * the slot has gone to another device or there is no room for it now: the
  * framework gives it again with the device's next report. */
-void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
+void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
 
 /* --- Radio ------------------------------------------------------------------- */
 /* Queues a CoAP message to a device, from the bridge itself: a request goes
@@ -61,16 +61,16 @@ void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t seria
  * datagram. Only to a device of our own network; false otherwise, or if the
  * queue is full. */
 #define PORT_SEND_MAX (FRAMEWORK_COORDINATOR ? 155u : 96u) /* the longest len */
-bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
+bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
 /* Of cryptographic quality. */
-void port_random(uint8_t *out, size_t n);
+void port_random_get(uint8_t *out, size_t n);
 
 /* --- For people -------------------------------------------------------------- */
 /* A line for the log, without its line end. Either task. It never holds a
  * serial, a key or the home's number. */
-void port_log(const char *line);
+void port_log_write(const char *line);
 /* What the status page says of the image (framework/include/status_page.h). */
 struct status_page_image;
-void port_image(struct status_page_image *out);
+void port_image_get(struct status_page_image *out);
 
 #endif

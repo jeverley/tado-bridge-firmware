@@ -422,7 +422,7 @@ endif()
 if(SERVER_MODE_NONE_DEF AND NOT LOCAL_FRAMEWORK_DEF)
     message(FATAL_ERROR "SERVER_MODE=none needs LOCAL_FRAMEWORK=1")
 endif()
-# Its commands pushed to the zone's owner (framework/model/zone_feed.h
+# Its commands pushed to the zone's owner (framework/messaging/exchange.h
 # "Commands"); 0 logs and refuses them. `make LOCAL_SEND=1`.
 set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
 if(NOT LOCAL_SEND MATCHES "^[01]$")
@@ -551,7 +551,7 @@ add_executable(${BINARY}
     ../src/entropy.c
     ../src/rng.c
     ../src/mbed_heap.c
-    ../framework/coap/coap.c
+    ../framework/messaging/coap.c
     ../src/bridge_cmd.c
     ../src/members.c
     ../src/session_req.c
@@ -592,12 +592,12 @@ add_executable(${BINARY}
 # The server session, or with no server what stands in for it.
 if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
-        ../framework/coordinator/coord_answer.c
-        ../framework/coordinator/coord_zones.c
-        ../framework/coordinator/coord_tz.c
-        ../framework/coordinator/coord_schedule.c
-        ../framework/coordinator/schedule_store.c
-        ../framework/coordinator/coord_clock.c
+        ../framework/coordinator/request.c
+        ../framework/coordinator/zone_config.c
+        ../framework/coordinator/time_zone.c
+        ../framework/coordinator/schedule.c
+        ../framework/storage/schedule_store.c
+        ../framework/coordinator/utc_clock.c
         ../src/local/coord_sntp.c
         ../src/local/coord_port.c
         ../src/update_direct/coord_update.c
@@ -630,12 +630,12 @@ if(LOCAL_FRAMEWORK_DEF)
         ../framework/local.c
         ../framework/local_configure.c
         ../framework/model/devices.c
-        ../framework/model/local_keep.c
-        ../framework/model/local_kvs.c
-        ../framework/model/local_learn.c
-        ../framework/model/zone_feed.c
-        ../framework/model/zone_model.c
-        ../framework/model/zone_view.c
+        ../framework/storage/snapshot.c
+        ../framework/storage/kvs.c
+        ../framework/model/system.c
+        ../framework/messaging/exchange.c
+        ../framework/model/device.c
+        ../framework/model/zone.c
         ../framework/status/status_page.c
         ../src/local/local_port.c
         ../src/local/no_protocol.c

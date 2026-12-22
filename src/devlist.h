@@ -212,7 +212,7 @@ struct devlist_slot {
 };
 bool devlist_slot(unsigned i, struct devlist_slot *out);
 /* The device in slot i, with this interface identifier, names itself with
- * this packed serial (framework/model/zone_feed.c, from its d/<serial>/...
+ * this packed serial (framework/messaging/exchange.c, from its d/<serial>/...
  * uplinks): handed to the radio task, which keeps it with the entry
  * (devlist_poll()). False if the handover is full (DEVLIST_SERIAL_QUEUE);
  * the device's next uplink tries again. A serial for a slot that since

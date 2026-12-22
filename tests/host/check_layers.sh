@@ -13,12 +13,12 @@ refuse() {
     found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"[^\"]*($3)" "$2")
     [ -z "$found" ] || { echo "check_layers: $1:"; echo "$found"; fail=1; }
 }
-model='model/|local_(kvs|keep|learn)\.h|zone_(feed|internal|model|view)\.h|devices\.h'
-coordinator='coordinator/|coord_(answer|clock|schedule|tz|zones)\.h|schedule_store\.h'
-refuse "the firmware may use only framework/include" "$root/src" \
-    "$model|$coordinator|framework_(internal|crc32)\.h|framework/"
-refuse "the status page may use only framework/include" "$root/framework/status" \
-    "$model|$coordinator|framework_(internal|crc32)\.h"
-refuse "the local model may not use the coordinator" "$root/framework/model" "$coordinator"
+inside='(model|messaging|coordinator|storage)/|framework_(internal|crc32)\.h'
+coordinator='coordinator/'
+refuse "the firmware may use only framework/include" "$root/src" "$inside|framework/"
+refuse "the status page may use only framework/include" "$root/framework/status" "$inside"
+for part in model messaging storage; do
+    refuse "$part may not use the coordinator" "$root/framework/$part" "$coordinator"
+done
 [ "$fail" = 0 ] && echo "check_layers: the layers hold"
 exit "$fail"

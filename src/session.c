@@ -1363,7 +1363,7 @@ static void on_message(const uint8_t *d, size_t n) {
         }
 #if LOCAL_FRAMEWORK
         /* The framework reads the zone state the server writes (framework/include/framework.h). */
-        framework_downlink(d + 3, d + FRAME_HDR, clen);
+        framework_downlink_receive(d + 3, d + FRAME_HDR, clen);
 #endif
         bool queued = link_downlink_put(d, FRAME_HDR + clen);
         radio_notify_link();
@@ -1524,7 +1524,7 @@ static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
 /* The framework's own message to a device (framework/include/framework_port.h): the
  * bridge's own downlink, through the radio task's queue as the cloud's are,
  * and only to a device of our network (src/members.h). */
-bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
     uint8_t         f[FRAME_HDR + PORT_SEND_MAX];
     struct coap_msg m;
     if (len > sizeof f - FRAME_HDR || !coap_parse(coap, len, &m)) {
@@ -1576,7 +1576,7 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
         /* The answer to a message of the framework's own is not relayed:
          * the server never sent that request. */
         if (n >= FRAME_HDR && cl <= n - FRAME_HDR
-            && framework_uplink(msg + 3, msg + FRAME_HDR, cl, now_ms())) {
+            && framework_uplink_receive(msg + 3, msg + FRAME_HDR, cl, now_ms())) {
             return true;
         }
     }
@@ -1632,7 +1632,7 @@ void session_log_minute(void) {
     down_fw = up_fw = own_fw = 0;
 #endif
 #if LOCAL_FRAMEWORK
-    framework_log_minute();
+    framework_minute_log();
 #endif
 }
 
