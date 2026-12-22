@@ -50,8 +50,8 @@ flowchart TB
 
 ```text
 bridge/
-  CMakeLists.txt        step 3: a component under ESP-IDF
-  LICENSE, NOTICE       step 4
+  CMakeLists.txt        step 4: a component under ESP-IDF
+  LICENSE, NOTICE       step 5
   include/
     bridge.h            what HomeKit, Matter or a page uses
     bridge_network.h    what the firmware calls
@@ -78,8 +78,8 @@ bridge/
     snapshot            saving and restoring the model
     schedule_store      weekly schedules
   status/               status_page
-  tests/                step 3: the host tests, with a board made of plain RAM
-  docs/                 step 4: bridge.md, schedules.md, the shared part of coordinator.md
+  tests/                step 4: the host tests, with a board made of plain RAM
+  docs/                 step 5: bridge.md, schedules.md, the shared part of coordinator.md
 ```
 
 The folder says what kind of work it is, and the file says what it is about. The model, messaging and storage are in every image with the framework, but for the weekly schedules, which only an image with no server has. None of them uses the coordinator. `tests/host/check_layers.sh` checks that.
@@ -230,7 +230,7 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 
 ## Where this is going
 
-A target, not built (fork owner, 2026-12-22). It takes the code further from upstream, which the fork owner accepts.
+**The framework does the relaying.** Today the firmware passes messages between a server and the devices, around the framework, which gets a copy. In the target every message goes through the framework. A target, not built (fork owner, 2026-12-22). It takes the code further from upstream, which the fork owner accepts.
 
 Something has to answer the devices: a server, or the framework's own coordinator, never both. Those are two choices for one role. HomeKit and Matter have another: they read, command and configure. So a server becomes something that plugs into the framework too, at an interface of its own.
 
@@ -261,7 +261,13 @@ void bridge_server_receive(const uint8_t iid[8], const uint8_t *coap, size_t len
 
 A repository of its own would have the framework in `bridge/`, and beside it `protocols/` (HomeKit, Matter), `servers/` (tado, tanoclo: sign-in, TLS, WebSocket) and `boards/` (STM32, ESP32).
 
-This firmware does not need the new interface: its relay works, and there is no bridge to try a change on. It starts with the ESP32's code, which has no relay yet.
+On this bridge, as proposed:
+
+- **An image with the framework** relays through it. The sign-in, TLS and WebSocket stay in `src/session.c`, `src/tls.c` and `src/ws.c`, which plug in through `bridge_server.h`.
+- **The default image** keeps the relay it has, so there is always a known version to go back to.
+- **The host tests** must show that each message reaches the server and the devices byte for byte as before. It then needs a review, and a run on a real bridge before anyone relies on it.
+
+It comes before the HomeKit branch moves to the new layout, so that the branch moves once.
 
 ## Licences
 
@@ -271,8 +277,9 @@ This repository's MIT licence and copyright notice go with the files. `bridge/mo
 
 1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `bridge_network.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_bridge.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
 2. **Move the files. Built 2026-12-22 [V host].** Into `bridge/` as renames, with only the includes and the build files changed, so that the history follows them. The firmware's include path has only `bridge/include/`, so it cannot use what is behind it. The framework builds without `src/`. Not run on hardware.
-3. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
-4. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
+3. **Relay through the framework**, in images that have it ("Where this is going"). Not started.
+4. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
+5. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
 After step 2 the files were sorted into the layout above, with no change in what they do or keep (2026-12-22) **[V host]**. A second review compared the code before and after and found the same three images safe to flash. The whole then took the name "bridge framework", before that "local framework", as names only.
 
