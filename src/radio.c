@@ -771,6 +771,7 @@ void radio_task_run(void) {
         flash_due |= (bits & NOTE_FLASH) != 0;
         pair_due |= (bits & NOTE_PAIR) != 0;
         reset_due |= (bits & NOTE_RESET) != 0;
+        devlist_poll(); /* serials the net task learned (src/devlist.h) */
         /* While a pairing exchange goes on, only a paired device's list
          * write is due (src/devlist.h, fw-reviewer L1 of #61). */
         bool pairing = link_pair_engaged((uint32_t)now);

@@ -8,6 +8,7 @@ When a version is tagged, its section below becomes the release notes on GitHub.
 
 ### Changed
 
+- The device list record is version 3, with a mark for removed devices and each device's tado serial. An earlier image does not read it: after going back to one, its list starts empty and fills again as devices are heard.
 - The relay keeps a checksum of each device's last message in place of a copy, which saves 6 KB of RAM.
 - The server record is read into temporary memory at the start and freed once it is used.
 

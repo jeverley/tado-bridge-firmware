@@ -673,11 +673,14 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq) {
 
 /* --- Device list record (#61) ---------------------------------------------- */
 _Static_assert(sizeof(struct store_devlist) == STORE_DEVLIST_LEN, "the struct is the payload");
-_Static_assert(STORE_DEVLIST_LEN == 524u, "device list payload layout");
+_Static_assert(STORE_DEVLIST_V1_LEN == 524u && STORE_DEVLIST_V2_LEN == 588u
+                   && STORE_DEVLIST_LEN == 1100u,
+               "device list payload layout");
+_Static_assert(STORE_DEVLIST_MAX <= STORE_DEVLIST_RANK, "a rank for every entry");
 _Static_assert(STORE_REC_HDR + STORE_DEVLIST_LEN + 4u <= FLASH_SECTOR, "record fits a slot");
 _Static_assert(STORE_DEVLIST_MAX <= 255u, "the count in one byte");
 
-#define DL_TOTAL (STORE_REC_HDR + STORE_DEVLIST_LEN + 4u) /* 540 bytes */
+#define DL_TOTAL (STORE_REC_HDR + STORE_DEVLIST_LEN + 4u) /* 1116 bytes */
 
 static const uint32_t dl_slot[2] = {FLASH_DEVLIST_A, FLASH_DEVLIST_B};
 
@@ -698,8 +701,11 @@ bool store_devlist_entry_ok(const uint8_t iid[8]) {
     return iid[0] == 0x02 && iid[1] == 0x1B && iid[2] == 0xC5;
 }
 
-/* The first n entries: each a tado device's, none twice. */
-static bool dl_entries_ok(const uint8_t (*iid)[8], unsigned n) {
+/* The first n entries: each a tado device's, none twice, and the removed
+ * ones ranked 1 to R, each rank once. */
+static bool dl_entries_ok(const uint8_t (*iid)[8], const uint8_t *flags, unsigned n) {
+    uint64_t ranks   = 0;
+    unsigned removed = 0;
     for (unsigned i = 0; i < n; i++) {
         if (!store_devlist_entry_ok(iid[i])) {
             return false;
@@ -709,14 +715,26 @@ static bool dl_entries_ok(const uint8_t (*iid)[8], unsigned n) {
                 return false;
             }
         }
+        unsigned r = flags[i] & STORE_DEVLIST_RANK;
+        if (r > n || (r && (ranks >> (r - 1u) & 1u))) {
+            return false;
+        }
+        if (r) {
+            ranks |= (uint64_t)1 << (r - 1u);
+            removed++;
+        }
     }
-    return true;
+    /* R ranks, all below R + 1: exactly 1 to R. */
+    return removed == 0u || ranks >> (removed - 1u) == 1u;
 }
 
 bool store_devlist_valid(const struct store_devlist *l) {
     return l->n <= STORE_DEVLIST_MAX && all_are(l->rsv, sizeof l->rsv, 0x00)
-           && dl_entries_ok(l->iid, l->n)
-           && all_are((const uint8_t *)l->iid + 8u * l->n, 8u * (STORE_DEVLIST_MAX - l->n), 0x00);
+           && dl_entries_ok(l->iid, l->flags, l->n)
+           && all_are((const uint8_t *)l->iid + 8u * l->n, 8u * (STORE_DEVLIST_MAX - l->n), 0x00)
+           && all_are(l->flags + l->n, STORE_DEVLIST_MAX - l->n, 0x00)
+           && all_are(
+               (const uint8_t *)l->serial + 8u * l->n, 8u * (STORE_DEVLIST_MAX - l->n), 0x00);
 }
 
 /* Byte off of the payload store_devlist_save(l, n) writes. */
@@ -730,16 +748,35 @@ static uint8_t dl_byte(const struct store_devlist *l, unsigned n, size_t off) {
     if (off < STORE_DEVLIST_ID + 4u) {
         return 0;
     }
-    size_t e = (off - STORE_DEVLIST_ID - 4u) / 8u;
-    return e < n ? l->iid[e][(off - STORE_DEVLIST_ID - 4u) % 8u] : 0u;
+    if (off < STORE_DEVLIST_V1_LEN) {
+        size_t e = (off - STORE_DEVLIST_ID - 4u) / 8u;
+        return e < n ? l->iid[e][(off - STORE_DEVLIST_ID - 4u) % 8u] : 0u;
+    }
+    if (off < STORE_DEVLIST_V2_LEN) {
+        size_t e = off - STORE_DEVLIST_V1_LEN;
+        return e < n ? l->flags[e] : 0u;
+    }
+    size_t e = (off - STORE_DEVLIST_V2_LEN) / 8u;
+    return e < n ? l->serial[e][(off - STORE_DEVLIST_V2_LEN) % 8u] : 0u;
+}
+
+/* The payload length of a record version, 0 for one we do not read. */
+static size_t dl_len(uint16_t ver) {
+    return ver == 1u   ? STORE_DEVLIST_V1_LEN
+           : ver == 2u ? STORE_DEVLIST_V2_LEN
+           : ver == 3u ? STORE_DEVLIST_LEN
+                       : 0u;
 }
 
 /* One slot, read in chunks: true if it holds a record of this kind (magic,
- * version, length, CRC-32); *seq its seq. Reads only the magic of a slot
- * that is not ours. Optionally on the way: the payload into *out (garbage
- * on false), a compare with what store_devlist_save(expect, expect_n)
- * writes (false if any byte differs), and the payload's first 12 bytes
- * into head (net_id, n, rsv). */
+ * version 1, 2 or 3 with its length, CRC-32); *seq its seq. Reads only the
+ * magic of a slot that is not ours. Optionally on the way: the payload
+ * into *out (garbage on false; what an older version lacks, flags and
+ * serials, 0), a compare with what store_devlist_save(expect, expect_n)
+ * writes (false if any byte differs, and for an older record also if
+ * expect holds a nonzero byte past its end: the record must then be
+ * rewritten as version 3), and the payload's first 12 bytes into head
+ * (net_id, n, rsv). */
 static bool dl_scan(uint32_t                    addr,
                     uint32_t                   *seq,
                     struct store_devlist       *out,
@@ -750,14 +787,24 @@ static bool dl_scan(uint32_t                    addr,
     if (!store_port_read(addr, hdr, 4u) || le_get32(hdr) != STORE_DEVLIST_MAGIC) {
         return false;
     }
-    if (!store_port_read(addr, hdr, sizeof hdr) || le_get16(hdr + 4) != STORE_DEVLIST_VERSION
-        || le_get16(hdr + 6) != STORE_DEVLIST_LEN) {
+    if (!store_port_read(addr, hdr, sizeof hdr)) {
+        return false;
+    }
+    uint16_t ver = le_get16(hdr + 4);
+    size_t   len = dl_len(ver);
+    if (len == 0u || le_get16(hdr + 6) != len) {
         return false;
     }
     uint32_t crc  = crc_more(0, hdr, sizeof hdr);
     bool     same = true;
-    for (size_t off = 0; off < STORE_DEVLIST_LEN; off += sizeof buf) {
-        size_t k = STORE_DEVLIST_LEN - off < sizeof buf ? STORE_DEVLIST_LEN - off : sizeof buf;
+    if (out) {
+        memset((uint8_t *)out + len, 0, STORE_DEVLIST_LEN - len); /* an older record lacks it */
+    }
+    for (size_t off = len; expect && off < STORE_DEVLIST_LEN; off++) {
+        same = same && dl_byte(expect, expect_n, off) == 0u;
+    }
+    for (size_t off = 0; off < len; off += sizeof buf) {
+        size_t k = len - off < sizeof buf ? len - off : sizeof buf;
         if (!store_port_read(addr + STORE_REC_HDR + (uint32_t)off, buf, k)) {
             return false;
         }
@@ -773,8 +820,7 @@ static bool dl_scan(uint32_t                    addr,
         }
     }
     uint8_t c[4];
-    if (!store_port_read(addr + STORE_REC_HDR + STORE_DEVLIST_LEN, c, sizeof c)
-        || le_get32(c) != crc) {
+    if (!store_port_read(addr + STORE_REC_HDR + (uint32_t)len, c, sizeof c) || le_get32(c) != crc) {
         return false;
     }
     *seq = le_get32(hdr + 8);
@@ -837,7 +883,7 @@ static bool dl_program(uint32_t target, const struct store_devlist *l, unsigned 
 
 bool store_devlist_save(const struct store_devlist *l, unsigned n, bool *wrote, uint32_t *seq) {
     *wrote = false;
-    if (n > STORE_DEVLIST_MAX || !dl_entries_ok(l->iid, n)) {
+    if (n > STORE_DEVLIST_MAX || !dl_entries_ok(l->iid, l->flags, n)) {
         return false;
     }
     uint8_t  head[STORE_DEVLIST_ID + 4u] = {0};
