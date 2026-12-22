@@ -29,6 +29,10 @@ _Static_assert(QUEUE_BYTES > 3u * (RELAY_MSG_MAX + 2u), "three full-size message
 
 static uint8_t     up_store[QUEUE_BYTES], down_store[QUEUE_BYTES];
 static struct msgq up_q, down_q;
+#if LOCAL_FRAMEWORK
+static uint8_t     push_store[4u * (LINK_PUSH_MAX + 2u)];
+static struct msgq push_q;
+#endif
 
 static struct relay   relay;
 static struct ccm_key net_key;
@@ -324,6 +328,9 @@ static size_t  beacon_len;
 void link_init(const uint8_t own_wire[MAC_EUI_LEN]) {
     msgq_init(&up_q, up_store, sizeof up_store);
     msgq_init(&down_q, down_store, sizeof down_store);
+#if LOCAL_FRAMEWORK
+    msgq_init(&push_q, push_store, sizeof push_store);
+#endif
     have_own = own_wire != NULL;
     if (have_own) {
         memcpy(own, own_wire, MAC_EUI_LEN);
@@ -918,6 +925,12 @@ static void zone_datagram(const struct mac_data *d, const struct relay_uplink *u
     if (zone_last.verdict != ZONE_ANSWER) {
         return;
     }
+#if LOCAL_FRAMEWORK
+    struct lowpan_udp u;
+    if (lowpan_parse_udp(up->dgram, up->dgram_len, &u)) {
+        (void)msgq_put(&push_q, ll, sizeof ll, u.payload, u.payload_len);
+    }
+#endif
 #if TXGATE_NET_ON_PROTECTED
     /* Channel-26 build: the named spare only, as relay_downlink(). */
     if (!txgate_unicast_allowed(d->src)) {
@@ -1571,3 +1584,13 @@ size_t link_uplink_peek(uint8_t *out, size_t cap) {
 void link_uplink_pop(void) {
     msgq_pop(&up_q);
 }
+
+#if LOCAL_FRAMEWORK
+size_t link_push_peek(uint8_t *out, size_t cap) {
+    return msgq_peek(&push_q, out, cap);
+}
+
+void link_push_pop(void) {
+    msgq_pop(&push_q);
+}
+#endif

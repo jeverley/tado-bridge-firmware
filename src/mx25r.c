@@ -86,6 +86,11 @@ static void guard(uint32_t addr, size_t n) {
     } else if (area == MX25R_AREA_DEVLIST) {
         lo = FLASH_DEVLIST_BEGIN;
         hi = FLASH_DEVLIST_END;
+#if LOCAL_FRAMEWORK
+    } else if (area == MX25R_AREA_LOCAL) {
+        lo = FLASH_LOCAL_BEGIN;
+        hi = FLASH_LOCAL_END;
+#endif
     } else if (area != MX25R_AREA_RECORDS) {
         lo = hi = 0; /* no such area: nothing is writable */
     }

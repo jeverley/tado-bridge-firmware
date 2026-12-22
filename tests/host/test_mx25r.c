@@ -308,7 +308,7 @@ static void start_cycle(bool erase, uint64_t lo, uint64_t hi) {
     fl.cyc_n    = fl.buf_n;
     memcpy(fl.cyc_buf, fl.buf, sizeof fl.buf);
     fl.wip_until = now_ns + rnd_range(lo, hi);
-    fl.scur &= (uint8_t)~(MX25R_SCUR_PFAIL | MX25R_SCUR_EFAIL);
+    fl.scur &= (uint8_t) ~(MX25R_SCUR_PFAIL | MX25R_SCUR_EFAIL);
 }
 
 void spi1_deselect(enum spi1_dev dev) {
@@ -647,7 +647,8 @@ static void test_fail_flags(void) {
  * boot-state area only its two sectors; in the slots area only the slots;
  * in the ETag area only the two ETag sectors; in the device list area only
  * the two device list sectors. The identity and everything from 0x10C000
- * up in no area. */
+ * up in no area, the framework's record and the zones' weeks aside, in the
+ * images that have them. */
 static void test_guard(void) {
     flash_reset_model();
     radio_reset(true);
@@ -661,7 +662,7 @@ static void test_guard(void) {
                                             MX25R_AREA_SLOTS,
                                             MX25R_AREA_ETAG,
                                             MX25R_AREA_DEVLIST,
-                                            (enum mx25r_area)7};
+                                            (enum mx25r_area)8};
     for (unsigned i = 0; i < sizeof areas / sizeof areas[0]; i++) {
         (void)mx25r_area(areas[i]);
         PANICS((void)mx25r_erase_sector(FLASH_ID_A), p);
@@ -722,6 +723,8 @@ static void test_guard(void) {
         }
         transactions = fl.transactions;
     }
+    PANICS((void)mx25r_erase_sector(FLASH_LOCAL_B), p);
+    CHECK(p);
     /* The update's operations select their area and leave the default. */
     (void)mx25r_area(MX25R_AREA_RECORDS);
     struct fwupd_op o = {.kind = FWUPD_OP_ERASE, .addr = FLASH_SLOT_PREV + 0x10000u};

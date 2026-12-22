@@ -62,6 +62,8 @@ mk() {
 mk pass ""
 mk pass "" SERVER_MODE=tanoclo
 mk pass "" SERVER_MODE=tado
+mk fail "LOCAL_FRAMEWORK must be 0 or 1" LOCAL_FRAMEWORK=2
+mk pass "" LOCAL_FRAMEWORK=1 LOCAL_SEND=1
 mk fail "SERVER_MODE must be tanoclo or tado" SERVER_MODE=cloud
 mk fail "SERVER_MODE must be tanoclo or tado" SERVER_MODE=TADO
 

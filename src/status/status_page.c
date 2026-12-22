@@ -1,0 +1,176 @@
+/* The status page's text (src/status/status_page.h). */
+#include "status_page.h"
+
+#include "local/local.h"
+
+#include <stdio.h>
+#include <string.h>
+
+enum {
+    L_TITLE,
+    L_IMAGE,
+    L_UP,
+    L_SETUP,
+    L_SCHEDULES,
+    L_STORE,
+    L_MISSING,
+    L_HOME,
+    L_CIRCUIT,
+    L_SOURCE,
+    L_HOT,
+    L_DEVICES,
+    L_DEVICE
+};
+
+static const char *kind_name(uint8_t kind) {
+    switch (kind) {
+        case ZONE_KIND_VALVE:
+            return "valve";
+        case ZONE_KIND_WALL:
+            return "wall thermostat";
+        case ZONE_KIND_SENSOR:
+            return "wireless sensor";
+        default:
+            return "kind not known (a wireless receiver, or it has not reported yet)";
+    }
+}
+
+static int device_line(uint8_t dev, char *out, size_t max) {
+    const struct zone_device *d        = zone_model_device(dev);
+    char                      zone[24] = "no zone", offset[24] = "offset missing", wire[28] = "";
+    int16_t                   c100;
+    uint16_t                  id;
+    if (!local_device_present(dev)) {
+        return 0;
+    }
+    const struct zone_room *r = d->zone != 0 ? zone_model_room(d->zone) : NULL;
+    if (d->zone != 0) {
+        snprintf(zone, sizeof zone, "zone %u", (unsigned)d->zone);
+    }
+    if (local_learn_offset(dev, &c100)) {
+        const unsigned a = (unsigned)(c100 < 0 ? -c100 : c100);
+        snprintf(
+            offset, sizeof offset, "offset %s%u.%02u C", c100 < 0 ? "-" : "", a / 100u, a % 100u);
+    }
+    if (local_learn_interface(dev, &id)) {
+        snprintf(wire, sizeof wire, ", boiler interface %u", (unsigned)id);
+    }
+    return snprintf(out,
+                    max,
+                    "  %u: %s, %s%s, %s%s\n",
+                    (unsigned)dev,
+                    kind_name(d->kind),
+                    zone,
+                    r && r->measuring == dev ? " (measures it)" : "",
+                    offset,
+                    wire);
+}
+
+/* A device's number, or what stands in its place. */
+static int device_or(char *out, size_t max, const char *what, uint8_t dev, const char *none) {
+    return dev < ZONE_DEVICES_MAX ? snprintf(out, max, "%s: device %u\n", what, (unsigned)dev)
+                                  : snprintf(out, max, "%s: %s\n", what, none);
+}
+
+static int line(unsigned at, char *out, size_t max) {
+    struct status_page_image   im;
+    struct local_learn_missing m;
+    const uint8_t             *doc;
+    size_t                     len;
+    uint8_t                    hot = ZONE_DEV_NONE;
+    if (at >= L_DEVICE) {
+        return device_line((uint8_t)(at - L_DEVICE), out, max);
+    }
+    status_page_port_image(&im);
+    const bool missing = local_learn_missing(&m);
+    switch (at) {
+        case L_TITLE:
+            return snprintf(out, max, "Bridge status\n\n");
+        case L_IMAGE:
+            return snprintf(out, max, "Firmware: %s, %s\n", im.build, im.server);
+        case L_UP:
+            return snprintf(out,
+                            max,
+                            "Running for: %lu days %lu h %lu min\n",
+                            (unsigned long)(im.up_s / 86400u),
+                            (unsigned long)(im.up_s / 3600u % 24u),
+                            (unsigned long)(im.up_s / 60u % 60u));
+        case L_SETUP:
+            return snprintf(out, max, "Configuring zones: %s\n", im.configure);
+        case L_SCHEDULES:
+            return im.schedules ? snprintf(out, max, "Schedules: %s\n", im.schedules) : 0;
+        case L_STORE:
+            return snprintf(out,
+                            max,
+                            "Saved in flash: %s, written %lu times so far\n\n",
+                            local_saved() ? "everything" : "not the latest changes yet",
+                            (unsigned long)local_kvs_writes());
+        case L_MISSING:
+            return snprintf(out,
+                            max,
+                            "To run with no server: %s\n",
+                            m.devices == 0 ? "no device has reported yet"
+                            : missing      ? "something is still missing"
+                                           : "nothing is missing for the devices of a known kind");
+        case L_HOME:
+            return snprintf(out, max, "Home number: %s\n", m.home ? "missing" : "known");
+        case L_CIRCUIT:
+            return snprintf(out,
+                            max,
+                            "Heating circuit: %s\n",
+                            local_learn_circuit_get(&doc, &len) != 0 ? "known"
+                            : m.circuit_long ? "missing, longer than can be kept"
+                            : m.circuit      ? "missing"
+                                             : "none heard of");
+        case L_SOURCE:
+            return device_or(out,
+                             max,
+                             "Drives the boiler",
+                             local_learn_source_get(),
+                             m.source ? "missing" : "none heard of");
+        case L_HOT:
+            return device_or(out,
+                             max,
+                             "Drives the hot water",
+                             local_learn_hot_water_get(&hot) ? hot : ZONE_DEV_NONE,
+                             local_learn_hot_water_get(&hot) ? "none"
+                             : m.hot_water                   ? "missing"
+                                                             : "none heard of");
+        default:
+            return snprintf(out, max, "\nDevices:\n");
+    }
+}
+
+size_t status_page_next(unsigned *at, char *out) {
+    while (*at < L_DEVICE + ZONE_DEVICES_MAX) {
+        const int n = line((*at)++, out, STATUS_PAGE_LINE_MAX);
+        if (n > 0) {
+            return (size_t)n < STATUS_PAGE_LINE_MAX ? (size_t)n : STATUS_PAGE_LINE_MAX - 1u;
+        }
+    }
+    return 0;
+}
+
+bool status_page_input(struct status_page_request *r, const uint8_t *p, size_t n) {
+    static const char want[] = "GET / ";
+    for (size_t i = 0; i < n; i++) {
+        if (r->n < sizeof want - 1u) {
+            r->other = r->other || p[i] != (uint8_t)want[r->n];
+            r->n++;
+        }
+        if (p[i] == '\n') {
+            if (++r->blank == 2u) {
+                return true;
+            }
+        } else if (p[i] != '\r') {
+            r->blank = 0;
+        }
+    }
+    return false;
+}
+
+const char *status_page_header(const struct status_page_request *r) {
+    return r->other ? "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+                    : "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\n"
+                      "Cache-Control: no-store\r\nConnection: close\r\n\r\n";
+}

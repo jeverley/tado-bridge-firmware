@@ -90,6 +90,13 @@
 
 #include "radio_internal.h"
 
+#if LOCAL_FRAMEWORK
+#include "local/model/local_kvs.h"
+#define LOCAL_DUE(now) local_kvs_due((uint32_t)(now))
+#else
+#define LOCAL_DUE(now) false
+#endif
+
 #include "airtime.h"
 #include "anchor_err.h"
 #include "cc110l.h"
@@ -639,6 +646,10 @@ void radio_task_run(void) {
     /* Before the session's first GET d/<IB>/config (#59), which waits for
      * etag_ready(). Reads only. */
     etag_flash_boot(flash_ok);
+#if LOCAL_FRAMEWORK
+    /* The net task waits for local_kvs_ready(). Reads only. */
+    local_flash_boot(flash_ok);
+#endif
     /* Before network_boot(), which binds it to the network (#61). Reads
      * only. */
     devlist_flash_boot(flash_ok, (uint32_t)xTaskGetTickCount());
@@ -777,7 +788,8 @@ void radio_task_run(void) {
         bool pairing = link_pair_engaged((uint32_t)now);
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing));
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
+                 || LOCAL_DUE(now));
         if (flash_due && flash_quiet()) {
             flash_due = false;
             flash_check();
@@ -806,9 +818,15 @@ void radio_task_run(void) {
         if (devlist_due((uint32_t)now, pairing) && flash_quiet()) {
             devlist_flash_run((uint32_t)now, pairing);
         }
+#if LOCAL_FRAMEWORK
+        if (local_kvs_due((uint32_t)now) && flash_quiet()) {
+            local_flash_run((uint32_t)now);
+        }
+#endif
         csl_hold(reset_due || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing));
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
+                 || LOCAL_DUE(now));
         if (quiet()) {
             if ((int32_t)(now - next_health) >= 0) {
                 next_health = now + pdMS_TO_TICKS(HEALTH_PERIOD_MS);

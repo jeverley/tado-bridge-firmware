@@ -13,6 +13,7 @@
 #define LINK_H
 
 #include "csl.h"
+#include "lowpan.h"
 #include "mac.h"
 #include "pair.h"
 #include "txkind.h"
@@ -223,6 +224,18 @@ bool link_downlink_put(const uint8_t *msg, size_t len);
  * until link_uplink_pop(). */
 size_t link_uplink_peek(uint8_t *out, size_t cap);
 void   link_uplink_pop(void);
+
+#if LOCAL_FRAMEWORK
+/* The oldest zone push a member sent to the bridge itself (src/zone.h
+ * ZONE_ANSWER): the member's link-local address and the CoAP message, for
+ * the local model (src/local/model/zone_feed.h zone_feed_push()). Never the
+ * server's. One that finds the queue full is not kept: the next push
+ * brings the zone's whole state again. */
+#define LINK_PUSH_HDR 16u
+#define LINK_PUSH_MAX (LINK_PUSH_HDR + LOWPAN_FRAME_MAX)
+size_t link_push_peek(uint8_t *out, size_t cap);
+void   link_push_pop(void);
+#endif
 
 /* A copy of the network key in use (link_set_key(); cleared by
  * link_clear_key()), for the answer to GET d/rfkey (#59, owner decision

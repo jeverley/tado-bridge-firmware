@@ -1096,6 +1096,19 @@ static void test_zone(uint32_t *now_ms) {
     CHECK_EQ(link_stats()->zone_acks_queued, q0 + 1u);
     CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL - 1u);
     CHECK_EQ(link_uplink_peek(out, sizeof out), 0); /* not for the server */
+#if LOCAL_FRAMEWORK
+    /* For the local model: its address and the CoAP message, once. The one
+     * before it was a member was not kept. */
+    size_t          pl = link_push_peek(out, sizeof out);
+    struct coap_msg pm;
+    uint8_t         pll[16];
+    relay_ipv6_from_wire(zdev, pll);
+    CHECK(pl > LINK_PUSH_HDR && memcmp(out, pll, 16) == 0);
+    CHECK(coap_parse(out + LINK_PUSH_HDR, pl - LINK_PUSH_HDR, &pm) && pm.mid == 0x1234
+          && pm.payload_len == 4u);
+    link_push_pop();
+    CHECK_EQ(link_push_peek(out, sizeof out), 0);
+#endif
     /* Its MAC retransmission (same seq, same datagram): no second answer. */
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + 50u), LINK_RX_DUPLICATE);
     CHECK(link_zone_note() == NULL);

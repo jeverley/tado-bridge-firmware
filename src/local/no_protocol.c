@@ -1,0 +1,38 @@
+/* What the core calls on a local protocol (src/local/local.h "What a
+ * protocol provides"), in an image that has none: the framework then only
+ * keeps its model, shows the status page and, with no server, runs the home.
+ * An image with a protocol builds that protocol's own calls instead. */
+#include "local/local.h"
+
+#include "watchdog.h"
+
+#include "FreeRTOS.h"
+#include "task.h"
+
+void local_protocol_boot(void) {
+    while (!local_kvs_ready()) {
+        watchdog_checkin(WDG_NET);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
+bool local_protocol_poll(struct netif *netif, bool has_addr) {
+    (void)netif;
+    (void)has_addr;
+    if (local_kvs_reset_pending()) {
+        local_kvs_reset_apply(xTaskGetTickCount());
+    }
+    return false;
+}
+
+uint32_t local_protocol_next_ms(void) {
+    return UINT32_MAX;
+}
+
+void local_protocol_address_changed(void) {}
+
+/* What a protocol of an earlier image kept is not known here, and stays. */
+void local_protocol_reset_request(bool everything) {
+    static const uint8_t drop[] = {LOCAL_KEEP_DOMAIN};
+    local_kvs_reset_request(drop, everything ? sizeof drop : 0u);
+}

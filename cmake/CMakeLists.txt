@@ -362,6 +362,27 @@ endforeach()
 include(${FAMILY_CMAKE})
 
 ################################################################################
+# The local framework (docs/local-framework.md): ON keeps what the devices
+# report in the bridge, with a status page, beside a server. Passed to every
+# application source as LOCAL_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
+# `make LOCAL_FRAMEWORK=1`.
+option(LOCAL_FRAMEWORK "The local framework: the home's state kept in the bridge" OFF)
+string(TOUPPER "${LOCAL_FRAMEWORK}" local_framework_on)
+if(local_framework_on STREQUAL "ON" OR local_framework_on STREQUAL "1" OR local_framework_on STREQUAL "TRUE")
+    set(LOCAL_FRAMEWORK_DEF 1)
+    message("Local framework: ON (LOCAL_FRAMEWORK=1): local model, status page, its own record in flash")
+elseif(local_framework_on STREQUAL "OFF" OR local_framework_on STREQUAL "0" OR local_framework_on STREQUAL "FALSE")
+    set(LOCAL_FRAMEWORK_DEF 0)
+else()
+    message(FATAL_ERROR "LOCAL_FRAMEWORK '${LOCAL_FRAMEWORK}' must be ON or OFF (1 or 0)")
+endif()
+# Its commands pushed to the zone's owner (src/local/model/zone_feed.h
+# "Commands"); 0 only logs them. `make LOCAL_SEND=1`.
+set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
+if(NOT LOCAL_SEND MATCHES "^[01]$")
+    message(FATAL_ERROR "LOCAL_SEND '${LOCAL_SEND}' must be 0 or 1")
+endif()
+
 # Linker setup
 string(TOLOWER ${MCU_FAMILY} MCU_LIBNAME)
 
@@ -528,6 +549,27 @@ if(SERVER_MODE_TADO_DEF)
     target_sources(${BINARY} PRIVATE ../src/cloud_guard.c)
 endif()
 
+# The local framework (src/local): its interface (local.h) with the start-up
+# code and ports of this board, the local model, and the status page
+# (src/status), which uses the interface as a local protocol does.
+if(LOCAL_FRAMEWORK_DEF)
+    target_sources(${BINARY} PRIVATE
+        ../src/local/local.c
+        ../src/local/local_configure.c
+        ../src/local/local_port.c
+        ../src/local/no_protocol.c
+        ../src/local/model/kvs_flash.c
+        ../src/local/model/local_keep.c
+        ../src/local/model/local_kvs.c
+        ../src/local/model/local_learn.c
+        ../src/local/model/zone_feed.c
+        ../src/local/model/zone_model.c
+        ../src/local/model/zone_view.c
+        ../src/status/status_page.c
+        ../src/status/status_tcp.c
+    )
+endif()
+
 target_include_directories(${BINARY} PRIVATE
     ${OPENCM3_DIR}/include
     ../src
@@ -550,6 +592,8 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_PSA=${RADIO_PSA_DEF}
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
+    LOCAL_FRAMEWORK=${LOCAL_FRAMEWORK_DEF}
+    LOCAL_SEND=${LOCAL_SEND}
     MBEDTLS_CONFIG_FILE="tado_mbedtls_config.h"
 )
 

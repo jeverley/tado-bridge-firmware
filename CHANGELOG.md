@@ -6,6 +6,10 @@ When a version is tagged, its section below becomes the release notes on GitHub.
 
 ## [Unreleased]
 
+### Added
+
+- The local framework, a build option that is off by default (`LOCAL_FRAMEWORK=1`): the bridge keeps what its devices report and shows it on a read-only status page on port 80. See [`docs/local-framework.md`](https://github.com/aavdiere/tado-bridge-firmware/blob/main/docs/local-framework.md). Tested on the host only.
+
 ### Changed
 
 - The device list record is version 3, with a mark for removed devices and each device's tado serial. An earlier image does not read it: after going back to one, its list starts empty and fills again as devices are heard.

@@ -41,7 +41,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_local_kvs
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -180,6 +180,8 @@ test_relay_ch26_SRCS := $(test_relay_SRCS)
 test_relay_ch26_CH := 26
 # The link layer as a channel-26 build compiles it (#65): no z/extui
 # request and no zone relay there; step 1's zone answer as before.
+# With the local framework here, without it on channel 26 and with PSA.
+test_link_LOCAL := 1
 test_link_ch26_SRCS := $(test_link_SRCS)
 test_link_ch26_CH := 26
 # Polite spectrum access (stage S4, #78-#85, src/psa.h): the listen's
@@ -257,6 +259,12 @@ test_cc110l_nofp_psa_SRCS := $(test_cc110l_SRCS)
 test_cc110l_nofp_psa_DEPS := $(test_cc110l_DEPS)
 test_cc110l_nofp_psa_PSA := 1
 test_cc110l_nofp_psa_FP := 0
+# The framework's key-value store: the module is included
+# whole by the test, so it lists only what local_kvs.c links against: the
+# bridge's storage port (src/local/model/kvs_flash.c) over the store's fake flash.
+test_local_kvs_SRCS := store.c local/model/kvs_flash.c
+test_local_kvs_DEPS := $(SRC)/local/model/local_kvs.c $(SRC)/local/model/local_kvs.h
+test_local_kvs_LOCAL := 1
 # S2-1 (#68): the anchor error's minute summary and its lines.
 test_anchor_err_SRCS := anchor_err.c
 # S3-1 (#72): the short train's guard (header only).
@@ -289,8 +297,31 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # hardware); test_restore_tool.sh checks restore.sh's refusals before it
 # touches a bridge, with a fake openocd; test_flash_tool.sh checks the
 # OpenOCD commands tools/flash.sh builds for ELFs and release .bin files.
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust identity-tool server-tool
+# The local framework (src/local) stays free of any protocol, RTOS and board: its
+# portable files, and the status page's text, build with the C library and
+# src/ alone, with no ADK, FreeRTOS or libopencm3 on the include path. Only
+# the bridge's ports may use them: local_port.c, model/kvs_flash.c,
+# status_tcp.c, and the coordinator's coord_port.c, coord_update_port.c and
+# schedule_flash.c. check_layers.sh then checks who includes whom.
+LOCAL_NEUTRAL := $(addprefix local/,local.c local_configure.c) \
+    $(addprefix local/model/,zone_model.c zone_view.c zone_feed.c local_kvs.c local_keep.c local_learn.c) \
+    status/status_page.c
+LOCAL_HDRS := $(wildcard $(SRC)/local/*.h $(SRC)/local/model/*.h $(SRC)/status/*.h)
+$(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/status/*.c) check_layers.sh | $(OUT)
+	./check_layers.sh $(SRC)
+	for f in $(LOCAL_NEUTRAL); do \
+	    $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DLOCAL_FRAMEWORK=1 -fsyntax-only \
+	        -I$(SRC) $(SRC)/$$f || exit 1; \
+	done
+	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with src/ alone"
+	touch $@
+
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_zone_model $(OUT)/test_zone_feed $(OUT)/test_local_configure_server $(OUT)/test_status_tcp identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
+	$(OUT)/test_zone_model || fail=1; \
+	$(OUT)/test_zone_feed || fail=1; \
+	$(OUT)/test_local_configure_server || fail=1; \
+	$(OUT)/test_status_tcp || fail=1; \
 	./test_tls_trust.sh $(OUT)/test_tls_trust $(OUT)/tls-trust || fail=1; \
 	./test_identity_tool.sh $(IDENTITY_TOOL) $(OUT)/identity-tool || fail=1; \
 	./test_server_tool.sh $(SERVER_TOOL) $(OUT)/server-tool || fail=1; \
@@ -339,12 +370,49 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
 	    $< $(TLS_OBJS) -o $@
 
+# The local framework's tests (docs/local-framework.md) that link more than
+# one of its parts.
+LOCAL_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
+    -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -DLOCAL_FRAMEWORK=1 -I. -I$(SRC)
+
+# The model alone (src/local/model/zone_model.h, zone_view.h).
+ZONE_MODEL_SRCS := $(SRC)/local/model/zone_model.c $(SRC)/local/model/zone_view.c
+$(OUT)/test_zone_model: test_zone_model.c test.h $(ZONE_MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) $< $(ZONE_MODEL_SRCS) -o $@
+
+# The feed (src/local/model/zone_feed.h): the model from relayed messages.
+ZONE_FEED_SRCS := $(SRC)/local/model/zone_feed.c $(SRC)/local/model/zone_model.c $(SRC)/local/model/zone_view.c \
+    $(SRC)/local/model/local_keep.c $(SRC)/local/model/local_learn.c $(SRC)/local/local.c $(SRC)/status/status_page.c \
+    $(SRC)/coap.c
+$(OUT)/test_zone_feed: test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) -o $@
+
+# How a local protocol configures the home beside a server: not here.
+$(OUT)/test_local_configure_server: test_local_configure.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DSERVER_MODE_TADO=1 -Wconversion \
+	    -Wno-sign-conversion -Wno-unused-function $< $(ZONE_FEED_SRCS) $(SRC)/local/local_configure.c -o $@
+
+# The status page's TCP port (src/status/status_tcp.c), over the real lwIP
+# with the options of a LOCAL_FRAMEWORK=1 image, and room for the test's
+# clients beside the page's connection.
+LWIP          := $(ROOT)/vendor/lwip/src
+STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c memp.c netif.c \
+    pbuf.c stats.c sys.c tcp.c tcp_in.c tcp_out.c timeouts.c udp.c dns.c \
+    ipv4/acd.c ipv4/dhcp.c ipv4/etharp.c ipv4/icmp.c ipv4/igmp.c ipv4/ip4.c ipv4/ip4_addr.c) \
+    $(LWIP)/netif/ethernet.c
+$(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(SRC)/status/status_page.h $(SRC)/lwipopts.h | $(OUT)
+	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -Wno-address -DLOCAL_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
+	    -DSERVER_MODE_TADO=1 \
+	    -I. -I$(SRC) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c $(STATUS_LWIP) -o $@
+
 .SECONDEXPANSION:
 $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
 	$(CC) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) \
+	    -DLOCAL_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \

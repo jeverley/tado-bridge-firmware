@@ -39,8 +39,8 @@ uint32_t rng_u32(void);
 #define LWIP_DHCP                1
 #define LWIP_DHCP_DOES_ACD_CHECK 1 /* probe the offered address before using it (RFC 5227) */
 #define LWIP_DNS                 1
-#define LWIP_AUTOIP              0
 #define LWIP_IGMP                0 /* ERXFCON passes unicast and broadcast only (src/enc28j60.c) */
+#define LWIP_AUTOIP              0
 
 /* No fragmentation: TCP keeps to the MSS, DNS answers over UDP stay within
  * 512 bytes (RFC 1035 4.2.1), DHCP within 576. Saves the reassembly buffers. */
@@ -62,9 +62,13 @@ uint32_t rng_u32(void);
 #define ETH_PAD_SIZE     2 /* align the IP header to 4 bytes after the 14-byte Ethernet header */
 #define MEMP_NUM_PBUF    4
 #define MEMP_NUM_UDP_PCB 3 /* DHCP, DNS, one spare */
-#define MEMP_NUM_TCP_PCB 2 /* the server connection, one spare */
-#define MEMP_NUM_TCP_PCB_LISTEN 1
+/* The server connection and one spare, which the status page takes
+ * (src/status/status_tcp.c). */
+#ifndef MEMP_NUM_TCP_PCB /* a host test holds its clients in the same pool */
+#define MEMP_NUM_TCP_PCB 2
+#endif
 #define MEMP_NUM_TCP_SEG        8
+#define MEMP_NUM_TCP_PCB_LISTEN 1
 #define MEMP_NUM_ARP_QUEUE      4
 #define ARP_TABLE_SIZE          4
 

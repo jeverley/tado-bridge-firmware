@@ -2,6 +2,9 @@
 
 #include "log.h"
 
+#include "FreeRTOS.h"
+#include "task.h"
+
 #include <stdbool.h>
 
 #include <libopencm3/stm32/iwdg.h>
@@ -19,8 +22,9 @@ _Static_assert((4u << IWDG_PR_DIV64) == WDG_PRESCALER_DIV,
 _Static_assert(WDG_CSR_IWDGRSTF == RCC_CSR_IWDGRSTF && WDG_CSR_SFTRSTF == RCC_CSR_SFTRSTF,
                "RCC_CSR reset flags");
 
-static volatile uint32_t alive;
-static uint32_t          reset_csr; /* written once before the scheduler starts */
+static volatile uint32_t   alive;
+static volatile TickType_t kicked;    /* when housekeeping last reloaded it */
+static uint32_t            reset_csr; /* written once before the scheduler starts */
 
 uint32_t watchdog_reset_csr(void) {
     return reset_csr;
@@ -80,11 +84,19 @@ void watchdog_kick(void) {
     IWDG_KR = IWDG_KR_RESET;
 }
 
+void watchdog_make_room(enum wdg_task who, uint32_t age_ms) {
+    while (xTaskGetTickCount() - kicked > pdMS_TO_TICKS(age_ms)) {
+        watchdog_checkin(who);
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
+}
+
 uint32_t watchdog_kick_if_alive(void) {
     uint32_t seen    = __atomic_exchange_n(&alive, 0, __ATOMIC_RELAXED);
     uint32_t missing = WDG_ALL & ~seen;
     if (missing == 0) {
         watchdog_kick();
+        kicked = xTaskGetTickCount();
     }
     return missing;
 }

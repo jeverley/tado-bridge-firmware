@@ -61,6 +61,19 @@ FW_VERSION		?= 0
 # the owner's P0 backup, outside git: SERVER_CA_PEM=<path>. SERVER_CA_PEM,
 # when given, wins over config/local.cmake in either mode.
 SERVER_MODE		?= tanoclo
+# The local framework (docs/local-framework.md, cmake/CMakeLists.txt
+# LOCAL_FRAMEWORK): 0 (default) or 1.
+LOCAL_FRAMEWORK	?= 0
+ifeq ($(filter 0 1,$(LOCAL_FRAMEWORK)),)
+$(error LOCAL_FRAMEWORK must be 0 or 1, not '$(LOCAL_FRAMEWORK)')
+endif
+# Commands of the local framework sent to the devices (src/local/model/zone_feed.h
+# "Commands"): 0 (default) logs them only; 1 pushes each to the zone's
+# owner, which reports it to the server. Only with LOCAL_FRAMEWORK=1.
+LOCAL_SEND		?= 0
+ifeq ($(filter 0 1,$(LOCAL_SEND)),)
+$(error LOCAL_SEND must be 0 or 1, not '$(LOCAL_SEND)')
+endif
 SERVER_CA_PEM	?=
 ifeq ($(filter tanoclo tado,$(SERVER_MODE)),)
 $(error SERVER_MODE must be tanoclo or tado, not '$(SERVER_MODE)')
@@ -75,7 +88,7 @@ DEVICE_LC		:= $(shell echo $(DEVICE) | tr '[:upper:]' '[:lower:]')
 FAMILY			:= $(shell echo $(DEVICE_LC) | cut -c1-7)
 FAMILY_CMAKE	:= cmake/$(FAMILY).cmake
 LINKER_SCRIPT	:= cmake/$(DEVICE_LC).ld
-DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)$(CA_TAG)
+DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-lf$(LOCAL_FRAMEWORK)-send$(LOCAL_SEND)$(CA_TAG)
 OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 
 .PHONY: all format build cmake clean flash rtt size test identity-tool server-tool
@@ -105,12 +118,12 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 		-DRADIO_TX_ALLOWED=$(RADIO_TX_ALLOWED) -DFW_VERSION=$(FW_VERSION) \
 		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) -DRADIO_ALLOW_CH26=$(RADIO_ALLOW_CH26) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
-		-DSERVER_MODE=$(SERVER_MODE) \
+		-DSERVER_MODE=$(SERVER_MODE) -DLOCAL_FRAMEWORK=$(LOCAL_FRAMEWORK) -DLOCAL_SEND=$(LOCAL_SEND) \
 		$(if $(CA_PATH),-DSERVER_CA_PEM=$(CA_PATH),-USERVER_CA_PEM) cmake/
 
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
-# RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE or
-# SERVER_CA_PEM changes, so a cached value can never pick the variant
+# RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, LOCAL_FRAMEWORK,
+# LOCAL_SEND or SERVER_CA_PEM changes, so a cached value can never pick the variant
 # (RADIO_ALLOW_CH26 follows from the channel, above)
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)
