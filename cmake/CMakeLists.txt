@@ -629,7 +629,7 @@ if(LOCAL_FRAMEWORK_DEF)
         ../framework/command.c
         ../framework/local.c
         ../framework/local_configure.c
-        ../framework/model/devices.c
+        ../framework/model/device_slot.c
         ../framework/storage/snapshot.c
         ../framework/storage/kvs.c
         ../framework/model/system.c

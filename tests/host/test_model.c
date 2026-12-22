@@ -3,7 +3,7 @@
  * come from, commands, names, serials, batteries and the configuration
  * hash. */
 #include "framework_internal.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "model/device.h"
 #include "model/zone.h"
 
@@ -21,16 +21,16 @@ static struct {
     bool              refuse;
 } cmd;
 
-/* The device list's serials (framework/model/devices.c): kept
+/* The device list's serials (framework/model/device_slot.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
 static uint8_t port_serials[LOCAL_DEVICES_MAX][8];
-void           device_packed_serial_get(uint8_t dev, uint8_t packed[8]) {
+void           device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
     memcpy(packed, port_serials[dev < LOCAL_DEVICES_MAX ? dev : 0], 8);
     if (dev >= LOCAL_DEVICES_MAX) {
         memset(packed, 0, 8);
     }
 }
-void device_packed_serial_set(uint8_t dev, const uint8_t packed[8]) {
+void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     if (dev < LOCAL_DEVICES_MAX) {
         memcpy(port_serials[dev], packed, 8);
     }
@@ -46,7 +46,8 @@ bool framework_command_send(uint8_t zone, enum local_command what, int32_t value
 
 /* --- Rooms ----------------------------------------------------------------------------- */
 static void test_rooms(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     CHECK(zone_add(0, "none") == NULL);
     CHECK(zone_add(LOCAL_ZONE_NUMBER_MAX + 1u, "too high") == NULL);
     struct local_zone *r = zone_add(3, "Living room");
@@ -77,7 +78,8 @@ static void test_rooms(void) {
     /* Shown: a room with a device, under its slot. */
     CHECK(local_zone_is_shown(0) && local_zone_is_shown(1));
     CHECK(!local_zone_is_shown(LOCAL_ZONES_MAX));
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(2, "Hall");
     CHECK(!local_zone_is_shown(0)); /* no devices */
     device_zone_set(5, 2, LOCAL_KIND_WALL);
@@ -85,7 +87,8 @@ static void test_rooms(void) {
 }
 
 static void test_room_changes(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(2, "Bedroom");
     CHECK_EQ(local_zone_changes_take(0), 0);
     CHECK(zone_target_set(2, 2000) && local_zone_changes_take(0) == 0); /* the starting value */
@@ -107,7 +110,8 @@ static void test_room_changes(void) {
  * (framework/model/device.h). A room's change bits are its own, apart from
  * its devices'. */
 static void test_room_values(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(4, "Lounge");
     const struct local_zone *r = local_zone_get(4);
     device_zone_set(0, 4, LOCAL_KIND_VALVE);
@@ -152,7 +156,8 @@ static void test_room_values(void) {
 
     /* Demand: the owner's; with none known, any device's, as each repeats
      * the zone's. Heating is a demand above 0. */
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(4, "Lounge");
     device_zone_set(0, 4, LOCAL_KIND_VALVE);
     device_zone_set(1, 4, LOCAL_KIND_VALVE);
@@ -174,7 +179,8 @@ static void test_room_values(void) {
 
     /* Devices that reported before their room came: the room takes their
      * values when it is made. */
-    model_reset();
+    zone_reset();
+    device_reset();
     device_zone_set(3, 8, LOCAL_KIND_SENSOR);
     device_temp_set(3, 1920);
     device_demand_set(3, 12);
@@ -183,7 +189,8 @@ static void test_room_values(void) {
 }
 
 static void test_commands(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(2, "Bedroom");
     memset(&cmd, 0, sizeof cmd);
     CHECK(local_command_send(2, LOCAL_COMMAND_TARGET, 2250));
@@ -228,7 +235,8 @@ static void test_commands(void) {
 /* --- Devices --------------------------------------------------------------------------- */
 /* A room of several devices: two valves and a wall thermostat. */
 static void test_devices(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(4, "Lounge");
     zone_add(6, "Hall");
     CHECK(device_zone_set(0, 4, LOCAL_KIND_VALVE));
@@ -281,7 +289,8 @@ static void test_devices(void) {
 }
 
 static void test_names(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(4, "Lounge");
     zone_add(5, "A room with a far too long name");
     device_zone_set(0, 4, LOCAL_KIND_VALVE);
@@ -322,7 +331,8 @@ static void test_names(void) {
 /* tado's serials, packed in 8 bytes: every form freedo's pattern allows
  * comes back as it went in, and no other is kept. */
 static void test_serials(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     memset(port_serials, 0, sizeof port_serials);
     char        buf[LOCAL_SERIAL_MAX], name[LOCAL_DEVICE_NAME_MAX];
     const char *good[] = {"VA1234567890",
@@ -369,7 +379,8 @@ static void test_serials(void) {
     CHECK(!device_serial_set(3, "VA1234567890") && local_layout_hash_get() == learned);
     /* After a restart the device list still holds it: the same
      * configuration at once, before the device reports. */
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(2, "Hall");
     device_zone_set(3, 2, LOCAL_KIND_VALVE);
     CHECK_EQ(local_layout_hash_get(), learned);
@@ -388,7 +399,8 @@ static void test_serials(void) {
 }
 
 static void test_config_hash(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     uint32_t empty = local_layout_hash_get();
     zone_add(2, "Bedroom");
     CHECK_EQ(local_layout_hash_get(), empty); /* a room without devices shows nothing */
@@ -418,7 +430,8 @@ static void test_config_hash(void) {
  * word (framework/model/device.h, "Battery"; freedo tado/config.go:298-349,
  * tado/battery.go). */
 static void test_battery(void) {
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(1, "Hall");
     device_zone_set(0, 1, LOCAL_KIND_VALVE);
     device_zone_set(1, 1, LOCAL_KIND_WALL);
@@ -450,7 +463,8 @@ static void test_battery(void) {
         {2, 5400, 100},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        model_reset();
+        zone_reset();
+        device_reset();
         zone_add(1, "Hall");
         device_zone_set(cases[i].dev, 1, (enum local_device_kind)(cases[i].dev + 1u));
         CHECK(device_battery_set(cases[i].dev, cases[i].mv, t));
@@ -459,7 +473,8 @@ static void test_battery(void) {
     }
 
     /* The highest reading counts: a dip does not lower the level. */
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_add(1, "Hall");
     device_zone_set(0, 1, LOCAL_KIND_VALVE);
     (void)local_device_changes_take(0);
@@ -558,5 +573,5 @@ int main(void) {
     test_names();
     test_serials();
     test_config_hash();
-    return TEST_REPORT("test_zone_model");
+    return TEST_REPORT("test_model");
 }

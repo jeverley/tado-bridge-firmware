@@ -4,8 +4,9 @@
  * with no server for both (tests/host/Makefile). */
 #include "command.c"
 
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "model/device.h"
+#include "model/zone.h"
 
 #include "test.h"
 
@@ -47,11 +48,11 @@ enum schedule_rc schedule_resume(uint8_t zone, uint32_t now_ms) {
     return SCHEDULE_OK;
 }
 #endif
-void device_packed_serial_get(uint8_t dev, uint8_t packed[8]) {
+void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
     (void)dev;
     memset(packed, 0, 8);
 }
-void device_packed_serial_set(uint8_t dev, const uint8_t packed[8]) {
+void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     (void)dev;
     (void)packed;
 }
@@ -59,7 +60,8 @@ void device_packed_serial_set(uint8_t dev, const uint8_t packed[8]) {
 /* --- Test ------------------------------------------------------------------- */
 int main(void) {
     const bool sends = FRAMEWORK_SEND;
-    model_reset();
+    zone_reset();
+    device_reset();
     CHECK(zone_add(3, "Lounge") != NULL);
     CHECK(zone_target_set(3, 2000) && zone_mode_set(3, true));
     CHECK(zone_follows_set(3, true));
@@ -78,5 +80,5 @@ int main(void) {
     CHECK(local_zone_get(3)->follows == resumes);
     CHECK_EQ(resumed, resumes ? 1 : 0);
     CHECK_EQ(pushed, sends ? 2 : 0);
-    return TEST_REPORT("test_local_port");
+    return TEST_REPORT("test_command");
 }

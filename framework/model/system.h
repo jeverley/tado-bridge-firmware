@@ -34,7 +34,7 @@
  *     again, as it does each hour (:2004), and never the hot water's.
  *
  * Hardware independent; net task only; host test
- * tests/host/test_zone_feed.c. */
+ * tests/host/test_exchange.c. */
 
 #include "model/device.h"
 

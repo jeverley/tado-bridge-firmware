@@ -35,7 +35,7 @@
  * With one in the network every edit is refused.
  *
  * Net task only. Hardware independent; host test
- * tests/host/test_coord_zones.c. */
+ * tests/host/test_zone_config.c. */
 
 #include "coap.h"
 #include "model/device.h"

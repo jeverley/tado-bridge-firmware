@@ -15,8 +15,10 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 flowchart TB
   subgraph lib["framework/"]
     P["local.h: read, command, configure"]
-    M["Model"]
-    C["Coordinator"]
+    M["Model: what is known"]
+    G["Messaging: what is said"]
+    C["Coordinator: what is decided"]
+    K["Storage: what is kept"]
     ST["Status page text"]
     PORT["framework_port.h"]
   end
@@ -33,9 +35,13 @@ flowchart TB
   P --> M
   P --> C
   C --> M
-  ST --> M
-  M --> PORT
-  C --> PORT
+  C --> G
+  C --> K
+  G --> M
+  K --> M
+  ST --> P
+  G --> PORT
+  K --> PORT
   PORT -. "provided by" .-> B2
   PORT -. "provided by" .-> E2
 ```
@@ -53,13 +59,50 @@ framework/
     status_page.h       the page's text, for the board to serve
     coap.h              the CoAP codec, which the firmware uses too
   framework.c, command.c, local.c, local_configure.c, framework_internal.h, framework_crc32.h
-  model/                zone_model, zone_view, zone_feed, local_kvs, local_keep, local_learn
-  coordinator/          coord_answer, coord_zones, coord_clock, coord_schedule, coord_tz, schedule_store
+  model/                what is known
+    device              readings, battery, serial, name
+    device_slot         which device is in which slot of the board's list
+    zone                target, mode, climate, owner, name, hot water
+    system              boiler interface, circuit, offsets
+  messaging/            what is said
+    coap                the message format
+    exchange            reading messages, sending commands until answered
+  coordinator/          what is decided, with no server only
+    zone_config         creating and changing zones
+    schedule            setting and running schedules
+    request             answering devices' requests
+    utc_clock           the time
+    time_zone           time zone rules
+  storage/              what is kept
+    kvs                 the key-value store
+    snapshot            saving and restoring the model
+    schedule_store      weekly schedules
   status/               status_page
-  coap/                 coap
   tests/                step 3: the host tests, with a board made of plain RAM
   docs/                 step 4: local-framework.md, schedules.md, the shared part of coordinator.md
 ```
+
+The folder says what kind of work it is, and the file says what it is about. The model, messaging and storage are in every image, and none of them uses the coordinator. `tests/host/check_layers.sh` checks that.
+
+### Names
+
+These are the project's own rules [I]:
+
+- A file is a singular noun: `device`, `schedule`.
+- A function is prefix, object, verb, and the verb comes last: `local_zone_name_set()`, `schedule_store_read()`. A question has `is_`: `local_time_is_known()`.
+- The prefix says who it is for:
+
+| Prefix | Who | Example |
+| :--- | :--- | :--- |
+| `local_` | A local protocol or the status page calls it (`local.h`) | `local_zone_get()` |
+| `framework_` | The firmware calls it (`framework.h`) | `framework_uplink_receive()` |
+| `port_` | The board provides it (`framework_port.h`) | `port_message_send()` |
+| The file's name | The framework's own files call it | `device_battery_set()` |
+
+- The verbs mean one thing each. `get` reads and `set` writes a value. `take` reads what changed and clears it. `receive` hands over a message, `send` sends one. `poll` is called again and again. `load` and `save` are for what is kept over a restart.
+- A zone is a zone everywhere in the code. "Room" stays only in names that people read, such as "Room 3".
+
+### Where the files came from
 
 The left column is the code before step 1.
 
@@ -67,14 +110,14 @@ The left column is the code before step 1.
 | :--- | :--- |
 | `src/local/local.h`, `local.c`, `local_configure.c` | `framework/`, without the part a protocol provides |
 | `src/local/local.h`, "What a protocol provides", and `no_protocol.c` | The firmware: it names lwIP's `struct netif`, which an ESP32 firmware may not share |
-| The neutral files of `src/local/model/` and `src/local/coordinator/` | `framework/model/`, `framework/coordinator/` |
+| The neutral files of `src/local/model/` and `src/local/coordinator/` | `framework/`, in `model/`, `messaging/`, `coordinator/` and `storage/` |
 | `src/local/local_port.c` | Split. Choosing what becomes of a command, noticing a reused device slot and the log lines go to the framework; reading the device list and the locks stay |
 | `src/local/coordinator/coord_port.c` | Split. The order in which a device's message is answered goes to the framework; members, joiners, the time server and the LED stay, in `src/local/` |
 | `src/local/model/kvs_flash.c`, `src/local/coordinator/schedule_flash.c` | One file in the firmware, behind the five storage functions |
 | `src/local/coordinator/coord_update*` | Stays in the firmware, in `src/update_direct/` |
 | `src/status/status_page.*` | `framework/status/` |
 | `src/status/status_tcp.c`, `src/homekit/` | Stay in the firmware |
-| `src/coap.[ch]` | `framework/coap/`; the rest of the firmware includes it from there |
+| `src/coap.[ch]` | `framework/messaging/`; the rest of the firmware includes it from there |
 
 **Updates stay out [I].** `coord_update.c` builds without the board, but it is written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the library.
 
@@ -88,7 +131,7 @@ The whole of `framework/include/framework_port.h`, comments shortened:
 /* --- Storage: raw flash, in erase units of 4096 bytes ------------------------ */
 enum port_area {
     PORT_AREA_RECORD,    /* 2 units */
-    PORT_AREA_SCHEDULES, /* 34 units: two for each of 16 rooms and the hot water */
+    PORT_AREA_SCHEDULES, /* 34 units: two for each of 16 zones and the hot water */
 };
 /* open() comes before an erase or a program, close() after. A program is at most
  * 64 bytes, on a multiple of 64. An erased byte reads 0xFF. */
@@ -110,21 +153,21 @@ struct port_device {
     bool    gen;       /* flips each time the slot goes to another device */
 };
 /* False if the slot is empty, or could not be read just now. */
-bool port_device(unsigned slot, struct port_device *out);
+bool port_device_get(unsigned slot, struct port_device *out);
 /* The device named its serial. It may be kept later, or dropped if the slot has
  * gone to another device: the framework gives it again. */
-void port_device_serial(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
+void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
 
 /* --- Radio ------------------------------------------------------------------- */
 /* Queues a CoAP message. Sends only to a device of our own network, and says
  * false otherwise, or if the queue is full. */
 #define PORT_SEND_MAX /* the longest: 155 bytes with no server, else 96 */
-bool port_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
-void port_random(uint8_t *out, size_t n); /* cryptographic quality */
+bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
+void port_random_get(uint8_t *out, size_t n); /* cryptographic quality */
 
 /* --- For people -------------------------------------------------------------- */
-void port_log(const char *line); /* no serial, key or home number is in it */
-void port_image(struct status_page_image *out); /* build, server, uptime */
+void port_log_write(const char *line); /* no serial, key or home number is in it */
+void port_image_get(struct status_page_image *out); /* build, server, uptime */
 ```
 
 How the 33 become 13:
@@ -136,7 +179,7 @@ How the 33 become 13:
 | Slot, address, serial (read, set) and generations (read, set) | 6 | 2: the framework finds slots and compares generations itself |
 | `zone_model_port_command`, `coord_schedule_port_write` | 2 | None: both only choose between functions of the framework |
 | `zone_feed_port_send`, `_random` | 2 | 2 |
-| `zone_feed_port_offline`, a log line | 1 | 1, `port_log`, which also takes the other log lines |
+| `zone_feed_port_offline`, a log line | 1 | 1, `port_log_write`, which also takes the other log lines |
 | `status_page_port_image` | 1 | 1 |
 | `coord_update_port_*` | 9 | None: updates stay in the firmware |
 
@@ -147,21 +190,21 @@ How the 33 become 13:
 void framework_boot(void); /* once framework_flash_boot() has run */
 /* A device's message. True if it answered one of the framework's own: it goes no
  * further. With a server the caller then relays any other; with none the framework
- * answers it through port_send(). */
-bool framework_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
+ * answers it through port_message_send(). */
+bool framework_uplink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
 /* A server's message to a device, as it is relayed. */
-void framework_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
+void framework_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
 /* What a zone's owner pushes to the rest of its zone. */
-void framework_push(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
+void framework_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
 void framework_poll(uint32_t now_ms); /* at least every second, once the device list can be read */
-void framework_log_minute(void);
+void framework_minute_log(void);
 /* With no server alone: the time, when the board learns it, and carried on since. */
 bool framework_clock_set(uint32_t unix_s, uint32_t now_ms);
 bool framework_clock_get(uint32_t now_ms, uint32_t *unix_s);
 
 /* --- The task that owns the flash (radio on the bridge, may be the same one) ----- */
 void framework_flash_boot(bool flash_ok);
-bool framework_flash_due(uint32_t now_ms);
+bool framework_flash_is_due(uint32_t now_ms);
 void framework_flash_run(uint32_t now_ms); /* one short job, at a quiet moment */
 bool framework_reset(bool everything, uint32_t now_ms); /* the last step of one */
 ```
@@ -186,7 +229,7 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 
 ## Licences
 
-This repository's MIT licence and copyright notice go with the files. `zone_model.c` also holds battery rules derived from freedo, so the library carries the Apache-2.0 text and freedo's notice.
+This repository's MIT licence and copyright notice go with the files. `framework/model/device.c` also holds battery rules derived from freedo, so the library carries the Apache-2.0 text and freedo's notice.
 
 ## Steps
 
@@ -195,7 +238,9 @@ This repository's MIT licence and copyright notice go with the files. `zone_mode
 3. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
 4. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
-Steps 1 and 2 change every image with the framework, so they need a `fw-reviewer` verdict before the next flash. Neither has one yet. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
+After step 2 the files were sorted into the layout above and renamed by the rules above, with no change in what they do or keep (2026-12-22) **[V host]**.
+
+Steps 1 and 2 change every image with the framework. A review of both on 2026-12-22 found them safe to flash with `LOCAL_SEND=0`: the default image, the framework beside a server, and no server. It did not cover an image built for tado's cloud, `LOCAL_SEND=1` or HomeKit, and nothing has run on hardware. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
 
 The HomeKit branch builds on this one. It uses `local.h` alone, so it changes only in its includes and its build files.
 

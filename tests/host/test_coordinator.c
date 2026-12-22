@@ -257,5 +257,5 @@ int main(void) {
     test_path();
     test_clock();
     test_sntp();
-    return TEST_REPORT("test_coord");
+    return TEST_REPORT("test_coordinator");
 }

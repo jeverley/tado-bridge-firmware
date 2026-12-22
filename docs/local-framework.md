@@ -32,8 +32,8 @@ flowchart TB
   SP[Status page, read only] --> I
   subgraph local [framework]
     I[One interface, local.h: read, command, configure]
-    I -->|read, command| F[Local model: knows the home, with or without a server]
-    I -->|configure| C[Local coordinator: runs the home, only with no server]
+    I -->|read, command| F[Model, messaging and storage: with or without a server]
+    I -->|configure| C[Coordinator: decides, only with no server]
     C -->|uses| F
   end
   F <-->|a copy of the traffic, commands| K[Core: radio, relay, pairing]
@@ -42,16 +42,19 @@ flowchart TB
   K <--> S[tado or tanoclo, only with a server]
 ```
 
-- **Read:** what the home does and how it is set up: rooms, devices, what was learned, each zone's scheduled target now and whether a manual change stands over it, with any server or none.
+- **Read:** what the home does and how it is set up: zones, devices, the system configuration, each zone's scheduled target now and whether a manual change stands over it, with any server or none.
 - **Command:** what the owner wants now: a target, off, hot water, or back to the schedule (`local_command_send()`).
 - **Configure:** how the home is set up: schedules, the time zone, zones and offsets. `LOCAL_CONFIGURABLE` says at build time whether this image may. Beside a server it answers "not here", and a read of it what was seen, or "not known". Nothing uses it yet.
 
-A protocol includes `local.h` and nothing else of the framework. It also keeps its own keys there, in the local model's store under domains of its own, and provides the calls that the core makes on it. The coordinator uses the model, and the model never uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `framework.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework uses nothing of the firmware's: it builds without `src/`. The firmware sees only `framework/include/`; its include path in `cmake/CMakeLists.txt` has no other folder of the framework, and the script checks it too.
+A protocol includes `local.h` and nothing else of the framework. It also keeps its own keys there, in the framework's store under domains of its own, and provides the calls that the core makes on it. The coordinator uses the model, messaging and storage, and none of those uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `framework.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework uses nothing of the firmware's: it builds without `src/`. The firmware sees only `framework/include/`; its include path in `cmake/CMakeLists.txt` has no other folder of the framework, and the script checks it too.
 
-The local model has two layers of its own:
+The model holds three things:
 
-- **The facts** (`zone_model`): what tado's devices report, kept as reported, with nothing worked out from it but the battery level, which needs memory of past readings. Per device: temperature, humidity, its own heating demand, battery (the level, the raw peaks it comes from, low), fault word, kind and tado serial. Per zone: owner, the owner's `4060` and `40a0`, setpoint and mode. The hot water's state. The facts could also be sent on to a server of the owner's.
-- **The zone view**: a room's temperature, humidity, demand and heating worked out from the facts, each from the zone's owner first ("Rooms and devices"), and the names. Also which rooms and devices are shown, and the layout kept over a restart. A protocol may use this view, the facts, or both. The view's values are kept in the room's record beside the facts, so a read costs nothing (fork owner, 2026-12-21).
+- **Devices** (`model/device`): what each one reports, kept as reported, with nothing worked out from it but the battery level, which needs memory of past readings. Temperature, humidity, its own heating demand, battery (the level, the raw peaks it comes from, low), fault word, kind and serial.
+- **Zones** (`model/zone`): owner, the owner's `4060`, target and mode, and the hot water's state. Also what a zone shows of its devices, each value from the zone's owner first ("Zones and devices"): temperature, humidity, demand and heating. These are kept in the zone, so a read costs nothing (fork owner, 2026-12-21). Here too are which zones are shown, and the layout kept over a restart.
+- **The system** (`model/system`): the boiler's interface, the circuit and the devices' offsets, which running with no server needs.
+
+A protocol may use the zones, the devices, or both. They could also be sent on to a server of the owner's.
 
 Where the zones and schedules are decided is a separate choice, `SERVER_MODE` ("Build options"): tado's cloud, tanoclo, or the bridge itself with `none`. The framework is the same in each.
 
@@ -59,23 +62,23 @@ Files, in `framework/` with its three headers for others, and `coap.h` and `stat
 
 | File | What it is | Depends on |
 | :--- | :--- | :--- |
-| `local.h`, `local.c` | The interface; `local.c` has the reads that join more than one part, the model has the others | The local model |
+| `local.h`, `local.c` | The interface; `local.c` has the reads that join more than one part, the model has the others | The model |
 | `local_configure.c` | Configuring: the coordinator's calls with no server, and "not here" beside one | The coordinator with no server, else nothing |
 | `framework.h`, `.c` | What the firmware calls: a device's message, a server's, a pass, the flash's jobs, a reset. The same calls with a server and with none (`framework-library.md`) | The model; with no server the coordinator |
 | `framework_port.h` | What a board provides, 13 functions: storage, a lock, the device list, sending, random bytes, the log, the status page's facts | |
 | `command.c` | What becomes of a command and of the schedules' writes, by `LOCAL_SEND` and the server mode | The model; with no server the coordinator |
 | Bridge: `local/local_port.c`, `local/port_flash.c` | This board's side of `framework_port.h`: the lock, the device list, random bytes and the log; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN`. Sending is in `src/session.c`, or `src/local/coord_port.c` with no server | FreeRTOS, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
-| `model/device.h`, `.c` | The facts, with a change bit per value ("Rooms and devices") | The C library, `devices` |
-| `model/zone.h`, `.c` | The zone view: a room's values, what is shown, the devices' names, the layout and its hash | The C library |
-| `model/model_internal.h` | The storage the facts keep and the calls between the facts and the view, for those two only | |
-| `messaging/exchange.h`, `.c` | The model fed from relayed traffic, and commands as `z/s?lid=N` pushes ("Beside a server") | The C library, `framework/include/coap.h` |
+| `model/device.h`, `.c` | The devices: readings, battery, serial and name, with a change bit per value ("Zones and devices") | The C library, `device_slot` |
+| `model/zone.h`, `.c` | The zones and the hot water: target, mode, what a zone shows of its devices, the layout and its hash | `device` |
+| `messaging/exchange.h`, `.c` | Reads the relayed messages into the model, and sends commands as `z/s?lid=N` pushes until they are answered ("Beside a server") | The model, `coap` |
 | `storage/kvs.h`, `.c` | The key-value store: an arena in RAM written to two storage slots with the power-cut rules of the store. At boot the newest valid record loads; if reading it again fails, the other valid one does, and the next write ranks above both (review finding, 2026-12-21) | The C library, the port's storage and lock |
-| `storage/snapshot.h`, `.c` | What the framework keeps over a restart in its own domain of the store: the zones' kinds, the layout and what `local_learn` learned | The C library, `devices` |
+| `storage/snapshot.h`, `.c` | What the framework keeps over a restart in its own domain of the store: the zones' kinds, the layout and the system configuration | The model, `kvs` |
 | `model/system.h`, `.c` | What running with no server needs, learned beside a server, and what is still missing (`coordinator.md`, "Adopting a network") | The C library, `framework/include/coap.h` |
-| `model/devices.h`, `.c` | The devices behind the model's slots. A slot reused by another device is cleared from the model before that device's first message is read | The port's device list |
+| `model/device_slot.h`, `.c` | The devices behind the model's slots. A slot reused by another device is cleared from the model before that device's first message is read | The port's device list |
 | Bridge: `local/no_protocol.c` | The calls the core makes on a local protocol, for an image with none | The store |
-| `coordinator/` | Answers, zones, schedules and clock with no server (`coordinator.md`) | The local model |
-| `coap/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
+| `coordinator/` | `request`, `zone_config`, `schedule`, `utc_clock` and `time_zone`: running with no server (`coordinator.md`) | The other three folders |
+| `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | The port's storage and lock |
+| `messaging/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
 | Bridge: `local/coord_port.c`, `local/coord_sntp.c`, `update_direct/` | With no server: what stands in for the session, the time server and updates | FreeRTOS, lwIP, mbedTLS |
 
 The status page is `framework/status/status_page.c`, its text, and `src/status/status_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface.
@@ -84,13 +87,13 @@ The core (`src/net.c`, `src/session.c`, `src/radio.c`, `src/radio_flash.c`, the 
 
 A local protocol provides the calls in `src/local_protocol.h`, in place of `no_protocol.c`, and uses `local.h`. A new board implements `framework_port.h` and calls `framework.h`.
 
-## Rooms and devices
+## Zones and devices
 
 - **One copy of each value.** The model keeps each device's temperature, humidity, battery and valve, each room's name, setpoint, mode and heating (any valve open), and the hot water's state. A protocol reads the model, and each change sets a bit for it to take, so a value cannot go stale behind a copy. A command sets the room's value at once and goes out through a port; the next report confirms or corrects it.
 - **64 devices and 16 rooms.** Devices are kept by the device list's slot (`src/devlist.h`), as many as it holds. A device keeps its slot while others come and go, and a slot that goes to another device changes its generation (`design.md`, "Record v2"), so a protocol can give each device an ID that stays.
-- **A room's values come from the zone's owner first**, the device that measures for the zone and that tado's cloud reports too. Its temperature falls back to the owner's `4060`, then to the first member with a reading, while no owner is known. Each device's own readings and demand stay in the facts.
+- **A room's values come from the zone's owner first**, the device that measures for the zone and that tado's cloud reports too. Its temperature falls back to the owner's `4060`, then to the first member with a reading, while no owner is known. Each device's own readings and demand stay with the device.
 - **Names.** A device is named as stock names it once its serial is known, "tado", its model and its tado serial. Until then it shows its room and kind ("Room 3 valve 2"). The serial is learned from the device's own `d/<serial>/...` uplinks and kept with the device list (`design.md`, "Record v3").
-- **Battery level from the voltage** (fork owner, 2026-12-21, after freedo). Each device reports its battery in mV, tag `0162` of its `d/<serial>/sen` uplink (`freedo/tado/tlv.go:274`, `tanoclo/docs/coap_tlv.md:273`) **[D]**. The level is linear per cell from 1100 mV (0 %) to 1500 mV (100 %), 2 AA cells in a valve and 3 AAA in the wall thermostat and the sensor, as freedo rates it (`freedo/tado/config.go:298-343`) **[D]**: a valve reads 0 % at 2200 mV, the wall thermostat at 3300 mV. The highest reading of this 3 h period and the last counts, because a valve dips 87 to 142 mV for minutes (`freedo/tado/battery.go:5-8`); a device not heard keeps its level. The low mark turns on at 0 % and off only 50 mV a cell higher, and also while a valve reports a low voltage under motor load (fault word `01a3` state code 13 or 5, kept through code 7; `freedo/docs/PROTOCOL.md:2185-2222`) **[D]**. Before the first reading the level is 100 %. The levels are freedo's choice from its captures, not tado's **[I]**; two bytes a device (`framework/model/device.h`, "Battery"; host test `test_zone_model`) **[V host]**.
+- **Battery level from the voltage** (fork owner, 2026-12-21, after freedo). Each device reports its battery in mV, tag `0162` of its `d/<serial>/sen` uplink (`freedo/tado/tlv.go:274`, `tanoclo/docs/coap_tlv.md:273`) **[D]**. The level is linear per cell from 1100 mV (0 %) to 1500 mV (100 %), 2 AA cells in a valve and 3 AAA in the wall thermostat and the sensor, as freedo rates it (`freedo/tado/config.go:298-343`) **[D]**: a valve reads 0 % at 2200 mV, the wall thermostat at 3300 mV. The highest reading of this 3 h period and the last counts, because a valve dips 87 to 142 mV for minutes (`freedo/tado/battery.go:5-8`); a device not heard keeps its level. The low mark turns on at 0 % and off only 50 mV a cell higher, and also while a valve reports a low voltage under motor load (fault word `01a3` state code 13 or 5, kept through code 7; `freedo/docs/PROTOCOL.md:2185-2222`) **[D]**. Before the first reading the level is 100 %. The levels are freedo's choice from its captures, not tado's **[I]**; two bytes a device (`framework/model/device.h`, "Battery"; host test `test_model`) **[V host]**.
 
 ## Beside a server
 
@@ -100,8 +103,8 @@ The server keeps the logic, and the bridge relays between it and the devices. Th
 
 The bridge pushes a change down to the zone's owner, which reports it to the server as its own. A valve tells a wheel change from a remote one only by the query key: `PUT z/s?id=N` applies each tag at once and reports nothing, while `PUT z/s?lid=N` is queued as a local change, and when it changes `6240`, `6260` or `6280` the owner sends its own `PUT h/<home>/z/N/overlay` (or `DELETE` when `6240` returns to 0) and pushes the block to the members about 5 s later (`freedo/docs/PROTOCOL.md:1480-1486`) **[D]**. `id=` writes to every member were ruled out: nobody reports them, so the server keeps the old block and puts it back.
 
-Built (`framework/messaging/exchange.h` "Commands", `tests/host/test_zone_feed.c`) **[V host]**:
-- The feed keeps each zone's last block (the cloud's `z/s?id=N` write, the answer to the owner's read of `h/<home>/z/N/s`, the owner's overlay and its `DELETE`) and its owner: the device the cloud writes the zone to, or that reports the zone on the home plane, as only the owner does. 16 rooms and the hot water, 16 B each.
+Built (`framework/messaging/exchange.h` "Commands", `tests/host/test_exchange.c`) **[V host]**:
+- `exchange` keeps each zone's last block (the cloud's `z/s?id=N` write, the answer to the owner's read of `h/<home>/z/N/s`, the owner's overlay and its `DELETE`) and its owner: the device the cloud writes the zone to, or that reports the zone on the home plane, as only the owner does. 16 rooms and the hot water, 16 B each.
 - A command becomes one `CON PUT z/s?lid=N` to the owner, built as the cloud builds its writes (Uri-Port `ffff`, Content-Format 42, a 4-byte random token, `6160 6180 6020 61e0 [6200] 6240 [6260] [6280] 62e0`, `freedo/docs/PROTOCOL.md:197-201`), with `6240=2` as a turn of the wheel makes, `6260` on or off and `6280` the setpoint, none when off (`:352-357`), and no `6440`. A new setpoint turns the room on, as tado's app does. It goes through the radio task's queue as the cloud's downlinks do, from port 4005, and only to a device of our network.
 - Pushing to the owner rather than to another member saves a hop: a member would only pass it on to `63a0` after its 5 s pass (`:1457-1466`).
 - The owner's answer is the bridge's own and is not relayed: an ACK by Message ID, a separate response by token, which gets the bridge's empty ACK; kept 480 s, past a device's 465 s give-up (`:1469-1472`). The push is kept that long even once answered, so a separate response the device sends again, our ACK lost on the air, is ACKed again and never relayed; and its Message ID is matched only until its first ACK, as the cloud picks its own Message IDs and a device's ACK to a cloud downlink that reuses ours must still reach the cloud (review findings, 2026-12-21). A push with no answer is sent again for 230 s (`coordinator.md`, "Following the state and getting a command through").
@@ -111,7 +114,7 @@ Open until tried on the air, on tanoclo first: whether the owner takes a `lid=` 
 
 ### Fed from the relayed traffic
 
-`framework/messaging/exchange.h` reads each relayed message in the net task (`src/session.c`) and fills the model; nothing new is sent **[V host]** (`tests/host/test_zone_feed.c`, messages in freedo's documented shapes):
+`framework/messaging/exchange.h` reads each relayed message in the net task (`src/session.c`) and fills the model; nothing new is sent **[V host]** (`tests/host/test_exchange.c`, messages in freedo's documented shapes):
 - A device's kind from the serial in its own `d/<serial>/...` paths: `VA` a valve, `RU` the wall thermostat, `SU` the wireless sensor (`freedo/tado/serial_learn.go:30-42`, `tlv.go:60`) **[D]**. The serial itself is kept with the device list over a restart (`design.md`, "Record v3"), so it changes the configuration once in a device's life, when first heard. `BP`, the wireless receiver's prefix in the tado app, is kept too; whether it names itself so on the air is not known **[I]**.
 - Its readings from `d/<serial>/sen`: `012d` temperature, `0135` humidity, `0162` battery; only what changed comes (`freedo/docs/PROTOCOL.md`, "Delta reports") **[D]**. Its fault word from `d/<serial>/err` (`01a3`).
 - Its zone, and so its room, from the `015e` records `[role][zone]` of its `d/config` document: the answer to its `GET d/<serial>/config` and the cloud's `PUT d/config`, their first block only, as a later block starts in the middle of a record (Block2 or Block1 NUM 0). Every device of a zone has one, the hot water's zone is 0 (`PROTOCOL.md:28-31`, `596-640`, `1674-1700`) **[D]**. Also from its `h/<home>/z/<N>/...` requests and the cloud's `z/s?id=<N>` writes, which only the zone's owner sends and gets (`PROTOCOL.md:1363-1366`, `1410-1413`) **[D]**, except the hot water's: the device that drives the hot water owns that zone too, a wall thermostat in freedo's captures and probably the wireless receiver (BP) in the fork owner's home (fork owner, 2026-12-21). So only a valve or a sensor joins a zone from its own requests before the zone's kind is known (6020 from a cloud write or the answer to a read); a wall thermostat, a receiver or a device of unknown kind waits for that, and its reports for the hot water's zone give its room no demand (review finding, 2026-12-21). A receiver is not shown. A device fetches its document after a change and checks it hourly; an unchanged one comes back as a 2.03 with no body, so after an update a plain member may show only at its next document change, or once the kept layout has it **[I]**. The zone's heating demand is the owner's `40a0` in its `z/<N>/act`, worked out by the owner for the whole zone, with the zone temperature `4060` beside it (`PROTOCOL.md:28-55`, `1409-1411`) **[D]**; the room heats while it is above 0. Other members' own `40a0`, if they send any, is kept per device. A record of role `02` is skipped too: that zone the wall thermostat only heats, and is not in.
@@ -139,7 +142,7 @@ Whoever decides the zones owns the schedules (`SERVER_MODE`), and nothing in the
 
 Passive, nothing is sent:
 
-1. **Built 2026-12-22:** the bridge logs whether offline schedules are on for each device, at the first sight and at each change (`device_offline_set()`): from `02b3` in the device's document, or from the device's own `GET .../sched`. An unchanged document comes back as a 2.03 with no body, so after a flash the document may say nothing for a long time; the `GET` comes at the device's boot and every 24 h (`freedo/docs/PROTOCOL.md:559-564`) **[D]**. So a home whose devices show neither for a few days most likely has them off **[I]**.
+1. **Built 2026-12-22:** the bridge logs whether offline schedules are on for each device, at the first sight and at each change (`device_slot_offline_set()`): from `02b3` in the device's document, or from the device's own `GET .../sched`. An unchanged document comes back as a 2.03 with no body, so after a flash the document may say nothing for a long time; the `GET` comes at the device's boot and every 24 h (`freedo/docs/PROTOCOL.md:559-564`) **[D]**. So a home whose devices show neither for a few days most likely has them off **[I]**.
 2. **Planned, if a device has them on:** read the week from the relayed answers (Block2 of 128 bytes, freedo's nanopb document, `:532-557`) and show it read only. No capture shows tado's cloud answering this request **[D]**. The decoder and the week's format serve the no-server mode too, and a week read this way could be its first one, when the owner leaves the cloud.
 
 **Asking the server, not built.** The bridge could send the devices' own request, `GET h/<home>/z/<N>/sched`, to whichever server it has, and take only an answer that covers all seven days (fork owner's idea, 2026-12-22). What would come back:

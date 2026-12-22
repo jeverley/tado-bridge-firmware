@@ -1,13 +1,13 @@
 /* Host test for the zones' weeks with no server: local time
  * (framework/coordinator/time_zone.c) against the C library's, the week run over
  * the real feed (coordinator/schedule.c), and its records on a flash that can lose
- * power at any step (storage/schedule_store.c). The feed's ports are the feed test's. */
+ * power at any step (storage/schedule_store.c). The exchange's ports are the exchange test's. */
 #define _DEFAULT_SOURCE
 #include <stdlib.h>
 #include <time.h>
 #define main feed_main
 int feed_main(void);
-#include "test_zone_feed.c"
+#include "test_exchange.c"
 #undef main
 
 #include "coordinator/schedule.h"
@@ -523,7 +523,7 @@ static void test_owner_silent(void) {
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     silent           = true;
     const unsigned n = sent.n;
-    /* Seven hours with no answer: the feed's resends, and the week's again
+    /* Seven hours with no answer: the exchange's resends, and the week's again
      * at most every ten minutes. */
     for (unsigned s = 0; s < 7u * 3600u; s++) {
         second();
@@ -911,6 +911,6 @@ int main(void) {
     test_power();
     test_factory_reset();
     test_all_zones();
-    return TEST_REPORT("test_coord_schedule");
+    return TEST_REPORT("test_schedule");
 }
 #endif

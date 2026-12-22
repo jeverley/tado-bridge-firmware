@@ -629,5 +629,5 @@ int main(void) {
     test_reset_claimed_once();
     test_erase_bounds();
     CHECK_EQ(fm.locks, 0);
-    return TEST_REPORT("test_local_kvs");
+    return TEST_REPORT("test_kvs");
 }

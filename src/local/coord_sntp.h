@@ -9,7 +9,7 @@
  * no time yet would leave the bridge without one. The packets are built and
  * checked here, the network is in coord_port.c.
  *
- * Hardware independent; host test tests/host/test_coord.c. */
+ * Hardware independent; host test tests/host/test_coordinator.c. */
 
 #include <stdbool.h>
 #include <stddef.h>

@@ -4,8 +4,9 @@
 #include "coap.h"
 #include "framework_port.h"
 #include "model/device.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "model/system.h"
+#include "model/zone.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -50,11 +51,11 @@
 #define CODE_EMPTY         0x00u
 #define TYPE_ACK           2u
 #define TOKEN_LEN          4u
-#define SETPOINT_MIN_C100  500 /* tado's range for a room, 5 to 25 C */
+#define SETPOINT_MIN_C100  500 /* tado's range for heating, 5 to 25 C */
 #define SETPOINT_MAX_C100  2500
 
 /* The last block of each zone (framework/messaging/exchange.h "Commands"), one per
- * room and one for the hot water, and the zone's owner. The one-byte tags
+ * zone and one for the hot water, and the zone's owner. The one-byte tags
  * by index, then 6200 and 6280. */
 enum { B_HOME, B_6180, B_KIND, B_POWER, B_OVERLAY, B_ENABLE, B_WINDOW, B_BYTES };
 static const uint16_t byte_tag[B_BYTES] = {
@@ -193,7 +194,7 @@ static struct block *block_of(uint8_t z, bool make) {
 }
 
 /* The zone's owner is also its measuring device (freedo
- * docs/PROTOCOL.md:1405-1411), which the model takes the room's
+ * docs/PROTOCOL.md:1405-1411), which the model takes the zone's
  * temperature, humidity and demand from. */
 static void owner_is(uint8_t z, uint8_t dev) {
     const struct local_zone *r = local_zone_get(z);
@@ -210,7 +211,7 @@ static void owner_is(uint8_t z, uint8_t dev) {
     (void)zone_measuring_set(z, dev);
 }
 
-/* The zone's owner: a room's measuring device, which may have been chosen
+/* The zone's owner: a zone's measuring device, which may have been chosen
  * here (framework/coordinator/zone_config.h), else the one heard. */
 static uint8_t owner_of(const struct block *k) {
     const struct local_zone *r = local_zone_get(k->zone);
@@ -307,14 +308,14 @@ static bool tag_c100(const struct coap_msg *m, uint16_t tag, int16_t *v) {
     return true;
 }
 
-/* The device is in zone z: its room is made if it is new. */
+/* The device is in zone z: its zone is made if it is new. */
 static void member(uint8_t dev, uint8_t z) {
     const struct local_device *d = local_device_get(dev);
     if (placed >> dev & 1u) {
         return;
     }
     if (zone_ensure(z) == NULL) {
-        return; /* LOCAL_ZONES_MAX rooms already */
+        return; /* LOCAL_ZONES_MAX zones already */
     }
     if (d->zone != z) {
         device_zone_set(dev, z, (enum local_device_kind)d->kind);
@@ -357,7 +358,7 @@ static void config_doc(uint8_t dev, const struct coap_msg *m, unsigned block_opt
     for (size_t i = 0; i + 3u <= n && i + 3u + p[i + 2] <= n; i += 3u + p[i + 2]) {
         uint16_t tag = (uint16_t)(p[i] << 8 | p[i + 1]);
         if (tag == TAG_OFFLINE && p[i + 2] == 1u) {
-            device_offline_set(dev, p[i + 3] != 0u);
+            device_slot_offline_set(dev, p[i + 3] != 0u);
         }
         /* Role 02 alone: a wall thermostat that only drives the boiler for
          * the zone (PROTOCOL.md:1829). */
@@ -519,12 +520,12 @@ static void command_done(uint8_t z) {
 }
 
 /* The zone's whole block, from its owner or for it: a heating zone is a
- * room, and its owner is in it. */
+ * zone, and its owner is in it. */
 static void owner_state(uint8_t z, uint8_t dev, const struct coap_msg *m) {
     uint32_t kind = 0;
     if (z != EXCHANGE_HOT_WATER && tag_uint(m, TAG_ZONE_KIND, &kind) ? kind != ZONE_HOT_WATER
                                                                      : heating_zone(z)) {
-        member(dev, z); /* first, so that the room is there to take the state */
+        member(dev, z); /* first, so that the zone is there to take the state */
     }
     zone_state(z, m, true);
 }
@@ -628,7 +629,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
         return;
     }
     /* Only the zone's owner sends these. The wall thermostat or the
-     * wireless receiver can own the hot water's zone, which is not a room,
+     * wireless receiver can own the hot water's zone, which is not a heating zone,
      * so a device joins a zone from these only once the zone is known to
      * be a heating one. A valve or a sensor joins at once, as neither
      * drives the hot water. The device's document and the cloud's writes
@@ -651,7 +652,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
         owner_is(z, dev);
         int16_t c100;
         if (tag_c100(&m, TAG_ZONE_TEMP, &c100)) {
-            zone_temp_set(z, c100); /* no room for the hot water: nothing */
+            zone_temp_set(z, c100); /* the hot water has no slot: nothing */
         }
         if (tag_uint(&m, TAG_DEMAND, &v) && local_device_get(dev)->zone == z) {
             device_demand_set(dev, v < 100u ? (uint8_t)v : 100u);
@@ -681,7 +682,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
     } else if (strcmp(p.seg[4], "sched") == 0 && m.code == CODE_GET) {
         /* Sent only with 02b3 = 1 (PROTOCOL.md:559-564): this tells even
          * when the device's document is unchanged and comes as a 2.03. */
-        device_offline_set(dev, true);
+        device_slot_offline_set(dev, true);
     }
 }
 
@@ -735,7 +736,7 @@ void exchange_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size
     }
     uint32_t kind = 0;
     /* The wall thermostat also gets the hot water zone's writes: they are
-     * not its room. */
+     * not its zone. */
     if (!(tag_uint(&m, TAG_ZONE_KIND, &kind) && kind == ZONE_HOT_WATER)) {
         member(dev, z);
     }
@@ -952,7 +953,7 @@ static bool send_block(
     uint8_t              z = k->zone, slot = owner_of(k), iid[8];
     char                 q[8] = "lid=";
     char                *num  = q + 4;
-    if (slot == OWNER_NONE || !device_iid_get(slot, iid)) {
+    if (slot == OWNER_NONE || !device_slot_iid_get(slot, iid)) {
         return false;
     }
     z = z == EXCHANGE_HOT_WATER ? 0u : z;
@@ -1015,7 +1016,7 @@ bool exchange_command_send(uint8_t zone, enum local_command what, int32_t value,
             if (value < SETPOINT_MIN_C100 || value > SETPOINT_MAX_C100) {
                 return false;
             }
-            /* A new target turns the room on, as in tado's app. */
+            /* A new target turns the zone on, as in tado's app. */
             nb.b[B_ENABLE] = 1u;
             nb.setpoint    = (int16_t)value;
             nb.has |= HAS_SETPOINT;
@@ -1134,7 +1135,7 @@ static void ask_zones(uint32_t now_s) {
     if ((int32_t)(now_s - ask_next_s) < 0) {
         return;
     }
-    for (size_t i = 0; i < LOCAL_ZONES_MAX; i++) { /* the layout's rooms */
+    for (size_t i = 0; i < LOCAL_ZONES_MAX; i++) { /* the layout's zones */
         const struct local_zone *r = local_zone_slot_get(i);
         if (r && r->zone != 0) {
             (void)block_of(r->zone, true);

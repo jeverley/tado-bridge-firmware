@@ -1,7 +1,7 @@
 /* What the bridge provides to the local framework
  * (framework/include/framework_port.h), but for the storage (port_flash.c), sending
  * (src/session.c, or coord_port.c with no server) and the status
- * page's facts (src/status/status_tcp.c). */
+ * page's build and uptime (src/status/status_tcp.c). */
 #include "framework.h"
 #include "framework_port.h"
 

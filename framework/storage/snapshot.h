@@ -1,16 +1,16 @@
 #ifndef SNAPSHOT_H
 #define SNAPSHOT_H
 
-/* What the local framework keeps over a restart in its key-value store
+/* The snapshot of the model, kept over a restart in its key-value store
  * (framework/storage/kvs.h), whatever local protocol shows it:
  *   key 0  each zone's kind and the hot water's zone (framework/messaging/exchange.h
  *          "Kept over a restart");
  *   key 1  the layout (framework/model/zone.h), then each device list
- *          slot's generation (model/devices.h), so that a start shows
- *          the last run's rooms and devices before their reports come in
+ *          slot's generation (model/device_slot.h), so that a start shows
+ *          the last run's zones and devices before their reports come in
  *          again, and a slot that went to another device meanwhile is not
- *          shown with the old one's room;
- *   key 2  what was learned for running with no server
+ *          shown with the old one's zone;
+ *   key 2  the system configuration, for running with no server
  *          (framework/model/system.h). It is loaded only with the layout, whose
  *          generations tell whether a slot still holds the same device.
  *
@@ -27,12 +27,12 @@
  * hash of what it last showed.
  *
  * Domain 0x01 is the local framework's. A protocol's own reset leaves it
- * alone, as these are facts of the tado network, not of a pairing. A factory
+ * alone, as these belong to the tado network, not of a pairing. A factory
  * reset, which ends that network, clears it
  * (local_protocol_reset_request()).
  *
- * Net task only. Hardware independent: the store, the feed and the view
- * alone; host test tests/host/test_zone_feed.c. */
+ * Net task only. Hardware independent: the model, the messages and the store
+ * alone; host test tests/host/test_exchange.c. */
 
 #include "model/zone.h"
 
@@ -41,7 +41,7 @@
 
 #define SNAPSHOT_KEY_ZONES  0x00u
 #define SNAPSHOT_KEY_LAYOUT 0x01u
-#define SNAPSHOT_KEY_LEARN  0x02u
+#define SNAPSHOT_KEY_SYSTEM 0x02u
 #define SNAPSHOT_LAYOUT_LEN (ZONE_LAYOUT_LEN + 8u)
 #define SNAPSHOT_LOOK_MS    30000u
 #define SNAPSHOT_WRITES     16u
@@ -50,7 +50,7 @@
 /* What was loaded at the start. */
 #define SNAPSHOT_LOADED_ZONES  0x01u
 #define SNAPSHOT_LOADED_LAYOUT 0x02u
-#define SNAPSHOT_LOADED_LEARN  0x04u
+#define SNAPSHOT_LOADED_SYSTEM 0x04u
 
 /* Once, after local_protocol_boot() (the store is loaded by then) and
  * before the first relayed message: empties the model and loads into it what

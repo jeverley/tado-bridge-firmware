@@ -36,7 +36,7 @@
  * must limit its own, so that a stranger on the network cannot wear the
  * sectors out.
  *
- * Hardware independent (tests/host/test_local_kvs.c): storage and lock
+ * Hardware independent (tests/host/test_kvs.c): storage and lock
  * through framework/include/framework_port.h, no logging. */
 
 #include "local.h"

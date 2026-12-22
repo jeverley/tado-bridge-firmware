@@ -11,7 +11,7 @@
  * The options are the cloud's (freedo docs/PROTOCOL.md:1376-1390): no
  * Content-Format, and none at all on auth/token and time.
  *
- * Hardware independent; host test tests/host/test_coord.c. */
+ * Hardware independent; host test tests/host/test_coordinator.c. */
 
 #include "coap.h"
 

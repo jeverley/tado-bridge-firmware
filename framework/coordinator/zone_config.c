@@ -5,7 +5,7 @@
 
 #include "framework_port.h"
 #include "messaging/exchange.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "model/system.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
@@ -58,9 +58,9 @@ static uint64_t bit(uint8_t dev) {
     return (uint64_t)1 << dev;
 }
 
-/* --- Facts ------------------------------------------------------------------------ */
+/* --- What the devices reported ----------------------------------------------------- */
 static bool live(uint8_t dev, uint8_t iid[8]) {
-    return dev < LOCAL_DEVICES_MAX && device_iid_get(dev, iid);
+    return dev < LOCAL_DEVICES_MAX && device_slot_iid_get(dev, iid);
 }
 
 static bool in_zone(uint8_t dev, uint8_t zone) {

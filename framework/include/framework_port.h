@@ -24,7 +24,7 @@ enum port_area {
     PORT_AREA_SCHEDULES, /* PORT_SCHEDULES_UNITS, with no server alone */
 };
 #define PORT_RECORD_UNITS    2u
-#define PORT_SCHEDULES_UNITS 34u /* two for each of 16 rooms and the hot water */
+#define PORT_SCHEDULES_UNITS 34u /* two for each of 16 zones and the hot water */
 /* The flash's task only. open() comes before an erase or a program, close()
  * after; reads may come between them or outside. off counts from the start
  * of the area. A program is at most PORT_FLASH_XFER bytes, starts on a

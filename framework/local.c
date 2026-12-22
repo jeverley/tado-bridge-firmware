@@ -1,15 +1,15 @@
 /* The reads of the interface (framework/include/local.h) that put together more than
- * one part of the local model. The others are the model's own. */
+ * one part. The others are in the model. */
 #include "local.h"
 
 #include "messaging/exchange.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
 
 bool local_device_is_present(uint8_t dev) {
     uint8_t iid[8];
-    return device_iid_get(dev, iid);
+    return device_slot_iid_get(dev, iid);
 }
 
 bool local_is_saved(void) {

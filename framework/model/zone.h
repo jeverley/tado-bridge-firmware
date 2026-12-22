@@ -1,36 +1,69 @@
-#ifndef ZONE_VIEW_H
-#define ZONE_VIEW_H
+#ifndef ZONE_H
+#define ZONE_H
 
-/* The zone view of the local model (docs/local-framework.md "The local
- * framework"): what the rooms and devices of the facts
- * (framework/model/device.h) show to a local protocol. A room's temperature,
- * humidity, demand and heating are worked out here from its devices, each
- * time one of them reports, and kept in struct local_zone, so a read costs
- * nothing and a change sets the room's change bits. Here too: which rooms
- * and devices are shown, the devices' names, the layout kept over a
- * restart (framework/storage/snapshot.h) and a hash of what is shown.
+/* The zones and the hot water of the local model (docs/local-framework.md
+ * "The local framework"). A zone holds what tado keeps for it: its target,
+ * its mode, its owner (the measuring device) and its own temperature. The
+ * messages the bridge relays fill it in (framework/messaging/exchange.h).
  *
- * Nothing here knows the protocol: HomeKit could show a thermostat for each room
- * shown and sensors for each device shown, and another protocol could show
- * the same view, or read the facts and make its own.
+ * What a zone shows of its devices, its temperature, humidity, demand and
+ * heating, is worked out here each time one of them reports, and kept in
+ * struct local_zone, so a read costs nothing and a change sets the zone's
+ * change bits. Here too: which zones are shown, the layout kept over a
+ * restart and a hash of what is shown.
  *
- * What a protocol may read of it is declared in framework/include/local.h.
+ * Nothing here knows the protocol. What one may read and command is declared
+ * in framework/include/local.h; here is what fills it in.
  *
- * Net task only. Hardware independent (tests/host/test_zone_model.c). */
+ * Net task only. Hardware independent (tests/host/test_model.c). */
 
-#include "model/device.h"
+#include "local.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-/* --- Layout ----------------------------------------------------------------------- */
+/* No zones and no hot water. */
+void zone_reset(void);
+
+/* Adds the zone (or renames it, if known) and returns it; NULL if zone is
+ * 0 or above LOCAL_ZONE_NUMBER_MAX, or all LOCAL_ZONES_MAX are taken by zones
+ * that have devices. A zone keeps its slot (a local protocol's accessory id
+ * may follow it); a zone with no device is given up when a new one needs its
+ * slot, and the slot's generation then flips. */
+struct local_zone *zone_add(uint8_t zone, const char *name);
+/* A zone the bridge learned of by its number: "Room <N>" until its name is
+ * known. NULL if LOCAL_ZONES_MAX are used. */
+struct local_zone *zone_ensure(uint8_t zone);
+/* Gives the zone up. Its number may name another zone later, which is then
+ * a new one to the local protocol. */
+void zone_remove(uint8_t zone);
+
+/* From the reports. A value that does not change sets no bit. False if the
+ * zone is unknown. */
+bool zone_target_set(uint8_t zone, int16_t c100);
+bool zone_mode_set(uint8_t zone, bool heat);
+/* Whether it follows its schedule: never with a server, which has the schedule. */
+bool zone_follows_set(uint8_t zone, bool follows);
+/* The zone's owner, which measures for it (framework/messaging/exchange.h). */
+bool zone_measuring_set(uint8_t zone, uint8_t dev);
+/* The zone temperature 4060 of a report, 0.01 °C. */
+bool zone_temp_set(uint8_t zone, int16_t c100);
+
+/* Works out again what the zone shows of its devices: device.c calls it
+ * after each change to one of them. Nothing for an unknown zone. */
+void zone_climate_update(uint8_t zone);
+
+void zone_hot_water_add(void);
+/* False with no hot water. */
+bool zone_hot_water_set(bool on);
+
 /* What is shown, kept over a restart (framework/storage/snapshot.h) so that a
  * start does not drop what the reports have not filled in yet: a version
- * byte, the hot water (0 or 1), each room slot's zone and its generation
- * (bit 0) and use (bit 1), then each device's zone and kind. Rooms come
+ * byte, the hot water (0 or 1), each zone slot's zone and its generation
+ * (bit 0) and use (bit 1), then each device's zone and kind. Zones come
  * back in their slots, named as zone_ensure() names them.
- * Version 1 had no rooms and is not loaded. */
+ * Version 1 had no zones and is not loaded. */
 #define ZONE_LAYOUT_VERSION 2u
 #define ZONE_LAYOUT_LEN     (2u + 2u * LOCAL_ZONES_MAX + 2u * LOCAL_DEVICES_MAX)
 void zone_layout_save(uint8_t out[ZONE_LAYOUT_LEN]);

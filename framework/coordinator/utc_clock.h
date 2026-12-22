@@ -5,7 +5,7 @@
  * a time server and carried on by the uptime between its answers. Local
  * time is coordinator/time_zone.h's. Net task only.
  *
- * Hardware independent; host test tests/host/test_coord.c. */
+ * Hardware independent; host test tests/host/test_coordinator.c. */
 
 #include <stdbool.h>
 #include <stddef.h>

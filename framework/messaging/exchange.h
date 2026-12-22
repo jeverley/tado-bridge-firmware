@@ -1,11 +1,12 @@
 #ifndef EXCHANGE_H
 #define EXCHANGE_H
 
-/* The local model fed from the traffic the bridge relays (docs/local-framework.md
- * "Beside a server"), whatever local protocol shows it. Nothing is sent: the
+/* Messages with the devices: reading those the bridge relays, and sending
+ * commands until they are answered (docs/local-framework.md
+ * "Beside a server"), whatever local protocol shows them. Reading sends nothing: the
  * bridge reads the CoAP messages it passes between its devices and the server
  * anyway, and fills the model (framework/model/device.h). Hardware independent; net task,
- * called by src/session.c for each relayed message; host test tests/host/test_zone_feed.c.
+ * called by src/session.c for each relayed message; host test tests/host/test_exchange.c.
  *
  * What is read (freedo docs/PROTOCOL.md, tado/tlv.go:260-380, freedo
  * 2f598cc) [D]:
@@ -44,12 +45,12 @@
  *   (framework/model/system.h): the home, the devices' documents, the wall
  *   thermostat's h/<home>/hvac/codes and h/<home>/c/<N>/config.
  *   Of both, whether offline schedules are on for a device
- *   (model/devices.h).
+ *   (model/device_slot.h).
  * The zone state: with 6240 = 0 the zone follows the schedule, on as 61e0
  * says and at 6200; with an overlay (6240 1-3) it is on as 6260 says and
  * at 6280 (PROTOCOL.md:1301-1320).
  *
- * Rooms take the name "Room <N>" until the bridge learns tado's names;
+ * Zones take the name "Room <N>" until the bridge learns tado's names;
  * the Home app can rename them. */
 
 #include "model/device.h"
@@ -70,9 +71,9 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
 void exchange_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
 
 /* --- Kept over a restart ------------------------------------------------------------
- * Each zone's kind (6020: 1 a room, 2 the hot water) and the hot water's
+ * Each zone's kind (6020: 1 heating, 2 the hot water) and the hot water's
  * zone number, so that after a restart the hot water's owner is not taken
- * into a room and the hot water switch has its zone before the cloud's
+ * into a zone and the hot water switch has its zone before the cloud's
  * next write (framework/storage/snapshot.h keeps them). The zones' blocks and
  * owners are not kept: a block from before a restart may be stale, and a
  * push must restate the zone as it is; the owner's next report or the
@@ -177,7 +178,7 @@ void exchange_zones_read(uint64_t devs);
  * it is not known. */
 #define EXCHANGE_BLOCK_MAX 48u
 size_t exchange_state_get(uint8_t zone, uint8_t out[EXCHANGE_BLOCK_MAX]);
-/* A new zone's: a room, on, at 20 C. False if the number is the hot
+/* A new zone's: heating, on, at 20 C. False if the number is the hot
  * water's or there is no space. */
 bool exchange_state_create(uint8_t zone);
 /* The hot water's zone, 0 on the air (PROTOCOL.md:376), as its number here:

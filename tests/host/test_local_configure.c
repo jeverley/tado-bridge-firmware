@@ -1,7 +1,7 @@
 /* Host test for framework/include/local.h: how a local protocol configures the home,
  * with no server and beside one. Built twice (tests/host/Makefile). With no
  * server it runs on the real coordinator, with the week test's flash and
- * the feed test's ports; beside one it runs on the feed alone, and links
+ * the exchange test's ports; beside one it runs on the exchange alone, and links
  * nothing of the coordinator. */
 #if FRAMEWORK_COORDINATOR
 #define _DEFAULT_SOURCE
@@ -9,7 +9,7 @@
 
 #undef _DEFAULT_SOURCE
 #define SCHEDULE_TEST_PART
-#include "test_coord_schedule.c"
+#include "test_schedule.c"
 
 /* Each reason reaches the protocol as itself. */
 static void test_reasons(void) {
@@ -115,7 +115,8 @@ static void says(uint8_t slot, const char *path, uint8_t code) {
 
 static void test_zones(void) {
     start(MONDAY);
-    model_reset();
+    zone_reset();
+    device_reset();
     zone_config_boot();
     port_gone = ~(uint64_t)0x06u; /* slots 1 and 2 alone */
     CHECK_EQ(local_zones_check(), LOCAL_UNKNOWN_KIND);
@@ -161,7 +162,7 @@ int main(void) {
 #else
 #define main feed_main
 int feed_main(void);
-#include "test_zone_feed.c"
+#include "test_exchange.c"
 #undef main
 
 #include "local.h"

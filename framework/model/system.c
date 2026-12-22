@@ -4,7 +4,7 @@
 
 #include "coap.h"
 #include "messaging/exchange.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -311,14 +311,14 @@ bool local_device_interface_get(uint8_t dev, uint16_t *id) {
 bool local_system_missing_get(struct local_system_missing *out) {
     bool wall = false;
     memset(out, 0, sizeof *out);
-    uint32_t rooms = 0; /* with a device in them */
+    uint32_t zones = 0; /* with a device in them */
     for (uint8_t i = 0; i < LOCAL_DEVICES_MAX; i++) {
         const struct local_device *d   = local_device_get(i);
         uint64_t                   bit = (uint64_t)1 << i;
         uint8_t                    iid[8];
         int16_t                    c100;
         uint16_t                   id;
-        if (d->kind == LOCAL_KIND_NONE || !device_iid_get(i, iid)) {
+        if (d->kind == LOCAL_KIND_NONE || !device_slot_iid_get(i, iid)) {
             continue;
         }
         out->devices++;
@@ -335,14 +335,14 @@ bool local_system_missing_get(struct local_system_missing *out) {
             }
         }
         for (unsigned r = 0; r < LOCAL_ZONES_MAX && d->zone != 0; r++) {
-            const struct local_zone *room = local_zone_slot_get(r);
-            if (room->used && room->zone == d->zone) {
-                rooms |= (uint32_t)1 << r;
+            const struct local_zone *zone = local_zone_slot_get(r);
+            if (zone->used && zone->zone == d->zone) {
+                zones |= (uint32_t)1 << r;
             }
         }
     }
     for (unsigned r = 0; r < LOCAL_ZONES_MAX; r++) {
-        if ((rooms >> r & 1u) && local_zone_slot_get(r)->measuring == LOCAL_DEVICE_NONE) {
+        if ((zones >> r & 1u) && local_zone_slot_get(r)->measuring == LOCAL_DEVICE_NONE) {
             out->measuring |= (uint32_t)1 << r;
         }
     }

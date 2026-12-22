@@ -1,5 +1,5 @@
-/* The devices behind the model's slots (framework/model/devices.h). */
-#include "model/devices.h"
+/* The devices behind the model's slots (framework/model/device_slot.h). */
+#include "model/device_slot.h"
 
 #include "framework_internal.h"
 #include "framework_port.h"
@@ -35,7 +35,7 @@ int device_slot_find(const uint8_t iid[8]) {
     return -1;
 }
 
-bool device_iid_get(uint8_t dev, uint8_t iid[8]) {
+bool device_slot_iid_get(uint8_t dev, uint8_t iid[8]) {
     struct port_device d;
     if (dev >= LOCAL_DEVICES_MAX || !port_device_get(dev, &d) || d.removed) {
         return false;
@@ -50,7 +50,7 @@ bool device_iid_get(uint8_t dev, uint8_t iid[8]) {
     return true;
 }
 
-void device_packed_serial_get(uint8_t dev, uint8_t packed[8]) {
+void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
     struct port_device d;
     if (dev < LOCAL_DEVICES_MAX && port_device_get(dev, &d)) {
         memcpy(packed, d.serial, 8);
@@ -59,20 +59,20 @@ void device_packed_serial_get(uint8_t dev, uint8_t packed[8]) {
     }
 }
 
-void device_packed_serial_set(uint8_t dev, const uint8_t packed[8]) {
+void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     uint8_t iid[8];
-    if (device_iid_get(dev, iid)) {
+    if (device_slot_iid_get(dev, iid)) {
         port_device_serial_set(dev, iid, packed);
     }
 }
 
-void device_generations_get(uint8_t out[8]) {
+void device_slot_generations_get(uint8_t out[8]) {
     for (unsigned i = 0; i < 8u; i++) {
         out[i] = (uint8_t)(seen_gen >> (8u * i));
     }
 }
 
-void device_generations_set(const uint8_t in[8]) {
+void device_slot_generations_set(const uint8_t in[8]) {
     seen_gen = 0;
     for (unsigned i = 0; i < 8u; i++) {
         seen_gen |= (uint64_t)in[i] << (8u * i);
@@ -80,7 +80,7 @@ void device_generations_set(const uint8_t in[8]) {
     seen_valid = ~(uint64_t)0;
 }
 
-void device_offline_set(uint8_t dev, bool on) {
+void device_slot_offline_set(uint8_t dev, bool on) {
     if (dev >= LOCAL_DEVICES_MAX) {
         return;
     }

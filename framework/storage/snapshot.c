@@ -1,8 +1,8 @@
-/* What the local framework keeps over a restart (framework/storage/snapshot.h). */
+/* The snapshot of the model (framework/storage/snapshot.h). */
 #include "storage/snapshot.h"
 
 #include "messaging/exchange.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "model/system.h"
 #include "storage/kvs.h"
 
@@ -44,12 +44,12 @@ static bool all(bool write, uint32_t now_ms, uint32_t *crc) {
     c[0]         = framework_crc32(b, EXCHANGE_SAVE_LEN);
     bool differs = keep(SNAPSHOT_KEY_ZONES, b, EXCHANGE_SAVE_LEN, write, now_ms);
     zone_layout_save(b);
-    device_generations_get(b + ZONE_LAYOUT_LEN);
+    device_slot_generations_get(b + ZONE_LAYOUT_LEN);
     c[1]    = framework_crc32(b, SNAPSHOT_LAYOUT_LEN);
     differs = keep(SNAPSHOT_KEY_LAYOUT, b, SNAPSHOT_LAYOUT_LEN, write, now_ms) || differs;
     system_save(b);
     c[2]    = framework_crc32(b, SYSTEM_SAVE_LEN);
-    differs = keep(SNAPSHOT_KEY_LEARN, b, SYSTEM_SAVE_LEN, write, now_ms) || differs;
+    differs = keep(SNAPSHOT_KEY_SYSTEM, b, SYSTEM_SAVE_LEN, write, now_ms) || differs;
     *crc    = framework_crc32((const uint8_t *)c, sizeof c);
     return differs;
 }
@@ -61,16 +61,18 @@ unsigned snapshot_load(void) {
     bool     found = false;
     /* Nothing known yet is not all zeros: slot 0 is a device, and no demand
      * is not a demand of 0. */
-    model_reset();
+    zone_reset();
+    device_reset();
     exchange_reset();
     system_reset();
     if (local_kvs_get(LOCAL_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_LAYOUT, b, sizeof b, &len, &found)
         && found && len == SNAPSHOT_LAYOUT_LEN && zone_layout_load(b, ZONE_LAYOUT_LEN)) {
-        device_generations_set(b + ZONE_LAYOUT_LEN);
+        device_slot_generations_set(b + ZONE_LAYOUT_LEN);
         loaded |= SNAPSHOT_LOADED_LAYOUT;
-        if (local_kvs_get(LOCAL_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_LEARN, b, sizeof b, &len, &found)
+        if (local_kvs_get(
+                LOCAL_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_SYSTEM, b, sizeof b, &len, &found)
             && found && system_load(b, len)) {
-            loaded |= SNAPSHOT_LOADED_LEARN;
+            loaded |= SNAPSHOT_LOADED_SYSTEM;
         }
     }
     if (local_kvs_get(LOCAL_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_ZONES, b, sizeof b, &len, &found)

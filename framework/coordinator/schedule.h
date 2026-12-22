@@ -18,7 +18,7 @@
  * target goes again after SCHEDULE_AGAIN_S at the earliest, whatever the
  * owner says it holds.
  *
- * When a manual change ends is not a fact of the devices but a choice, so
+ * When a manual change ends is not something a device reports but a choice, so
  * it is one setting for each zone here, above the local model's commands: at
  * the next block, or when it is changed. A manual change made after the
  * block began is never ended by it, nor any by midnight alone, when the day
@@ -27,7 +27,7 @@
  * Zones are numbered as the model does, 0 for the hot water.
  *
  * Net task only. Hardware independent; host test
- * tests/host/test_coord_schedule.c. */
+ * tests/host/test_schedule.c. */
 
 #include <stdbool.h>
 #include <stddef.h>

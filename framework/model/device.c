@@ -1,4 +1,4 @@
-/* The rooms, their devices and the hot water (framework/model/device.h).
+/* The devices (framework/model/device.h).
  *
  * The battery level and low battery rules are ported from freedo:
  * tado/battery.go and tado/config.go:298-349 (noteBattery, batteryLevel,
@@ -9,191 +9,30 @@
  * and the last in place of the last 3 h, in 20 mV steps; a device not
  * heard keeps its level; the thresholds are fixed, not options. */
 #include "model/device.h"
+
 #include "framework_internal.h"
-#include "model/devices.h"
-#include "model/model_internal.h"
+#include "model/device_slot.h"
 #include "model/zone.h"
 
 #include <stdio.h>
 #include <string.h>
 
-struct local_zone      zone_list[LOCAL_ZONES_MAX];
-struct local_device    device_list[LOCAL_DEVICES_MAX];
-struct local_hot_water hot_water;
-static uint32_t        period; /* now_s / DEVICE_BATTERY_PERIOD_S of the last tick */
-static bool            ticked;
+static struct local_device device_list[LOCAL_DEVICES_MAX];
+static uint32_t            period; /* now_s / DEVICE_BATTERY_PERIOD_S of the last tick */
+static bool                ticked;
 _Static_assert(sizeof device_list == 12u * LOCAL_DEVICES_MAX, "12 bytes a device");
 
-void model_reset(void) {
-    memset(zone_list, 0, sizeof zone_list);
+void device_reset(void) {
     memset(device_list, 0, sizeof device_list);
     for (size_t i = 0; i < LOCAL_DEVICES_MAX; i++) {
         device_list[i].demand = LOCAL_DEMAND_NONE;
     }
-    memset(&hot_water, 0, sizeof hot_water);
     period = 0;
     ticked = false;
 }
 
-/* --- Rooms ------------------------------------------------------------------------ */
-struct local_zone *zone_find(uint8_t zone) {
-    for (size_t i = 0; zone != 0 && i < LOCAL_ZONES_MAX; i++) {
-        if (zone_list[i].used && zone_list[i].zone == zone) {
-            return &zone_list[i];
-        }
-    }
-    return NULL;
-}
-
-static bool has_devices(uint8_t zone) {
-    for (size_t i = 0; i < LOCAL_DEVICES_MAX; i++) {
-        if (device_list[i].zone == zone) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The slot for a new room: a free one that last held this zone, so it
- * keeps its generation; else a free one never used; else any free one;
- * else a room with no device, given up. */
-static struct local_zone *slot_for(uint8_t zone) {
-    struct local_zone *never = NULL, *any = NULL;
-    for (size_t i = 0; i < LOCAL_ZONES_MAX; i++) {
-        struct local_zone *r = &zone_list[i];
-        if (r->used) {
-            continue;
-        }
-        if (r->zone == zone) {
-            return r;
-        }
-        never = never ? never : (r->zone == 0 ? r : NULL);
-        any   = any ? any : r;
-    }
-    if (never || any) {
-        return never ? never : any;
-    }
-    for (size_t i = 0; i < LOCAL_ZONES_MAX; i++) {
-        if (!has_devices(zone_list[i].zone)) {
-            return &zone_list[i];
-        }
-    }
-    return NULL;
-}
-
-void zone_slot_init(struct local_zone *r, uint8_t zone, uint8_t gen) {
-    memset(r, 0, sizeof *r);
-    r->used        = true;
-    r->zone        = zone;
-    r->gen         = gen;
-    r->heat        = true;
-    r->target_c100 = 2000; /* until the first report */
-    r->measuring   = LOCAL_DEVICE_NONE;
-}
-
-void zone_name_set(struct local_zone *r, const char *name) {
-    size_t n = strlen(name);
-    n        = n < LOCAL_ZONE_NAME_MAX - 1u ? n : LOCAL_ZONE_NAME_MAX - 1u;
-    memset(r->name, 0, sizeof r->name);
-    memcpy(r->name, name, n);
-}
-
-struct local_zone *zone_add(uint8_t zone, const char *name) {
-    if (zone == 0 || zone > LOCAL_ZONE_NUMBER_MAX) {
-        return NULL;
-    }
-    struct local_zone *r = zone_find(zone);
-    if (r == NULL) {
-        r = slot_for(zone);
-        if (r == NULL) {
-            return NULL;
-        }
-        /* Another zone's slot: the local protocol must not give this room
-         * the old one's identity. */
-        uint8_t gen = (r->zone != 0 && r->zone != zone) ? (uint8_t)(r->gen ^ 1u) : r->gen;
-        zone_slot_init(r, zone, gen);
-        zone_name_set(r, name);
-        zone_climate_update(r); /* devices may have reported the zone before its room came */
-        return r;
-    }
-    zone_name_set(r, name);
-    return r;
-}
-
-void zone_remove(uint8_t zone) {
-    struct local_zone *r = zone_find(zone);
-    if (r) {
-        r->used = false;
-        r->gen ^= 1u;
-    }
-}
-
-const struct local_zone *local_zone_get(uint8_t zone) {
-    return zone_find(zone);
-}
-
-const struct local_zone *local_zone_slot_get(size_t i) {
-    return i < LOCAL_ZONES_MAX ? &zone_list[i] : NULL;
-}
-
-#define SET(zone, field, v, bit)                 \
-    do {                                         \
-        struct local_zone *r_ = zone_find(zone); \
-        if (r_ == NULL) {                        \
-            return false;                        \
-        }                                        \
-        if (r_->field != (v)) {                  \
-            r_->field = (v);                     \
-            r_->changed |= (bit);                \
-        }                                        \
-        return true;                             \
-    } while (0)
-
-bool zone_target_set(uint8_t zone, int16_t c100) {
-    SET(zone, target_c100, c100, LOCAL_CHANGE_TARGET);
-}
-
-bool zone_mode_set(uint8_t zone, bool heat) {
-    SET(zone, heat, heat, LOCAL_CHANGE_MODE);
-}
-
-bool zone_follows_set(uint8_t zone, bool follows) {
-    SET(zone, follows, follows, LOCAL_CHANGE_MODE);
-}
-
-bool zone_measuring_set(uint8_t zone, uint8_t dev) {
-    struct local_zone *r = zone_find(zone);
-    if (r == NULL) {
-        return false;
-    }
-    r->measuring = dev < LOCAL_DEVICES_MAX ? dev : LOCAL_DEVICE_NONE;
-    zone_climate_update(r);
-    return true;
-}
-
-bool zone_temp_set(uint8_t zone, int16_t c100) {
-    struct local_zone *r = zone_find(zone);
-    if (r == NULL) {
-        return false;
-    }
-    r->zone_temp_c100 = c100;
-    r->flags |= LOCAL_ZONE_HAS_ZONE_TEMP;
-    zone_climate_update(r);
-    return true;
-}
-
-uint8_t local_zone_changes_take(size_t i) {
-    if (i >= LOCAL_ZONES_MAX || !zone_list[i].used) {
-        return 0;
-    }
-    uint8_t c            = zone_list[i].changed;
-    zone_list[i].changed = 0;
-    return c;
-}
-
-/* --- Devices ---------------------------------------------------------------------- */
-static void fold(uint8_t zone) {
-    zone_climate_update(zone_find(zone));
+const struct local_device *local_device_get(uint8_t dev) {
+    return dev < LOCAL_DEVICES_MAX ? &device_list[dev] : NULL;
 }
 
 static void battery_eval(struct local_device *d, uint8_t before);
@@ -207,8 +46,8 @@ bool device_zone_set(uint8_t dev, uint8_t zone, enum local_device_kind kind) {
     device_list[dev].zone = zone;
     device_list[dev].kind = (uint8_t)kind;
     battery_eval(&device_list[dev], before); /* the kind gives the cells */
-    fold(was);
-    fold(zone);
+    zone_climate_update(was);
+    zone_climate_update(zone);
     return true;
 }
 
@@ -219,14 +58,11 @@ bool device_clear(uint8_t dev) {
     uint8_t was = device_list[dev].zone;
     memset(&device_list[dev], 0, sizeof device_list[dev]);
     device_list[dev].demand = LOCAL_DEMAND_NONE;
-    fold(was);
+    zone_climate_update(was);
     return true;
 }
 
-const struct local_device *local_device_get(uint8_t dev) {
-    return dev < LOCAL_DEVICES_MAX ? &device_list[dev] : NULL;
-}
-
+/* --- Readings ------------------------------------------------------------------- */
 /* A reading that changes, or the first, which counts as a change even when
  * it reads 0: it has read 0 until then. */
 #define READING(dev, field, v, has, bit)                \
@@ -239,7 +75,7 @@ const struct local_device *local_device_get(uint8_t dev) {
             d_->field = (v);                            \
             d_->flags |= (has);                         \
             d_->changed |= (bit);                       \
-            fold(d_->zone);                             \
+            zone_climate_update(d_->zone);              \
         }                                               \
         return true;                                    \
     } while (0)
@@ -252,7 +88,16 @@ bool device_humidity_set(uint8_t dev, uint16_t p100) {
     READING(dev, humidity_p100, p100, LOCAL_DEVICE_HAS_HUMIDITY, LOCAL_CHANGE_HUMIDITY);
 }
 
-/* --- Battery (framework/model/device.h) --- */
+bool device_demand_set(uint8_t dev, uint8_t pct) {
+    if (dev >= LOCAL_DEVICES_MAX) {
+        return false;
+    }
+    device_list[dev].demand = pct < 100u ? pct : 100u;
+    zone_climate_update(device_list[dev].zone);
+    return true;
+}
+
+/* --- Battery -------------------------------------------------------------------- */
 static unsigned cells(uint8_t kind) {
     return kind == LOCAL_KIND_VALVE                                 ? 2u
            : (kind == LOCAL_KIND_WALL || kind == LOCAL_KIND_SENSOR) ? 3u
@@ -370,21 +215,13 @@ bool device_fault_set(uint8_t dev, uint32_t word) {
     return true;
 }
 
-bool device_demand_set(uint8_t dev, uint8_t pct) {
-    if (dev >= LOCAL_DEVICES_MAX) {
-        return false;
-    }
-    device_list[dev].demand = pct < 100u ? pct : 100u;
-    fold(device_list[dev].zone);
-    return true;
-}
-
-/* --- Serial --- */
+/* --- Serial --------------------------------------------------------------------- */
 /* Packed in 62 bits, little endian: the prefix in 3 bits (1 VA, 2 RU,
  * 3 SU, 4 BP; 5 to 7 left for others), the length after it less 9 in 2,
  * then the rest in base 36, which 11 places fill to under 2^57. 0 is no
  * serial. */
 static const char prefixes[4][3] = {"VA", "RU", "SU", "BP"};
+
 #define PREFIXES (sizeof prefixes / sizeof prefixes[0])
 
 static int digit36(char c) {
@@ -416,11 +253,11 @@ bool device_serial_set(uint8_t dev, const char *serial) {
     for (size_t i = 0; i < 8u; i++) {
         packed[i] = (uint8_t)(v >> (8u * i));
     }
-    device_packed_serial_get(dev, kept);
+    device_slot_serial_get(dev, kept);
     if (memcmp(kept, packed, 8) == 0) {
         return false;
     }
-    device_packed_serial_set(dev, packed);
+    device_slot_serial_set(dev, packed);
     return true;
 }
 
@@ -434,7 +271,7 @@ bool local_device_serial_get(uint8_t dev, char *buf, size_t n) {
     }
     uint8_t  packed[8];
     uint64_t v = 0;
-    device_packed_serial_get(dev, packed);
+    device_slot_serial_get(dev, packed);
     for (size_t i = 0; i < 8u; i++) {
         v |= (uint64_t)packed[i] << (8u * i);
     }
@@ -453,6 +290,12 @@ bool local_device_serial_get(uint8_t dev, char *buf, size_t n) {
     return true;
 }
 
+/* --- What is shown -------------------------------------------------------------- */
+bool local_device_is_shown(uint8_t dev) {
+    return dev < LOCAL_DEVICES_MAX && device_list[dev].kind != LOCAL_KIND_NONE
+           && local_zone_get(device_list[dev].zone) != NULL;
+}
+
 uint8_t local_device_changes_take(uint8_t dev) {
     if (!local_device_is_shown(dev)) {
         return 0;
@@ -462,88 +305,56 @@ uint8_t local_device_changes_take(uint8_t dev) {
     return c;
 }
 
-/* --- Hot water -------------------------------------------------------------------- */
-void zone_hot_water_add(void) {
-    hot_water.used = true;
-}
-
-/* --- Layout ----------------------------------------------------------------------- */
-struct local_zone *zone_ensure(uint8_t zone) {
-    struct local_zone *r = zone_find(zone);
-    if (r == NULL && zone != 0 && zone <= LOCAL_ZONE_NUMBER_MAX) {
-        char name[LOCAL_ZONE_NAME_MAX];
-        snprintf(name, sizeof name, "Room %u", (unsigned)zone);
-        r = zone_add(zone, name);
-    }
-    return r;
-}
-
-const struct local_hot_water *local_hot_water_get(void) {
-    return hot_water.used ? &hot_water : NULL;
-}
-
-bool zone_hot_water_set(bool on) {
-    if (!hot_water.used) {
-        return false;
-    }
-    if (hot_water.on != on) {
-        hot_water.on = on;
-        hot_water.changed |= LOCAL_CHANGE_ON;
-    }
-    return true;
-}
-
-uint8_t local_hot_water_changes_take(void) {
-    uint8_t c         = hot_water.changed;
-    hot_water.changed = 0;
-    return c;
-}
-
-/* --- Commands --------------------------------------------------------------------- */
-bool local_command_send(uint8_t zone, enum local_command what, int32_t value) {
-    /* The value before, put back if the framework cannot send the command, so
-     * that a read gives what the devices still have. */
-    const struct local_zone *r     = local_zone_get(zone);
-    int16_t                  old_c = r ? r->target_c100 : 0;
-    bool                     old_h = r ? r->heat : false;
-    bool                     old_f = r ? r->follows : false;
-    bool                     old_w = hot_water.on;
-    bool                     ok;
-    switch (what) {
-        case LOCAL_COMMAND_TARGET:
-            ok = zone_target_set(zone, (int16_t)value) && zone_follows_set(zone, false);
-            break;
-        case LOCAL_COMMAND_MODE:
-            ok = zone_mode_set(zone, value != 0) && zone_follows_set(zone, false);
-            break;
-        case LOCAL_COMMAND_HOT_WATER:
-            ok = zone == 0 && zone_hot_water_set(value != 0);
-            break;
-        case LOCAL_COMMAND_RESUME:
-            ok = zone_follows_set(zone, true);
-            break;
+static const char *label(uint8_t kind) {
+    switch (kind) {
+        case LOCAL_KIND_VALVE:
+            return "valve";
+        case LOCAL_KIND_WALL:
+            return "wall thermostat";
+        case LOCAL_KIND_SENSOR:
+            return "sensor";
         default:
-            ok = false;
-            break;
+            return "";
     }
-    if (!ok || framework_command_send(zone, what, value)) {
-        return ok;
-    }
-    switch (what) {
-        case LOCAL_COMMAND_TARGET:
-            zone_target_set(zone, old_c);
-            zone_follows_set(zone, old_f);
-            break;
-        case LOCAL_COMMAND_MODE:
-            zone_mode_set(zone, old_h);
-            zone_follows_set(zone, old_f);
-            break;
-        case LOCAL_COMMAND_RESUME:
-            zone_follows_set(zone, old_f);
-            break;
+}
+
+const char *local_device_model_get(uint8_t dev) {
+    switch (dev < LOCAL_DEVICES_MAX ? device_list[dev].kind : LOCAL_KIND_NONE) {
+        case LOCAL_KIND_VALVE:
+            return "Smart Radiator Thermostat";
+        case LOCAL_KIND_WALL:
+            return "Smart Thermostat";
+        case LOCAL_KIND_SENSOR:
+            return "Wireless Temperature Sensor";
         default:
-            zone_hot_water_set(old_w);
-            break;
+            return "Device";
     }
-    return false;
+}
+
+void local_device_name_get(uint8_t dev, char *buf, size_t n) {
+    if (n == 0) {
+        return;
+    }
+    buf[0] = '\0';
+    if (!local_device_is_shown(dev)) {
+        return;
+    }
+    /* Devices of one kind in one zone are numbered in slot order, which
+     * never changes (src/devlist.h): the first has no number. */
+    unsigned same = 1;
+    for (uint8_t i = 0; i < dev; i++) {
+        same += device_list[i].zone == device_list[dev].zone
+                && device_list[i].kind == device_list[dev].kind;
+    }
+    char sn[LOCAL_SERIAL_MAX];
+    if (local_device_serial_get(dev, sn, sizeof sn)) {
+        snprintf(buf, n, "tado %s %s", local_device_model_get(dev), sn);
+        return;
+    }
+    const char *room = local_zone_get(device_list[dev].zone)->name;
+    if (same == 1) {
+        snprintf(buf, n, "%s %s", room, label(device_list[dev].kind));
+    } else {
+        snprintf(buf, n, "%s %s %u", room, label(device_list[dev].kind), same);
+    }
 }

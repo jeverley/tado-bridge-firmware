@@ -9,7 +9,7 @@ Status tags: **[V]** seen on hardware, **[D]** stated in a repo, **[I]** our own
 - The devices of a zone run it between themselves: they share its target, its temperature and its heat demand, and the bridge passes that on. What is missing with no server is the part that **answers** the devices and **writes the documents** that say which device is in which zone.
 - **Adopt the network, do not rebuild it.** Devices keep the configuration they have. The bridge answers their checks with "unchanged" until the owner edits something.
 - **The devices hold the state.** The bridge follows it and carries commands out. It keeps no wanted state of its own, and a target stays until something changes it.
-- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. The framework reports the facts and carries out commands.
+- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. The framework reports what the devices say and carries out commands.
 - **Two documents can do harm** if served wrong: the wall thermostat's (it can stop the boiler interface) and any valve's (each new one homes the motor). Both have rules of their own below.
 
 ## What moves into the bridge
@@ -27,7 +27,7 @@ flowchart LR
   end
 ```
 
-The coordinator sits where the session is. An uplink the net task gives to the server today (`relay_uplinks()`, `src/session.c`) goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `zone_feed` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`local-framework.md`, "Commands"), and the owner tells the others.
+The coordinator sits where the session is. An uplink the net task gives to the server today (`relay_uplinks()`, `src/session.c`) goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `exchange` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`local-framework.md`, "Commands"), and the owner tells the others.
 
 ## Everything to manage
 
@@ -57,23 +57,24 @@ Radio, network key, Router Advertisements, pairing, `z/extui` and the forwarding
 ```mermaid
 flowchart TB
   HK[Local protocol] -->|commands| ZF
-  HK -->|configure| CZ[coord_zones: zones and documents]
-  UP[Traffic from devices, and between them] --> ZF[zone_feed: reads it, sends commands again until answered]
-  UP --> AN[request_answer: replies to each request]
+  HK -->|configure| CZ[zone_config: zones and documents]
+  UP[Traffic from devices, and between them] --> ZF[exchange: reads it, sends commands again until answered]
+  UP --> AN[request: answers each request]
   UP --> CZ
-  ZF -->|facts| ZM[Zone model and view]
+  ZF -->|what devices report| ZM[Model: zones and devices]
   CZ -->|zone, measuring device, name| ZM
   ZF & AN & CZ --> DOWN[Downlinks to devices]
-  CLK[coord_clock] --> AN
+  CLK[utc_clock] --> AN
 ```
 
 In `framework/coordinator/`, beside the local model and portable like it, reached by a protocol only through `framework/include/local.h`. The last two are the bridge's own, in `src/local/`:
 
 | File | Job |
 | :--- | :--- |
-| `request_answer` | Replies to a device's request |
-| `coord_zones` | Zones: the edits, the two documents, and telling the devices |
-| `coord_clock` | The time |
+| `request` | Answers a device's request |
+| `zone_config` | Zones: the edits, the two documents, and telling the devices |
+| `utc_clock` | The time |
+| `schedule`, `time_zone` | The weekly schedules and the time zone's rule (`schedules.md`) |
 | `coord_sntp` | A time server's packets; the bridge's own |
 | `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h`: it hands each message to `framework/include/framework.h`, which has it answered, and asks for the time |
 
@@ -126,14 +127,14 @@ So a network that ran on tado or tanoclo with this firmware can go to no server 
 
 **What must be learned first**, by listening while a server still runs:
 
-- each zone's devices, owner and kind (kept today by `local_keep` and `zone_feed`);
+- each zone's devices, owner and kind (kept today by `snapshot` and `exchange`);
 - the home number, from any `h/<home>/...` path;
 - the thermostat's boiler interface, `015d`, which it also reports in `hvac/codes` (`:685-687`);
 - the circuit document, with the flow limit `2040` (`:1877-1895`);
 - which device drives the boiler, and which the hot water, if any;
 - each device's temperature offset, `0140`: writing 0 would clear one the owner set (`:770-771`), and so would leaving it out, as a new document first empties the device's store (`:2697-2699`).
 
-**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`framework/model/system.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
+**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`framework/model/system.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `system: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
 
 - Zones are watched for all devices, owners and offsets too. Owners are heard again after each restart, or kept with the zones once one was set up here.
 - The thermostat's `hvac/codes` comes about every 30 minutes, so its interface should be known within the hour.
@@ -192,7 +193,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 
 | Command | What it does |
 | :--- | :--- |
-| `zone_config_create`, `_rename`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
+| `zone_config_create`, `_name_set`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
 | `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
 | `zone_config_measuring_set` | Chooses the measuring device |
 | `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
@@ -226,12 +227,12 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 
 | What | Where | About |
 | :--- | :--- | --: |
-| Each device's zone and kind, each room's slot | The local store, `local_keep` | 2 B a device or room |
-| Each zone's name and measuring device, and which devices have this bridge's documents | The local store, `coord_zones` | 9 B, and 27 B a zone at most |
-| Offsets, the interface, the circuit, the home number | The local store, `local_learn` | |
-| Each zone's kind | The local store, `zone_feed` | |
+| Each device's zone and kind, each room's slot | The local store, `snapshot` | 2 B a device or room |
+| Each zone's name and measuring device, and which devices have this bridge's documents | The local store, `zone_config` | 9 B, and 27 B a zone at most |
+| Offsets, the interface, the circuit, the home number | The local store, `system` | |
+| Each zone's kind | The local store, `exchange` | |
 | Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |
-| The time zone rule | The local store, `coord_schedule` | 47 B at most |
+| The time zone rule | The local store, `schedule` | 47 B at most |
 
 The documents are not kept: they are made from this each time. A backup is this store and the week, without the network key; the owner's own system could hold it.
 

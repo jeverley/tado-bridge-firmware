@@ -2,10 +2,10 @@
  * The device's document is the cloud's, from freedo
  * (tado/build_resources_test.go captureConfigBody, with made-up numbers);
  * the zones' follow tado/build_zone_config_test.go, which pins them to the
- * cloud's. The ports are the feed test's. */
+ * cloud's. The ports are the exchange test's. */
 #define main feed_main
 int feed_main(void);
-#include "test_zone_feed.c"
+#include "test_exchange.c"
 #undef main
 
 #include "coordinator/schedule.h"
@@ -294,7 +294,7 @@ static bool told_is(uint8_t slot, const uint8_t *body, size_t n) {
     static const uint8_t cf[]   = {0x11, 0x2A, 0xFF};
     uint8_t              iid[8];
     const uint8_t       *b = sent.b + 8u + sizeof opts;
-    return device_iid_get(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
+    return device_slot_iid_get(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
            && sent.b[1] == 0x03 && memcmp(sent.b + 8, opts, sizeof opts) == 0
            && sent.len == 8u + sizeof opts + (n != 0 ? sizeof cf + n : 0u)
            && (n == 0 || (memcmp(b, cf, sizeof cf) == 0 && memcmp(b + sizeof cf, body, n) == 0));
@@ -706,5 +706,5 @@ int main(void) {
     test_old_reports();
     test_tell();
     test_kept();
-    return TEST_REPORT("test_coord_zones");
+    return TEST_REPORT("test_zone_config");
 }

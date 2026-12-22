@@ -7,7 +7,7 @@
  * of the M form alone (month, week, weekday), which is what the places
  * with summer time have; the two forms that count days are refused.
  *
- * Pure functions; host test tests/host/test_coord_schedule.c. */
+ * Pure functions; host test tests/host/test_schedule.c. */
 
 #include <stdbool.h>
 #include <stddef.h>

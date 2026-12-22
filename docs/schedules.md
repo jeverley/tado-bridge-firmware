@@ -144,7 +144,7 @@ Hot water runs in H7a wherever the bridge can already command it; the wireless r
 
 **Host tests:** each day and minute of a week, both clock changes in both hemispheres, a restart in the middle of a block, a manual change across a block change under both rules, an owner that never answers, the served document read back and compared with freedo's encoder, a UTC week that crosses midnight and Sunday, an empty week after a delete, a power cut at each step of a write.
 
-H7a's are in `tests/host/test_coord_schedule.c`; local time is checked against the C library's for ten places. An owner that gave no answer is read again within the hour, and only then told the block it missed.
+H7a's are in `tests/host/test_schedule.c`; local time is checked against the C library's for ten places. An owner that gave no answer is read again within the hour, and only then told the block it missed.
 
 The new record, its flash area and the new messages need a `fw-reviewer` verdict before they are flashed.
 

@@ -7,6 +7,7 @@
 #include "framework_internal.h"
 #include "messaging/exchange.h"
 #include "model/device.h"
+#include "model/zone.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
 
@@ -366,7 +367,7 @@ static void work_out(struct run *r, const uint8_t *schedule, size_t n) {
     r->next              = r->next < half ? r->next : half;
     const int16_t c100   = (int16_t)((v >> 11) * 10u);
     /* A day's first block that goes on with the evening's target is no
-     * change to anyone in the room. */
+     * change to anyone at home. */
     const bool goes_on = (v & 0x7FFu) == 0 && c100 == r->c100;
     r->on              = c100 != 0;
     r->c100            = c100;

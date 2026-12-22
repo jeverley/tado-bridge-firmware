@@ -18,13 +18,13 @@
  * CRC last, and is read back, so a power cut leaves the schedule before. A
  * record that would be the same is not written.
  *
- * Hardware independent; host test tests/host/test_coord_schedule.c. */
+ * Hardware independent; host test tests/host/test_schedule.c. */
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define SCHEDULE_STORE_SLOTS   17u         /* 16 rooms and the hot water */
+#define SCHEDULE_STORE_SLOTS   17u         /* 16 zones and the hot water */
 #define SCHEDULE_STORE_MAX     268u        /* payload: zone u8 | flags u8 | the schedule */
 #define SCHEDULE_STORE_MAGIC   0x314B4557u /* "WEK1" */
 #define SCHEDULE_STORE_VERSION 1u

@@ -7,14 +7,14 @@
  * anyway, so it costs no RAM and writes nothing.
  *
  * It takes no sign-in, so it holds nothing private: no home number, serial,
- * device address, key or room name. Devices go by their number in the device
+ * device address, key or zone name. Devices go by their number in the device
  * list, and zones by theirs. Only GET / is answered with it, and nothing can
  * be changed through it.
  *
- * Net task only. Hardware independent: the image's facts come through
+ * Net task only. Hardware independent: what it shows of the image comes through
  * port_image_get() (framework/include/framework_port.h), the connection is
  * src/status/status_tcp.c. Host test
- * tests/host/test_zone_feed.c. */
+ * tests/host/test_exchange.c. */
 
 #include <stdbool.h>
 #include <stddef.h>

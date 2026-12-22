@@ -14,7 +14,7 @@
 #include "coordinator/schedule.h"
 #include "coordinator/utc_clock.h"
 #include "coordinator/zone_config.h"
-#include "model/devices.h"
+#include "model/device_slot.h"
 #include "storage/schedule_store.h"
 #endif
 
@@ -67,8 +67,8 @@ void framework_boot(void) {
     if (kept & SNAPSHOT_LOADED_ZONES) {
         framework_log("local: zone kinds of the last run loaded");
     }
-    if (kept & SNAPSHOT_LOADED_LEARN) {
-        framework_log("local: what was learned in the last run loaded");
+    if (kept & SNAPSHOT_LOADED_SYSTEM) {
+        framework_log("local: system configuration of the last run loaded");
     }
 }
 
@@ -184,11 +184,11 @@ static void learn_log(uint32_t now_ms) {
         return;
     }
     if (!local_system_missing_get(&m)) {
-        framework_log("learn: %u devices, nothing missing for running with no server", m.devices);
+        framework_log("system: %u devices, nothing missing for running with no server", m.devices);
         return;
     }
     /* The home's number itself is not logged: it names the owner's home. */
-    framework_log("learn: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s",
+    framework_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s",
                   m.devices,
                   m.home ? "yes" : "no",
                   m.circuit_long ? "yes (longer than can be kept)"
@@ -198,10 +198,10 @@ static void learn_log(uint32_t now_ms) {
                   m.hot_water ? "yes" : "no");
     system_slots_format(m.zone, a, sizeof a);
     system_slots_format(m.measuring, b, sizeof b);
-    framework_log("learn: missing: zone of devices %s; measuring device of room slots %s", a, b);
+    framework_log("system: missing: zone of devices %s; measuring device of zone slots %s", a, b);
     system_slots_format(m.offset, a, sizeof a);
     system_slots_format(m.interface, b, sizeof b);
-    framework_log("learn: missing: offset of devices %s; boiler interface of devices %s", a, b);
+    framework_log("system: missing: offset of devices %s; boiler interface of devices %s", a, b);
 }
 
 void framework_poll(uint32_t now_ms) {

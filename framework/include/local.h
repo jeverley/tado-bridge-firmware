@@ -11,13 +11,17 @@
  *   Command    what the owner wants now: a target, off, back to the schedule;
  *   Configure  how the home is set up: schedules, time zone, zones, offsets.
  *
- * Below it are two parts. The local model (model/) knows the home,
- * in every image: what the devices report, what a room shows, what was
- * learned, and the store. It implements the reads and commands here itself.
- * The local coordinator (coordinator/) runs the home where there is no
- * server, over the model. It is reached through local_configure.c, so
- * beside a server nothing of it is in the image. The model never uses
- * the coordinator; framework.c, which the firmware calls, joins the two.
+ * Below it are four folders. The model (model/) is what is known of the
+ * devices, the zones and the system, and answers the reads. Messaging
+ * (messaging/) reads and sends the devices' messages, and storage (storage/)
+ * keeps things over a restart. All three are in every image. The coordinator
+ * (coordinator/) decides, where there is no server. It is reached through
+ * local_configure.c, so beside a server nothing of it is in the image. The
+ * other three never use it; framework.c, which the firmware calls, joins
+ * them.
+ *
+ * Functions are named prefix, object, verb, the verb last, and a question
+ * has is_ (docs/framework-library.md, "Names").
  *
  * Whoever decides the zones owns how the home is set up (docs/local-framework.md,
  * "Schedules"). With a server nothing in the devices' protocol sends a
@@ -26,10 +30,11 @@
  * or LOCAL_NOT_KNOWN: so far that is each zone's scheduled target, and
  * never a whole schedule or the time zone.
  *
- * Zones go by tado's number, 0 for the hot water, rooms also by their slot,
+ * Zones go by tado's number, 0 for the hot water, heating zones also by their
+ * slot,
  * and devices by the device list's slot. Net task only, except
  * local_kvs_reset_request() and local_kvs_reset_is_applied(). Hardware independent; host tests
- * tests/host/test_zone_model.c and test_local_configure.c. */
+ * tests/host/test_model.c and test_local_configure.c. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -43,30 +48,30 @@
 #define FRAMEWORK_SEND 0
 #endif
 
-/* --- Rooms, devices and hot water ------------------------------------------ */
+/* --- Zones, devices and hot water ------------------------------------------ */
 #define LOCAL_ZONES_MAX       16u
 #define LOCAL_DEVICES_MAX     64u
 #define LOCAL_ZONE_NUMBER_MAX 99u /* tado numbers a home's zones from 1 */
-#define LOCAL_ZONE_NAME_MAX   24u /* a room's name with its NUL */
+#define LOCAL_ZONE_NAME_MAX   24u /* a zone's name with its NUL */
 
 /* Change bits, one per value the local protocol can be told about. A
- * room's and a device's are kept apart: a room's go to its thermostat, a
+ * zone's and a device's are kept apart: a zone's go to its thermostat, a
  * device's to its sensor. */
-#define LOCAL_CHANGE_TEMP     (1u << 0) /* room or device: current temperature */
-#define LOCAL_CHANGE_HUMIDITY (1u << 1) /* room or device */
+#define LOCAL_CHANGE_TEMP     (1u << 0) /* zone or device: current temperature */
+#define LOCAL_CHANGE_HUMIDITY (1u << 1) /* zone or device */
 #define LOCAL_CHANGE_BATTERY  (1u << 2) /* device: battery level or low */
-#define LOCAL_CHANGE_TARGET   (1u << 3) /* room: target temperature */
-#define LOCAL_CHANGE_MODE     (1u << 4) /* room: heat, off, or following its schedule */
-#define LOCAL_CHANGE_HEATING  (1u << 5) /* room: heating now */
+#define LOCAL_CHANGE_TARGET   (1u << 3) /* zone: target temperature */
+#define LOCAL_CHANGE_MODE     (1u << 4) /* zone: heat, off, or following its schedule */
+#define LOCAL_CHANGE_HEATING  (1u << 5) /* zone: heating now */
 #define LOCAL_CHANGE_ON       (1u << 6) /* hot water on */
-#define LOCAL_CHANGE_DEMAND   (1u << 7) /* room: heating demand */
+#define LOCAL_CHANGE_DEMAND   (1u << 7) /* zone: heating demand */
 
-#define LOCAL_DEVICE_NONE 0xFFu /* no device: a room's measuring device unknown */
+#define LOCAL_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
 #define LOCAL_DEMAND_NONE 0xFFu /* no demand reported yet */
 
 struct local_zone {
     bool     used;
-    uint8_t  zone;        /* tado zone number, from 1; kept after the room is freed */
+    uint8_t  zone;        /* tado zone number, from 1; kept after the zone is freed */
     uint8_t  gen;         /* 0 or 1, flips when the slot is given to another zone */
     bool     heat;        /* the zone's mode is heat, not off */
     bool     heating;     /* its demand is above 0 */
@@ -105,7 +110,7 @@ struct local_device {
     uint8_t battery[2];
     /* The last heating demand the device reported (40a0), 0-100 %, or
      * LOCAL_DEMAND_NONE. A zone has one demand, worked out by its owner
-     * (freedo docs/PROTOCOL.md:1409-1411), and the room takes it from its
+     * (freedo docs/PROTOCOL.md:1409-1411), and the zone takes it from its
      * measuring device; the others' are kept for a local protocol that
      * wants them. */
     uint8_t demand;
@@ -124,7 +129,7 @@ struct local_hot_water {
     uint8_t changed;
 };
 
-/* --- Read: rooms ----------------------------------------------------------- */
+/* --- Read: zones ----------------------------------------------------------- */
 /* The zone, or NULL. */
 const struct local_zone *local_zone_get(uint8_t zone);
 /* The i-th slot, used or not; NULL if i >= LOCAL_ZONES_MAX. */
@@ -133,12 +138,12 @@ const struct local_zone *local_zone_slot_get(size_t i);
 /* The change bits of the i-th slot, cleared. */
 uint8_t local_zone_changes_take(size_t i);
 
-/* Where a room's temperature comes from, in this order: its measuring
+/* Where a zone's temperature comes from, in this order: its measuring
  * device's reading; the zone temperature 4060, where a report carries it;
- * the first device of the room (in slot order) that has reported one. So a
- * room never shows a value that no device measured. The humidity follows
+ * the first device of the zone (in slot order) that has reported one. So a
+ * zone never shows a value that no device measured. The humidity follows
  * the same order without the zone's own. A value whose source goes away
- * keeps its last reading. The room's demand is its measuring device's, or
+ * keeps its last reading. The zone's demand is its measuring device's, or
  * with none known, the first device's that reported one; it heats while
  * the demand is above 0. */
 enum local_temp_source {
@@ -149,7 +154,7 @@ enum local_temp_source {
 };
 enum local_temp_source local_zone_temp_source_get(uint8_t zone);
 
-/* Whether the i-th slot's room is shown: used, with a device shown. */
+/* Whether the i-th slot's zone is shown: used, with a device shown. */
 bool local_zone_is_shown(size_t i);
 
 /* --- Read: devices --------------------------------------------------------- */
@@ -158,15 +163,15 @@ const struct local_device *local_device_get(uint8_t dev);
 /* Its slot is a device of the network, not one that was removed. */
 bool local_device_is_present(uint8_t dev);
 
-/* Whether the device is shown: it has a kind and a known room. */
+/* Whether the device is shown: it has a kind and a known zone. */
 bool local_device_is_shown(uint8_t dev);
 
-/* A device's name with its NUL: its room's, a label and a number. */
+/* A device's name with its NUL: its zone's, a label and a number. */
 #define LOCAL_DEVICE_NAME_MAX (LOCAL_ZONE_NAME_MAX + 24u)
 /* The device's name: as the stock bridge names it, "tado", its model and
  * its serial ("tado Smart Radiator Thermostat VA0123456789"), once its
- * serial is known. Until then its room's name and its kind ("Lounge
- * valve"), with a number from the second of a kind in a room ("Lounge
+ * serial is known. Until then its zone's name and its kind ("Lounge
+ * valve"), with a number from the second of a kind in a zone ("Lounge
  * valve 2"). An empty string if it is not shown. */
 void local_device_name_get(uint8_t dev, char *buf, size_t n);
 /* The device's model, by kind ("Smart Radiator Thermostat"). */
@@ -179,7 +184,7 @@ uint8_t local_device_battery_get(uint8_t dev);
 #define LOCAL_SERIAL_MAX 14u /* with its NUL */
 /* The serial, NUL ended within n, or false while none is known. */
 bool local_device_serial_get(uint8_t dev, char *buf, size_t n);
-/* The device's own change bits, cleared; 0 if it is not shown. A room's
+/* The device's own change bits, cleared; 0 if it is not shown. A zone's
  * come from local_zone_changes_take(). */
 uint8_t local_device_changes_take(uint8_t dev);
 
@@ -187,7 +192,7 @@ uint8_t local_device_changes_take(uint8_t dev);
 const struct local_hot_water *local_hot_water_get(void); /* NULL if none */
 uint8_t                       local_hot_water_changes_take(void);
 
-/* --- Read: what was learned of the network --------------------------------- */
+/* --- Read: the system --------------------------------- */
 /* False if not learned. */
 bool local_device_offset_get(uint8_t dev, int16_t *c100);
 bool local_device_interface_get(uint8_t dev, uint16_t *id);
@@ -198,7 +203,7 @@ bool local_system_hot_water_device_get(uint8_t *dev);
 /* The circuit's number, or 0, and its document. */
 uint8_t local_system_circuit_get(const uint8_t **doc, size_t *n);
 
-/* What is still missing. Devices by slot, rooms by the model's slot. */
+/* What is still missing. Devices by slot, zones by the model's slot. */
 struct local_system_missing {
     unsigned devices; /* heard, of a known kind and still in the network */
     bool     home;
@@ -209,13 +214,13 @@ struct local_system_missing {
     uint64_t zone;         /* valves and sensors in no zone, but blank ones */
     uint64_t offset;
     uint64_t interface; /* wall thermostats */
-    uint32_t measuring; /* rooms whose measuring device was not heard */
+    uint32_t measuring; /* zones whose measuring device was not heard */
 };
 /* True if something is, or no device was heard yet. */
 bool local_system_missing_get(struct local_system_missing *out);
 
 /* --- Read: the whole ------------------------------------------------------- */
-/* A hash of what is shown (the rooms and devices shown, their slots,
+/* A hash of what is shown (the zones and devices shown, their slots,
  * generations, kinds, names and serials, the hot water). A protocol
  * that lists them once tells its controllers when it differs from the last
  * start's. */
@@ -231,7 +236,7 @@ uint32_t local_kvs_writes_get(void);
  * passes it on towards the devices; the next report confirms or corrects
  * it. False, the value unchanged, if the zone is unknown or it could not be
  * sent. A new target or mode is a manual
- * change; LOCAL_COMMAND_RESUME ends it, for a room with a
+ * change; LOCAL_COMMAND_RESUME ends it, for a zone with a
  * schedule (its value is not used), which then sets the target. Zone 0 is
  * the hot water. */
 enum local_command {
@@ -269,7 +274,7 @@ enum local_rc {
 /* --- Read: the schedule now ------------------------------------------------ */
 /* What the zone's schedule says at the moment, whoever runs it, as the
  * zone's state holds it. No change bit tells of it: under a manual change
- * the room's own target stays as it was. */
+ * the zone's own target stays as it was. */
 struct local_schedule_now {
     bool    on;
     bool    c100_known; /* a zone that is off may not say */
@@ -285,7 +290,7 @@ enum local_rc local_schedule_now_get(uint8_t zone, struct local_schedule_now *s)
  * A block, little endian: bits 0-10 the minute it starts at, bits 11-20 the
  * target in 0.1 C, 0 for off, the rest 0. The programs cover the seven days,
  * each once. A program starts at minute 0 and its blocks come in order. A
- * room takes 5 to 25 C, the hot water 30 to 65 C. */
+ * heating zone takes 5 to 25 C, the hot water 30 to 65 C. */
 #define LOCAL_SCHEDULE_BLOCKS_MAX 12u
 #define LOCAL_SCHEDULE_MAX        (7u * (2u + 3u * LOCAL_SCHEDULE_BLOCKS_MAX))
 static inline void local_schedule_block_put(uint8_t out[3], unsigned minute, unsigned c10) {

@@ -35,7 +35,7 @@ MBEDTLS_CFLAGS := -std=c11 -O1 -g -fsanitize=address,undefined -I. -I$(MBEDTLS)/
 AES_OBJS := $(OUT)/aes.o $(OUT)/platform_util.o $(OUT)/sha256.o
 
 TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
-         test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coord \
+         test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coordinator \
          test_mx25r test_mx25r_none test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
          test_freqoff test_pair_found test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
@@ -44,7 +44,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg test_local_kvs
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -67,7 +67,7 @@ test_pair_SRCS := pair.c mac.c ccm.c
 test_coap_SRCS := ../framework/messaging/coap.c bridge_cmd.c
 # With no server (SERVER_MODE=none): what a device gets for each request,
 # and the time.
-test_coord_SRCS := ../framework/coordinator/request.c ../framework/coordinator/utc_clock.c local/coord_sntp.c ../framework/messaging/coap.c
+test_coordinator_SRCS := ../framework/coordinator/request.c ../framework/coordinator/utc_clock.c local/coord_sntp.c ../framework/messaging/coap.c
 # The server's remote pairing trigger (#40): path, payload, outcomes,
 # duplicates and the hand-over to the radio task.
 test_pair_remote_SRCS := pair_remote.c ../framework/messaging/coap.c
@@ -273,9 +273,9 @@ test_cc110l_nofp_psa_FP := 0
 # The framework's key-value store: the module is included
 # whole by the test, so it lists only what kvs.c links against: the
 # bridge's storage port (src/local/port_flash.c) over the store's fake flash.
-test_local_kvs_SRCS := store.c local/port_flash.c
-test_local_kvs_DEPS := $(FW)/storage/kvs.c $(FW)/storage/kvs.h
-test_local_kvs_LOCAL := 1
+test_kvs_SRCS := store.c local/port_flash.c
+test_kvs_DEPS := $(FW)/storage/kvs.c $(FW)/storage/kvs.h
+test_kvs_LOCAL := 1
 # S2-1 (#68): the anchor error's minute summary and its lines.
 test_anchor_err_SRCS := anchor_err.c
 # S3-1 (#72): the short train's guard (header only).
@@ -313,10 +313,10 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # src/, with a server and with none. The bridge's side of it is in src/local.
 # check_layers.sh then checks who includes whom.
 LOCAL_NEUTRAL := framework.c command.c local.c local_configure.c \
-    $(addprefix model/,device.c devices.c zone.c system.c) \
-    messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
+    $(addprefix model/,device.c device_slot.c zone.c system.c) \
+    $(addprefix messaging/,coap.c exchange.c) $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
-    status/status_page.c messaging/coap.c
+    status/status_page.c
 LOCAL_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
 $(OUT)/local-neutral.stamp: $(addprefix $(FW)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh | $(OUT)
 	./check_layers.sh $(ROOT)
@@ -329,14 +329,14 @@ $(OUT)/local-neutral.stamp: $(addprefix $(FW)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) $
 	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with framework/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s) $(OUT)/test_framework_$(m)_$(s))) $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_framework_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
-	$(OUT)/test_zone_model || fail=1; \
-	$(OUT)/test_zone_feed || fail=1; \
-	for t in $(LOCAL_PORT_TESTS) $(FRAMEWORK_TESTS); do $$t || fail=1; done; \
-	$(OUT)/test_coord_zones || fail=1; \
-	$(OUT)/test_coord_schedule || fail=1; \
+	$(OUT)/test_model || fail=1; \
+	$(OUT)/test_exchange || fail=1; \
+	for t in $(COMMAND_TESTS) $(FRAMEWORK_TESTS); do $$t || fail=1; done; \
+	$(OUT)/test_zone_config || fail=1; \
+	$(OUT)/test_schedule || fail=1; \
 	$(OUT)/test_local_configure || fail=1; \
 	$(OUT)/test_local_configure_server || fail=1; \
 	$(OUT)/test_status_tcp || fail=1; \
@@ -402,26 +402,26 @@ LOCAL_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-rec
     -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -I. $(FW_INC) -I$(FW)
 
 # The model alone (framework/model/device.h, zone.h).
-ZONE_MODEL_SRCS := $(FW)/model/device.c $(FW)/model/zone.c
-$(OUT)/test_zone_model: test_zone_model.c test.h $(ZONE_MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) $< $(ZONE_MODEL_SRCS) -o $@
+MODEL_SRCS := $(FW)/model/device.c $(FW)/model/zone.c
+$(OUT)/test_model: test_model.c test.h $(MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) $< $(MODEL_SRCS) -o $@
 
-# The feed (framework/messaging/exchange.h): the model from relayed messages.
-ZONE_FEED_SRCS := $(FW)/messaging/exchange.c $(FW)/model/device.c $(FW)/model/zone.c \
+# The exchange (framework/messaging/exchange.h): the model from relayed messages.
+EXCHANGE_SRCS := $(FW)/messaging/exchange.c $(FW)/model/device.c $(FW)/model/zone.c \
     $(FW)/storage/snapshot.c $(FW)/model/system.c $(FW)/local.c $(FW)/status/status_page.c \
     $(FW)/messaging/coap.c
-$(OUT)/test_zone_feed: test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(FW)/local_configure.c -o $@
+$(OUT)/test_exchange: test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(FW)/local_configure.c -o $@
 
-# What becomes of a command on the bridge, by the build: test_local_port_
+# What becomes of a command on the bridge, by the build: test_command_
 # server or none, then FRAMEWORK_SEND.
-LOCAL_PORT_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_local_port_$(m)_$(s)))
-$(LOCAL_PORT_TESTS): $(OUT)/test_local_port_%: test_local_port.c test.h $(FW)/command.c $(ZONE_MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
+COMMAND_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s)))
+$(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $(MODEL_SRCS) $(LOCAL_HDRS) | $(OUT)
 	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_SEND=$(lastword $(subst _, ,$*)) \
-	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(ZONE_MODEL_SRCS) -o $@
+	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
 
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
-# and nothing else. Built as test_local_port is.
+# and nothing else. Built as test_command is.
 FRAMEWORK_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_framework_$(m)_$(s)))
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(LOCAL_NEUTRAL))
 $(FRAMEWORK_TESTS): $(OUT)/test_framework_%: test_framework.c test.h $(FRAMEWORK_SRCS) $(LOCAL_HDRS) | $(OUT)
@@ -429,29 +429,29 @@ $(FRAMEWORK_TESTS): $(OUT)/test_framework_%: test_framework.c test.h $(FRAMEWORK
 	    -DFRAMEWORK_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
-# Setting up zones with no server, with the feed's test for its ports.
-COORD_SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/schedule_store.c
+# Setting up zones with no server, with the exchange's test for its ports.
+SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/schedule_store.c
 # What the status page asks of it, beside the schedules themselves.
-COORD_CONFIGURE_SRCS := $(FW)/local_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
-$(OUT)/test_coord_zones: test_coord_zones.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
-	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(ZONE_FEED_SRCS) \
-	    $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) -o $@
+CONFIGURE_SRCS := $(FW)/local_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
+$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
+	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
-# The zones' schedules, over the real feed and a flash that can lose power.
-$(OUT)/test_coord_schedule: test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
+# The zones' schedules, over the real exchange and a flash that can lose power.
+$(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(LOCAL_HDRS) | $(OUT)
 	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion \
-	    -Wno-sign-conversion $< $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(COORD_CONFIGURE_SRCS) -o $@
+	    -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # How a local protocol configures the home: over the coordinator with no server, and
 # beside a server with nothing of it linked.
-$(OUT)/test_local_configure: test_local_configure.c test_coord_schedule.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(COORD_SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
+$(OUT)/test_local_configure: test_local_configure.c test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
 	$(CC) $(LOCAL_CFLAGS) -DFRAMEWORK_COORDINATOR=1 -Wconversion \
-	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(ZONE_FEED_SRCS) \
-	    $(COORD_SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c \
+	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c \
 	    $(FW)/coordinator/utc_clock.c -o $@
-$(OUT)/test_local_configure_server: test_local_configure.c test_zone_feed.c test.h $(ZONE_FEED_SRCS) $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
+$(OUT)/test_local_configure_server: test_local_configure.c test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/local_configure.c $(LOCAL_HDRS) | $(OUT)
 	$(CC) $(LOCAL_CFLAGS) -Wconversion \
-	    -Wno-sign-conversion -Wno-unused-function $< $(ZONE_FEED_SRCS) $(FW)/local_configure.c -o $@
+	    -Wno-sign-conversion -Wno-unused-function $< $(EXCHANGE_SRCS) $(FW)/local_configure.c -o $@
 
 # The status page's TCP port (src/status/status_tcp.c), over the real lwIP
 # with the options of a LOCAL_FRAMEWORK=1 image, and room for the test's
