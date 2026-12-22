@@ -1,0 +1,469 @@
+tado-bridge-firmware: event subscriptions as bits, and batched events
+
+Applied by cmake/CMakeLists.txt to a copy of vendor/HomeKitADK in the build
+directory; the submodule stays as Apple published it. Apache-2.0 like the
+ADK (THIRD_PARTY_NOTICES.md). Why: docs/homekit.md "Why this fits the IB01".
+
+- A session keeps its subscriptions as bits. Each characteristic that
+  supports event notification has an index, its place among them in the
+  attribute database, and HAPIPEventNotificationRef holds 32 indexes: a
+  subscribed bit and a raised bit for each. A session then takes 2 bits a
+  characteristic instead of 24 bytes a subscription, so 64 device
+  accessories cost 120 bytes a session, not 12 KB.
+- write_event_notifications() sends at most as many events as there are
+  read contexts and leaves the rest raised for the next round, instead of
+  asserting that the read contexts cover every subscription. One event
+  message then also stays within the outbound buffer, where a larger one
+  was dropped.
+
+--- a/HAP/HAP.h
++++ b/HAP/HAP.h
+@@ -3586,7 +3586,7 @@
+ /**
+  * IP event notification.
+  */
+-typedef HAP_OPAQUE(24) HAPIPEventNotificationRef;
++typedef HAP_OPAQUE(8) HAPIPEventNotificationRef; /* tado-bridge-firmware: 32 subscriptions, see HAPIPAccessoryServer.h */
+ 
+ /**
+  * Default size for the inbound buffer of an IP session.
+@@ -3658,6 +3658,8 @@
+      *
+      * - At least one of these structures must be allocated per HomeKit characteristic and service and must remain
+      *   valid while the accessory server is initialized.
++     * - tado-bridge-firmware: one structure holds 32 subscriptions, so one is needed for each 32 characteristics
++     *   that support event notification.
+      */
+     HAPIPEventNotificationRef* eventNotifications;
+ 
+--- a/HAP/HAPIPAccessoryServer.c
++++ b/HAP/HAPIPAccessoryServer.c
+@@ -238,6 +238,95 @@
+     }
+ }
+ 
++/* tado-bridge-firmware: subscriptions as bits (HAPIPEventNotification). The characteristics that support event
++ * notification, in the order that gives each its index. get_db_ctx() finds characteristics through the same filters,
++ * so every characteristic it finds that supports event notification has an index. */
++typedef struct {
++    size_t accessoryIndex; /* 0: the primary accessory; n + 1: bridgedAccessories[n] */
++    size_t serviceIndex;
++    size_t characteristicIndex;
++    size_t index; /* of the characteristic last returned */
++} HAPIPEventCursor;
++
++static void event_cursor_init(HAPIPEventCursor* cursor) {
++    HAPRawBufferZero(cursor, sizeof *cursor);
++    cursor->index = SIZE_MAX; /* the first returned is 0 */
++}
++
++static bool event_cursor_next(
++        HAPAccessoryServerRef* server_,
++        HAPIPEventCursor* cursor,
++        const HAPCharacteristic** chr,
++        const HAPService** svc,
++        const HAPAccessory** acc) {
++    HAPAccessoryServer* server = (HAPAccessoryServer*) server_;
++    for (;;) {
++        const HAPAccessory* accessory = NULL;
++        if (cursor->accessoryIndex == 0) {
++            accessory = server->primaryAccessory;
++        } else if (server->ip.bridgedAccessories) {
++            accessory = server->ip.bridgedAccessories[cursor->accessoryIndex - 1];
++        }
++        if (!accessory) {
++            return false;
++        }
++        const HAPService* service = accessory->services ? accessory->services[cursor->serviceIndex] : NULL;
++        if (!service) {
++            cursor->accessoryIndex++;
++            cursor->serviceIndex = 0;
++            cursor->characteristicIndex = 0;
++            continue;
++        }
++        const HAPBaseCharacteristic* characteristic =
++                service->characteristics ? service->characteristics[cursor->characteristicIndex] : NULL;
++        if (!characteristic) {
++            cursor->serviceIndex++;
++            cursor->characteristicIndex = 0;
++            continue;
++        }
++        cursor->characteristicIndex++;
++        if (characteristic->properties.supportsEventNotification &&
++            HAPAccessoryServerSupportsService(server_, kHAPTransportType_IP, service) &&
++            HAPIPCharacteristicIsSupported(characteristic)) {
++            cursor->index++;
++            *chr = characteristic;
++            *svc = service;
++            *acc = accessory;
++            return true;
++        }
++    }
++}
++
++/* The index of the characteristic, if it supports event notification. */
++static bool event_index(HAPAccessoryServerRef* server_, uint64_t aid, uint64_t iid, size_t* index) {
++    HAPIPEventCursor cursor;
++    event_cursor_init(&cursor);
++    const HAPCharacteristic* chr;
++    const HAPService* svc;
++    const HAPAccessory* acc;
++    while (event_cursor_next(server_, &cursor, &chr, &svc, &acc)) {
++        if (acc->aid == aid && ((const HAPBaseCharacteristic*) chr)->iid == iid) {
++            *index = cursor.index;
++            return true;
++        }
++    }
++    return false;
++}
++
++static HAPIPEventNotification* event_word(HAPIPSessionDescriptor* session, size_t index) {
++    HAPPrecondition(index < session->maxEventNotifications);
++    return (HAPIPEventNotification*) &session->eventNotifications[index / kHAPIPEventNotification_NumIndexes];
++}
++
++static uint32_t event_bit(size_t index) {
++    return (uint32_t) 1 << (index % kHAPIPEventNotification_NumIndexes);
++}
++
++/* The session's subscription bit for the characteristic, if it has an index the session holds. */
++static bool event_find(HAPIPSessionDescriptor* session, uint64_t aid, uint64_t iid, size_t* index) {
++    return event_index(HAPNonnull(session->server), aid, iid, index) && *index < session->maxEventNotifications;
++}
++
+ static void publish_homeKit_service(HAPAccessoryServerRef* server_) {
+     HAPPrecondition(server_);
+     HAPAccessoryServer* server = (HAPAccessoryServer*) server_;
+@@ -476,21 +565,29 @@
+ 
+     HAPLogDebug(&logObject, "session:%p:closing", (const void*) session);
+ 
+-    while (session->numEventNotifications) {
+-        HAPIPEventNotification* eventNotification =
+-                (HAPIPEventNotification*) &session->eventNotifications[session->numEventNotifications - 1];
+-        const HAPCharacteristic* characteristic;
+-        const HAPService* service;
+-        const HAPAccessory* accessory;
+-        get_db_ctx(
+-                session->server, eventNotification->aid, eventNotification->iid, &characteristic, &service, &accessory);
+-        if (eventNotification->flag) {
+-            HAPAssert(session->numEventNotificationFlags);
+-            session->numEventNotificationFlags--;
++    /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()). */
++    HAPIPEventCursor cursor;
++    event_cursor_init(&cursor);
++    const HAPCharacteristic* characteristic;
++    const HAPService* service;
++    const HAPAccessory* accessory;
++    while (session->numEventNotifications &&
++           event_cursor_next(HAPNonnull(session->server), &cursor, &characteristic, &service, &accessory) &&
++           cursor.index < session->maxEventNotifications) {
++        HAPIPEventNotification* word = event_word(session, cursor.index);
++        uint32_t bit = event_bit(cursor.index);
++        if (word->subscribed & bit) {
++            if (word->raised & bit) {
++                HAPAssert(session->numEventNotificationFlags);
++                session->numEventNotificationFlags--;
++                word->raised &= ~bit;
++            }
++            word->subscribed &= ~bit;
++            session->numEventNotifications--;
++            handle_characteristic_unsubscribe_request(session, characteristic, service, accessory);
+         }
+-        session->numEventNotifications--;
+-        handle_characteristic_unsubscribe_request(session, characteristic, service, accessory);
+     }
++    HAPAssert(session->numEventNotifications == 0);
+     if (session->securitySession.isOpen) {
+         HAPLogDebug(&logObject, "session:%p:closing security context", (const void*) session);
+         switch (session->securitySession.type) {
+@@ -889,43 +986,29 @@
+         } else {
+             writeContext->status = kHAPIPAccessoryServerStatusCode_Success;
+             HAPAssert(session->numEventNotifications <= session->maxEventNotifications);
+-            size_t i = 0;
+-            while ((i < session->numEventNotifications) &&
+-                   ((((HAPIPEventNotification*) &session->eventNotifications[i])->aid != writeContext->aid) ||
+-                    (((HAPIPEventNotification*) &session->eventNotifications[i])->iid != writeContext->iid))) {
+-                i++;
+-            }
+-            HAPAssert(
+-                    (i == session->numEventNotifications) ||
+-                    ((i < session->numEventNotifications) &&
+-                     (((HAPIPEventNotification*) &session->eventNotifications[i])->aid == writeContext->aid) &&
+-                     (((HAPIPEventNotification*) &session->eventNotifications[i])->iid == writeContext->iid)));
+-            if (i == session->numEventNotifications) {
+-                if (writeContext->ev == kHAPIPEventNotificationState_Enabled) {
+-                    if (i == session->maxEventNotifications) {
+-                        writeContext->status = kHAPIPAccessoryServerStatusCode_OutOfResources;
+-                    } else {
+-                        ((HAPIPEventNotification*) &session->eventNotifications[i])->aid = writeContext->aid;
+-                        ((HAPIPEventNotification*) &session->eventNotifications[i])->iid = writeContext->iid;
+-                        ((HAPIPEventNotification*) &session->eventNotifications[i])->flag = false;
+-                        session->numEventNotifications++;
+-                        handle_characteristic_subscribe_request(session, characteristic, service, accessory);
+-                    }
+-                }
+-            } else if (writeContext->ev == kHAPIPEventNotificationState_Disabled) {
++            /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()). A characteristic past the
++             * indexes the session holds cannot be subscribed to. */
++            size_t index = 0;
++            bool found = event_find(session, writeContext->aid, writeContext->iid, &index);
++            HAPIPEventNotification* word = found ? event_word(session, index) : NULL;
++            uint32_t bit = event_bit(index);
++            if (writeContext->ev == kHAPIPEventNotificationState_Enabled) {
++                if (!found) {
++                    writeContext->status = kHAPIPAccessoryServerStatusCode_OutOfResources;
++                } else if (!(word->subscribed & bit)) {
++                    word->subscribed |= bit;
++                    session->numEventNotifications++;
++                    handle_characteristic_subscribe_request(session, characteristic, service, accessory);
++                }
++            } else if (writeContext->ev == kHAPIPEventNotificationState_Disabled && found &&
++                       (word->subscribed & bit)) {
++                word->subscribed &= ~bit;
+                 session->numEventNotifications--;
+-                if (((HAPIPEventNotification*) &session->eventNotifications[i])->flag) {
++                if (word->raised & bit) {
++                    word->raised &= ~bit;
+                     HAPAssert(session->numEventNotificationFlags > 0);
+                     session->numEventNotificationFlags--;
+                 }
+-                while (i < session->numEventNotifications) {
+-                    HAPRawBufferCopyBytes(
+-                            &session->eventNotifications[i],
+-                            &session->eventNotifications[i + 1],
+-                            sizeof session->eventNotifications[i]);
+-                    i++;
+-                }
+-                HAPAssert(i == session->numEventNotifications);
+                 handle_characteristic_unsubscribe_request(session, characteristic, service, accessory);
+             }
+         }
+@@ -1748,7 +1831,7 @@
+     HAPPrecondition(!HAPSessionIsTransient(&session->securitySession._.hap));
+ 
+     int r;
+-    size_t i, j;
++    size_t i;
+     const HAPCharacteristic* c;
+     const HAPService* svc;
+     const HAPAccessory* acc;
+@@ -1762,18 +1845,10 @@
+             const HAPBaseCharacteristic* chr = c;
+             HAPAssert(chr->iid == readContext->iid);
+             HAPAssert(session->numEventNotifications <= session->maxEventNotifications);
+-            j = 0;
+-            while ((j < session->numEventNotifications) &&
+-                   ((((HAPIPEventNotification*) &session->eventNotifications[j])->aid != readContext->aid) ||
+-                    (((HAPIPEventNotification*) &session->eventNotifications[j])->iid != readContext->iid))) {
+-                j++;
+-            }
+-            HAPAssert(
+-                    (j == session->numEventNotifications) ||
+-                    ((j < session->numEventNotifications) &&
+-                     (((HAPIPEventNotification*) &session->eventNotifications[j])->aid == readContext->aid) &&
+-                     (((HAPIPEventNotification*) &session->eventNotifications[j])->iid == readContext->iid)));
+-            readContext->ev = j < session->numEventNotifications;
++            /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()). */
++            size_t index;
++            readContext->ev = event_find(session, readContext->aid, readContext->iid, &index) &&
++                              (event_word(session, index)->subscribed & event_bit(index)) != 0;
+             if (!HAPCharacteristicReadRequiresAdminPermissions(chr) ||
+                 HAPSessionControllerIsAdmin(&session->securitySession._.hap)) {
+                 if (chr->properties.readable) {
+@@ -3268,9 +3343,21 @@
+ 
+         size_t numReadContexts = 0;
+ 
+-        for (size_t i = 0; i < session->numEventNotifications; i++) {
+-            HAPIPEventNotification* eventNotification = (HAPIPEventNotification*) &session->eventNotifications[i];
+-            if (eventNotification->flag) {
++        /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()), and at most numReadContexts events
++         * are sent at a time. The rest stay raised and go out once the session reads again
++         * (handle_io_progression() reschedules them), so the read contexts need not cover every subscription and one
++         * event message stays within the outbound buffer. */
++        HAPIPEventCursor cursor;
++        event_cursor_init(&cursor);
++        const HAPCharacteristic* characteristic_;
++        const HAPService* service;
++        const HAPAccessory* accessory;
++        while (numReadContexts < server->ip.storage->numReadContexts &&
++               event_cursor_next(HAPNonnull(session->server), &cursor, &characteristic_, &service, &accessory) &&
++               cursor.index < session->maxEventNotifications) {
++            HAPIPEventNotification* word = event_word(session, cursor.index);
++            uint32_t bit = event_bit(cursor.index);
++            if (word->raised & bit) {
+                 bool notifyNow;
+                 if (dt_ms >= kHAPIPAccessoryServer_MaxEventNotificationDelay) {
+                     notifyNow = true;
+@@ -3281,19 +3368,6 @@
+                     // which must be delivered immediately.
+                     // See HomeKit Accessory Protocol Specification R14
+                     // Section 6.8 Notifications
+-                    const HAPCharacteristic* characteristic_;
+-                    const HAPService* service;
+-                    const HAPAccessory* accessory;
+-                    get_db_ctx(
+-                            session->server,
+-                            eventNotification->aid,
+-                            eventNotification->iid,
+-                            &characteristic_,
+-                            &service,
+-                            &accessory);
+-                    HAPAssert(accessory);
+-                    HAPAssert(service);
+-                    HAPAssert(characteristic_);
+                     const HAPBaseCharacteristic* characteristic = characteristic_;
+                     notifyNow = HAPUUIDAreEqual(
+                             characteristic->characteristicType, &kHAPCharacteristicType_ProgrammableSwitchEvent);
+@@ -3311,10 +3385,10 @@
+                     HAPIPReadContext* readContext =
+                             (HAPIPReadContext*) &server->ip.storage->readContexts[numReadContexts];
+                     HAPRawBufferZero(readContext, sizeof *readContext);
+-                    readContext->aid = eventNotification->aid;
+-                    readContext->iid = eventNotification->iid;
++                    readContext->aid = accessory->aid;
++                    readContext->iid = ((const HAPBaseCharacteristic*) characteristic_)->iid;
+                     numReadContexts++;
+-                    eventNotification->flag = false;
++                    word->raised &= ~bit;
+                     HAPAssert(session->numEventNotificationFlags > 0);
+                     session->numEventNotificationFlags--;
+                 }
+@@ -3404,15 +3478,11 @@
+             }
+         }
+     } else {
+-        for (size_t i = 0; i < session->numEventNotifications; i++) {
+-            HAPIPEventNotification* eventNotification = (HAPIPEventNotification*) &session->eventNotifications[i];
+-            if (eventNotification->flag) {
+-                eventNotification->flag = false;
+-                HAPAssert(session->numEventNotificationFlags > 0);
+-                session->numEventNotificationFlags--;
+-            }
++        /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()). */
++        for (size_t i = 0; i < session->maxEventNotifications / kHAPIPEventNotification_NumIndexes; i++) {
++            ((HAPIPEventNotification*) &session->eventNotifications[i])->raised = 0;
+         }
+-        HAPAssert(session->numEventNotificationFlags == 0);
++        session->numEventNotificationFlags = 0;
+         session->eventNotificationStamp = HAPPlatformClockGetCurrent();
+     }
+ }
+@@ -3686,7 +3756,7 @@
+     t->outboundBuffer.capacity = ipSession->outboundBuffer.numBytes;
+     t->outboundBuffer.data = ipSession->outboundBuffer.bytes;
+     t->eventNotifications = ipSession->eventNotifications;
+-    t->maxEventNotifications = ipSession->numEventNotifications;
++    t->maxEventNotifications = ipSession->numEventNotifications * kHAPIPEventNotification_NumIndexes;
+     t->numEventNotifications = 0;
+     t->numEventNotificationFlags = 0;
+     t->eventNotificationStamp = 0;
+@@ -3954,6 +4024,10 @@
+     uint64_t aid = accessory_->aid;
+     uint64_t iid = ((const HAPBaseCharacteristic*) characteristic_)->iid;
+ 
++    /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()); the index is the same in every session. */
++    size_t index = 0;
++    bool indexed = event_index(server_, aid, iid, &index);
++
+     for (size_t i = 0; i < server->ip.storage->numSessions; i++) {
+         HAPIPSession* ipSession = &server->ip.storage->sessions[i];
+         HAPIPSessionDescriptor* session = (HAPIPSessionDescriptor*) &ipSession->descriptor;
+@@ -3979,22 +4053,14 @@
+             (service_ != server->ip.characteristicWriteRequestContext.service) ||
+             (accessory_ != server->ip.characteristicWriteRequestContext.accessory)) {
+             HAPAssert(session->numEventNotifications <= session->maxEventNotifications);
+-            size_t j = 0;
+-            while ((j < session->numEventNotifications) &&
+-                   ((((HAPIPEventNotification*) &session->eventNotifications[j])->aid != aid) ||
+-                    (((HAPIPEventNotification*) &session->eventNotifications[j])->iid != iid))) {
+-                j++;
+-            }
+-            HAPAssert(
+-                    (j == session->numEventNotifications) ||
+-                    ((j < session->numEventNotifications) &&
+-                     (((HAPIPEventNotification*) &session->eventNotifications[j])->aid == aid) &&
+-                     (((HAPIPEventNotification*) &session->eventNotifications[j])->iid == iid)));
+-            if ((j < session->numEventNotifications) &&
+-                !((HAPIPEventNotification*) &session->eventNotifications[j])->flag) {
+-                ((HAPIPEventNotification*) &session->eventNotifications[j])->flag = true;
+-                session->numEventNotificationFlags++;
+-                events_raised++;
++            if (indexed && index < session->maxEventNotifications) {
++                HAPIPEventNotification* word = event_word(session, index);
++                uint32_t bit = event_bit(index);
++                if ((word->subscribed & bit) && !(word->raised & bit)) {
++                    word->raised |= bit;
++                    session->numEventNotificationFlags++;
++                    events_raised++;
++                }
+             }
+         }
+     }
+@@ -4204,19 +4270,9 @@
+     uint64_t aid = accessory->aid;
+     uint64_t iid = ((const HAPBaseCharacteristic*) characteristic)->iid;
+ 
+-    size_t i = 0;
+-    while ((i < session->numEventNotifications) &&
+-           ((((HAPIPEventNotification*) &session->eventNotifications[i])->aid != aid) ||
+-            (((HAPIPEventNotification*) &session->eventNotifications[i])->iid != iid))) {
+-        i++;
+-    }
+-    HAPAssert(
+-            (i == session->numEventNotifications) ||
+-            ((i < session->numEventNotifications) &&
+-             (((HAPIPEventNotification*) &session->eventNotifications[i])->aid == aid) &&
+-             (((HAPIPEventNotification*) &session->eventNotifications[i])->iid == iid)));
+-
+-    return i < session->numEventNotifications;
++    /* tado-bridge-firmware: subscriptions are bits (event_cursor_next()). */
++    size_t index;
++    return event_find(session, aid, iid, &index) && (event_word(session, index)->subscribed & event_bit(index)) != 0;
+ }
+ 
+ void HAPIPSessionHandleReadRequest(
+--- a/HAP/HAPIPAccessoryServer.h
++++ b/HAP/HAPIPAccessoryServer.h
+@@ -144,17 +144,23 @@
+ 
+ /**
+  * IP specific event notification state.
++ *
++ * tado-bridge-firmware: subscriptions are bits. Each characteristic that supports event notification has an index,
++ * its place among those characteristics in the attribute database (the primary accessory, then the bridged
++ * accessories, in order). One structure holds 32 indexes: bit n of subscribed is set while the session is subscribed
++ * to index n, and bit n of raised while an event for it waits to be sent. A session thus takes 2 bits for each such
++ * characteristic instead of 24 bytes for each subscription.
+  */
+ typedef struct {
+-    /** Accessory instance ID. */
+-    uint64_t aid;
++    /** Subscribed characteristics. */
++    uint32_t subscribed;
+ 
+-    /** Characteristic instance ID. */
+-    uint64_t iid;
+-
+-    /** Flag indicating whether an event has been raised for the given characteristic in the given accessory. */
+-    bool flag;
++    /** Characteristics with an event raised and not yet sent. */
++    uint32_t raised;
+ } HAPIPEventNotification;
++
++/** tado-bridge-firmware: indexes held by one HAPIPEventNotification. */
++#define kHAPIPEventNotification_NumIndexes ((size_t) 32)
+ HAP_STATIC_ASSERT(sizeof(HAPIPEventNotificationRef) >= sizeof(HAPIPEventNotification), event_notification);
+ 
+ /**
+@@ -290,6 +296,8 @@
+ 
+     /**
+      * The maximum number of events this session can handle.
++     *
++     * tado-bridge-firmware: the number of indexes eventNotifications holds.
+      */
+     size_t maxEventNotifications;
+ 
