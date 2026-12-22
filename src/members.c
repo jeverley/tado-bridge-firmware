@@ -62,11 +62,40 @@ bool members_heard_left(struct members *s,
             gone = true;
             memcpy(left, s->iid[best], 8);
         }
-        s->used[best] = true;
+        s->used[best] = MEMBER_USED;
         memcpy(s->iid[best], ipv6 + 8, 8);
     }
     s->heard_ms[i] = now_ms;
     return gone;
+}
+
+bool members_heard_neighbour(struct members *s, const uint8_t ipv6[16], uint32_t now_ms) {
+    members_heard(s, ipv6, now_ms);
+    int i = link_local(ipv6) ? find(s, ipv6 + 8) : -1;
+    if (i < 0 || (s->used[i] & MEMBER_NEIGHBOUR)) {
+        return false;
+    }
+    s->used[i] |= MEMBER_NEIGHBOUR;
+    return true;
+}
+
+bool members_expire(struct members *s, uint32_t max_ms, uint32_t now_ms) {
+    bool gone = false;
+    for (unsigned i = 0; i < MEMBERS_MAX; i++) {
+        if ((s->used[i] & MEMBER_NEIGHBOUR) && now_ms - s->heard_ms[i] >= max_ms) {
+            s->used[i] = MEMBER_USED;
+            gone       = true;
+        }
+    }
+    return gone;
+}
+
+unsigned members_neighbours(const struct members *s) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < MEMBERS_MAX; i++) {
+        n += (s->used[i] & MEMBER_NEIGHBOUR) ? 1u : 0u;
+    }
+    return n;
 }
 
 bool members_has(const struct members *s, const uint8_t ipv6[16]) {

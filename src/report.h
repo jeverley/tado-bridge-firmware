@@ -119,6 +119,7 @@
 
 #include "coap.h"
 #include "config_get.h"
+#include "members.h"
 #include "pair_found.h"
 
 struct fwupd_info; /* src/fwupd.h */
@@ -127,8 +128,8 @@ struct fwupd_info; /* src/fwupd.h */
 #include <stddef.h>
 #include <stdint.h>
 
-#define REPORT_NBR_MAX       64u      /* owner decision 2026-12-10: 64 devices (#61) */
-#define REPORT_NBR_EXPIRE_MS 3600000u /* 1 h; the spare reports about every 12 min [I] */
+#define REPORT_NBR_MAX       MEMBERS_MAX /* owner decision 2026-12-10: 64 devices (#61) */
+#define REPORT_NBR_EXPIRE_MS 3600000u    /* 1 h; the spare reports about every 12 min [I] */
 
 #define REPORT_FID_SELF    0x01d0u
 #define REPORT_FID_NBR     0x01d1u
@@ -221,16 +222,9 @@ struct report_fw {
     uint8_t  reset;
 };
 
-struct report_nbr {
-    uint8_t  ipv6[16];
-    uint32_t heard_ms;
-    bool     used;
-};
-
 struct report {
-    struct report_nbr nbr[REPORT_NBR_MAX];
-    unsigned          nbr_n;
-    uint32_t          empty_since_ms;
+    struct members *members; /* the neighbour table is part of it (src/members.h) */
+    uint32_t        empty_since_ms;
 
     bool     ready, had_session;
     bool     run;
@@ -303,8 +297,10 @@ struct report_out {
     const char        *why;
 };
 
-/* Boot. now_ms: the millisecond clock (wrap-safe for spans under 24 days). */
-void report_init(struct report *r, uint32_t now_ms);
+/* Boot. members: the caller's set, which report_heard() adds to; it must
+ * outlive r. now_ms: the millisecond clock (wrap-safe for spans under 24
+ * days). */
+void report_init(struct report *r, struct members *members, uint32_t now_ms);
 
 /* A device at ipv6 (link-local) was heard: a relayed uplink's source, or a
  * joiner report. */

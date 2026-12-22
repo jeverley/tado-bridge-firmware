@@ -78,11 +78,11 @@ test_session_req_SRCS := session_req.c coap.c store.c
 test_ws_ping_SRCS := ws_ping.c
 # The bridge's own reports (#59): neighbors, act, err, fw/state, sen; bytes against
 # tanoclo's codec, their schedule, Block1, retransmission.
-test_report_SRCS := report.c config_get.c pair_found.c pair_remote.c coap.c
+test_report_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c coap.c
 # GET d/<IB>/config (#59): request bytes and Block2 answers against tanoclo's
 # codec, the edge cases of the transfer, the TLV text (log only), and its
 # schedule among the own reports (ETag per answer code, the hourly timer).
-test_config_get_SRCS := report.c config_get.c pair_found.c pair_remote.c coap.c
+test_config_get_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c coap.c
 # What tado mode refuses from the cloud (#46): firmware paths as tanoclo's
 # proxy filters them, certificate expiry.
 test_cloud_guard_SRCS := cloud_guard.c coap.c

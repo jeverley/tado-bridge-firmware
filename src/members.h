@@ -37,8 +37,13 @@
  * docs/any-device-plan.md); src/session.c checks they agree. */
 #define MEMBERS_MAX 64u
 
+/* used[]: 0 for a free entry, else MEMBER_USED, with MEMBER_NEIGHBOUR while
+ * the bridge lists the device as its neighbour (below). */
+#define MEMBER_USED      0x01u
+#define MEMBER_NEIGHBOUR 0x02u
+
 struct members {
-    bool     used[MEMBERS_MAX];
+    uint8_t  used[MEMBERS_MAX];
     uint8_t  iid[MEMBERS_MAX][8]; /* interface identifier of fe80::/64 */
     uint32_t heard_ms[MEMBERS_MAX];
 };
@@ -62,6 +67,19 @@ bool members_heard_left(struct members *s,
 
 /* ipv6 is a member (link-local, its identifier in the set). */
 bool members_has(const struct members *s, const uint8_t ipv6[16]);
+
+/* The neighbours the bridge reports to the server (src/report.h): the
+ * members heard since the boot and in the last hour. A member that came from
+ * the device list alone is not one yet, and one that is no longer a
+ * neighbour stays a member. Kept in the members' entries, so a device's
+ * address and time are held once (net task's set only).
+ *
+ * members_heard_neighbour(): members_heard(), and a neighbour from now on;
+ * true if it was not one. members_expire(): members not heard for max_ms are
+ * no longer neighbours; true if there was one. */
+bool     members_heard_neighbour(struct members *s, const uint8_t ipv6[16], uint32_t now_ms);
+bool     members_expire(struct members *s, uint32_t max_ms, uint32_t now_ms);
+unsigned members_neighbours(const struct members *s);
 
 enum members_down {
     MEMBERS_DOWN_RELAY,    /* to the radio task's queue */

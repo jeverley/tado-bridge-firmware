@@ -159,9 +159,48 @@ static void test_downlink(void) {
     CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_RELAY);
 }
 
+/* Neighbours are the members heard since the boot and in the last hour;
+ * leaving them does not end the membership. */
+static void test_neighbours(void) {
+    struct members s;
+    uint8_t        a[16], b[16];
+    members_init(&s);
+    addr(a, 1);
+    addr(b, 2);
+    uint32_t t = 0xFFFFF000u; /* the clock wraps on the way */
+    members_heard(&s, a, t);  /* from the device list */
+    CHECK(members_has(&s, a));
+    CHECK_EQ(members_neighbours(&s), 0);
+    CHECK(!members_expire(&s, 1000u, t + 5000u)); /* no neighbour to lose */
+    CHECK(members_heard_neighbour(&s, a, t + 5000u));
+    CHECK(!members_heard_neighbour(&s, a, t + 6000u));
+    CHECK(members_heard_neighbour(&s, b, t + 6500u));
+    CHECK_EQ(members_neighbours(&s), 2);
+    CHECK(!members_expire(&s, 1000u, t + 6999u));
+    CHECK(members_expire(&s, 1000u, t + 7000u));
+    CHECK_EQ(members_neighbours(&s), 1);
+    CHECK(members_has(&s, a)); /* still ours */
+    CHECK(members_heard_neighbour(&s, a, t + 8000u));
+    uint8_t far[16] = {0x20, 0x01};
+    CHECK(!members_heard_neighbour(&s, far, t));
+
+    /* A full set: the newcomer does not take over the mark of the one that
+     * left. */
+    members_init(&s);
+    for (uint8_t i = 0; i < MEMBERS_MAX; i++) {
+        addr(a, (uint8_t)(100u + i));
+        CHECK(members_heard_neighbour(&s, a, 1000u + i));
+    }
+    members_heard(&s, b, 2000u);
+    CHECK_EQ(members_neighbours(&s), MEMBERS_MAX - 1u);
+    CHECK(members_heard_neighbour(&s, b, 2001u));
+    CHECK_EQ(members_neighbours(&s), MEMBERS_MAX);
+}
+
 int main(void) {
     printf("%s: server mode %s\n", TEST_NAME, SERVER_MODE_TADO ? "tado" : "tanoclo");
     test_members();
     test_downlink();
+    test_neighbours();
     return TEST_REPORT(TEST_NAME);
 }

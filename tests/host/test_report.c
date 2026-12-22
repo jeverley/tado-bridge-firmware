@@ -99,8 +99,10 @@ static void test_bytes(void) {
     CHECK_MEM(b, req_err, sizeof req_err);
 
     /* The neighbors payload from the table. */
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     report_heard(&r, dev, 0);
     uint8_t  p[REPORT_NBR_PAYLOAD_MAX];
     unsigned k;
@@ -174,7 +176,7 @@ static void test_bytes(void) {
         a[15] = (uint8_t)(0x40u + i);
         report_heard(&r, a, 1);
     }
-    CHECK_EQ(r.nbr_n, REPORT_NBR_MAX);
+    CHECK_EQ(members_neighbours(&mem), REPORT_NBR_MAX);
     CHECK_EQ(report_neighbors_payload(&r, own, p, &k), REPORT_NBR_PAYLOAD_MAX);
     CHECK_EQ(k, REPORT_NBR_MAX);
 }
@@ -308,10 +310,12 @@ static void run(struct report *r, uint32_t *now, uint32_t until, struct tally *t
 }
 
 static void test_login_run(void) {
-    struct report r;
+    struct report  r;
+    struct members mem;
     struct tally  t   = {0};
     uint32_t      now = 500;
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     /* Nothing before the login. */
     run(&r, &now, 1000, &t);
     CHECK_EQ(t.nbrs + t.act + t.err, 0);
@@ -364,7 +368,7 @@ static void test_login_run(void) {
     /* Not heard for an hour: gone, a run without it, and err 2 three
      * minutes later. */
     run(&r, &now, heard + REPORT_NBR_EXPIRE_MS + 20000u, &t);
-    CHECK_EQ(r.nbr_n, 0);
+    CHECK_EQ(members_neighbours(&mem), 0);
     CHECK_EQ(t.last_nbrs.plen, 19);
     CHECK_EQ(err_value(&t.last_err), 0);
     run(&r, &now, heard + REPORT_NBR_EXPIRE_MS + REPORT_ERR_GRACE_MS + 1000u, &t);
@@ -372,10 +376,12 @@ static void test_login_run(void) {
 }
 
 static void test_act_and_reconnect(void) {
-    struct report r;
+    struct report  r;
+    struct members mem;
     struct tally  t   = {0};
     uint32_t      now = 0;
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     report_heard(&r, dev, 0);
     report_session(&r, true, now);
     run(&r, &now, 200000u, &t);
@@ -415,8 +421,10 @@ static void test_act_and_reconnect(void) {
 
 /* Three or more neighbours: more than one 64-byte block. */
 static void test_blocks(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     for (unsigned i = 0; i < 3u; i++) {
         uint8_t a[16];
         memcpy(a, dev, 16);
@@ -463,15 +471,17 @@ static void test_blocks(void) {
  * together are the payload, as tanoclo reassembles them by address and
  * token (ws-server/lib/message-router/index.js:576-631). */
 static void test_blocks_64(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
         uint8_t a[16];
         memcpy(a, dev, 16);
         a[15] = (uint8_t)i;
         report_heard(&r, a, 0);
     }
-    CHECK_EQ(r.nbr_n, 64);
+    CHECK_EQ(members_neighbours(&mem), 64);
     uint8_t  want[REPORT_NBR_PAYLOAD_MAX], got[REPORT_NBR_PAYLOAD_MAX];
     unsigned k;
     size_t   wl = report_neighbors_payload(&r, own, want, &k), gl = 0;
@@ -516,8 +526,10 @@ static void test_blocks_64(void) {
 }
 
 static void test_retransmit(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     report_heard(&r, dev, 0);
     report_session(&r, true, 0);
     struct report_out o;
@@ -591,8 +603,10 @@ static void test_retransmit(void) {
 
 /* A full table: the device heard longest ago makes room. */
 static void test_full(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     uint8_t a[16];
     memcpy(a, dev, 16);
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
@@ -603,12 +617,12 @@ static void test_full(void) {
     report_heard(&r, a, 5000); /* the first, heard again */
     a[15] = 0x99;
     report_heard(&r, a, 6000);
-    CHECK_EQ(r.nbr_n, REPORT_NBR_MAX);
+    CHECK_EQ(members_neighbours(&mem), REPORT_NBR_MAX);
     bool has1 = false, has99 = false, has0 = false;
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        has0 |= r.nbr[i].ipv6[15] == 0u;
-        has1 |= r.nbr[i].ipv6[15] == 1u;
-        has99 |= r.nbr[i].ipv6[15] == 0x99u;
+        has0 |= mem.iid[i][7] == 0u;
+        has1 |= mem.iid[i][7] == 1u;
+        has99 |= mem.iid[i][7] == 0x99u;
     }
     CHECK(has0 && has99 && !has1);
 }
@@ -763,10 +777,12 @@ static bool fw_first_of(const struct sent *s) {
 
 static void test_fw_timing(void) {
     struct report    r;
+    struct members   mem;
     struct tally     t   = {0};
     uint32_t         now = 1000;
     struct report_fw f   = fw_example();
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     /* Not known: none, the rest as before. */
     struct report_fw unknown = f;
     unknown.known            = false;
@@ -799,7 +815,8 @@ static void test_fw_timing(void) {
     CHECK_EQ(t.fw, 2);
 
     /* A new boot, the login burst in stock's order. */
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     now = 1000;
     report_fw(&r, &f);
@@ -814,7 +831,8 @@ static void test_fw_timing(void) {
 
     /* Refused (4.04): not acknowledged, so the next session start sends it
      * again, still with 0x014c; a field change before that sends it too. */
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     struct report_out o;
     report_fw(&r, &f);
     report_session(&r, true, 0);
@@ -866,9 +884,11 @@ static void test_fw_timing(void) {
 }
 
 static void test_sen(void) {
-    struct report r;
+    struct report  r;
+    struct members mem;
     struct tally  t = {0};
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     /* No session for 47 s: sen at the login, then (900 + 47 mod 300) s
      * later, then (900 + 994 mod 300) s = 994 + 994 s later. */
     uint32_t now = 47000;
@@ -902,7 +922,8 @@ static void test_sen(void) {
     run(&r, &now, now + 1000u, &t);
     CHECK_EQ(t.sen, before + 1u);
     /* Cut off by the session's end: sent in the next one. */
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     struct report_out o;
     report_session(&r, true, 0);
     CHECK_EQ(report_poll(&r, &ctx, 0, &o), REPORT_SEND);

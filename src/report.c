@@ -29,8 +29,9 @@ static bool reached(uint32_t now_ms, uint32_t at_ms) {
     return (int32_t)(now_ms - at_ms) >= 0;
 }
 
-void report_init(struct report *r, uint32_t now_ms) {
+void report_init(struct report *r, struct members *members, uint32_t now_ms) {
     memset(r, 0, sizeof *r);
+    r->members        = members;
     r->empty_since_ms = now_ms;
     r->boot_ms        = now_ms;
     r->sen_due        = true; /* the first session after the boot */
@@ -43,48 +44,19 @@ static void changed(struct report *r, uint32_t now_ms) {
     r->run      = true;
     r->run_t0   = now_ms;
     r->run_slot = REPORT_RUN_CHANGE_SLOT;
-    if (r->nbr_n == 0u) {
+    if (members_neighbours(r->members) == 0u) {
         r->empty_since_ms = now_ms;
     }
 }
 
 void report_heard(struct report *r, const uint8_t ipv6[16], uint32_t now_ms) {
-    struct report_nbr *free_slot = NULL, *oldest = NULL;
-    for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        struct report_nbr *n = &r->nbr[i];
-        if (!n->used) {
-            free_slot = free_slot ? free_slot : n;
-            continue;
-        }
-        if (memcmp(n->ipv6, ipv6, 16) == 0) {
-            n->heard_ms = now_ms;
-            return;
-        }
-        if (!oldest || now_ms - n->heard_ms > now_ms - oldest->heard_ms) {
-            oldest = n;
-        }
+    if (members_heard_neighbour(r->members, ipv6, now_ms)) {
+        changed(r, now_ms);
     }
-    struct report_nbr *n = free_slot ? free_slot : oldest;
-    if (free_slot) {
-        r->nbr_n++;
-    }
-    memcpy(n->ipv6, ipv6, 16);
-    n->heard_ms = now_ms;
-    n->used     = true;
-    changed(r, now_ms);
 }
 
 static void expire(struct report *r, uint32_t now_ms) {
-    bool gone = false;
-    for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        struct report_nbr *n = &r->nbr[i];
-        if (n->used && now_ms - n->heard_ms >= REPORT_NBR_EXPIRE_MS) {
-            memset(n, 0, sizeof *n);
-            r->nbr_n--;
-            gone = true;
-        }
-    }
-    if (gone) {
+    if (members_expire(r->members, REPORT_NBR_EXPIRE_MS, now_ms)) {
         changed(r, now_ms);
     }
 }
@@ -212,7 +184,7 @@ report_fw_payload(const struct report_fw *f, bool first, uint8_t out[REPORT_FW_P
 }
 
 uint32_t report_err_now(const struct report *r, uint32_t now_ms) {
-    return r->nbr_n == 0u && now_ms - r->empty_since_ms >= REPORT_ERR_GRACE_MS
+    return now_ms - r->empty_since_ms >= REPORT_ERR_GRACE_MS && members_neighbours(r->members) == 0u
                ? REPORT_ERR_NO_DEVICE
                : 0u;
 }
@@ -261,12 +233,13 @@ size_t report_neighbors_payload(const struct report *r,
     *n         = 0;
     (void)tlv_put(out, REPORT_NBR_PAYLOAD_MAX, &len, REPORT_FID_SELF, own, 16);
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        if (!r->nbr[i].used) {
+        if (!(r->members->used[i] & MEMBER_NEIGHBOUR)) {
             continue;
         }
-        uint8_t in[19];
+        uint8_t in[19], ipv6[16] = {0xFE, 0x80};
         size_t  il = 0;
-        (void)tlv_put(in, sizeof in, &il, REPORT_FID_NBR_IP6, r->nbr[i].ipv6, 16);
+        memcpy(ipv6 + 8, r->members->iid[i], 8);
+        (void)tlv_put(in, sizeof in, &il, REPORT_FID_NBR_IP6, ipv6, 16);
         if (tlv_put(out, REPORT_NBR_PAYLOAD_MAX, &len, REPORT_FID_NBR, in, il)) {
             (*n)++;
         }

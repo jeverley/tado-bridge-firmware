@@ -942,10 +942,9 @@ static bool found_poll(void) {
                                          &r);
             found_key = r.has_key;
             if (found_copy == 1u) {
-                report_heard(&rep, r.ipv6, now_ms()); /* a neighbour from now on (#59) */
                 /* It paired with us: a device of our network
-                 * (src/members.h). */
-                members_heard(&members, r.ipv6, now_ms());
+                 * (src/members.h), and a neighbour from now on (#59). */
+                report_heard(&rep, r.ipv6, now_ms());
             }
             mbedtls_platform_zeroize(&r, sizeof r);
             if (found_len == 0u) {
@@ -1514,11 +1513,10 @@ static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
 
 static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct uplink_hold_rel *rel) {
     (void)ctx;
-    /* Its source, link-local, is a neighbour (#59, src/report.h). */
-    report_heard(&rep, msg + 3, now_ms());
     /* It opened under our network key: a device of our network
-     * (src/members.h). */
-    members_heard(&members, msg + 3, now_ms());
+     * (src/members.h), and its source, link-local, is a neighbour (#59,
+     * src/report.h). */
+    report_heard(&rep, msg + 3, now_ms());
 #if SERVER_MODE_TADO
     /* A firmware request from it does not go to the cloud
      * (src/cloud_guard.h rule 1), as the proxy did not let it through. */
@@ -1627,7 +1625,7 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
      * comes before the report (#41 review L1). */
     if (!rep_init) {
         rep_init = true;
-        report_init(&rep, now_ms());
+        report_init(&rep, &members, now_ms());
     }
     if (!found_poll()) {
         relay_uplinks();

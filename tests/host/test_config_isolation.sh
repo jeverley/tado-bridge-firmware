@@ -6,9 +6,9 @@
 # structural (src/config_get.h "LOG ONLY"); this test pins that structure:
 #   1. src/config_get.c and src/report.c, compiled alone, call nothing but
 #      the functions listed below (the CoAP codec, the retransmission
-#      schedule, the C library): no radio, channel, network, storage or
-#      task code. Nor do the modules they call (coap.c, pair_found.c,
-#      pair_remote.c) call any radio, channel or network function.
+#      schedule, the neighbour table, the C library): no radio, channel,
+#      network, storage or task code. Nor do the modules they call (coap.c,
+#      pair_found.c, pair_remote.c, members.c) call any radio, channel or network function.
 #   2. Only src/report.h, src/report.c, src/config_get.c and src/session.c
 #      include src/config_get.h.
 #   3. In src/session.c the config's bytes (rep.cfg) are read only by
@@ -31,6 +31,7 @@ obj() {
     "$CC" -std=c11 -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c -I"$ROOT/src" -I"$ROOT/src/boot" -I"$ROOT/tests/host" \
         -I"$ROOT/vendor/mbedtls/include" -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
         -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 \
+        -DSERVER_MODE_TADO=0 \
         "$ROOT/src/$1.c" -o "$T/$1.o"
     "$NM" -u "$T/$1.o" | awk '{print $NF}' | sort -u >"$T/$1.u"
 }
@@ -40,7 +41,7 @@ obj() {
 LIBC='^(memcpy|memcmp|memset|memmove|strlen|strchr|snprintf|__stack_chk_fail|__stack_chk_guard)$'
 declare -A ALLOW=(
     [config_get]='^(coap_begin|coap_option|coap_next_option|coap_block|coap_block1_put)$'
-    [report]='^(coap_begin|coap_option|coap_payload|coap_block1_put|tlv_put|config_get_begin|config_get_build|config_get_answer|pair_found_tx_start|pair_found_tx_due|pair_found_tx_match)$'
+    [report]='^(coap_begin|coap_option|coap_payload|coap_block1_put|tlv_put|config_get_begin|config_get_build|config_get_answer|pair_found_tx_start|pair_found_tx_due|pair_found_tx_match|members_heard_neighbour|members_expire|members_neighbours)$'
 )
 for m in config_get report; do
     obj "$m"
@@ -55,7 +56,7 @@ for m in config_get report; do
 done
 # The modules they call: no radio, channel, network, storage or task code.
 FORBIDDEN='^(radio_|cc110l_|txgate_|csl_|mac_|phy_|link_|network_|store_|etag_|mx25r_|spi1_|pair_(open|close|poll|start|beacon)|x[A-Z]|v[A-Z]|ul[A-Z])'
-for m in coap pair_found pair_remote; do
+for m in coap pair_found pair_remote members; do
     obj "$m"
     if grep -E "$FORBIDDEN" "$T/$m.u" >"$T/hit.txt"; then
         bad "src/$m.c calls $(tr '\n' ' ' <"$T/hit.txt")"
