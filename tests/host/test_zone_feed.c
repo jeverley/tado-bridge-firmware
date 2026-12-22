@@ -1229,6 +1229,24 @@ static void test_keep(void) {
     CHECK(local_keep_boot() == 0 && zone_model_room(5) == NULL);
 }
 
+/* A start with nothing kept knows nothing: device 0 is a device like any
+ * other. What is learned then loads again after a restart. */
+static void test_first_start(void) {
+    struct local_learn_missing w;
+    uint8_t                    hot;
+    memset(&kvs, 0, sizeof kvs);
+    local_learn_source(0);
+    local_learn_hot_water(0);
+    zone_model_device_demand(0, 0);
+    CHECK_EQ(local_keep_boot(), 0);
+    CHECK(local_learn_source_get() == ZONE_DEV_NONE && !local_learn_hot_water_get(&hot));
+    CHECK_EQ(zone_model_device(0)->demand, ZONE_DEMAND_NONE);
+    CHECK(local_learn_missing(&w) && w.home && w.devices == 0);
+    local_keep_now(1);
+    CHECK_EQ(local_keep_boot(),
+             LOCAL_KEEP_LOADED_ZONES | LOCAL_KEEP_LOADED_LAYOUT | LOCAL_KEEP_LOADED_LEARN);
+}
+
 /* A value that never stops changing costs the first writes, then one an
  * hour. An edit does not wait for either. */
 static void test_keep_wear(void) {
@@ -1856,6 +1874,7 @@ int main(void) {
     test_saved_kinds();
     test_keep();
     test_keep_wear();
+    test_first_start();
     test_status();
     test_learn();
     test_learn_offset();

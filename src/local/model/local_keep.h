@@ -53,7 +53,8 @@
 #define LOCAL_KEEP_LOADED_LEARN  0x04u
 
 /* Once, after local_protocol_boot() (the store is loaded by then) and
- * before the first relayed message: LOCAL_KEEP_LOADED_* bits. */
+ * before the first relayed message: empties the model and loads into it what
+ * was kept. LOCAL_KEEP_LOADED_* bits. */
 unsigned local_keep_boot(void);
 
 /* Every pass of the net task's loop. */
