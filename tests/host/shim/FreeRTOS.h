@@ -1,6 +1,6 @@
 /* Host stand-in for FreeRTOS.h (#90): just what src/radio_internal.h,
- * src/radio_csl.c and src/server_cfg.c need, so that their tests compile
- * them as they are. Not the kernel's API beyond that. */
+ * src/radio_csl.c, src/server_cfg.c and src/tls.c need, so that their tests
+ * compile them as they are. Not the kernel's API beyond that. */
 #ifndef HOST_SHIM_FREERTOS_H
 #define HOST_SHIM_FREERTOS_H
 
@@ -13,6 +13,10 @@ typedef struct shim_task *TaskHandle_t;
 
 void *pvPortMalloc(size_t n);
 void  vPortFree(void *p);
+size_t xPortGetFreeHeapSize(void);
+size_t xPortGetMinimumEverFreeHeapSize(void);
+
+#define pdMS_TO_TICKS(ms) ((TickType_t)(ms)) /* 1 ms a tick, as src/FreeRTOSConfig.h */
 
 #define pdFALSE ((BaseType_t)0)
 #define pdTRUE  ((BaseType_t)1)

@@ -325,8 +325,9 @@ $(OUT)/local-neutral.stamp: $(addprefix $(SRC)/,$(LOCAL_NEUTRAL)) $(LOCAL_HDRS) 
 	@echo "local-neutral: $(words $(LOCAL_NEUTRAL)) files build with src/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_zone_model $(OUT)/test_zone_feed $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/local-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_zone_model $(OUT)/test_zone_feed $(OUT)/test_coord_zones $(OUT)/test_coord_schedule $(OUT)/test_local_configure $(OUT)/test_local_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
+	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_zone_model || fail=1; \
 	$(OUT)/test_zone_feed || fail=1; \
 	$(OUT)/test_coord_zones || fail=1; \
@@ -383,6 +384,12 @@ $(OUT)/tls/%.o: $(MBEDTLS)/library/%.c mbedtls_tls_config.h $(SRC)/tado_mbedtls_
 $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
 	    $< $(TLS_OBJS) -o $@
+
+# The connection's time limits: src/tls.c itself (included by the test) over
+# a fake TCP, with the same mbedTLS.
+$(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/tls.c $(SRC)/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DLOCAL_FRAMEWORK=0 \
+	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
 # The local framework's tests (docs/local-framework.md) that link more than
 # one of its parts.
