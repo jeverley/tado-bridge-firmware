@@ -44,6 +44,11 @@ expect "up keygen --key '$T/k1' | grep -q 'UPDATE_KEY=$PUB'"
 expect "up keygen --key '$T/k2' >'$T/k2.txt'"
 PUB2=$(sed -n 's/^UPDATE_KEY=//p' "$T/k2.txt")
 expect "[[ $PUB2 != $PUB ]]"
+# What the build asks of an UPDATE_KEY: one wrong digit is found.
+expect "up check-key $PUB && up check-key $PUB2"
+expect "! up check-key ${PUB:0:127}$([[ ${PUB: -1} == 0 ]] && echo 1 || echo 0) 2>/dev/null"
+expect "! up check-key ${PUB:0:126} 2>/dev/null"
+expect "! up check-key $(printf '00%.0s' {1..64}) 2>/dev/null"
 
 # image FILE SEED KEY [CRASH]: the key as bytes for the model and as text for
 # the tool, as an image holds it.

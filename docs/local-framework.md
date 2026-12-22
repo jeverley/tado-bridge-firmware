@@ -20,7 +20,7 @@ Two independent options, because they answer different questions:
 | `none` | 1, the default there | The bridge runs the home itself |
 | `none` | 0 | Refused by the Makefile and CMake |
 
-`LOCAL_SEND=1` lets the framework's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. Nothing gives a command yet, as no local protocol is built in.
+`LOCAL_SEND=1`, refused without the framework, lets the framework's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. Nothing gives a command yet, as no local protocol is built in.
 
 ## The parts
 
@@ -153,6 +153,6 @@ Static RAM counts what the linker places; an image must stay at or under 126976 
 
 | Image | Flash | Static RAM |
 | :--- | :--- | :--- |
-| Default | 230280 B | 108140 B |
-| `LOCAL_FRAMEWORK=1` | 249788 B | 114144 B |
-| `SERVER_MODE=none` | 202000 B | 108028 B |
+| Default | 230284 B | 108140 B |
+| `LOCAL_FRAMEWORK=1` | 249860 B | 114144 B |
+| `SERVER_MODE=none` | 201988 B | 108028 B |

@@ -242,7 +242,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 - **A write that fails** is tried again after 2 s, then after twice as long each time, up to 10 minutes.
 - **The other records** (network, counters, device list, config ETag, update) already skip a write that would change nothing, or write only when they must (`design.md`).
 
-**RAM.** With no server the session's heap is free: 7976 B in steady use and 11232 B more in a handshake (`design.md`, "RAM measured", before the later radio work) **[V]**. The coordinator needs roughly 1 to 2 KB **[I]**. The image with no server uses 202000 B of flash and 108028 B of static RAM (`local-framework.md`, "Resources").
+**RAM.** With no server the session's heap is free: 7976 B in steady use and 11232 B more in a handshake (`design.md`, "RAM measured", before the later radio work) **[V]**. The coordinator needs roughly 1 to 2 KB **[I]**. The image with no server uses 201988 B of flash and 108028 B of static RAM (`local-framework.md`, "Resources").
 
 ## What is lost, and what takes its place
 
@@ -305,7 +305,7 @@ The cloud sends a document only when it changes, so each device's offset is chan
 Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/local/coordinator/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
 
 1. `tools/update/upload.py keygen` makes the key, once, in `~/.config/tado-bridge/update-key`, and prints its public half. Keep a copy of the file: without it only the debug probe can update the bridge.
-2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The first such image goes on with the debug probe or through tanoclo.
+2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The build refuses a mistyped key. It cannot tell another person's key from yours. The first such image goes on with the debug probe or through tanoclo.
 3. `tools/update/upload.py direct build-none/tado-bridge.bin <address>` sends an image and stays until the bridge has kept it or gone back. `direct-status <address>` shows what runs.
 
 **The rules [V host]:**
@@ -314,6 +314,7 @@ Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, th
 - After the restart the script signs in to the new image. Without that the image is not confirmed, and the old one is back after 3 starts of 10 minutes each. This holds for an image that crashes, one built with another key or none, and a script that was stopped too early. **It also holds for a no-server image sent through tanoclo:** run `upload.py direct --watch-only <image> <address>`, which also takes over after an interrupted update.
 - The script refuses an image without its own key, unless `--other-key` is given. An image for a server has none: it is kept by its server's connection. One for tado's cloud then takes no update at all.
 - The upload is not encrypted. An image holds no secret of the owner's.
+- An older image is taken like any other, so that you can go back to one. The signature covers one image and one connection, so only the holder of the key can do that.
 - One connection at a time, 10 s for its request and 30 s for each block. Someone on the home network can keep the port busy, and with that hold up an update, but not write anything.
 
 This changes the earlier decision that update images are not signed for this path alone; updates through a server stay as they are.

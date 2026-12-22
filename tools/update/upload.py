@@ -45,6 +45,8 @@ network instead, signed with the owner's key (src/local/coordinator/coord_update
 docs/coordinator.md "Updating the bridge"):
   keygen [--key FILE]            make the key once; prints the UPDATE_KEY
                                  to build the bridge's image with
+  check-key UPDATE_KEY           whether it is a public key at all (the build
+                                 runs this); not whether it is yours
   direct IMAGE HOST [--key FILE] send an image and stay until the bridge has
                                  kept it, or has gone back to the old one;
                                  --watch-only: the staying alone
@@ -320,6 +322,15 @@ def _mul(s):
     return q
 
 
+def on_curve(pub):
+    """Whether 64 bytes are a public key: a point (x, y) on the curve, as G is."""
+    x, y = int.from_bytes(pub[:32], "big"), int.from_bytes(pub[32:], "big")
+
+    def b(x, y):
+        return (y * y - x * x * x + 3 * x) % P
+    return len(pub) == 64 and x < P and y < P and b(x, y) == b(*G)
+
+
 def _ks(d, h):
     """The candidates for k, RFC 6979 3.2, from the key and the hash."""
     def mac(k, *parts):
@@ -430,6 +441,15 @@ def cmd_keygen(a):
             f.write((secrets.randbelow(N - 1) + 1).to_bytes(32, "big").hex() + "\n")
         print(f"private key written to {a.key}: keep a copy somewhere safe, and out of git")
     print(f"UPDATE_KEY={ecdsa(read_key(a.key)).hex()}")
+
+
+def cmd_check_key(a):
+    try:
+        ok = on_curve(bytes.fromhex(a.pub))
+    except ValueError:
+        ok = False
+    if not ok:
+        raise Fail("not a public key: copy the UPDATE_KEY that keygen prints again")
 
 
 def cmd_direct_status(a):
@@ -641,10 +661,12 @@ def main():
         if name != "keygen":
             p.add_argument("host", help="the bridge's address on the home network")
             p.add_argument("--port", type=int, default=DIRECT_PORT)
+    p = sub.add_parser("check-key")
+    p.add_argument("pub", help="the UPDATE_KEY")
     a = ap.parse_args()
     try:
         {"info": cmd_info, "body": cmd_body, "frames": cmd_frames, "status": cmd_status,
-         "upload": cmd_upload, "keygen": cmd_keygen, "direct": cmd_direct,
+         "upload": cmd_upload, "keygen": cmd_keygen, "check-key": cmd_check_key, "direct": cmd_direct,
          "direct-status": cmd_direct_status}[a.cmd](a)
     except (Fail, OSError) as e:
         print(f"error: {e}", file=sys.stderr)

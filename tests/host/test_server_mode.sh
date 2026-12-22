@@ -71,6 +71,8 @@ mk pass "" SERVER_MODE=none UPDATE_KEY=$(printf '5a%.0s' {1..64})
 mk fail "SERVER_MODE=none needs LOCAL_FRAMEWORK=1" SERVER_MODE=none LOCAL_FRAMEWORK=0
 mk fail "LOCAL_FRAMEWORK must be 0 or 1" LOCAL_FRAMEWORK=2
 mk pass "" LOCAL_FRAMEWORK=1 LOCAL_SEND=1
+mk pass "" SERVER_MODE=none LOCAL_SEND=1
+mk fail "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1" LOCAL_SEND=1
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=cloud
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=TADO
 
@@ -103,11 +105,14 @@ cm() {
 }
 cm "must be tanoclo, tado or none" -DSERVER_MODE=cloud
 cm "must be tanoclo, tado or none" -DSERVER_MODE=
-# The update key: only with no server, 128 hex digits.
+# The update key: only with no server, 128 hex digits, a point on
+# the curve (test_direct_tool.sh has the keys that pass).
 cm "SERVER_MODE=none needs LOCAL_FRAMEWORK=1" -DSERVER_MODE=none
+cm "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1" -DLOCAL_SEND=1
 cm "UPDATE_KEY is only for SERVER_MODE=none" -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
 cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DLOCAL_FRAMEWORK=1 -DUPDATE_KEY=5a5a
 cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DLOCAL_FRAMEWORK=1 -DUPDATE_KEY=$(printf '5z%.0s' {1..64})
+cm "UPDATE_KEY was refused: error: not a public key" -DSERVER_MODE=none -DLOCAL_FRAMEWORK=1 -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
 cm "is not tado's root CA" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/other.pem"
 cm "exactly one" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/two.pem"
 cm "never a key" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/key.pem"

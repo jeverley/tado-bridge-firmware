@@ -75,6 +75,9 @@ LOCAL_SEND		?= 0
 ifeq ($(filter 0 1,$(LOCAL_SEND)),)
 $(error LOCAL_SEND must be 0 or 1, not '$(LOCAL_SEND)')
 endif
+ifeq ($(LOCAL_SEND)$(LOCAL_FRAMEWORK),10)
+$(error LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1: the commands it sends are the framework's)
+endif
 # SERVER_MODE=none: the owner's public key for updates over the home
 # network, as tools/update/upload.py keygen prints it (docs/coordinator.md).
 UPDATE_KEY		?=

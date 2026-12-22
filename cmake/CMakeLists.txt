@@ -58,6 +58,17 @@ if(NOT UPDATE_KEY STREQUAL "")
     if(NOT UPDATE_KEY_LEN EQUAL 128 OR NOT UPDATE_KEY_LC MATCHES "^[0-9a-f]+$")
         message(FATAL_ERROR "UPDATE_KEY must be the 128 hex digits that tools/update/upload.py keygen prints")
     endif()
+    # A mistyped key would build an image that takes no update: a wrong
+    # digit gives a point off the curve, which this finds.
+    find_program(PYTHON3 python3)
+    if(NOT PYTHON3)
+        message(FATAL_ERROR "UPDATE_KEY needs python3 to check it (tools/update/upload.py check-key)")
+    endif()
+    execute_process(COMMAND ${PYTHON3} ${CMAKE_CURRENT_LIST_DIR}/../tools/update/upload.py check-key ${UPDATE_KEY_LC}
+        RESULT_VARIABLE UPDATE_KEY_RC ERROR_VARIABLE UPDATE_KEY_ERR OUTPUT_QUIET)
+    if(NOT UPDATE_KEY_RC EQUAL 0)
+        message(FATAL_ERROR "UPDATE_KEY was refused: ${UPDATE_KEY_ERR}")
+    endif()
 endif()
 
 # Server host name or address the firmware resolves and connects to
@@ -416,6 +427,9 @@ endif()
 set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
 if(NOT LOCAL_SEND MATCHES "^[01]$")
     message(FATAL_ERROR "LOCAL_SEND '${LOCAL_SEND}' must be 0 or 1")
+endif()
+if(LOCAL_SEND AND NOT LOCAL_FRAMEWORK_DEF)
+    message(FATAL_ERROR "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1: the commands it sends are the framework's")
 endif()
 
 # Linker setup
