@@ -329,9 +329,10 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	@echo "framework-neutral: $(words $(FRAMEWORK_NEUTRAL)) files build with bridge/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
+	$(OUT)/test_ws_send || fail=1; \
 	$(OUT)/test_model || fail=1; \
 	$(OUT)/test_exchange || fail=1; \
 	for t in $(COMMAND_TESTS) $(BRIDGE_TESTS); do $$t || fail=1; done; \
@@ -395,6 +396,11 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/tls.c $(SRC)/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
+
+# Sending over the WebSocket: src/ws.c itself, over a fake TLS.
+$(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/ws.c $(SRC)/ws.h $(SRC)/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=1 \
+	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/ws_ping.c $(TLS_OBJS) -o $@
 
 # The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.
@@ -484,7 +490,7 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
-	    -DBRIDGE_FRAMEWORK=$(or $(test_$*_LOCAL),0) \
+	    -DBRIDGE_FRAMEWORK=$(or $(test_$*_FRAMEWORK),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \

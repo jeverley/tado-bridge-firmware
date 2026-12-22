@@ -4,9 +4,9 @@
 /* Messages with the devices: reading those the bridge relays, and sending
  * commands until they are answered (docs/bridge.md
  * "Beside a server"), whatever local protocol shows them. Reading sends nothing: the
- * bridge reads the CoAP messages it passes between its devices and the server
+ * framework passes the CoAP messages between the devices and the server
  * anyway, and fills the model (bridge/model/device.h). Hardware independent; net task,
- * called by src/session.c for each relayed message; host test tests/host/test_exchange.c.
+ * called by bridge/bridge_network.c for each message; host test tests/host/test_exchange.c.
  *
  * What is read (freedo docs/PROTOCOL.md, tado/tlv.go:260-380, freedo
  * 2f598cc) [D]:

@@ -46,7 +46,6 @@
 #endif
 
 #define FRAME_HDR        RELAY_HDR_LEN
-#define DIR_DOWNLINK     0x0002u
 #define LED_BLINK_MS     250u
 #define UPLINKS_PER_PASS 16u
 #define NTP_PORT         123u
@@ -69,20 +68,14 @@ bool session_unix_time(uint32_t *now) {
 
 /* --- To the devices ----------------------------------------------------------- */
 /* As the session's: only to a device of our network (src/members.h). */
-bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
-    uint8_t         f[FRAME_HDR + PORT_SEND_MAX];
+bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
     struct coap_msg m;
     uint8_t         ipv6[16] = {0xFE, 0x80};
     memcpy(ipv6 + 8, iid, 8);
-    if (len > sizeof f - FRAME_HDR || !coap_parse(coap, len, &m)
-        || members_downlink(&members, ipv6, &m) != MEMBERS_DOWN_RELAY) {
+    if (!coap_parse(coap, len, &m) || members_downlink(&members, ipv6, &m) != MEMBERS_DOWN_RELAY) {
         return false;
     }
-    relay_frame_header(f, ipv6, RELAY_PORT_COAP, len);
-    f[0] = (uint8_t)(DIR_DOWNLINK >> 8);
-    f[1] = (uint8_t)DIR_DOWNLINK;
-    memcpy(f + FRAME_HDR, coap, len);
-    bool queued = link_downlink_put(f, FRAME_HDR + len);
+    bool queued = link_message_put(ipv6, udp_port, coap, len);
     radio_notify_link();
     return queued;
 }
@@ -98,7 +91,8 @@ static void take(const uint8_t *msg, size_t n) {
         LOG("coord: a device's message is cut short (%u bytes)", (unsigned)cl);
         return;
     }
-    (void)bridge_uplink_receive(msg + 3, msg + FRAME_HDR, cl, now_ms());
+    (void)bridge_uplink_receive(
+        msg + 3, (uint16_t)(msg[22] << 8 | msg[23]), msg + FRAME_HDR, cl, now_ms());
 }
 
 /* A device that has just paired is one of ours. Nobody is told: with a

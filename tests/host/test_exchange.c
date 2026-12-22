@@ -160,7 +160,8 @@ static struct {
     size_t   len;
 } sent;
 
-bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    CHECK_EQ(udp_port, 0); /* the framework's own go to the usual port */
     if (sent.refuse) {
         return false;
     }

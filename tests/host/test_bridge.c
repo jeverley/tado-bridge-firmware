@@ -5,8 +5,12 @@
 #include "bridge_network.h"
 #include "bridge_internal.h"
 #include "bridge_port.h"
+#include "bridge_server.h"
 #include "bridge.h"
 #include "status_page.h"
+#if BRIDGE_COORDINATOR
+#include "messaging/exchange.h"
+#endif
 
 #include "test.h"
 
@@ -87,8 +91,9 @@ static struct {
     bool     full;
     uint8_t  iid[8], b[PORT_SEND_MAX];
     size_t   len;
+    uint16_t udp_port;
 } sent;
-bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
+bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
     CHECK(len <= PORT_SEND_MAX);
     if (sent.full) {
         return false;
@@ -96,9 +101,33 @@ bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
     sent.n++;
     memcpy(sent.iid, iid, 8);
     memcpy(sent.b, coap, len);
-    sent.len = len;
+    sent.len      = len;
+    sent.udp_port = udp_port;
     return true;
 }
+#if !BRIDGE_COORDINATOR
+/* The server's connection. */
+static struct {
+    unsigned n;
+    bool     full;
+    uint8_t  ipv6[16], b[PORT_SEND_MAX];
+    size_t   len;
+    uint16_t udp_port;
+} served;
+static bool serve(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    CHECK(len <= PORT_SEND_MAX);
+    if (served.full) {
+        return false;
+    }
+    served.n++;
+    memcpy(served.ipv6, ipv6, 16);
+    memcpy(served.b, coap, len);
+    served.len      = len;
+    served.udp_port = udp_port;
+    return true;
+}
+static const struct bridge_server connection = {.send = serve};
+#endif
 void port_random_get(uint8_t *out, size_t n) {
     static uint8_t next;
     while (n-- > 0) {
@@ -165,15 +194,38 @@ static void address(uint8_t a[16], uint8_t slot) {
     a[1] = 0x80;
     memcpy(a + 8, list[slot].d.iid, 8);
 }
+#define UDP_PORT 40001u
+/* A device's message. With a server, true if it was kept from it. */
 static bool up(uint8_t slot, uint32_t ms) {
     uint8_t a[16];
     address(a, slot);
-    return bridge_uplink_receive(a, msg, msg_len, ms);
+#if BRIDGE_COORDINATOR
+    CHECK(bridge_uplink_receive(a, UDP_PORT, msg, msg_len, ms));
+    return false;
+#else
+    const unsigned n = served.n;
+    CHECK(bridge_uplink_receive(a, UDP_PORT, msg, msg_len, ms));
+    if (served.n == n) {
+        return true;
+    }
+    CHECK(served.n == n + 1u && served.len == msg_len && served.udp_port == UDP_PORT);
+    CHECK_MEM(served.b, msg, msg_len);
+    CHECK_MEM(served.ipv6, a, 16);
+    return false;
+#endif
 }
 static void down(uint8_t slot) {
     uint8_t a[16];
     address(a, slot);
-    bridge_downlink_receive(a, msg, msg_len);
+#if BRIDGE_COORDINATOR
+    exchange_downlink_receive(a, msg, msg_len); /* as an answer of its own is read */
+#else
+    const unsigned n = sent.n;
+    CHECK(bridge_server_receive(a, 1234, msg, msg_len));
+    CHECK(sent.n == n + 1u && sent.len == msg_len && sent.udp_port == 1234u);
+    CHECK_MEM(sent.b, msg, msg_len);
+    CHECK_MEM(sent.iid, a + 8, 8);
+#endif
 }
 #if BRIDGE_SEND
 /* The device confirms the last message sent to it. */
@@ -238,6 +290,50 @@ static void test_boot(void) {
     CHECK_EQ(bridge_system_heat_source_get(), BRIDGE_DEVICE_NONE);
 }
 
+#if !BRIDGE_COORDINATOR
+/* Every message goes on with the bytes it came with, whatever the framework
+ * makes of it. */
+static void test_relay(void) {
+    uint8_t  a[16];
+    uint32_t r = 1;
+    device(5, 0, false);
+    address(a, 5);
+    make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2153, 0);
+    CHECK(up(5, ms) && served.n == 0); /* no server set: it goes no further */
+    bridge_server_set(&connection);
+    CHECK(!up(5, ms) && served.n == 1);
+
+    /* Full either way: the caller is told, and nothing is lost by it. */
+    served.full = sent.full = true;
+    CHECK(!bridge_uplink_receive(a, UDP_PORT, msg, msg_len, ms));
+    CHECK(!bridge_server_receive(a, 0, msg, msg_len));
+    served.full = sent.full = false;
+    CHECK(!up(5, ms));
+    down(5);
+
+    /* Anything at all, up to the longest, both ways. */
+    static uint8_t any[PORT_SEND_MAX], was[PORT_SEND_MAX];
+    for (unsigned k = 0; k < 4000u; k++) {
+        const size_t   n    = k < PORT_SEND_MAX ? k + 1u : 1u + r % PORT_SEND_MAX;
+        const uint16_t port = (uint16_t)(r >> 8);
+        for (size_t i = 0; i < n; i++) {
+            r      = r * 1103515245u + 12345u;
+            any[i] = (uint8_t)(r >> 16);
+        }
+        if (n > 4u) {
+            any[0] = (uint8_t)(0x40u | (any[0] & 0x32u)); /* mostly CoAP */
+        }
+        memcpy(was, any, n);
+        CHECK(bridge_uplink_receive(a, port, any, n, ms));
+        CHECK(served.len == n && served.udp_port == port && memcmp(served.b, was, n) == 0);
+        CHECK(bridge_server_receive(a, port, any, n));
+        CHECK(sent.len == n && sent.udp_port == port && memcmp(sent.b, was, n) == 0);
+        CHECK(memcmp(any, was, n) == 0);
+    }
+    list[5].used = false;
+}
+#endif
+
 /* A device is known by its slot; when the slot goes to another device,
  * nothing of the first one stays. */
 static void test_devices(void) {
@@ -286,8 +382,12 @@ static void test_command(void) {
     CHECK_EQ(sent.n, 1);
     polls(4000);
     CHECK(ms < 20000u && sent.n == 2);
+#if BRIDGE_COORDINATOR
+    confirm(3, ms);
+#else
     CHECK(confirm(3, ms));  /* the framework's own: not relayed */
     CHECK(!confirm(3, ms)); /* nobody waits for this one */
+#endif
     polls(60000);
     CHECK_EQ(sent.n, 2);
     CHECK_EQ(bridge_zone_get(5)->target_c100, 2100);
@@ -301,6 +401,7 @@ static void test_command(void) {
     bridge_minute_log();
 #if BRIDGE_COORDINATOR
     CHECK_EQ(lines("coord: 60 s: sign-ins 0"), 1);
+    CHECK_EQ(lines("own commands 1;"), BRIDGE_SEND ? 1 : 0);
 #else
     CHECK_EQ(lines("kept from the server 1"), BRIDGE_SEND ? 1 : 0);
 #endif
@@ -427,6 +528,9 @@ static void test_reused_slot(void) {
 
 int main(void) {
     test_boot();
+#if !BRIDGE_COORDINATOR
+    test_relay();
+#endif
     test_devices();
     test_command();
 #if BRIDGE_COORDINATOR

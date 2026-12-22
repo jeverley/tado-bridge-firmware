@@ -978,7 +978,7 @@ static bool send_block(
         uint8_t body[BODY_MAX];
         coap_payload(&w, body, body_of(k, body));
     }
-    if (w.overflow || !port_message_send(iid, buf, w.len)) {
+    if (w.overflow || !port_message_send(iid, 0, buf, w.len)) {
         return false;
     }
     push_note(k, slot, ask, mid, token, now_s);
@@ -1220,7 +1220,7 @@ bool exchange_reply_receive(const uint8_t  ipv6[16],
             if (m.type == 0u /* CON: a separate response, or its repeat */) {
                 uint8_t a[4] = {
                     0x60u /* ACK, no token */, CODE_EMPTY, (uint8_t)(m.mid >> 8), (uint8_t)m.mid};
-                (void)port_message_send(ipv6 + 8, a, sizeof a);
+                (void)port_message_send(ipv6 + 8, 0, a, sizeof a);
             }
             return true;
         }

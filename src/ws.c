@@ -95,8 +95,11 @@ const char *ws_reason(void) {
 }
 
 /* Queue one masked frame (RFC 6455 5.2, 5.3): every client frame is masked
- * with a fresh random key from the DRBG. */
-static bool queue_frame(uint8_t opcode, const uint8_t *data, size_t len) {
+ * with a fresh random key from the DRBG. The payload is data and then more.
+ * Always inline: in an image without the framework it is one part. */
+static inline __attribute__((always_inline)) bool
+queue_parts(uint8_t opcode, const uint8_t *data, size_t dlen, const uint8_t *more, size_t mlen) {
+    size_t len = dlen + mlen;
     size_t hdr = 2u + 4u + (len > 125u ? 2u : 0u);
     if (len > 0xFFFFu || tx_len + hdr + len > sizeof tx) {
         return false;
@@ -114,11 +117,18 @@ static bool queue_frame(uint8_t opcode, const uint8_t *data, size_t len) {
     uint8_t *mask = f + i;
     rng_bytes(mask, 4);
     i += 4u;
-    for (size_t k = 0; k < len; k++) {
+    for (size_t k = 0; k < dlen; k++) {
         f[i + k] = data[k] ^ mask[k & 3u];
+    }
+    for (size_t k = dlen; k < len; k++) {
+        f[i + k] = more[k - dlen] ^ mask[k & 3u];
     }
     tx_len += hdr + len;
     return true;
+}
+
+static bool queue_frame(uint8_t opcode, const uint8_t *data, size_t len) {
+    return queue_parts(opcode, data, len, NULL, 0);
 }
 
 static void flush(void) {
@@ -435,6 +445,16 @@ bool ws_send(const uint8_t *data, size_t len) {
     flush();
     return true;
 }
+
+#if BRIDGE_FRAMEWORK
+bool ws_send_parts(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen) {
+    if (state != WS_OPEN || !queue_parts(OP_BINARY, a, alen, b, blen)) {
+        return false;
+    }
+    flush();
+    return true;
+}
+#endif
 
 enum ws_state ws_poll(bool *busy) {
     *busy = false;

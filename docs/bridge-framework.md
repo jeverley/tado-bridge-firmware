@@ -9,6 +9,7 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
 - A board provides 13 functions in one header. Before step 1 the same files asked for 33, in 8 headers.
 - A board calls the framework through one header as well, in the same way with a server and without.
+- A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
 
 ```mermaid
@@ -55,6 +56,7 @@ bridge/
   include/
     bridge.h            what HomeKit, Matter or a page uses
     bridge_network.h    what the firmware calls
+    bridge_server.h     where a server's connection plugs in
     bridge_port.h       what the board provides
     status_page.h       the page's text, for the board to serve
     coap.h              the CoAP codec, which the firmware uses too
@@ -94,7 +96,7 @@ These are the project's own rules [I]:
 
 | Prefix | Who | Example |
 | :--- | :--- | :--- |
-| `bridge_` | A protocol calls it (`bridge.h`), or the firmware (`bridge_network.h`). What all of the framework's files share has it too (`bridge_internal.h`) | `bridge_zone_get()`, `bridge_uplink_receive()` |
+| `bridge_` | A protocol calls it (`bridge.h`), a server's connection (`bridge_server.h`), or the firmware (`bridge_network.h`). What all of the framework's files share has it too (`bridge_internal.h`) | `bridge_zone_get()`, `bridge_uplink_receive()` |
 | `port_` | The board provides it (`bridge_port.h`) | `port_message_send()` |
 | The file's name | The framework's own files call it | `device_battery_set()` |
 
@@ -162,8 +164,8 @@ void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t s
 /* --- Radio ------------------------------------------------------------------- */
 /* Queues a CoAP message. Sends only to a device of our own network, and says
  * false otherwise, or if the queue is full. */
-#define PORT_SEND_MAX /* the longest: 155 bytes with no server, else 96 */
-bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
+#define PORT_SEND_MAX 1232u /* the longest */
+bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len);
 void port_random_get(uint8_t *out, size_t n); /* cryptographic quality */
 
 /* --- For people -------------------------------------------------------------- */
@@ -189,12 +191,10 @@ How the 33 become 13:
 ```c
 /* --- One task, "the framework's" (net on the bridge) --------------------------- */
 void bridge_boot(void); /* once bridge_flash_boot() has run */
-/* A device's message. True if it answered one of the framework's own: it goes no
- * further. With a server the caller then relays any other; with none the framework
- * answers it through port_message_send(). */
-bool bridge_uplink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
-/* A server's message to a device, as it is relayed. */
-void bridge_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
+/* A device's message. It answers one of the framework's own, or goes on to the
+ * server, or with none is answered through port_message_send(). False if the
+ * server cannot take it now: give it again. */
+bool bridge_uplink_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms);
 /* What a zone's owner pushes to the rest of its zone. */
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
 void bridge_poll(uint32_t now_ms); /* at least every second, once the device list can be read */
@@ -228,11 +228,11 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 - **Protocol files.** `src/mac.c`, `ccm.c`, `lowpan.c`, `csl.c`, `relay.c` and others are derived from freedo (Apache-2.0, `THIRD_PARTY_NOTICES.md`). A second library could hold them later, once the ESP32's radio shows what really is common.
 - **Time, network, updates.** ESP-IDF's own.
 
-## Where this is going
+## A server
 
-**The framework does the relaying.** Today the firmware passes messages between a server and the devices, around the framework, which gets a copy. In the target every message goes through the framework. A target, not built (fork owner, 2026-12-22). It takes the code further from upstream, which the fork owner accepts.
+Built 2026-12-22 **[V host]**, not run on hardware. It takes the code further from upstream, which the fork owner accepts.
 
-Something has to answer the devices: a server, or the framework's own coordinator, never both. Those are two choices for one role. HomeKit and Matter have another: they read, command and configure. So a server becomes something that plugs into the framework too, at an interface of its own.
+**The framework does the relaying.** Something has to answer the devices: a server, or the framework's own coordinator, never both. Those are two choices for one role. HomeKit and Matter have another: they read, command and configure. So a server plugs into the framework too, at an interface of its own, and nothing goes around the framework.
 
 ```mermaid
 flowchart TB
@@ -242,32 +242,26 @@ flowchart TB
   B <-->|"bridge_network.h, bridge_port.h"| N["Board: radio, flash, network"]
 ```
 
-- **A server gets the devices' own messages, unchanged.** The framework understands only part of them, so messages built from the model would lose the rest. A server of the owner's own can use `bridge.h`, as HomeKit does.
-- **The framework decides where a message goes.** Today the firmware relays it and the framework sees it first (`bridge_uplink_receive()`).
-- **With no server set, the coordinator answers.** Choosing while running needs the server's code and the coordinator in one image, so it suits an ESP32 better than the 448 KB here.
-
-The new header, as a sketch:
+The whole of `bridge/include/bridge_server.h`, comments shortened:
 
 ```c
-/* The framework calls this to pass a device's message on, unchanged. */
 struct bridge_server {
-    bool (*send)(const uint8_t iid[8], const uint8_t *coap, size_t len);
+    /* A device's message for the server. False if it cannot be taken now: it is
+     * then given again. True too if it is dropped, as without a connection. */
+    bool (*send)(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 };
-/* NULL: the coordinator answers the devices. */
 void bridge_server_set(const struct bridge_server *server);
-/* The connection calls this with each message from the server. */
-void bridge_server_receive(const uint8_t iid[8], const uint8_t *coap, size_t len);
+/* The server's message to a device. False if it could not be queued. */
+bool bridge_server_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 ```
 
-A repository of its own would have the framework in `bridge/`, and beside it `protocols/` (HomeKit, Matter), `servers/` (tado, tanoclo: sign-in, TLS, WebSocket) and `boards/` (STM32, ESP32).
+- **The bytes stay as they are.** The framework understands only part of the messages, so ones built from the model would lose the rest. The UDP port goes along, as a request goes to the port the server names. A server of the owner's own can use `bridge.h`, as HomeKit does.
+- **What stays outside.** On this bridge `src/session.c`, `src/tls.c` and `src/ws.c` sign in, encrypt, and answer what the server asks of the bridge itself. The session also still decides which devices are the home's, holds back a joiner's messages until it is reported, and in tado mode refuses firmware.
+- **The default image** has no framework and keeps the relay it had, so there is always a known version to go back to. It is the same size as before.
+- **What is checked.** `test_bridge` passes 4,000 messages each way, of any bytes and every length up to the longest. `test_link` compares the datagrams on air with those of the server's whole frame, and `test_ws_send` the bytes to the server. The session itself has no host test.
+- **Only without the coordinator, so far.** An image has a server or the coordinator. Choosing while running needs both in one image, so it suits an ESP32 better than the 448 KB here.
 
-On this bridge, as proposed:
-
-- **An image with the framework** relays through it. The sign-in, TLS and WebSocket stay in `src/session.c`, `src/tls.c` and `src/ws.c`, which plug in through `bridge_server.h`.
-- **The default image** keeps the relay it has, so there is always a known version to go back to.
-- **The host tests** must show that each message reaches the server and the devices byte for byte as before. It then needs a review, and a run on a real bridge before anyone relies on it.
-
-It comes before the HomeKit branch moves to the new layout, so that the branch moves once.
+Later, a repository of its own would have the framework in `bridge/`, and beside it `protocols/` (HomeKit, Matter), `servers/` (tado, tanoclo: sign-in, TLS, WebSocket) and `boards/` (STM32, ESP32).
 
 ## Licences
 
@@ -277,7 +271,7 @@ This repository's MIT licence and copyright notice go with the files. `bridge/mo
 
 1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `bridge_network.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_bridge.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
 2. **Move the files. Built 2026-12-22 [V host].** Into `bridge/` as renames, with only the includes and the build files changed, so that the history follows them. The firmware's include path has only `bridge/include/`, so it cannot use what is behind it. The framework builds without `src/`. Not run on hardware.
-3. **Relay through the framework**, in images that have it ("Where this is going"). Not started.
+3. **Relay through the framework. Built 2026-12-22 [V host].** In images that have it ("A server"). Not reviewed, and not run on hardware.
 4. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
 5. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
@@ -294,4 +288,4 @@ The HomeKit branch builds on this one. It uses `bridge.h` alone, so it changes o
 | 1 | The name | **Settled 2026-12-22 (fork owner):** bridge framework. It holds no brand name |
 | 2 | `src/coap.[ch]` is upstream's. Moving it makes merges from upstream harder | Move it: one copy, and git follows a rename. The other way is a copy under other names, about 400 lines |
 | 3 | `now_ms` starts again after 49.7 days. The callers divided it, so the seconds jumped back then | **Settled in step 1:** the framework counts its own seconds from the difference. Before, a command waiting for its answer at that moment was not sent again, and a bridge with no server asked for no zone's state, until the uptime had passed the old value: up to 49.7 days |
-| 4 | More than one server's messages, or none, chosen while running | Not in this firmware: the setting stays fixed by the build. "Where this is going" has it for an ESP32 |
+| 4 | More than one server's messages, or none, chosen while running | Not in this firmware: the setting stays fixed by the build. "A server" has it for an ESP32 |

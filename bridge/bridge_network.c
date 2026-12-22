@@ -3,6 +3,7 @@
 
 #include "bridge_internal.h"
 #include "bridge_port.h"
+#include "bridge_server.h"
 
 #include "messaging/exchange.h"
 #include "model/system.h"
@@ -72,14 +73,26 @@ void bridge_boot(void) {
     }
 }
 
-void bridge_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
-    exchange_downlink_receive(ipv6, coap, len);
-}
-
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
     exchange_push_receive(ipv6, coap, len, bridge_seconds_get());
 }
+
+#if !BRIDGE_COORDINATOR
+static const struct bridge_server *server;
+
+void bridge_server_set(const struct bridge_server *s) {
+    server = s;
+}
+
+bool bridge_server_receive(const uint8_t  ipv6[16],
+                           uint16_t       udp_port,
+                           const uint8_t *coap,
+                           size_t         len) {
+    exchange_downlink_receive(ipv6, coap, len);
+    return port_message_send(ipv6 + 8, udp_port, coap, len);
+}
+#endif
 
 #if BRIDGE_COORDINATOR
 /* The last minute's, for the log. */
@@ -116,7 +129,7 @@ static void log_answer(enum request_kind k, const struct coap_msg *m) {
 
 /* The model reads what the framework tells a device as it would a server's. */
 static void reply(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
-    if (port_message_send(ipv6 + 8, coap, len)) {
+    if (port_message_send(ipv6 + 8, 0, coap, len)) {
         exchange_downlink_receive(ipv6, coap, len);
     } else {
         not_queued++; /* the device repeats its request */
@@ -151,17 +164,16 @@ bool bridge_clock_get(uint32_t now_ms, uint32_t *unix_s) {
 }
 #endif
 
-bool bridge_uplink_receive(const uint8_t  ipv6[16],
-                           const uint8_t *coap,
-                           size_t         len,
-                           uint32_t       now_ms) {
+bool bridge_uplink_receive(
+    const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
 #if BRIDGE_COORDINATOR
     struct coap_msg m;
     if (!coap_parse(coap, len, &m)) {
         bridge_log("coord: a device's message is not CoAP (%u bytes)", (unsigned)len);
-        return false;
+        return true;
     }
+    (void)udp_port; /* the answer goes back to it */
 #endif
     if (exchange_reply_receive(ipv6, coap, len, bridge_seconds_get())) {
         own_answers++;
@@ -170,8 +182,10 @@ bool bridge_uplink_receive(const uint8_t  ipv6[16],
     exchange_uplink_receive(ipv6, coap, len, bridge_seconds_get());
 #if BRIDGE_COORDINATOR
     answer(ipv6, &m, now_ms);
+    return true;
+#else
+    return server == NULL || server->send(ipv6, udp_port, coap, len);
 #endif
-    return false;
 }
 
 static void system_log(uint32_t now_ms) {

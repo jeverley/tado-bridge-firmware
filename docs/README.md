@@ -53,7 +53,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 | [`bridge.md`](bridge.md) | The bridge framework, off by default: what the bridge keeps of its devices, its interface, how it is fed beside a server and how commands go out, what is kept over a restart. Host-tested only. |
 | [`coordinator.md`](coordinator.md) | Running the network with no server (H6): what a server does today, how the bridge takes it over, adopting a network without pairing again, stages and open decisions. H6.0 and H6a are built, host-tested only. |
 | [`schedules.md`](schedules.md) | Schedules with no server (H7): how the bridge keeps and runs each zone's week, the devices' own copy, how a manual change ends, the steps. H7a, the bridge running the week, is built and host-tested; nothing can enter a week yet. |
-| [`bridge-framework.md`](bridge-framework.md) | Steps 1 and 2 of 5 built: the bridge framework for this firmware and an ESP32, and where it is going. Folder layout, the one port interface, steps. |
+| [`bridge-framework.md`](bridge-framework.md) | Steps 1 to 3 of 5 built: the bridge framework for this firmware and an ESP32, and how a server plugs in. Folder layout, the one port interface, steps. |
 | [`design.md`](design.md) | Firmware design proposals. Persistent storage, entropy, software stack, self-update and first flash. |
 | [`radio.md`](radio.md) | 868 MHz PHY, CC110L registers, frames, coordinator behaviour, repo conflicts, reuse. |
 | [`cleanup-p8.md`](cleanup-p8.md) | P8 clean-up survey (#32): baseline sizes, rules per commit, the ordered #33 commit list, #34 proposals, progress by module. |

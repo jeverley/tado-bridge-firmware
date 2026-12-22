@@ -27,7 +27,7 @@ flowchart LR
   end
 ```
 
-The coordinator sits where the session is. An uplink the net task gives to the server today (`relay_uplinks()`, `src/session.c`) goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `exchange` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`bridge.md`, "Commands"), and the owner tells the others.
+The coordinator sits where the session is. An uplink that the framework gives to a server (`bridge-framework.md`, "A server") goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `exchange` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`bridge.md`, "Commands"), and the owner tells the others.
 
 ## Everything to manage
 

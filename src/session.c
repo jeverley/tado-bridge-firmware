@@ -73,6 +73,7 @@
 #if BRIDGE_FRAMEWORK
 #include "bridge_network.h"
 #include "bridge_port.h"
+#include "bridge_server.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -1362,12 +1363,13 @@ static void on_message(const uint8_t *d, size_t n) {
             return;
         }
 #if BRIDGE_FRAMEWORK
-        /* The framework reads the zone state the server writes (bridge/include/bridge_network.h).
-         */
-        bridge_downlink_receive(d + 3, d + FRAME_HDR, clen);
-#endif
+        /* The framework relays it, through port_message_send() below. */
+        bool queued =
+            bridge_server_receive(d + 3, (uint16_t)(d[22] << 8 | d[23]), d + FRAME_HDR, clen);
+#else
         bool queued = link_downlink_put(d, FRAME_HDR + clen);
         radio_notify_link();
+#endif
         down_relayed += queued;
         down_dropped += !queued;
         if (!queued) {
@@ -1522,27 +1524,36 @@ static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
 }
 
 #if BRIDGE_FRAMEWORK
-/* The framework's own message to a device (bridge/include/bridge_port.h): the
- * bridge's own downlink, through the radio task's queue as the cloud's are,
- * and only to a device of our network (src/members.h). */
-bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len) {
-    uint8_t         f[FRAME_HDR + PORT_SEND_MAX];
+/* The framework's message to a device, its own or the server's
+ * (bridge/include/bridge_port.h): through the radio task's queue, and only to
+ * a device of our network (src/members.h). */
+bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
     struct coap_msg m;
-    if (len > sizeof f - FRAME_HDR || !coap_parse(coap, len, &m)) {
-        return false;
-    }
-    uint8_t ipv6[16] = {0xfe, 0x80};
+    uint8_t         ipv6[16] = {0xFE, 0x80};
     memcpy(ipv6 + 8, iid, 8);
-    if (members_downlink(&members, ipv6, &m) != MEMBERS_DOWN_RELAY) {
+    if (!coap_parse(coap, len, &m) || members_downlink(&members, ipv6, &m) != MEMBERS_DOWN_RELAY) {
         return false;
     }
-    relay_frame_header(f, ipv6, RELAY_PORT_COAP, len);
-    f[0] = (uint8_t)(DIR_DOWNLINK >> 8);
-    f[1] = (uint8_t)DIR_DOWNLINK;
-    memcpy(f + FRAME_HDR, coap, len);
-    bool queued = link_downlink_put(f, FRAME_HDR + len);
+    bool queued = link_message_put(ipv6, udp_port, coap, len);
     radio_notify_link();
     return queued;
+}
+
+/* The framework's messages for the server (bridge/include/bridge_server.h),
+ * in the frame they had from the radio task (src/link.c). */
+static bool
+up_to_server(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    uint8_t hdr[FRAME_HDR];
+    if (phase != P_READY) {
+        up_dropped++;
+        return true;
+    }
+    relay_frame_header(hdr, ipv6, udp_port, len);
+    if (!ws_send_parts(hdr, sizeof hdr, coap, len)) {
+        return false; /* send queue full: kept for the next pass */
+    }
+    up_relayed++;
+    return true;
 }
 #endif
 
@@ -1569,20 +1580,24 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
         return true;
     }
 #endif
-#if BRIDGE_FRAMEWORK
-    /* The framework reads the device's reports on the way
-     * (bridge/include/bridge_network.h), with or without a session. */
-    {
-        size_t cl = n >= FRAME_HDR ? (size_t)(msg[26] << 8 | msg[27]) : 0u;
-        /* The answer to a message of the framework's own is not relayed:
-         * the server never sent that request. */
-        if (n >= FRAME_HDR && cl <= n - FRAME_HDR
-            && bridge_uplink_receive(msg + 3, msg + FRAME_HDR, cl, now_ms())) {
-            return true;
-        }
-    }
-#endif
     bool sent = false;
+#if BRIDGE_FRAMEWORK
+    /* The framework reads it and passes it on to up_to_server(), with or
+     * without a session. */
+    struct relay_frame f;
+    const uint32_t     relayed = up_relayed, dropped = up_dropped;
+    if (!relay_frame_parse(msg, n, &f)) {
+        up_dropped++; /* never: src/link.c made the frame */
+        return true;
+    }
+    if (!bridge_uplink_receive(f.ipv6, f.port, f.coap, f.coap_len, now_ms())) {
+        return false;
+    }
+    sent = up_relayed != relayed;
+    if (!sent && up_dropped == dropped) {
+        return true; /* it answers a message of the framework's own */
+    }
+#else
     if (phase == P_READY) {
         if (!ws_send(msg, n)) {
             return false; /* send queue full: kept for the next pass */
@@ -1592,6 +1607,7 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
     } else {
         up_dropped++;
     }
+#endif
     if (rel) {
         LOG("session: uplink from a joiner (mid %04x) held %lu ms: %s",
             up_mid(msg, n),
@@ -1677,6 +1693,10 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
     if (!rep_init) {
         rep_init = true;
         report_init(&rep, &members, now_ms());
+#if BRIDGE_FRAMEWORK
+        static const struct bridge_server to_server = {.send = up_to_server};
+        bridge_server_set(&to_server);
+#endif
     }
     if (!found_poll()) {
         relay_uplinks();

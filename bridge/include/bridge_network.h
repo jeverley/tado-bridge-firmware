@@ -2,8 +2,8 @@
 #define BRIDGE_NETWORK_H
 
 /* What the firmware calls on the bridge framework (docs/bridge-framework.md).
- * What shows the home, such as HomeKit, uses bridge.h; what the board
- * provides is bridge_port.h.
+ * What shows the home, such as HomeKit, uses bridge.h, a server's connection
+ * bridge_server.h; what the board provides is bridge_port.h.
  *
  * Two settings of the build:
  *   BRIDGE_COORDINATOR  1: there is no server, and the framework runs the
@@ -26,15 +26,13 @@
 /* Once, when bridge_flash_boot() has run (bridge_kvs_is_ready()) and before
  * any message. */
 void bridge_boot(void);
-/* A device's message. True if it answers one of the framework's own, and so
- * goes no further. With a server the caller relays every other; with none
- * the framework has answered it through port_message_send(). */
-bool bridge_uplink_receive(const uint8_t  ipv6[16],
-                           const uint8_t *coap,
-                           size_t         len,
-                           uint32_t       now_ms);
-/* A server's message to a device, as it is relayed. */
-void bridge_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
+/* A device's message, and the UDP port it came from. The framework sees to it:
+ * it answers one of the framework's own, or goes on to the server
+ * (bridge_server.h), or with none is answered through port_message_send().
+ * False if the server cannot take it now: give the same one again, before
+ * any later one. */
+bool bridge_uplink_receive(
+    const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms);
 /* What a device pushes to its zone and to the bridge. */
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
 /* At least every second, once the device list can be read: before that every

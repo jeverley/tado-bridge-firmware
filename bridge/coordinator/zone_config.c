@@ -844,7 +844,7 @@ static bool tell(uint8_t dev) {
         coap_option(&w, 12u, &cf, 1);
         coap_payload(&w, body, n);
     }
-    return !w.overflow && port_message_send(iid, b, w.len);
+    return !w.overflow && port_message_send(iid, 0, b, w.len);
 }
 
 /* A device that left the network: its zone needs another owner, and the

@@ -56,12 +56,12 @@ bool port_device_get(unsigned slot, struct port_device *out);
 void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
 
 /* --- Radio ------------------------------------------------------------------- */
-/* Queues a CoAP message to a device, from the bridge itself: a request goes
- * from port 4005 to 5683, an answer back to the ports of the device's last
- * datagram. Only to a device of our own network; false otherwise, or if the
- * queue is full. */
-#define PORT_SEND_MAX (BRIDGE_COORDINATOR ? 155u : 96u) /* the longest len */
-bool port_message_send(const uint8_t iid[8], const uint8_t *coap, size_t len);
+/* Queues a CoAP message to a device, the framework's own or a server's: a
+ * request goes from port 4005 to udp_port, 5683 if it is 0, and an answer back
+ * to the ports of the device's last datagram. Only to a device of our own
+ * network; false otherwise, or if the queue is full. */
+#define PORT_SEND_MAX 1232u /* the longest len: what an IPv6 datagram carries */
+bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len);
 /* Of cryptographic quality. */
 void port_random_get(uint8_t *out, size_t n);
 

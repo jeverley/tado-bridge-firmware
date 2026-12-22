@@ -36,10 +36,10 @@ flowchart TB
     I -->|configure| C[Coordinator: decides, only with no server]
     C -->|uses| F
   end
-  F <-->|a copy of the traffic, commands| K[Core: radio, relay, pairing]
+  F <-->|all messages| K[Core: radio, pairing, network]
   C <-->|answers| K
   K <--> D[tado devices]
-  K <--> S[tado or tanoclo, only with a server]
+  S[Connection to tado or tanoclo, only with a server] <-->|bridge_server.h: their messages, unchanged| F
 ```
 
 - **Read:** what the home does and how it is set up: zones, devices, the system configuration, each zone's scheduled target now and whether a manual change stands over it, with any server or none.
@@ -58,13 +58,14 @@ A protocol may use the zones, the devices, or both. They could also be sent on t
 
 Where the zones and schedules are decided is a separate choice, `SERVER_MODE` ("Build options"): tado's cloud, tanoclo, or the bridge itself with `none`. The framework is the same in each.
 
-Files, in `bridge/` with its three headers for others, and `coap.h` and `status_page.h`, in `bridge/include/`. The files marked "bridge" are the firmware's own, in `src/`:
+Files, in `bridge/` with its four headers for others, and `coap.h` and `status_page.h`, in `bridge/include/`. The files marked "bridge" are the firmware's own, in `src/`:
 
 | File | What it is | Depends on |
 | :--- | :--- | :--- |
 | `bridge.h`, `bridge.c` | The interface; `bridge.c` has the reads that join more than one part, the model has the others | The model |
 | `bridge_configure.c` | Configuring: the coordinator's calls with no server, and "not here" beside one | The coordinator with no server, else nothing |
-| `bridge_network.h`, `.c` | What the firmware calls: a device's message, a server's, a pass, the flash's jobs, a reset. The same calls with a server and with none (`bridge-framework.md`) | The model; with no server the coordinator |
+| `bridge_network.h`, `.c` | What the firmware calls: a device's message, a pass, the flash's jobs, a reset. The same calls with a server and with none (`bridge-framework.md`) | The model; with no server the coordinator |
+| `bridge_server.h` | Where a server's connection plugs in; the calls are in `bridge_network.c` (`bridge-framework.md`, "A server") | |
 | `bridge_port.h` | What a board provides, 13 functions: storage, a lock, the device list, sending, random bytes, the log, the status page's facts | |
 | `command.c` | What becomes of a command and of the schedules' writes, by `BRIDGE_SEND` and the server mode | The model; with no server the coordinator |
 | Bridge: `board/port.c`, `board/port_flash.c` | This board's side of `bridge_port.h`: the lock, the device list, random bytes and the log; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN`. Sending is in `src/session.c`, or `src/board/coord_port.c` with no server | FreeRTOS, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
@@ -97,7 +98,7 @@ A local protocol provides the calls in `src/local_protocol.h`, in place of `no_p
 
 ## Beside a server
 
-The server keeps the logic, and the bridge relays between it and the devices. The relayed messages are plain CoAP inside the WebSocket, under TLS only (`server-api.md:15,19`) **[D]**, so the bridge sees every report and every command in the clear **[I]**. The model is filled from those, and commands go to the devices.
+The server keeps the logic, and the framework relays between it and the devices (`bridge-framework.md`, "A server"). The relayed messages are plain CoAP inside the WebSocket, under TLS only (`server-api.md:15,19`) **[D]**, so the bridge sees every report and every command in the clear **[I]**. The model is filled from those, and commands go to the devices.
 
 ### Commands: the zone's owner reports the change
 
@@ -114,7 +115,7 @@ Open until tried on the air, on tanoclo first: whether the owner takes a `lid=` 
 
 ### Fed from the relayed traffic
 
-`bridge/messaging/exchange.h` reads each relayed message in the net task (`src/session.c`) and fills the model; nothing new is sent **[V host]** (`tests/host/test_exchange.c`, messages in freedo's documented shapes):
+`bridge/messaging/exchange.h` reads each message the framework relays, in the net task, and fills the model; nothing new is sent **[V host]** (`tests/host/test_exchange.c`, messages in freedo's documented shapes):
 - A device's kind from the serial in its own `d/<serial>/...` paths: `VA` a valve, `RU` the wall thermostat, `SU` the wireless sensor (`freedo/tado/serial_learn.go:30-42`, `tlv.go:60`) **[D]**. The serial itself is kept with the device list over a restart (`design.md`, "Record v3"), so it changes the configuration once in a device's life, when first heard. `BP`, the wireless receiver's prefix in the tado app, is kept too; whether it names itself so on the air is not known **[I]**.
 - Its readings from `d/<serial>/sen`: `012d` temperature, `0135` humidity, `0162` battery; only what changed comes (`freedo/docs/PROTOCOL.md`, "Delta reports") **[D]**. Its fault word from `d/<serial>/err` (`01a3`).
 - Its zone, and so its room, from the `015e` records `[role][zone]` of its `d/config` document: the answer to its `GET d/<serial>/config` and the cloud's `PUT d/config`, their first block only, as a later block starts in the middle of a record (Block2 or Block1 NUM 0). Every device of a zone has one, the hot water's zone is 0 (`PROTOCOL.md:28-31`, `596-640`, `1674-1700`) **[D]**. Also from its `h/<home>/z/<N>/...` requests and the cloud's `z/s?id=<N>` writes, which only the zone's owner sends and gets (`PROTOCOL.md:1363-1366`, `1410-1413`) **[D]**, except the hot water's: the device that drives the hot water owns that zone too, a wall thermostat in freedo's captures and probably the wireless receiver (BP) in the fork owner's home (fork owner, 2026-12-21). So only a valve or a sensor joins a zone from its own requests before the zone's kind is known (6020 from a cloud write or the answer to a read); a wall thermostat, a receiver or a device of unknown kind waits for that, and its reports for the hot water's zone give its room no demand (review finding, 2026-12-21). A receiver is not shown. A device fetches its document after a change and checks it hourly; an unchanged one comes back as a 2.03 with no body, so after an update a plain member may show only at its next document change, or once the kept layout has it **[I]**. The zone's heating demand is the owner's `40a0` in its `z/<N>/act`, worked out by the owner for the whole zone, with the zone temperature `4060` beside it (`PROTOCOL.md:28-55`, `1409-1411`) **[D]**; the room heats while it is above 0. Other members' own `40a0`, if they send any, is kept per device. A record of role `02` is skipped too: that zone the wall thermostat only heats, and is not in.
