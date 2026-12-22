@@ -217,7 +217,7 @@ In tado mode the Target Heating Cooling State maps to overlays (Off and Heat) an
 
 ## Schedules
 
-A local protocol can write schedules only with no server (`local-framework.md`, "Schedules"; `schedules.md`). Auto in HomeKit then means that the room follows its week. An image with a server does not offer Auto. Nothing can enter a week yet, so until then choosing Auto is refused.
+A local protocol can write schedules only with no server (`local-framework.md`, "Schedules"; `schedules.md`). Auto in HomeKit then means that the room follows its week. An image with a server does not offer Auto. Nothing can enter a week until H7c ([`companion.md`](companion.md)), so until then choosing Auto is refused.
 
 ## Stages
 
@@ -232,7 +232,7 @@ A local protocol can write schedules only with no server (`local-framework.md`, 
 | H5 | MFi coprocessor driver with its fallback, setup code and ID in the identity record. The driver built and host-tested 2026-12-21; the self-test write awaits the owner; setup code and ID not yet | Pairs with the label's QR code, no warning |
 | **Step 2** | **HomeKit with no server** | |
 | H6 | `SERVER_MODE=none`: no session, the bridge as coordinator, in steps H6.0 to H6d (`coordinator.md`, "Stages") | Spare valve paired and controlled on channel 16, host tests |
-| H7 | Schedules, in steps H7a to H7c (`schedules.md`): the bridge runs the week, the devices' copy, a way to enter it | Week set from the companion integration, kept with the bridge off |
+| H7 | Schedules, in steps H7a to H7c (`schedules.md`): the bridge runs the week, the devices' copy, the companion integration (`companion.md`) | Week set from the companion integration, kept with the bridge off |
 | H8 | Hot water and the devices of step 1 with no server | The owner's setup runs with no server |
 
 Every stage keeps the hard rules of `CLAUDE.md`: channel 16 for the test network, no transmit on channel 26, a `fw-reviewer` verdict before anything that transmits is flashed. Stages H1 to H4 talk to tado's cloud, which needs the owner's go-ahead as in `direct-cloud-plan.md:24` **[D]**.
@@ -246,7 +246,7 @@ Every stage keeps the hard rules of `CLAUDE.md`: channel 16 for the test network
 | Q3 | How long does SRP pair setup take on the F411, and does it disturb the radio task? | About 2 s of work for the longest step, by an emulator's cycle count **[I]**. Measure at H1, with `MBEDTLS_MPI_WINDOW_SIZE` 1 and 3 |
 | Q4 | Is the MFI337S3959 a coprocessor 2.0C, and at which I2C address and pins? | The H5 driver probes 0x10 and 0x11 on PB6/PB7 and logs which answers with which version: the first boot of a `HOMEKIT=1` image answers it |
 | Q5 | Where does the stock image keep the setup code or its verifier and the setup ID? | P0 backup, read-only search |
-| Q6 | Can a companion integration reuse Home Assistant's existing HomeKit pairing, or must it pair as a second controller? | Answered from the source (2026-12-22): it can share Home Assistant's connection, as other custom integrations do. That is not a public interface, so a release may change it (`schedules.md`) |
+| Q6 | Can a companion integration reuse Home Assistant's existing HomeKit pairing, or must it pair as a second controller? | Answered from the source (2026-12-22): it can share Home Assistant's connection, as other custom integrations do. That is not a public interface, so a release may change it (`companion.md`) |
 | Q7 | At what battery voltage should Status Low Battery turn on? | Answered (fork owner, 2026-12-21): freedo's, 1100 mV a cell with 50 mV hysteresis, and a valve's low voltage under motor load ("Battery level from the voltage") |
 | Q8 | How does a wireless receiver (BR02, BP02) take heat demand and hot water? | Learned from relayed cloud commands at H4. The fork owner's hot water is probably driven by their wireless receiver (fork owner, 2026-12-21). A read of the zone (`GET z/s?lid=<N>` to its owner, as a member sends one) would give a zone's kind without waiting for the cloud; planned as its own change, as it is new radio transmit code (`fw-reviewer`), and it would show whether a receiver answers one |
 | Q9 | Should every image get the two-hold reset button, or only `HOMEKIT=1` ones? | `HOMEKIT=1` only for now (fork owner, 2026-12-21); revisit with no server |

@@ -132,13 +132,15 @@ A local protocol reaches all but the last through the local interface (`src/loca
 
 A local protocol gives these commands through `src/local/local.h`. HomeKit gives only "Resume a zone", as Auto; nothing sets a week yet.
 
+Over HomeKit, a companion integration in Home Assistant gives them through the pairing Home Assistant already has, with one request and one answer characteristic ([`companion.md`](companion.md)).
+
 ## Steps
 
 | Step | Content | Exit |
 | :--- | :--- | :--- |
 | H7a, **built** | The week, its record, the time zone, the engine, `resume`, the rule for manual changes | Host tests; later a spare valve follows a week on channel 16 |
 | H7b | The devices' copy | Host tests; later the week runs with the bridge off |
-| H7c, not designed | The messages of a local protocol | A week set over it |
+| H7c, designed in `companion.md` | The messages over HomeKit, the companion integration | A week set from the companion integration |
 
 Hot water runs in H7a wherever the bridge can already command it; the wireless receiver waits for H8.
 
