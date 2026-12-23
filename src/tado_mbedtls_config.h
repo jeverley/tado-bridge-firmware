@@ -9,7 +9,7 @@
  *   ECDHE-ECDSA-AES128-GCM-SHA256 on P-256, that verifies the server's
  *   certificate chain against one trust anchor and its subjectAltName
  *   (docs/design.md "TLS settings"). Plus SHA-1 and Base64 for the WebSocket
- *   handshake (RFC 6455 4.1, src/ws.c).
+ *   handshake (RFC 6455 4.1, src/server/ws.c).
  * Everything else stays off: no TLS 1.3, no PSA, no RSA, no CBC, no
  * renegotiation, no session tickets, no debug strings. */
 #ifndef TADO_MBEDTLS_CONFIG_H
@@ -28,7 +28,7 @@
  * checked (x509_crt.c checks them only with MBEDTLS_HAVE_TIME_DATE). The
  * bench certificates run to 2046 (docs/test-bench.md "Bench certificate").
  * Tado mode (SERVER_MODE=tado, #46) checks expiry itself, against the
- * cloud's time from an earlier session of the boot (src/tls.c
+ * cloud's time from an earlier session of the boot (src/server/tls.c
  * verify_expiry()). */
 
 /* All allocations from the FreeRTOS heap (src/mbed_heap.c), not newlib malloc:
@@ -85,7 +85,7 @@ void  tls_free(void *p);
 
 /* Record buffers: 4 KB in, 2 KB out instead of 16 KB each (design.md "TLS
  * settings"). The client also asks for max_fragment_length (RFC 6066 4,
- * src/tls.c), so the server must keep its records small. mbedTLS
+ * src/server/tls.c), so the server must keep its records small. mbedTLS
  * advertises at most the smaller of the two buffers
  * (vendor/mbedtls/library/ssl_misc.h:334-341, ssl_tls.c:3033-3038), so the
  * request is 2048, which leaves the 4 KB receive buffer half used.

@@ -321,7 +321,7 @@ start(struct report *r, const struct report_ctx *c, uint32_t now_ms, struct repo
         more = off + n < r->plen;
     }
     if (r->kind == REPORT_CONFIG) {
-        /* The ETag with block 0 only (src/config_get.h). */
+        /* The ETag with block 0 only (src/server/config_get.h). */
         r->msg_len = config_get_build(r->msg,
                                       sizeof r->msg,
                                       mid,
@@ -467,7 +467,7 @@ report_poll(struct report *r, const struct report_ctx *c, uint32_t now_ms, struc
     }
     if (r->cfg_due && c->etag && c->etag(r->cfg_etag, &r->cfg_etag_len)) {
         if (r->cfg_etag_len > CONFIG_GET_ETAG_MAX) {
-            r->cfg_etag_len = 0; /* never (src/etag.h): sent without one */
+            r->cfg_etag_len = 0; /* never (src/server/etag.h): sent without one */
         }
         r->cfg_due   = false;
         r->cfg_timer = false;

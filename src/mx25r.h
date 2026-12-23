@@ -63,7 +63,7 @@ const struct mx25r_stats *mx25r_stats(void);
  * one the store (src/store.c) runs in, is the records area. The update's
  * flash work (src/fwupd.h, run by the radio task) selects the slots or the
  * boot state for one operation and then the records again; the config
- * ETag write (#59, src/etag.c) selects the ETag area for one write, and
+ * ETag write (#59, src/server/etag.c) selects the ETag area for one write, and
  * the device list's write or erase (#61, src/devlist.c) the device list
  * area for one of them, and then the records again. The identity sectors
  * and everything above the device list record are in no area. */

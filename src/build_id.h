@@ -2,7 +2,7 @@
 #define BUILD_ID_H
 
 /* The commit the image is built from (#59): its first BUILD_ID_LEN hex
- * digits, lower case, for the fw/state report's TLV 0x0210 (src/report.h)
+ * digits, lower case, for the fw/state report's TLV 0x0210 (src/server/report.h)
  * and the boot log. Made at every build by cmake/build_id.cmake: from git,
  * or from cmake/commit.txt in a `git archive` export, or "0000000" if
  * neither tells. */

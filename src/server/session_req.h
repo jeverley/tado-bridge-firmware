@@ -2,7 +2,7 @@
 #define SESSION_REQ_H
 
 /* The bytes of the bridge's own requests to the server (#15, #59): POST
- * auth/token, POST auth/key and GET time. Split from src/session.c, which
+ * auth/token, POST auth/key and GET time. Split from src/server/session.c, which
  * sends them and keeps the session's state, so that the host tests can
  * check them byte for byte (tests/host/test_session_req.c). Hardware
  * independent, no state.

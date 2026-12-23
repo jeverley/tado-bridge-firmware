@@ -1,4 +1,4 @@
-/* WebSocket client (#15), RFC 6455, over src/tls.c. Design: docs/design.md
+/* WebSocket client (#15), RFC 6455, over src/server/tls.c. Design: docs/design.md
  * "TLS and WebSocket (#15)". */
 #include "ws.h"
 
@@ -21,7 +21,7 @@
 /* Liveness: a PING 1 s after the upgrade, then every 30 s on a fixed
  * phase whatever the traffic, as stock (#59, owner decision 5); nothing
  * from the server within 10 s of a ping ends the connection
- * (src/ws_ping.h). */
+ * (src/server/ws_ping.h). */
 #define UPGRADE_WAIT_MS 10000u
 #define CLOSE_WAIT_MS   2000u
 #if SERVER_MODE_TADO

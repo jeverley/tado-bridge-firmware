@@ -552,7 +552,8 @@ static void frame_done(void) {
 
     COUNT(frames);
     if (crc_ok) {
-        COUNT(crc_ok); /* the cloud LED shows the server connection since P4 (src/session.c) */
+        /* The cloud LED shows the server connection since P4 (src/server/session.c). */
+        COUNT(crc_ok);
     } else {
         COUNT(crc_bad);
     }

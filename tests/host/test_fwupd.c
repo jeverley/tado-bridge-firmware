@@ -1204,7 +1204,7 @@ static void test_slots(void) {
 /* --- With the uploader (tests/host/test_upload_tool.sh) ---------------------------
  * --write-image FILE SEED SIZE: a synthetic application image for
  * tools/update/upload.py. --feed-frames IMAGE FRAMES IPV6HEX: the frames
- * the tool wrote (each with a 2-byte length), taken apart as src/session.c
+ * the tool wrote (each with a 2-byte length), taken apart as src/server/session.c
  * does (28-byte frame addressed to the bridge, CoAP, CON POST b/fw, Block1
  * SZX 6) and handed to fwupd_block(); then the candidate must be the image
  * and the boot state PENDING for it. */

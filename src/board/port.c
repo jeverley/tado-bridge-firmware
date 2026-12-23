@@ -1,6 +1,6 @@
 /* What the bridge provides to the bridge framework
  * (bridge/include/bridge_port.h), but for the storage (port_flash.c), sending
- * (src/session.c, or coord_port.c with no server) and the status
+ * (src/server/session.c, or coord_port.c with no server) and the status
  * page's build and uptime (src/status/status_tcp.c). */
 #include "bridge_network.h"
 #include "bridge_port.h"

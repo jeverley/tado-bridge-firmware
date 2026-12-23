@@ -171,7 +171,7 @@ enum fwupd_event {
 enum fwupd_event fwupd_tick(uint32_t now_ms, bool healthy);
 
 /* An update slot's header, as fwupd_slots_refresh() read it (#59: the
- * fw/state report, src/report.h). Only the header (magic, CRC-32, fields):
+ * fw/state report, src/server/report.h). Only the header (magic, CRC-32, fields):
  * the image behind it is not hashed here. */
 struct fwupd_slot {
     bool     valid; /* the header parses (fwimg_hdr_parse()) */

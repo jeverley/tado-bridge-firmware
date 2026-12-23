@@ -3,7 +3,7 @@
  * 2026-12-10, relay filter). The Makefile builds this file twice:
  * test_members as the tanoclo (default) build compiles src/members.c
  * (SERVER_MODE_TADO=0), test_members_tado as the tado build does
- * (SERVER_MODE_TADO=1, with src/cloud_guard.c). Addresses and paths are
+ * (SERVER_MODE_TADO=1, with src/server/cloud_guard.c). Addresses and paths are
  * made up. */
 #include "members.h"
 
@@ -101,7 +101,7 @@ static void test_members(void) {
         CHECK(members_has(&s, a));
     }
 
-    /* The zeroed static of src/session.c is the empty set, as after
+    /* The zeroed static of src/server/session.c is the empty set, as after
      * members_init(). */
     static struct members z;
     addr(a, 0);
@@ -110,7 +110,7 @@ static void test_members(void) {
     CHECK(!members_has(&z, a));
 }
 
-/* The check of every downlink for a device (src/session.c on_message()). */
+/* The check of every downlink for a device (src/server/session.c on_message()). */
 static void test_downlink(void) {
     struct members s;
     uint8_t        buf[256], ours[16], other[16];

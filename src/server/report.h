@@ -5,10 +5,10 @@
  * 2026-12-08: the stock bridge's own uplinks, staged; act, neighbors and
  * err, then fw/state, sen and GET config, owner decisions 2026-12-09). The
  * config request's bytes, its Block2 transfer and the text of its TLVs are
- * src/config_get.h (log only: nothing acts on a config TLV). Hardware
+ * src/server/config_get.h (log only: nothing acts on a config TLV). Hardware
  * independent: the neighbour table, when each
  * report is due, its bytes, the Block1 transfer and the reading of the
- * answers (tests/host/test_report.c); src/session.c feeds it and sends.
+ * answers (tests/host/test_report.c); src/server/session.c feeds it and sends.
  *
  * What the stock bridge sends (P8.2 capture A sections 2, 3, 8, capture B
  * B1; docs/server-api.md "Stock bridge behaviour") [V], every one a CON
@@ -45,7 +45,7 @@
  *              session after the boot, then (900 + uptime mod 300) s after
  *              each send, at the next session if none is up [D, V 16.4
  *              min apart].
- *   config     GET (src/config_get.h): right after fw/state in the start
+ *   config     GET (src/server/config_get.h): right after fw/state in the start
  *              burst; again while no config was processed since the boot,
  *              after a failed transfer, and 3600 s after a good one [D].
  * Ours [I] where stock was not seen:
@@ -84,7 +84,7 @@
  *   - Order in a burst: neighbors, fw/state, GET config, sen, act, err, as
  *     stock.
  *   - GET config: not before the ETag is known (report_ctx.etag; the radio
- *     task loads it from the flash at boot, src/etag.h). Due at the first
+ *     task loads it from the flash at boot, src/server/etag.h). Due at the first
  *     session after the boot, at a session start while no config was
  *     processed since the boot or the last transfer failed, 3600 s after a
  *     good one (2.03, or all blocks of a 2.05), and REPORT_CFG_RETRY_MIN_S
@@ -206,7 +206,7 @@ enum report_kind {
     REPORT_CONFIG, /* GET d/<serial>/config */
 };
 
-/* What to do with the stored config ETag after a GET config (src/etag.h). */
+/* What to do with the stored config ETag after a GET config (src/server/etag.h). */
 enum report_etag {
     REPORT_ETAG_KEEP,
     REPORT_ETAG_SET,   /* report_out.etag, etag_len (1..8 bytes) */
@@ -321,7 +321,7 @@ struct report_ctx {
     uint16_t      *mid;     /* the next Message ID; advanced when one is used */
     uint32_t (*rnd)(void);  /* random numbers (a new token, the first timeout), only
                              * called when a request is built */
-    /* The stored config ETag (src/etag.h), only called when GET config is
+    /* The stored config ETag (src/server/etag.h), only called when GET config is
      * due: false while it is not known yet (no GET then); *len 0: none.
      * NULL: no GET config at all. */
     bool (*etag)(uint8_t tag[CONFIG_GET_ETAG_MAX], uint8_t *len);

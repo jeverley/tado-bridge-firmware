@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* WebSocket client (RFC 6455) over src/tls.h (#15): HTTP/1.1 upgrade with
+/* WebSocket client (RFC 6455) over src/server/tls.h (#15): HTTP/1.1 upgrade with
  * Sec-WebSocket-Protocol "binary" (docs/server-api.md "Transport"), masked
  * client frames, ping and pong, close handshake, fragmented messages
  * reassembled. One connection; net task only. */

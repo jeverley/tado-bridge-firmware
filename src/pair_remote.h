@@ -7,7 +7,7 @@
  * opens (#19, src/pair.h), or with duration 0 closes it. Hardware
  * independent: the request's checks, the CoAP code of each outcome, the
  * duplicate cache and the hand-over from the net task to the radio task
- * (tests/host/test_pair_remote.c). src/session.c answers the request,
+ * (tests/host/test_pair_remote.c). src/server/session.c answers the request,
  * src/radio_pair.c opens or closes the window, with every guard of the button
  * (test channel only, any tado device or a channel-26 build's named device
  * only, airtime budget, identity).
@@ -38,7 +38,7 @@
 #define PAIR_REMOTE_PREFIX  "IB0000FT0100"
 #define PAIR_REMOTE_TAG_DUR 0x01u
 /* The longest serial: the identity record's (STORE_ID_SERIAL_MAX, src/store.h;
- * src/session.c checks that they agree). */
+ * src/server/session.c checks that they agree). */
 #define PAIR_REMOTE_SERIAL_MAX  16u
 #define PAIR_REMOTE_SEGMENT_MAX (sizeof PAIR_REMOTE_PREFIX - 1u + PAIR_REMOTE_SERIAL_MAX)
 
@@ -175,7 +175,7 @@ enum pair_remote_sort {
  * is in work. Without an ACK tanoclo sends it again 6, 19, 45, 95 and
  * 185 s after the first send (RETRY_INTERVALS 6, 13, 26, 50, 90 s,
  * coap-transport.js:35, 195-234); a request is in work at most about
- * 11 s (src/session.c, PAIR_WAIT_MS 10 s unclaimed plus a claimed
+ * 11 s (src/server/session.c, PAIR_WAIT_MS 10 s unclaimed plus a claimed
  * request's at most 0.8 s), so the copy at 19 s at the latest is taken. */
 enum pair_remote_sort pair_remote_sort(const struct pair_remote_seen *s,
                                        const struct pair_remote_key  *in_work,

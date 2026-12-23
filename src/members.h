@@ -7,7 +7,7 @@
  * decision 2026-12-10 "relay filter" for tanoclo mode too;
  * docs/design.md "Downlinks to our own network only"). Hardware
  * independent, tested on the host in both modes (tests/host/test_members.c,
- * built as test_members and test_members_tado); src/session.c uses it in
+ * built as test_members and test_members_tado); src/server/session.c uses it in
  * the net task.
  *
  * A downlink for a device is relayed only if that device is one of our
@@ -21,9 +21,9 @@
  * device listed before a restart is ours at once; without the list (a
  * device first heard less than DEVLIST_GAP_MS before the restart, a full
  * list, no flash) it is not ours again until its next uplink (the spare
- * reports about every 12 min [I], src/report.h).
+ * reports about every 12 min [I], src/server/report.h).
  *
- * In tado mode the check also refuses firmware first (src/cloud_guard.h
+ * In tado mode the check also refuses firmware first (src/server/cloud_guard.h
  * rule 1), so that no device, ours or not, gets one; tanoclo mode has no
  * firmware rule here (tanoclo's proxy filters firmware itself,
  * tanoclo/ws-server/lib/proxy-manager.js:274-306). */
@@ -34,7 +34,7 @@
 #include <stdint.h>
 
 /* As many as the relay keeps (RELAY_PEERS, the owner's 64 devices,
- * docs/any-device-plan.md); src/session.c checks they agree. */
+ * docs/any-device-plan.md); src/server/session.c checks they agree. */
 #define MEMBERS_MAX 64u
 
 /* used[]: 0 for a free entry, else MEMBER_USED, with MEMBER_NEIGHBOUR while
@@ -68,7 +68,7 @@ bool members_heard_left(struct members *s,
 /* ipv6 is a member (link-local, its identifier in the set). */
 bool members_has(const struct members *s, const uint8_t ipv6[16]);
 
-/* The neighbours the bridge reports to the server (src/report.h): the
+/* The neighbours the bridge reports to the server (src/server/report.h): the
  * members heard since the boot and in the last hour. A member that came from
  * the device list alone is not one yet, and one that is no longer a
  * neighbour stays a member. Kept in the members' entries, so a device's

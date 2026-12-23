@@ -1,6 +1,6 @@
 /* Net task (#12, #13, #15): ENC28J60 bring-up and service, lwIP (IPv4, DHCP,
  * DNS, ICMP echo), link and address on the router LED, the server session
- * (TLS, WebSocket, auth: src/session.c), per-minute counters,
+ * (TLS, WebSocket, auth: src/server/session.c), per-minute counters,
  * watchdog check-in, and the entropy fault code on the power LED.
  * Design: docs/design.md "Tasks" (the net task owns SPI2 and runs lwIP);
  * driver: src/enc28j60.c; lwIP options: src/lwipopts.h (NO_SYS: this task is
@@ -22,9 +22,9 @@
 #include "log.h"
 #include "minute_slots.h"
 #include "rng.h"
-#include "server_cfg.h"
+#include "server/server_cfg.h"
+#include "server/session.h"
 #include "server_mode.h"
-#include "session.h"
 #include "watchdog.h"
 
 #include "lwip/dhcp.h"
@@ -45,9 +45,9 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The server's host name or address comes from src/server_cfg.h (#93): the
+/* The server's host name or address comes from src/server/server_cfg.h (#93): the
  * server record in flash, or the build value NET_SERVER_HOST without one.
- * An address literal resolves without a query. src/session.c connects to
+ * An address literal resolves without a query. src/server/session.c connects to
  * it. */
 #define NET_HOSTNAME "tado-bridge" /* DHCP option 12 */
 

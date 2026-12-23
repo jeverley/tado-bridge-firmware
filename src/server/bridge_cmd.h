@@ -4,7 +4,7 @@
 /* The server's control requests for the bridge itself (#59): d/identify,
  * d/info, d/reboot and d/rfkey, answered as the stock bridge answers them.
  * Hardware independent: which request it is and the code of the answer
- * (tests/host/test_coap.c); src/session.c sends the answer (coap_reply(),
+ * (tests/host/test_coap.c); src/server/session.c sends the answer (coap_reply(),
  * a piggybacked ACK echoing the token, option 12 = 42) and acts on it.
  *
  * What tanoclo sends, CON to the bridge's own address

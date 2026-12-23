@@ -5,7 +5,7 @@
  * at every step of a write (as the provisioning tool, tools/server/,
  * performs it). The host names and the CA here are made up (a structurally
  * plausible DER blob, not a real certificate: the store checks only its
- * outer shape; src/tls.c parses it on the bridge).
+ * outer shape; src/server/tls.c parses it on the bridge).
  *
  * The flash model lets programs and erases reach the server record sectors
  * only, the tool's rule; the firmware's own driver refuses them altogether

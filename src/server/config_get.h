@@ -4,15 +4,15 @@
 /* GET d/<IB>/config, the bridge's own config request (#59, owner decision
  * 2026-12-09): the request bytes, the Block2 transfer of the answer and the
  * text of its TLVs for the log. Hardware independent
- * (tests/host/test_report.c); src/report.c schedules it among the other own
- * uplinks, src/session.c sends it, stores the ETag (src/etag.h) and logs.
+ * (tests/host/test_report.c); src/server/report.c schedules it among the other own
+ * uplinks, src/server/session.c sends it, stores the ETag (src/server/etag.h) and logs.
  *
  * LOG ONLY. The owner's decision is to log the config's TLVs and never act
  * on any of them; in particular 0x016a (the stock bridge's RF channel,
  * which stock applies to the radio) must never retune ours (CLAUDE.md
  * channel rules, docs/test-bench.md). So the TLVs leave this module only as
  * text (config_get_tlv_line()): nothing here returns a TLV's value, and
- * this module and src/report.c call no radio, channel, network or storage
+ * this module and src/server/report.c call no radio, channel, network or storage
  * code (test_config_isolation.sh checks their objects' undefined symbols
  * against a short list). The only things the transfer hands on are its
  * outcome and the answer's ETag, an opaque value the server compares.
@@ -51,7 +51,7 @@
  *     change after block 0, an ETag that changes between blocks, a config
  *     larger than CONFIG_GET_BODY_MAX: the transfer failed (nothing kept).
  *     An answer to an older block request (an old Message ID) is not taken
- *     (src/report.c matches the Message ID and token).
+ *     (src/server/report.c matches the Message ID and token).
  *   - A 2.05 without Block2 to block 0 is the whole config.
  *   - An empty ACK (a separate answer would follow), a Reset, a 2.03 to a
  *     later block, any other code: the transfer failed.

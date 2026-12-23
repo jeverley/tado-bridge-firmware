@@ -4,7 +4,7 @@
 
 #include "server_mode.h"
 #if SERVER_MODE_TADO
-#include "cloud_guard.h"
+#include "server/cloud_guard.h"
 #endif
 
 #include <string.h>

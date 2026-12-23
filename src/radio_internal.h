@@ -249,7 +249,7 @@ void flash_check(void);
 void factory_reset(void);
 /* Run the update operation posted by the update task (#24). */
 void update_op_run(void);
-/* The config ETag record (#59, src/etag.h): etag_boot() with its log line,
+/* The config ETag record (#59, src/server/etag.h): etag_boot() with its log line,
  * after identity_boot(); one etag_run() with its log line, at
  * flash_quiet() while etag_due(). */
 void etag_flash_boot(bool flash_ok);

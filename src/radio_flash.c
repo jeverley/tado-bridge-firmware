@@ -1,7 +1,7 @@
 /* Radio task, flash work and update operations: the flash check at boot
  * and on request (#10), the factory reset (P6), the update's flash
  * operations handed over by the update task (#24), the config ETag record
- * (#59, src/etag.h), the device list record (#61, src/devlist.h), and
+ * (#59, src/server/etag.h), the device list record (#61, src/devlist.h), and
  * serving the receiver from inside flash work (#22, src/mx25r.h "Radio
  * port"). The
  * radio task owns SPI1, which the flash shares with the radio. Part of the
@@ -12,13 +12,13 @@
 
 #include "cc110l.h"
 #include "devlist.h"
-#include "etag.h"
 #include "fwupd.h"
 #include "handoff.h"
 #include "link.h"
 #include "log.h"
 #include "mx25r.h"
 #include "network.h"
+#include "server/etag.h"
 #include "watchdog.h"
 
 #if BRIDGE_FRAMEWORK
@@ -204,7 +204,7 @@ void update_op_run(void) {
 }
 
 /* The config ETag record (#59): loaded at boot, written at a quiet moment
- * when the net task has a value the flash does not hold yet (src/etag.h).
+ * when the net task has a value the flash does not hold yet (src/server/etag.h).
  * Only the ETag's length is logged: the bytes are the server's, and the
  * length is enough to follow the record. A write is one sector erase and
  * one record program, as a network record's (#22: the receiver is served

@@ -64,7 +64,7 @@ test_extui_SRCS := extui.c lowpan.c ../bridge/messaging/coap.c
 test_pair_SRCS := pair.c mac.c ccm.c
 # CoAP codec, the bridge's answer to PUT d/config (refs #19) and to the
 # control requests d/identify, d/info, d/reboot, d/rfkey (#59).
-test_coap_SRCS := ../bridge/messaging/coap.c bridge_cmd.c
+test_coap_SRCS := ../bridge/messaging/coap.c server/bridge_cmd.c
 # With no server (SERVER_MODE=none): what a device gets for each request,
 # and the time.
 test_coordinator_SRCS := ../bridge/coordinator/request.c ../bridge/coordinator/utc_clock.c board/coord_sntp.c ../bridge/messaging/coap.c
@@ -76,29 +76,29 @@ test_pair_remote_SRCS := pair_remote.c ../bridge/messaging/coap.c
 test_pair_found_SRCS := pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
-test_uplink_hold_SRCS := uplink_hold.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
+test_uplink_hold_SRCS := server/uplink_hold.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # The bridge's own requests (#15, #59): the stock login's auth/token with
 # the credential, the login without one, GET time, byte for byte.
-test_session_req_SRCS := session_req.c ../bridge/messaging/coap.c store.c
+test_session_req_SRCS := server/session_req.c ../bridge/messaging/coap.c store.c
 # The WebSocket keepalive (#59): a ping every 30 s on a fixed phase.
-test_ws_ping_SRCS := ws_ping.c
+test_ws_ping_SRCS := server/ws_ping.c
 # The bridge's own reports (#59): neighbors, act, err, fw/state, sen; bytes against
 # tanoclo's codec, their schedule, Block1, retransmission.
-test_report_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
+test_report_SRCS := server/report.c members.c server/config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # GET d/<IB>/config (#59): request bytes and Block2 answers against tanoclo's
 # codec, the edge cases of the transfer, the TLV text (log only), and its
 # schedule among the own reports (ETag per answer code, the hourly timer).
-test_config_get_SRCS := report.c members.c config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
+test_config_get_SRCS := server/report.c members.c server/config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
 # What tado mode refuses from the cloud (#46): firmware paths as tanoclo's
 # proxy filters them, certificate expiry.
-test_cloud_guard_SRCS := cloud_guard.c ../bridge/messaging/coap.c
+test_cloud_guard_SRCS := server/cloud_guard.c ../bridge/messaging/coap.c
 # The devices of our network and the downlink check (owner decision
 # 2026-12-10, relay filter), in both server modes: test_members as the
 # tanoclo (default) build compiles it, test_members_tado as the tado build
 # does (with the firmware rule of cloud_guard.c).
 test_members_SRCS := members.c ../bridge/messaging/coap.c
 test_members_tado_MAIN := test_members.c
-test_members_tado_SRCS := members.c cloud_guard.c ../bridge/messaging/coap.c
+test_members_tado_SRCS := members.c server/cloud_guard.c ../bridge/messaging/coap.c
 test_members_tado_MODE := 1
 # Network record and counter log against a flash model with power cuts (#37).
 test_store_SRCS := store.c
@@ -108,13 +108,13 @@ test_identity_SRCS := store.c
 # model with power cuts, bit flips and other data, as the provisioning
 # tool writes it and the boot loads it.
 test_server_rec_SRCS := store.c
-# The record's copy on the heap is freed on every path (src/server_cfg.h).
-test_server_cfg_SRCS := server_cfg.c
+# The record's copy on the heap is freed on every path (src/server/server_cfg.h).
+test_server_cfg_SRCS := server/server_cfg.c
 test_server_cfg_DEPS := shim/FreeRTOS.h
 test_server_cfg_CFLAGS := -Ishim -I$(ROOT)/vendor/lwip/src/include -DNET_SERVER_HOST='"build.example"' -DNET_SERVER_PORT=8443
 # Config ETag record (#59): the record against a flash model with power
 # cuts, and the hand-over from the net task to the radio task's writes.
-test_etag_SRCS := etag.c store.c
+test_etag_SRCS := server/etag.c store.c
 # Device list record (#61): the record against a flash model with power
 # cuts, failures and bit flips, and the module that keeps the list (its
 # network binding, write policy and hand-over to the net task).
@@ -126,7 +126,7 @@ test_devlist_SRCS := devlist.c store.c
 # real driver under traffic, the driver's writable areas, the config ETag
 # write (#59) and the device list's write and erase (#61) through the real
 # port.
-test_mx25r_SRCS := store.c store_port.c fwupd.c fwimg.c etag.c devlist.c
+test_mx25r_SRCS := store.c store_port.c fwupd.c fwimg.c server/etag.c devlist.c
 test_mx25r_DEPS := $(SRC)/mx25r.c
 test_mx25r_none_MAIN := test_mx25r.c
 test_mx25r_none_SRCS := $(test_mx25r_SRCS)
@@ -374,7 +374,7 @@ $(OUT)/sha256.o: $(MBEDTLS)/library/sha256.c mbedtls_host_config.h | $(OUT)
 
 # The firmware's TLS against a self-signed server certificate as its only
 # trust anchor (docs/install.md steps 3 and 7): a handshake in memory with
-# the client of src/tls.c on mbedTLS built with src/tado_mbedtls_config.h
+# the client of src/server/tls.c on mbedTLS built with src/tado_mbedtls_config.h
 # (mbedtls_tls_config.h adds the test's server). The mbedTLS files are the
 # firmware's list, read from cmake/CMakeLists.txt, plus the TLS 1.2 server.
 # test_tls_trust.sh makes the certificates and runs it.
@@ -391,16 +391,16 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
 	    $< $(TLS_OBJS) -o $@
 
-# The connection's time limits: src/tls.c itself (included by the test) over
+# The connection's time limits: src/server/tls.c itself (included by the test) over
 # a fake TCP, with the same mbedTLS.
-$(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/tls.c $(SRC)/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
+$(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/server/tls.c $(SRC)/server/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
-# Sending over the WebSocket: src/ws.c itself, over a fake TLS.
-$(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/ws.c $(SRC)/ws.h $(SRC)/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
+# Sending over the WebSocket: src/server/ws.c itself, over a fake TLS.
+$(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h $(SRC)/server/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=1 \
-	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/ws_ping.c $(TLS_OBJS) -o $@
+	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/server/ws_ping.c $(TLS_OBJS) -o $@
 
 # The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.
@@ -480,12 +480,12 @@ $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW
 COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
     boot/bootctl.c ../bridge/messaging/coap.c)
-$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(TLS_OBJS) | $(OUT)
+$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
 	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 .SECONDEXPANSION:
-$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
+$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
 	$(CC) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \

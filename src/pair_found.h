@@ -17,7 +17,7 @@
  * another key. Hardware independent:
  * the queue from the radio task to the net task, the request's bytes, the
  * reading of the answer and the retransmission schedule
- * (tests/host/test_pair_found.c). src/link.c posts, src/session.c sends.
+ * (tests/host/test_pair_found.c). src/link.c posts, src/server/session.c sends.
  *
  * What tanoclo does with it (docs/server-api.md "Joiner report"):
  * tanoclo/ws-server/lib/handlers/path-classifier.js:59 routes any path with
@@ -125,7 +125,7 @@ uint32_t pair_found_full_count(void);
  * ends it (pair_found_second_done(), never a third copy, #62 delta review
  * L1); one not sent yet stays and goes later. The net task holds back a
  * device's uplinks while its report's first copy has not been sent
- * (pair_found_unsent(), src/uplink_hold.h, at most UPLINK_HOLD_MS each). */
+ * (pair_found_unsent(), src/server/uplink_hold.h, at most UPLINK_HOLD_MS each). */
 #define PAIR_FOUND_SECONDS PAIR_FOUND_QUEUE
 
 enum pair_found_next {
@@ -158,7 +158,7 @@ bool pair_found_unsent(const uint8_t ipv6[16], bool first_sent);
 /* CON POST d/I/<the bridge's segment>/pair/found (pair_remote_segment()
  * of serial, the bridge's own), token (PAIR_FOUND_TOKEN_LEN bytes), option
  * 12 = 42, the session token as option 2048 if session is not NULL (as
- * the bridge's other requests, src/session_req.h), payload 05 10 <r's
+ * the bridge's other requests, src/server/session_req.h), payload 05 10 <r's
  * address> and, if r->has_key, 06 10 <r's key>. Returns its length, or 0
  * (and out zeroed) if cap is too small or serial gives no segment. The
  * caller wipes out once the report is done: it holds the key. */

@@ -52,7 +52,7 @@ bool cloud_guard_fw_path(const struct coap_msg *m) {
 
 /* --- 3. Certificate expiry ---------------------------------------------------- */
 /* Days from 1970-01-01 to a civil date (proleptic Gregorian), H. Hinnant's
- * days_from_civil; the inverse of civil() in src/session.c. */
+ * days_from_civil; the inverse of civil() in src/server/session.c. */
 static int64_t days_from_civil(int64_t y, unsigned m, unsigned d) {
     y -= m <= 2u ? 1 : 0;
     int64_t  era = (y >= 0 ? y : y - 399) / 400;

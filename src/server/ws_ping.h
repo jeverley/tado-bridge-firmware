@@ -2,7 +2,7 @@
 #define WS_PING_H
 
 /* The WebSocket keepalive (#15, #59 owner decision 5, 2026-12-08), split
- * from src/ws.c so that the host tests can check it
+ * from src/server/ws.c so that the host tests can check it
  * (tests/host/test_ws_ping.c). Hardware independent, no state of its own.
  *
  * As the stock bridge (P8.2 capture A, sections 5 and 8) [V]: an empty

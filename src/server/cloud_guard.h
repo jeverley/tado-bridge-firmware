@@ -4,7 +4,7 @@
 /* What the bridge refuses from tado's cloud in tado mode (SERVER_MODE=tado,
  * P8.1 stage 2, #46; docs/direct-cloud-plan.md "Stage 2"). Hardware
  * independent, tested on the host (tests/host/test_cloud_guard.c);
- * src/session.c, src/members.c and src/tls.c use it only under
+ * src/server/session.c, src/members.c and src/server/tls.c use it only under
  * `#if SERVER_MODE_TADO`, and the tanoclo build does not compile it
  * (cmake/CMakeLists.txt).
  *
@@ -28,7 +28,7 @@
  *      since it applies in both server modes (owner decision 2026-12-10,
  *      relay filter); in tado mode members_downlink() applies rule 1
  *      first.
- *   3. Certificate expiry: cloud_guard_expired(), for src/tls.c. */
+ *   3. Certificate expiry: cloud_guard_expired(), for src/server/tls.c. */
 
 #include "coap.h"
 
@@ -49,7 +49,7 @@ bool cloud_guard_fw_path(const struct coap_msg *m);
 /* --- 3. Certificate expiry ---------------------------------------------------- */
 /* A certificate whose notAfter is the given UTC date and time (as mbedTLS
  * parses it: year, month 1-12, ...) has expired at now_unix, the time the
- * cloud gave in an earlier session of this boot (src/session.h
+ * cloud gave in an earlier session of this boot (src/server/session.h
  * session_unix_time()). Only expiry, not notBefore: the bridge's clock can
  * only fall behind (no RTC, the tick count wraps after 49.7 days without a
  * new time), which makes this test let more through, never less, whereas a

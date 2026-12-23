@@ -237,7 +237,7 @@ size_t link_push_peek(uint8_t *out, size_t cap);
 void   link_push_pop(void);
 
 /* As link_downlink_put(), from the message's parts: the framework hands on
- * the CoAP bytes alone (src/session.c, src/board/coord_port.c). udp_port 0:
+ * the CoAP bytes alone (src/server/session.c, src/board/coord_port.c). udp_port 0:
  * the usual. */
 bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 #endif

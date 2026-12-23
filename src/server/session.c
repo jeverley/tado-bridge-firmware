@@ -2,7 +2,7 @@
  * docs/design.md "TLS and WebSocket (#15)". What tanoclo expects, from its
  * code (tanoclo/ws-server/...):
  * - Every message is a 28-byte frame plus CoAP (lib/ws-bridge.js:11-15).
- * - The login (#59, src/session_req.h): with a credential in the identity
+ * - The login (#59, src/server/session_req.h): with a credential in the identity
  *   record, as the stock bridge, POST auth/token alone with TLV 0x0260 (the
  *   serial) and TLV 0x0007 (the credential); without one, POST auth/key and
  *   then POST auth/token, each with TLV 0x0260 only. tanoclo's auth/token
@@ -20,16 +20,16 @@
  * - GET time: 2.05 with 0D + u32le Unix seconds (lib/coap.js:503-508).
  * The bridge answers the server's own requests for it: PUT d/config,
  * b/fw (#24), POST d/I/<serial>/pair (#40, src/pair_remote.h) and
- * d/identify, d/info, d/reboot, d/rfkey as stock (#59, src/bridge_cmd.h). Once
+ * d/identify, d/info, d/reboot, d/rfkey as stock (#59, src/server/bridge_cmd.h). Once
  * ready, it reports each device it paired with POST found (#41,
  * src/pair_found.h), and sends its own uplinks as stock, GET d/<IB>/config
- * among them (#59, src/report.h, src/config_get.h). The config's TLVs are
+ * among them (#59, src/server/report.h, src/server/config_get.h). The config's TLVs are
  * only logged: nothing here or below acts on them (owner decision
  * 2026-12-09; never a channel from 0x016a).
  *
  * Tado mode (SERVER_MODE=tado, P8.1 stage 2, #46; src/server_mode.h): the
  * same session with tado's cloud, plus what tanoclo or its proxy did for
- * the bridge (src/cloud_guard.h): firmware messages get no action in either
+ * the bridge (src/server/cloud_guard.h): firmware messages get no action in either
  * direction and b/fw is not built in, so only OpenOCD or a tanoclo-mode
  * image updates the bridge; the login needs the identity record's
  * credential. The texts that name tanoclo say what the cloud's answer
@@ -110,7 +110,7 @@ _Static_assert(PAIR_REMOTE_SERIAL_MAX == STORE_ID_SERIAL_MAX,
                "every serial of an identity record gives a path segment");
 
 /* TLV field IDs (docs/server-api.md "Bridge sends"; the request's own in
- * src/session_req.h). */
+ * src/server/session_req.h). */
 #define FID_SERIAL   SESSION_FID_SERIAL
 #define FID_KEY      0x0261u
 #define FID_TOKEN    0x025Eu
@@ -163,7 +163,7 @@ static struct members members;
 static uint32_t       down_not_ours;
 
 #if SERVER_MODE_TADO
-/* What the cloud guard refused in the last minute (src/cloud_guard.h). Net
+/* What the cloud guard refused in the last minute (src/server/cloud_guard.h). Net
  * task only. */
 static uint32_t down_fw, up_fw, own_fw;
 #endif
@@ -244,7 +244,7 @@ static unsigned found_copy;
 static uint32_t found_again_ms;
 
 /* The bridge's own reports, PUT act, neighbors, err, fw/state, sen and
- * GET config (#59, src/report.h). Net task only. */
+ * GET config (#59, src/server/report.h). Net task only. */
 static struct report rep;
 /* The fw/state fields are taken from the update task's status this often. */
 #define REPORT_FW_EVERY_MS 1000u
@@ -256,7 +256,7 @@ static const char *serial(void) {
     return id ? id->serial : "";
 }
 
-/* Fresh tick, signed difference: see elapsed() in src/ws.c. */
+/* Fresh tick, signed difference: see elapsed() in src/server/ws.c. */
 static bool elapsed(TickType_t since, uint32_t ms) {
     return (int32_t)(xTaskGetTickCount() - since) > (int32_t)pdMS_TO_TICKS(ms);
 }
@@ -869,7 +869,7 @@ static void on_found_answer(const struct coap_msg *m) {
  * session_poll() then holds the uplinks back, so that the joiner's first
  * auth request never reaches the server before its report (#41 review
  * L1); relay_uplinks() holds a joiner's own uplinks while its report's
- * first copy has not gone yet (pair_found_unsent(), src/uplink_hold.h). */
+ * first copy has not gone yet (pair_found_unsent(), src/server/uplink_hold.h). */
 static bool found_poll(void) {
     uint32_t full = pair_found_full_count();
     if (full != found_full_seen) {
@@ -1011,14 +1011,14 @@ static bool found_poll(void) {
 }
 
 /* --- Control requests, d/identify, d/info, d/reboot, d/rfkey (#59) ----------- */
-/* Answered as the stock bridge answers them (src/bridge_cmd.h): a
+/* Answered as the stock bridge answers them (src/server/bridge_cmd.h): a
  * piggybacked ACK, the token echoed, option 12 = 42 (coap_reply()). All
  * stateless but the reboot, so a resent copy gets the same answer and
  * nothing more (RFC 7252 4.5). The method check of on_cmd() covers
  * d/rfkey too: a method other than GET gets 4.05 there. */
 /* GET d/rfkey (#59, owner decision 2, 2026-12-08): the network key in use,
  * as stock, to whichever server asks (tanoclo's nightly RF Key Broadcast,
- * the tado cloud); 4.04 without an active network (src/bridge_cmd.h). The
+ * the tado cloud); 4.04 without an active network (src/server/bridge_cmd.h). The
  * key is never logged, and every copy here is wiped. */
 static void on_rfkey(const struct coap_msg *m) {
     uint8_t key[BRIDGE_CMD_KEY_LEN];
@@ -1165,7 +1165,7 @@ static uint32_t report_rnd(void) {
     return rng_u32();
 }
 
-/* The stored config ETag for GET config (src/etag.h): not before the radio
+/* The stored config ETag for GET config (src/server/etag.h): not before the radio
  * task has loaded it at boot. */
 _Static_assert(CONFIG_GET_ETAG_MAX == STORE_ETAG_MAX, "the ETag record holds any ETag");
 static bool report_etag(uint8_t tag[CONFIG_GET_ETAG_MAX], uint8_t *len) {
@@ -1242,9 +1242,9 @@ static void report_poll_tx(void) {
 }
 
 /* GET config is over (#59): the ETag stored or cleared as stock
- * (src/etag.h; the radio task writes it to the flash later), one line, and
+ * (src/server/etag.h; the radio task writes it to the flash later), one line, and
  * the config's TLVs, one line each. LOG ONLY: the TLVs reach nothing but
- * the log (src/config_get.h), never the radio or its channel. */
+ * the log (src/server/config_get.h), never the radio or its channel. */
 static void on_config_answer(const struct report_out *o) {
     char etag[32] = "ETag kept";
     if (o->etag_do == REPORT_ETAG_SET) {
@@ -1400,7 +1400,7 @@ static void on_message(const uint8_t *d, size_t n) {
 #if SERVER_MODE_TADO
     if (to_us && cloud_guard_fw_path(&m)) {
         /* d/fw, fw/rq, b/fw and the like from the cloud: no answer and
-         * nothing done (src/cloud_guard.h rule 1); a CON comes again a few
+         * nothing done (src/server/cloud_guard.h rule 1); a CON comes again a few
          * times, then the cloud gives up. */
         char path[40];
         coap_path(&m, path, sizeof path);
@@ -1484,7 +1484,7 @@ static void identity_led(void) {
  * message [I] (what stock does without its cloud is not known).
  *
  * A joiner's uplinks wait while its joiner report's first copy has not
- * gone (#41 review L1, #62 review L1 and L-a, src/uplink_hold.h): only
+ * gone (#41 review L1, #62 review L1 and L-a, src/server/uplink_hold.h): only
  * that device's, at most UPLINK_HOLD_MS each, while the other devices'
  * uplinks go on. found_poll() sends a report's first copy ahead of any
  * second copy, also one in flight, so this normally takes one pass. */
@@ -1561,11 +1561,11 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
     (void)ctx;
     /* It opened under our network key: a device of our network
      * (src/members.h), and its source, link-local, is a neighbour (#59,
-     * src/report.h). */
+     * src/server/report.h). */
     report_heard(&rep, msg + 3, now_ms());
 #if SERVER_MODE_TADO
     /* A firmware request from it does not go to the cloud
-     * (src/cloud_guard.h rule 1), as the proxy did not let it through. */
+     * (src/server/cloud_guard.h rule 1), as the proxy did not let it through. */
     struct coap_msg um;
     size_t          ul = n >= FRAME_HDR ? (size_t)(msg[26] << 8 | msg[27]) : 0u;
     if (n >= FRAME_HDR && ul <= n - FRAME_HDR && coap_parse(msg + FRAME_HDR, ul, &um)
@@ -1738,8 +1738,9 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
             have_identity = false;
 #endif
         } else if (!have_server) {
-            /* src/server_cfg.c logged why. */
-            LOG("session: no server (server record refused, src/server_cfg.h): not connecting");
+            /* src/server/server_cfg.c logged why. */
+            LOG("session: no server (server record refused, src/server/server_cfg.h): not "
+                "connecting");
             have_identity = false;
         } else if (!tls) {
             have_identity = false; /* tls.c logged why */
