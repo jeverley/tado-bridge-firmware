@@ -110,7 +110,7 @@ _Static_assert(REPORT_FW_ST_PENDING == BRIDGE_IMAGE_PENDING
                    && REPORT_FW_ST_CONFIRMED == BRIDGE_IMAGE_CONFIRMED,
                "the states are sent as they are");
 
-void report_fw_from(struct report_fw *f, const struct bridge_images *in) {
+void report_fw_from(struct report_fw *f, const struct bridge_info *in) {
     memset(f, 0, sizeof *f);
     f->known    = in->known;
     f->run_ver  = report_fw_version(in->run_ver);

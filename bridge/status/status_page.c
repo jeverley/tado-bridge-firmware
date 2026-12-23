@@ -99,7 +99,7 @@ static const char *schedules(void) {
 }
 
 static int line(unsigned at, char *out, size_t max) {
-    struct status_page_image     im;
+    struct bridge_info           info;
     struct bridge_system_missing m;
     const uint8_t               *doc;
     size_t                       len;
@@ -107,20 +107,22 @@ static int line(unsigned at, char *out, size_t max) {
     if (at >= L_DEVICE) {
         return device_line((uint8_t)(at - L_DEVICE), out, max);
     }
-    board_image_get(&im);
     const bool missing = bridge_system_missing_get(&m);
     switch (at) {
         case L_TITLE:
             return snprintf(out, max, "Bridge status\n\n");
         case L_IMAGE:
-            return snprintf(out, max, "Firmware: %s, %s\n", im.build, im.server);
+            bridge_info_get(&info);
+            return snprintf(
+                out, max, "Firmware: %.*s, %s\n", (int)sizeof info.build, info.build, info.server);
         case L_UP:
+            bridge_info_get(&info);
             return snprintf(out,
                             max,
                             "Running for: %lu days %lu h %lu min\n",
-                            (unsigned long)(im.up_s / 86400u),
-                            (unsigned long)(im.up_s / 3600u % 24u),
-                            (unsigned long)(im.up_s / 60u % 60u));
+                            (unsigned long)(info.up_s / 86400u),
+                            (unsigned long)(info.up_s / 3600u % 24u),
+                            (unsigned long)(info.up_s / 60u % 60u));
         case L_SETUP:
             return snprintf(out, max, "Configuring zones: %s\n", configure());
         case L_SCHEDULES:

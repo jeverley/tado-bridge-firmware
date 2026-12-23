@@ -5,8 +5,8 @@
  * the bridge framework (docs/bridge-framework.md) needs from it, and what
  * another board has to bring (docs/bridge-interfaces.md). A server's
  * connection has its own interfaces, bridge_server.h and bridge_manage.h. On
- * this bridge they are in src/board/ and src/status/status_tcp.c. An image
- * provides those that its parts use.
+ * this bridge they are in src/board/. An image provides those that its parts
+ * use.
  *
  * "The framework's task" is the one that calls all of bridge_network.h but its
  * flash part, and runs the server's connection (net on the bridge); "the
@@ -15,7 +15,7 @@
  * waits: what takes time is asked for with one function and collected with
  * another. */
 
-#include "bridge_manage.h" /* what pairing and updates can end in, the images */
+#include "bridge_manage.h" /* what pairing and updates can end in, the bridge itself */
 #include "bridge_server.h" /* a new device, the identity's states */
 
 #include <stdbool.h>
@@ -66,7 +66,8 @@ void board_joiner_pop(void);
 bool board_joiner_is_waiting(const uint8_t ipv6[16], bool but_oldest);
 
 /* --- Pairing window ----------------------------------------------------------- */
-/* As bridge_manage.h has them. */
+/* As bridge_manage.h has them, but for one request at a time and without its
+ * tickets, which the core keeps. */
 bool board_pairing_request(bool open, uint32_t secs);
 bool board_pairing_withdraw(void);
 bool board_pairing_result_take(enum bridge_pairing_result *rc, uint32_t *secs);
@@ -78,15 +79,16 @@ enum bridge_identity_state board_identity_get(const struct store_id **out);
 bool                       board_network_key_get(uint8_t out[BRIDGE_KEY_LEN]);
 
 /* --- Updates --------------------------------------------------------------------- */
-/* As bridge_manage.h has them. */
+/* The same, for one block at a time. */
 bool   board_update_block(uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in);
 bool   board_update_is_busy(void);
 bool   board_update_result_take(enum bridge_update_result *rc, char *why, size_t cap);
 void   board_update_cancel(void);
 size_t board_update_status_get(char *out, size_t cap);
-void   board_images_get(struct bridge_images *out);
 
 /* --- The board itself ------------------------------------------------------------ */
+/* The serial, uptime and images (bridge_manage.h). */
+void board_info_get(struct bridge_info *out);
 /* At the radio's next quiet moment, so that no flash write is cut short. */
 void board_restart(void);
 /* The light that shows the server's connection. */
@@ -98,11 +100,6 @@ void board_log_write(const char *line);
  * or NULL if the bridge needs what is left for itself. */
 void *board_memory_borrow(size_t n);
 void  board_memory_give_back(void *p);
-
-/* === For the status page alone ================================================== */
-/* What the status page says of the image (status_page.h). */
-struct status_page_image;
-void board_image_get(struct status_page_image *out);
 
 /* === For the framework's model of the home alone ================================= */
 

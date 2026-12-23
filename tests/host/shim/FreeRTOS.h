@@ -20,6 +20,11 @@ size_t xPortGetMinimumEverFreeHeapSize(void);
 #define portTICK_PERIOD_MS ((TickType_t)1)
 #define pdMS_TO_TICKS(ms) ((TickType_t)(ms)) /* 1 ms a tick, as src/FreeRTOSConfig.h */
 
+typedef struct {
+    BaseType_t xOverflowCount;
+    TickType_t xTimeOnEntering;
+} TimeOut_t;
+
 #define pdFALSE ((BaseType_t)0)
 #define pdTRUE  ((BaseType_t)1)
 

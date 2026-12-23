@@ -40,7 +40,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_freqoff test_pair_found test_joiner_report test_pair_request test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
          test_cloud_guard test_members test_zone test_extui test_devlist \
-         test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
+         test_manage test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
@@ -79,6 +79,9 @@ test_pair_request_SRCS := server/pair_request.c pair_remote.c ../bridge/core/coa
 JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_remote.c pair_found.c ../tests/host/joiner_board.c \
     ../bridge/core/coap.c
 test_joiner_report_SRCS := $(JOINER_SRCS)
+# Two callers at once for the pairing window and for an update.
+test_manage_SRCS := ../bridge/core/manage.c
+test_manage_CFLAGS := -DBRIDGE_COORDINATOR=1
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
 test_uplink_hold_SRCS := ../bridge/core/uplink_hold.c $(JOINER_SRCS)
@@ -461,7 +464,7 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
 # and nothing else. Built as test_command is.
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
-# Managing the bridge is only passed on (core/manage.c): test_session has it.
+# Managing the bridge (core/manage.c) has test_manage.
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)))
 $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
@@ -512,10 +515,10 @@ $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW
 # real tool against it.
 COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
-    boot/bootctl.c ../bridge/core/coap.c)
-$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(TLS_OBJS) | $(OUT)
+    boot/bootctl.c ../bridge/core/coap.c ../bridge/core/manage.c)
+$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(FRAMEWORK_HDRS) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
 # (src/homekit/hap_crypto_mbedtls3.c, docs/homekit.md): Apple's crypto test
@@ -621,7 +624,7 @@ $(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/
 	    $(addprefix $(HK_PATCHED)/,$(HK_EVENTS_ADK)) $(HK_ADK)/External/HTTP/util_http_reader.c -o $@
 
 .SECONDEXPANSION:
-$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)
+$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h) $(FRAMEWORK_HDRS) $(AES_OBJS) | $(OUT)
 	$(CC) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \

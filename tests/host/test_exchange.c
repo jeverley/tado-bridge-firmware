@@ -13,6 +13,7 @@
 #include "messaging/exchange.h"
 #include "model/device.h"
 #include "model/zone.h"
+#include "bridge_manage.h"
 #include "status_page.h"
 
 #include "test.h"
@@ -135,9 +136,9 @@ uint32_t bridge_kvs_writes_get(void) {
     return kvs.sets;
 }
 
-/* The image's facts (src/status/status_tcp.c). */
-void board_image_get(struct status_page_image *out) {
-    *out = (struct status_page_image){
+/* What the bridge says of itself (bridge/core/manage.c). */
+void bridge_info_get(struct bridge_info *out) {
+    *out = (struct bridge_info){
         .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
 }
 

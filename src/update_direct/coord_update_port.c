@@ -5,7 +5,6 @@
 
 #include "coord_update.h"
 
-#include "fwupd_task.h"
 #include "log.h"
 #include "rng.h"
 #include "watchdog.h"
@@ -96,28 +95,6 @@ bool coord_update_port_verify(const uint8_t sig[COORD_UPDATE_SIG], const uint8_t
     return coord_update_verify(key, sig, m, n);
 }
 
-bool coord_update_port_submit(uint32_t num, bool more, const uint8_t *data, size_t len) {
-    return fwupd_task_submit(num, more, data, len, true);
-}
-
-bool coord_update_port_result(enum fwupd_rc *rc, char *why, size_t cap) {
-    return fwupd_task_result(rc, why, cap);
-}
-
-void coord_update_port_abort(void) {
-    fwupd_task_abort();
-}
-
-size_t coord_update_port_status(char *out, size_t cap) {
-    return fwupd_status_text(out, cap);
-}
-
-void coord_update_port_running(uint8_t id[FWIMG_ID_LEN]) {
-    struct fwupd_info in;
-    fwupd_info(&in);
-    memcpy(id, in.run_id, FWIMG_ID_LEN);
-}
-
 void coord_update_port_note(const char *text) {
     LOG("update: port %u: %s", (unsigned)COORD_UPDATE_TCP_PORT, text);
 }
@@ -206,10 +183,10 @@ void coord_update_port_poll(uint32_t now_ms) {
         conn.opened = true;
         coord_update_open(now_ms);
     }
-    bool end = coord_update_poll(now_ms); /* also takes the result a closed one left behind */
     if (!conn.used) {
         return;
     }
+    bool end = coord_update_poll(now_ms);
     take_rx(now_ms);
     if (end || coord_update_poll(now_ms) || conn.gone) {
         close_conn();

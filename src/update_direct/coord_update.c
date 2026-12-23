@@ -1,6 +1,8 @@
 /* The bridge's update with no server (src/update_direct/coord_update.h). */
 #include "coord_update.h"
 
+#include "bridge_manage.h"
+
 #include <string.h>
 
 #define MAGIC   "TBU1"
@@ -12,17 +14,17 @@
 static enum {
     CLOSED,
     REQUEST_DUE,
-    SUBMIT, /* buf holds a block the update task has not taken yet */
+    SUBMIT, /* buf holds a block that the bridge has not taken yet */
     WRITING,
     BLOCK_DUE,
     ENDING,
 } state;
 static uint8_t  nonce[COORD_UPDATE_NONCE];
-static uint8_t  buf[FWUPD_BLOCK];
+static uint8_t  buf[BRIDGE_UPDATE_BLOCK];
 static size_t   have, want;
 static uint32_t num, blocks, size;
 static uint32_t since_ms;
-static bool     in_task; /* the update task has a block, maybe of a connection that is gone */
+static uint32_t ticket; /* this connection's turn to send an image */
 static bool     signed_in;
 
 static void answer(enum coord_update_code code, const char *text) {
@@ -39,7 +41,7 @@ static void answer(enum coord_update_code code, const char *text) {
 
 static void drop(const char *why) {
     if (state == SUBMIT || state == WRITING || state == BLOCK_DUE) {
-        coord_update_port_abort();
+        bridge_update_cancel(ticket);
     }
     state = ENDING;
     coord_update_port_note(why);
@@ -66,19 +68,19 @@ static bool signature_ok(void) {
 }
 
 static void sign_in(const struct fwimg_hdr *h) {
-    uint8_t run[FWIMG_ID_LEN];
-    char    text[TEXT + 1u];
-    coord_update_port_running(run);
-    if (h != NULL && memcmp(h->sha256, run, sizeof run) == 0 && !signed_in) {
+    struct bridge_info info;
+    char               text[TEXT + 1u];
+    bridge_info_get(&info);
+    if (h != NULL && memcmp(h->sha256, info.run_id, sizeof info.run_id) == 0 && !signed_in) {
         signed_in = true;
         coord_update_port_note("upload.py has signed in with the owner's key");
     }
-    (void)coord_update_port_status(text, sizeof text);
+    (void)bridge_update_status_get(text, sizeof text);
     answer(COORD_UPDATE_OK, text);
     state = ENDING;
 }
 
-static void request(void) {
+static void request(uint32_t now_ms) {
     struct fwimg_hdr h;
     const uint8_t    cmd = buf[0];
     if (!signature_ok()) {
@@ -95,20 +97,24 @@ static void request(void) {
         answer(COORD_UPDATE_REFUSED, "not a request this bridge knows");
         return;
     }
-    /* Block 0 of the update task: the header, then zeros. */
+    ticket = bridge_update_begin(now_ms);
+    if (!ticket) {
+        answer(COORD_UPDATE_REFUSED, "another update is under way");
+        return;
+    }
+    /* Block 0 of the update: the header, then zeros. */
     memmove(buf, buf + CMD_N, FWIMG_HDR_LEN);
     memset(buf + FWIMG_HDR_LEN, 0, sizeof buf - FWIMG_HDR_LEN);
     size   = h.size;
-    blocks = (size + FWUPD_BLOCK - 1u) / FWUPD_BLOCK;
+    blocks = (size + BRIDGE_UPDATE_BLOCK - 1u) / BRIDGE_UPDATE_BLOCK;
     num    = 0;
     have   = sizeof buf;
     state  = SUBMIT;
 }
 
-static void submit(void) {
-    if (!in_task && coord_update_port_submit(num, num != blocks, buf, have)) {
-        in_task = true;
-        state   = WRITING;
+static void submit(uint32_t now_ms) {
+    if (bridge_update_block(ticket, now_ms, num, num != blocks, buf, have, true)) {
+        state = WRITING;
     }
 }
 
@@ -124,42 +130,38 @@ size_t coord_update_input(const uint8_t *p, size_t n, uint32_t now_ms) {
         }
         since_ms = now_ms;
         if (state == REQUEST_DUE) {
-            request();
+            request(now_ms);
         } else {
             state = SUBMIT;
         }
         if (state == SUBMIT) {
-            submit();
+            submit(now_ms);
         }
     }
     return used;
 }
 
 static void result(uint32_t now_ms) {
-    enum fwupd_rc rc;
-    char          why[96];
-    if (!in_task || !coord_update_port_result(&rc, why, sizeof why)) {
+    enum bridge_update_result rc;
+    char                      why[96];
+    if (state != WRITING || !bridge_update_result_take(ticket, &rc, why, sizeof why)) {
         return;
     }
-    in_task = false;
-    if (state != WRITING) {
-        return; /* of a connection that is gone */
-    }
-    if (rc == FWUPD_DONE) {
+    if (rc == BRIDGE_UPDATE_DONE) {
         answer(COORD_UPDATE_DONE, why);
-    } else if (rc != FWUPD_CONTINUE) {
-        coord_update_port_abort();
+    } else if (rc != BRIDGE_UPDATE_CONTINUE) {
+        bridge_update_cancel(ticket);
         answer(COORD_UPDATE_REFUSED, why);
     } else {
-        uint32_t off = num * FWUPD_BLOCK;
+        uint32_t off = num * BRIDGE_UPDATE_BLOCK;
         num++;
         have     = 0;
-        want     = size - off < FWUPD_BLOCK ? size - off : FWUPD_BLOCK;
+        want     = size - off < BRIDGE_UPDATE_BLOCK ? size - off : BRIDGE_UPDATE_BLOCK;
         since_ms = now_ms;
         state    = BLOCK_DUE;
         answer(COORD_UPDATE_OK, why);
         if (state == ENDING) {
-            coord_update_port_abort();
+            bridge_update_cancel(ticket);
         }
     }
 }
@@ -167,7 +169,7 @@ static void result(uint32_t now_ms) {
 bool coord_update_poll(uint32_t now_ms) {
     result(now_ms);
     if (state == SUBMIT) {
-        submit();
+        submit(now_ms);
     }
     if (state == REQUEST_DUE && now_ms - since_ms >= COORD_UPDATE_REQUEST_MS) {
         drop("no request within 10 s: closed");

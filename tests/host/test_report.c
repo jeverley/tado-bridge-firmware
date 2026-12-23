@@ -709,7 +709,7 @@ static void test_fw_bytes(void) {
 
 /* From the update task's status to what is sent. */
 static void image_from(struct report_fw *f, const struct fwupd_info *in, uint8_t reset) {
-    struct bridge_images im;
+    struct bridge_info im;
     image_report_from(&im, in, "abc1234", reset);
     report_fw_from(f, &im);
 }

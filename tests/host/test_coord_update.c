@@ -14,6 +14,7 @@ int fwupd_model_main(int argc, char **argv);
 #undef send
 #undef main
 
+#include "board_interface.h"
 #include "update_direct/coord_update.h"
 
 #include "mbedtls/ecdh.h"
@@ -75,34 +76,56 @@ void coord_update_port_random(uint8_t *out, size_t n) {
 bool coord_update_port_verify(const uint8_t sig[COORD_UPDATE_SIG], const uint8_t *msg, size_t n) {
     return coord_update_verify(intf + APP_OFF + KEY_AT, sig, msg, n);
 }
-bool coord_update_port_submit(uint32_t num, bool more, const uint8_t *data, size_t len) {
-    CHECK(!task.full);
+/* The board under the real bridge/core/manage.c. */
+bool board_update_block(uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in) {
+    CHECK(!task.full && signed_in);
     submits++;
     task.full = true;
     task.rc   = fwupd_block(num, more, data, len, true, clock_ms);
     snprintf(task.why, sizeof task.why, "%s", fwupd_why());
     return true;
 }
-bool coord_update_port_result(enum fwupd_rc *rc, char *why, size_t cap) {
+bool board_update_is_busy(void) {
+    return task.full;
+}
+bool board_update_result_take(enum bridge_update_result *rc, char *why, size_t cap) {
     if (!task.full || task.hold) {
         return false;
     }
-    *rc = task.rc;
+    *rc = (enum bridge_update_result)task.rc; /* the same, as src/board/core.c checks */
     snprintf(why, cap, "%s", task.why);
     task.full = false;
     return true;
 }
-void coord_update_port_abort(void) {
+void board_update_cancel(void) {
     aborts++;
     fwupd_abort();
 }
-size_t coord_update_port_status(char *out, size_t cap) {
+size_t board_update_status_get(char *out, size_t cap) {
     return fwupd_status_text(out, cap);
 }
-void coord_update_port_running(uint8_t id[FWIMG_ID_LEN]) {
+void board_info_get(struct bridge_info *out) {
     struct fwupd_info in;
     fwupd_info(&in);
-    memcpy(id, in.run_id, FWIMG_ID_LEN);
+    memset(out, 0, sizeof *out);
+    memcpy(out->run_id, in.run_id, FWIMG_ID_LEN);
+}
+void board_restart(void) {}
+bool board_pairing_request(bool open, uint32_t secs) {
+    (void)open;
+    (void)secs;
+    return false;
+}
+bool board_pairing_withdraw(void) {
+    return false;
+}
+bool board_pairing_result_take(enum bridge_pairing_result *rc, uint32_t *secs) {
+    (void)rc;
+    (void)secs;
+    return false;
+}
+bool board_pairing_is_open(void) {
+    return false;
 }
 void coord_update_port_note(const char *text) {
     if (sock >= 0) {
@@ -334,6 +357,19 @@ static void test_limits(void) {
     CHECK_EQ(answered(), -1);
     CHECK(!coord_update_poll(clock_ms));
     CHECK_EQ(answered(), COORD_UPDATE_OK);
+    coord_update_closed();
+    CHECK_EQ(aborts, 3);
+    /* Another sender has the turn: refused at once, and nothing of it lost. */
+    uint32_t other = bridge_update_begin(clock_ms);
+    CHECK(other != 0);
+    s = submits;
+    CHECK_EQ(ask('U', h), COORD_UPDATE_REFUSED);
+    CHECK(coord_update_poll(clock_ms));
+    coord_update_closed();
+    CHECK(bridge_update_is_held(other));
+    CHECK(submits == s && aborts == 3u);
+    bridge_update_cancel(other);
+    CHECK_EQ(ask('U', h), COORD_UPDATE_OK);
     /* The connection fails under an answer. */
     CHECK_EQ(coord_update_input(img_b, 1024, clock_ms), 1024);
     send_fails = true;

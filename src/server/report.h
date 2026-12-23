@@ -372,9 +372,9 @@ size_t report_build(uint8_t       *out,
  * (511.63) above 16383, so the word stays positive as an int16. */
 uint16_t report_fw_version(uint32_t fw_version);
 
-/* The fields from what the bridge says of its images (bridge_images_get()). */
-struct bridge_images;
-void report_fw_from(struct report_fw *f, const struct bridge_images *in);
+/* The fields from what the bridge says of its images (bridge_info_get()). */
+struct bridge_info;
+void report_fw_from(struct report_fw *f, const struct bridge_info *in);
 
 /* The fw/state payload, in stock's order; 0x014c = 1 if first. Its length. */
 size_t report_fw_payload(const struct report_fw *f, bool first, uint8_t out[REPORT_FW_PAYLOAD_MAX]);

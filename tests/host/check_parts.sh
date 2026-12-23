@@ -2,8 +2,8 @@
 # The parts of the bridge framework that an image chooses
 # (docs/bridge-interfaces.md "Choosing them"): each is compiled as in an image,
 # and what it leaves for others to provide is held against what it may use.
-# The core needs the board alone, so an image without the model links. The
-# status page adds one function of the board, and nothing needs the page.
+# The core needs the board alone, so an image without the model links. Nothing
+# needs the status page.
 #   ./check_parts.sh <scratch dir> [repository]
 set -euo pipefail
 T="$1"
@@ -48,11 +48,8 @@ for p in core model page none none_page; do
     x=$(others $p)
     [ -z "$x" ] || bad "$p needs more than the board:" $x
 done
-if grep -q '^board_image_get$' "$T/model.needs" "$T/none.needs"; then
-    bad "only the status page may use board_image_get()"
-fi
 board core 25
 board model 34
-board page 35
+board page 34
 [ "$fail" = 0 ] && echo "check_parts: each choice of parts needs the board alone"
 exit "$fail"

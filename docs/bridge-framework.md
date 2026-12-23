@@ -175,7 +175,6 @@ void board_random_get(uint8_t *out, size_t n); /* cryptographic quality */
 
 /* --- For people -------------------------------------------------------------- */
 void board_log_write(const char *line); /* no serial, key or home number is in it */
-void board_image_get(struct status_page_image *out); /* build, server, uptime */
 ```
 
 A message to a device goes to the core, which checks that the device is one of the home's and hands it to `board_message_send()`.
@@ -190,7 +189,7 @@ How the 33 became 13 at step 1:
 | `zone_model_port_command`, `coord_schedule_port_write` | 2 | None: both only choose between functions of the framework |
 | `zone_feed_port_send`, `_random` | 2 | 2 |
 | `zone_feed_port_offline`, a log line | 1 | 1, `board_log_write`, which also takes the other log lines |
-| `status_page_port_image` | 1 | 1 |
+| `status_page_port_image` | 1 | 1, and none since `bridge_manage.h` says it (`bridge-interfaces.md`, step 4) |
 | `coord_update_port_*` | 9 | None: updates stay in the firmware |
 
 ## What a board calls

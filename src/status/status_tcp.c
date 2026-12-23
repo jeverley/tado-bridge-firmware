@@ -1,4 +1,4 @@
-/* The status page's TCP port and the image's facts on the bridge
+/* The status page's TCP port on the bridge
  * (bridge/include/status_page.h). As src/update_direct/coord_update_port.c, lwIP's
  * callbacks only record what happened, and the net task's pass does the
  * work.
@@ -11,11 +11,7 @@
 
 #include "status_page.h"
 
-#include "build_id.h"
 #include "log.h"
-
-#include "board_interface.h"
-#include "server_mode.h"
 
 #include "lwip/tcp.h"
 
@@ -32,7 +28,6 @@ static struct {
     uint32_t                   since_ms;
     bool                       used, timed, asked, header, gone;
 } page;
-static uint64_t up_ms;
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
     (void)arg;
@@ -130,16 +125,11 @@ static bool send_some(void) {
 }
 
 void status_page_poll(uint32_t now_ms) {
-    static bool     started;
-    static uint32_t last_ms;
+    static bool started;
     if (!started) {
         started = true;
-        last_ms = now_ms;
-        up_ms   = now_ms;
         open_port();
     }
-    up_ms += now_ms - last_ms; /* the tick count starts again after 49 days */
-    last_ms = now_ms;
     if (!page.used) {
         return;
     }
@@ -152,12 +142,4 @@ void status_page_poll(uint32_t now_ms) {
     } else if (page.asked && send_some()) {
         close_page(false);
     }
-}
-
-void board_image_get(struct status_page_image *out) {
-    out->build  = build_id;
-    out->up_s   = (uint32_t)(up_ms / 1000u);
-    out->server = SERVER_MODE_NONE   ? "with no server"
-                  : SERVER_MODE_TADO ? "beside tado's cloud"
-                                     : "beside its own server";
 }

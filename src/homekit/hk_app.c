@@ -1,6 +1,7 @@
 /* HomeKit on the net task (src/local_protocol.h): the platform, the accessory
  * server's storage and the bridge accessory. */
 #include "bridge.h"
+#include "bridge_manage.h"
 #include "local_protocol.h"
 
 #include "hap_crypto_port.h"
@@ -19,7 +20,6 @@
 
 #include "crc32.h"
 #include "devlist.h"
-#include "identity.h"
 #include "log.h"
 #include "lwip/netif.h"
 #include "net.h"
@@ -293,10 +293,11 @@ void local_protocol_boot(void) {
         watchdog_checkin(WDG_NET);
         vTaskDelay(pdMS_TO_TICKS(10));
     }
-    const struct store_id *id = identity();
-    snprintf(serial, sizeof serial, "%s", id ? id->serial : "unknown");
+    struct bridge_info info;
+    bridge_info_get(&info);
+    snprintf(serial, sizeof serial, "%s", info.serial[0] ? info.serial : "unknown");
     snprintf(name, sizeof name, "tado Internet Bridge %s", serial);
-    snprintf(firmware, sizeof firmware, "%u", (unsigned)FW_VERSION);
+    snprintf(firmware, sizeof firmware, "%lu", (unsigned long)info.run_ver);
 
     for (size_t i = 0; i < HK_IP_SESSIONS; i++) {
         sessions[i] = (HAPIPSession){

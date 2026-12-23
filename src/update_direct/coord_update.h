@@ -5,7 +5,7 @@
  * "Updating the bridge"): tools/update/upload.py connects over the home
  * network and proves with a signature that it is the owner's. What it
  * sends goes to the update task as a server's blocks would
- * (src/fwupd_task.h), so the slots, the checks, the install and the
+ * (bridge/include/bridge_manage.h), so the slots, the checks, the install and the
  * rollback are the ones of src/fwupd.h.
  *
  * One TCP connection at a time, all in turn:
@@ -24,12 +24,12 @@
  * (coord_update_signed_in(), src/server/session.h session_ready()): one that could
  * not be updated any more is not kept.
  *
- * Hardware independent: the connection, the signature check and the update
- * task are behind the port below (coord_update_port.c). Host test
+ * Hardware independent: the connection and the signature check are
+ * behind the port below (coord_update_port.c). Host test
  * tests/host/test_coord_update.c, with the real tool, update logic and
  * bootloader. Net task only. */
 
-#include "fwupd.h"
+#include "fwimg.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -40,7 +40,7 @@
 #define COORD_UPDATE_SIG   64u
 
 #define COORD_UPDATE_CMD_UPDATE  'U'
-#define COORD_UPDATE_CMD_SIGN_IN 'S' /* answered with fwupd_status_text() */
+#define COORD_UPDATE_CMD_SIGN_IN 'S' /* answered with bridge_update_status_get() */
 
 enum coord_update_code {
     COORD_UPDATE_OK      = 0,
@@ -78,12 +78,6 @@ bool coord_update_port_send(const uint8_t *p, size_t n); /* all of it, or false 
 void coord_update_port_random(uint8_t *out, size_t n);
 /* coord_update_verify() with the public key this image was built with. */
 bool coord_update_port_verify(const uint8_t sig[COORD_UPDATE_SIG], const uint8_t *m, size_t n);
-/* src/fwupd_task.h, and the text of fwupd_status_text(). */
-bool   coord_update_port_submit(uint32_t num, bool more, const uint8_t *data, size_t len);
-bool   coord_update_port_result(enum fwupd_rc *rc, char *why, size_t cap);
-void   coord_update_port_abort(void);
-size_t coord_update_port_status(char *out, size_t cap);
-void   coord_update_port_running(uint8_t id[FWIMG_ID_LEN]);
-void   coord_update_port_note(const char *text); /* for the log */
+void coord_update_port_note(const char *text); /* for the log */
 
 #endif

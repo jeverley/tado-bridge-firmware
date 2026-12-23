@@ -178,6 +178,7 @@ static TickType_t time_tick;
  * hands the update task a block (src/fwupd_task.h fwupd_task_submit()). */
 static struct {
     bool     pending;
+    uint32_t ticket; /* the server's turn to send an image */
     uint16_t mid;
     uint8_t  token[8], tkl;
     uint32_t num;
@@ -195,6 +196,7 @@ static struct {
 #define PAIR_WAIT_MS 10000u
 static struct {
     bool                    pending;
+    uint32_t                ticket;
     struct pair_request_key key;
     TickType_t              t0;
 } pr;
@@ -258,8 +260,8 @@ static void set_phase(enum phase p) {
          * marked; the uploader starts again at block 0), and a block in
          * work gets no answer. The own report in flight is dropped; what
          * was due stays due. */
-        bridge_update_cancel();
 #if !SERVER_MODE_TADO
+        bridge_update_cancel(fw.ticket);
         fw.pending = false;
 #endif
         report_session(&rep, false, now_ms());
@@ -592,7 +594,7 @@ static const uint8_t fw_code[] = {
 static void fw_poll(void) {
     enum bridge_update_result rc;
     char                      why[96];
-    if (!bridge_update_result_take(&rc, why, sizeof why)) {
+    if (!bridge_update_result_take(fw.ticket, &rc, why, sizeof why)) {
         return;
     }
     if (fw.pending && phase == P_READY) {
@@ -646,13 +648,22 @@ static void on_fw(const struct coap_msg *m) {
             m->mid, m->token, m->tkl, COAP_UNAVAILABLE, false, "busy with the block before");
         return;
     }
+    if (!bridge_update_is_held(fw.ticket)) {
+        fw.ticket = bridge_update_begin(now_ms());
+        if (!fw.ticket) {
+            (void)fw_answer(
+                m->mid, m->token, m->tkl, COAP_UNAVAILABLE, false, "another update is under way");
+            return;
+        }
+    }
     fw.mid  = m->mid;
     fw.tkl  = m->tkl;
     fw.num  = num;
     fw.more = more;
     fw.szx  = szx;
     memcpy(fw.token, m->token, m->tkl);
-    fw.pending = bridge_update_block(num, more, m->payload, m->payload_len, phase == P_READY);
+    fw.pending = bridge_update_block(
+        fw.ticket, now_ms(), num, more, m->payload, m->payload_len, phase == P_READY);
     if (!fw.pending) {
         (void)fw_answer(m->mid, m->token, m->tkl, COAP_UNAVAILABLE, false, "update task busy");
     }
@@ -746,15 +757,16 @@ static void on_pair(const struct coap_msg *m) {
                      pair_answer(m->mid, m->token, m->tkl, was));
             return;
         }
-        if (how == PAIR_REQUEST_NEW && bridge_pairing_request(open, dur)) {
+        const uint32_t ticket = how == PAIR_REQUEST_NEW ? bridge_pairing_request(open, dur) : 0;
+        if (ticket) {
             pr.pending = true;
+            pr.ticket  = ticket;
             pr.key     = k;
             pr.t0      = xTaskGetTickCount();
             return; /* answered by pair_poll() */
         }
-        /* Another request is in work (or, never expected, the slot is not
-         * empty without one): no ACK, so the server sends it again after
-         * its retry interval (src/server/pair_request.h, pair_request_sort()). */
+        /* Another request is in work, the server's or another caller's: no ACK, so the server sends
+         * it again after its retry interval (src/server/pair_request.h, pair_request_sort()). */
         LOG("session: POST pair (mid %04x, dur %lu s) while another is in work: no ACK, the "
             "server resends it",
             (unsigned)m->mid,
@@ -784,9 +796,9 @@ static void pair_poll(void) {
     if (!pr.pending) {
         return;
     }
-    if (bridge_pairing_result_take(&rc, &secs)) {
+    if (bridge_pairing_result_take(pr.ticket, &rc, &secs)) {
         pair_request_seen_add(&pr_seen, &pr.key, rc, secs, now_ms());
-    } else if (elapsed(pr.t0, PAIR_WAIT_MS) && bridge_pairing_withdraw()) {
+    } else if (elapsed(pr.t0, PAIR_WAIT_MS) && bridge_pairing_withdraw(pr.ticket)) {
         rc = BRIDGE_PAIRING_NO_RADIO; /* never acted on: not remembered */
     } else {
         return; /* in work (once taken it always ends, within about a second) */
@@ -1164,11 +1176,11 @@ static void report_poll_tx(void) {
     static bool     fw_once;
     uint32_t        t = now_ms();
     if (!fw_once || t - fw_at >= REPORT_FW_EVERY_MS) {
-        struct bridge_images im;
-        struct report_fw     f;
+        struct bridge_info im;
+        struct report_fw   f;
         fw_once = true;
         fw_at   = t;
-        bridge_images_get(&im);
+        bridge_info_get(&im);
         report_fw_from(&f, &im);
         report_fw(&rep, &f);
     }

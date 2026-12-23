@@ -10,6 +10,7 @@ BaseType_t xTaskNotifyWait(uint32_t clear_on_entry,
                            uint32_t *bits,
                            TickType_t ticks);
 TickType_t xTaskGetTickCount(void);
+void vTaskSetTimeOutState(TimeOut_t *t);
 
 #define taskENTER_CRITICAL() ((void)0) /* one thread in the tests */
 #define taskEXIT_CRITICAL()  ((void)0)

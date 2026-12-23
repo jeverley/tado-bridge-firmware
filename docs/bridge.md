@@ -68,7 +68,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `bridge_network.h`, `.c` | What the firmware calls: a device's message, a pass, the flash's jobs, a reset. The same calls with a server and with none (`bridge-framework.md`) | The model; with no server the coordinator |
 | `bridge_server.h` | Where a server's connection plugs in; the calls are in `core/` (`bridge-framework.md`, "A server") | |
 | `board_interface.h` | What a board provides (`bridge-interfaces.md`) | |
-| `bridge_manage.h` | The pairing window, updates, the images and a restart; the calls are in `core/manage.c` | |
+| `bridge_manage.h` | The pairing window, updates, what the bridge is and a restart, for more than one caller; the calls are in `core/manage.c` | |
 | `core/` | In every image: the relay, the home's devices, a new device's held messages, managing the bridge (`bridge-interfaces.md`) | `board_interface.h` |
 | `core/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
 | `command.c` | What becomes of a command and of the schedules' writes, by `BRIDGE_SEND` and the server mode | The model; with no server the coordinator |

@@ -11,6 +11,7 @@
 #include "fwupd_task.h"
 #include "heap_borrow.h"
 #include "identity.h"
+#include "image_desc.h"
 #include "image_report.h"
 #include "link.h"
 #include "log.h"
@@ -19,6 +20,7 @@
 #include "pair_remote.h"
 #include "radio.h"
 #include "relay.h"
+#include "server_mode.h"
 #include "watchdog.h"
 
 #include "FreeRTOS.h"
@@ -219,11 +221,25 @@ size_t board_update_status_get(char *out, size_t cap) {
 
 /* fwupd_info() copies the update task's status in a short critical section
  * (src/fwupd_task.c). */
-void board_images_get(struct bridge_images *out) {
+void board_info_get(struct bridge_info *out) {
     struct fwupd_info in;
     fwupd_info(&in);
     image_report_from(out, &in, build_id, watchdog_stock_reset_code(watchdog_reset_csr()));
+    out->run_ver = image_desc.fw_version; /* also before the update task has looked */
+    /* Their number too, as the tick count starts again after 49 days. */
+    TimeOut_t t;
+    vTaskSetTimeOutState(&t);
+    out->up_s   = (uint32_t)((((uint64_t)(uint32_t)t.xOverflowCount << 32) + t.xTimeOnEntering)
+                             * portTICK_PERIOD_MS / 1000u);
+    out->server = SERVER_MODE_NONE   ? "with no server"
+                  : SERVER_MODE_TADO ? "beside tado's cloud"
+                                     : "beside its own server";
+    const struct store_id *id;
+    if (board_identity_get(&id) == BRIDGE_IDENTITY_READY && id) {
+        strncpy(out->serial, id->serial, sizeof out->serial - 1u); /* cleared above */
+    }
 }
+_Static_assert(BRIDGE_INFO_SERIAL_MAX == STORE_ID_SERIAL_MAX + 1u, "the identity's");
 
 /* --- Bridge ---------------------------------------------------------------------------- */
 void board_restart(void) {

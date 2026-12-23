@@ -13,12 +13,15 @@
  * process of its own, as after a restart. Built for tanoclo and for tado's
  * cloud, each with and without a model that reads along. */
 #include "board.h"
+#include "board_interface.h"
+#include "bridge_manage.h"
 #include "build_id.h"
 #include "coap.h"
 #include "devlist.h"
 #include "fwupd_task.h"
 #include "heap_borrow.h"
 #include "identity.h"
+#include "image_desc.h"
 #include "link.h"
 #include "log.h"
 #include "pair_found.h"
@@ -62,6 +65,9 @@ static const uint8_t C[16]   = {0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0x1B, 0xC5, 
 static uint32_t now = 1000;
 TickType_t      xTaskGetTickCount(void) {
     return now;
+}
+void vTaskSetTimeOutState(TimeOut_t *t) {
+    *t = (TimeOut_t){.xOverflowCount = 1, .xTimeOnEntering = xTaskGetTickCount()};
 }
 uint32_t rng_u32(void) {
     static uint32_t x = 12345;
@@ -470,6 +476,7 @@ void fwupd_info(struct fwupd_info *out) {
 size_t fwupd_status_text(char *buf, size_t cap) {
     return (size_t)snprintf(buf, cap, "run 0123 boot none");
 }
+const struct fwimg_desc image_desc = {.fw_version = 7};
 const char build_id[BUILD_ID_LEN + 1u] = "abcdef0";
 uint32_t   watchdog_reset_csr(void) {
     return WDG_CSR_SFTRSTF;
@@ -1162,6 +1169,46 @@ static void case_pairing_window_refused(void) {
     CHECK_EQ(answered(0x45)->m.code, COAP_CONTENT);
 }
 
+/* A second caller, as HomeKit could be: each gets its own outcome. */
+static void case_pairing_window_two(void) {
+    enum bridge_pairing_result rc;
+    uint32_t                   secs;
+    sign_in();
+    uint32_t t = bridge_pairing_request(true, 60);
+    CHECK(t != 0);
+    server_asks(COAP_POST, 0x46, PAIR, SECS_0, 6);
+    run(100);
+    CHECK_EQ(asked_pairing, 1);
+    CHECK_EQ(answers(0x46), 0); /* it waits: the server repeats it */
+    radio_takes(true, BRIDGE_PAIRING_OPENED, 60);
+    run(100);
+    CHECK_EQ(answers(0x46), 0);
+    server_asks(COAP_POST, 0x46, PAIR, SECS_0, 6);
+    run(100);
+    CHECK_EQ(asked_pairing, 2); /* though the other has not collected yet */
+    radio_takes(false, BRIDGE_PAIRING_CLOSED, 0);
+    run(100);
+    CHECK_EQ(answered(0x46)->m.code, COAP_CONTENT);
+    CHECK(bridge_pairing_result_take(t, &rc, &secs));
+    CHECK(rc == BRIDGE_PAIRING_OPENED && secs == 60);
+}
+
+/* What the bridge says of itself. */
+static void case_info(void) {
+    struct bridge_info in;
+    now += 5000;
+    bridge_info_get(&in);
+    CHECK(strcmp(in.serial, SERIAL) == 0);
+    CHECK_EQ(in.up_s, (uint32_t)(((1ull << 32) + xTaskGetTickCount()) / 1000u));
+    CHECK(in.known && in.run_ver == 7 && memcmp(in.build, build_id, BRIDGE_BUILD_LEN) == 0);
+    CHECK(strcmp(in.server, SERVER_MODE_TADO ? "beside tado's cloud" : "beside its own server")
+          == 0);
+    id_state = IDENTITY_NONE;
+    bridge_info_get(&in);
+    CHECK_EQ(in.serial[0], 0);
+    id_state = IDENTITY_OK;
+}
+
 /* --- Requests for the bridge itself ----------------------------------------------------------------- */
 static void case_network_key(void) {
     const uint8_t *v;
@@ -1309,6 +1356,36 @@ static void case_update(void) {
     block_done(FWUPD_CONTINUE);
     CHECK_EQ(answers(0x88), 0);
 }
+
+/* Another sender has the turn: the server's block is refused, and gets
+ * through once that one is done or has fallen silent. */
+static void case_update_two(void) {
+    enum bridge_update_result rc;
+    char                      why[16];
+    static const uint8_t      data[4];
+    sign_in();
+    uint32_t t = bridge_update_begin(now);
+    CHECK(t != 0);
+    block(0x90, 0, true, 1024);
+    pass();
+    CHECK_EQ(answered(0x90)->m.code, COAP_UNAVAILABLE);
+    CHECK_EQ(upd.blocks, 0);
+    CHECK(bridge_update_block(t, now, 0, true, data, sizeof data, true));
+    block_done(FWUPD_CONTINUE);
+    CHECK_EQ(answers(0x90), 1);
+    CHECK(bridge_update_result_take(t, &rc, why, sizeof why) && rc == BRIDGE_UPDATE_CONTINUE);
+    reconnect(); /* the server's end is not the other's */
+    CHECK(bridge_update_is_held(t));
+    CHECK_EQ(upd.aborts, 0);
+    run(BRIDGE_UPDATE_SILENT_MS);
+    block(0x91, 0, true, 1024);
+    pass();
+    CHECK(!bridge_update_is_held(t));
+    CHECK_EQ(upd.aborts, 1);
+    CHECK_EQ(upd.blocks, 2);
+    block_done(FWUPD_CONTINUE);
+    CHECK_EQ(answered(0x91)->m.code, COAP_CONTINUE);
+}
 #endif
 
 /* --- The bridge's own reports ----------------------------------------------------------------------------- */
@@ -1423,6 +1500,11 @@ static const struct {
 #endif
     {"reports", case_reports},
     {"config", case_config},
+    {"two open the pairing window", case_pairing_window_two},
+    {"what the bridge says of itself", case_info},
+#if !SERVER_MODE_TADO
+    {"two send an update", case_update_two},
+#endif
 };
 
 /* With a number: that case alone, with the session's log. */

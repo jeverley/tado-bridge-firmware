@@ -190,8 +190,8 @@ void board_log_write(const char *line) {
     CHECK(strstr(line, "123456789") == NULL && strstr(line, "424242") == NULL);
     snprintf(logged + at, sizeof logged - at, "%s\n", line);
 }
-void board_image_get(struct status_page_image *out) {
-    *out = (struct status_page_image){.build = "abc1234", .server = "in a test"};
+void bridge_info_get(struct bridge_info *out) {
+    *out = (struct bridge_info){.build = "abc1234", .server = "in a test"};
 }
 
 /* --- Messages ----------------------------------------------------------------- */

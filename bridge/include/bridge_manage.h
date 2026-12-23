@@ -1,15 +1,15 @@
 #ifndef BRIDGE_MANAGE_H
 #define BRIDGE_MANAGE_H
 
-/* Managing the bridge: the pairing window, updates, the images on it and a
- * restart. For whoever asks: a server today, a local protocol later
- * (docs/bridge-interfaces.md). Each caller turns the outcomes into its own
- * protocol's answers, and lets only those through who may ask.
+/* Managing the bridge: the pairing window, updates, what the bridge is and a
+ * restart. For whoever asks: a server's connection, the owner's update tool,
+ * a local protocol (docs/bridge-interfaces.md). Each caller turns the outcomes
+ * into its own protocol's answers, and lets only those through who may ask.
  *
- * One caller at a time so far: a second one could take the first one's outcome.
- * Step 4 of the plan changes that. The framework's task alone. None of these
- * waits: what takes time is asked for with one function and collected with
- * another. */
+ * What takes time is asked for with one function and collected with another;
+ * none of them waits. Asking gives a ticket, never 0, and only that ticket
+ * collects the outcome or takes the request back: so two callers never get
+ * each other's. The framework's task alone. */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -33,13 +33,14 @@ enum bridge_pairing_result {
     BRIDGE_PAIRING_RESULT_COUNT,
 };
 /* Opens the window for secs, or for as long as the bridge allows, or closes
- * it. False if a request is in work. A request that the radio has taken always
- * ends with a result. */
-bool bridge_pairing_request(bool open, uint32_t secs);
+ * it. 0 if the radio still has a request: ask again. One that the radio has
+ * taken always ends with a result. */
+uint32_t bridge_pairing_request(bool open, uint32_t secs);
 /* True if the radio had not taken it: it then never happens. */
-bool bridge_pairing_withdraw(void);
-/* Once per request. secs: how long the window stays open. */
-bool bridge_pairing_result_take(enum bridge_pairing_result *rc, uint32_t *secs);
+bool bridge_pairing_withdraw(uint32_t ticket);
+/* Once per request. secs: how long the window stays open. A result that is not
+ * collected holds nobody up. It is kept until two later requests were made. */
+bool bridge_pairing_result_take(uint32_t ticket, enum bridge_pairing_result *rc, uint32_t *secs);
 bool bridge_pairing_is_open(void);
 
 /* --- Updating the bridge -------------------------------------------------------------- */
@@ -55,12 +56,32 @@ enum bridge_update_result {
     BRIDGE_UPDATE_TOO_LARGE,
     BRIDGE_UPDATE_FAILED, /* the flash failed */
 };
-/* The next block, copied. signed_in: the caller's own connection is good. */
-bool bridge_update_block(uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in);
+/* One sender at a time. A ticket for all blocks of an image, 0 while another
+ * sender has the turn. The turn ends when the image is whole, when it is
+ * cancelled, or when another sender asks after BRIDGE_UPDATE_SILENT_MS without
+ * a block: what was received is then dropped. */
+#define BRIDGE_UPDATE_SILENT_MS 120000u
+uint32_t bridge_update_begin(uint32_t now_ms);
+/* The ticket still has the turn. */
+bool bridge_update_is_held(uint32_t ticket);
+/* The next block, copied. signed_in: the caller's own connection is good.
+ * False without the turn, or while the block before is in work. */
+bool bridge_update_block(uint32_t       ticket,
+                         uint32_t       now_ms,
+                         uint32_t       num,
+                         bool           more,
+                         const uint8_t *data,
+                         size_t         len,
+                         bool           signed_in);
+/* A block is in work, maybe of a sender that is gone. */
 bool bridge_update_is_busy(void);
-bool bridge_update_result_take(enum bridge_update_result *rc, char *why, size_t cap);
+/* Once per block. */
+bool bridge_update_result_take(uint32_t                   ticket,
+                               enum bridge_update_result *rc,
+                               char                      *why,
+                               size_t                     cap);
 /* The sender has gone: what was received is dropped. */
-void bridge_update_cancel(void);
+void bridge_update_cancel(uint32_t ticket);
 /* A line of text for whoever sends an image. */
 size_t bridge_update_status_get(char *out, size_t cap);
 
@@ -71,15 +92,21 @@ size_t bridge_update_status_get(char *out, size_t cap);
 #define BRIDGE_IMAGE_ACTIVE    (1u << 2) /* it runs */
 #define BRIDGE_IMAGE_CONFIRMED (1u << 3) /* it ran well, and is not under test */
 #define BRIDGE_BUILD_LEN       7u
-struct bridge_images {
+#define BRIDGE_INFO_SERIAL_MAX 17u /* with its NUL */
+#define BRIDGE_IMAGE_ID_LEN    16u
+struct bridge_info {
+    char        serial[BRIDGE_INFO_SERIAL_MAX]; /* "" if the bridge has no identity */
+    const char *server;                         /* for people: "with no server" */
+    uint32_t    up_s;                           /* since it last started */
+    uint8_t     reset;                          /* why it did, in tado's codes */
+    /* The images: the running one, the one to install, the one before. */
     bool     known;                       /* the two in flash have been read */
-    uint32_t run_ver, cand_ver, prev_ver; /* the running one, the one to install, the one before;
-                                           * 0 with no state */
-    uint8_t run_st, cand_st, prev_st;
-    char    build[BRIDGE_BUILD_LEN]; /* the commit it is built from, no end mark */
-    uint8_t reset;                   /* why it last started, in tado's codes */
+    uint32_t run_ver, cand_ver, prev_ver; /* 0 with no state */
+    uint8_t  run_st, cand_st, prev_st;
+    uint8_t  run_id[BRIDGE_IMAGE_ID_LEN]; /* the first bytes of its SHA-256 */
+    char     build[BRIDGE_BUILD_LEN];     /* the commit it is built from, no end mark */
 };
-void bridge_images_get(struct bridge_images *out);
+void bridge_info_get(struct bridge_info *out);
 /* At the radio's next quiet moment, so that no flash write is cut short. */
 void bridge_restart(void);
 

@@ -5,13 +5,14 @@
 
 #include <string.h>
 
+_Static_assert(BRIDGE_IMAGE_ID_LEN == FWIMG_ID_LEN, "the image's id");
 _Static_assert(FWUPD_SLOT_CAND == 0u && FWUPD_SLOT_PREV == 1u, "the slots' order");
 
 static bool same_id(const uint8_t a[FWIMG_ID_LEN], const uint8_t b[FWIMG_ID_LEN]) {
     return memcmp(a, b, FWIMG_ID_LEN) == 0;
 }
 
-void image_report_from(struct bridge_images    *f,
+void image_report_from(struct bridge_info      *f,
                        const struct fwupd_info *in,
                        const char              *build,
                        uint8_t                  reset) {
@@ -46,6 +47,7 @@ void image_report_from(struct bridge_images    *f,
     f->cand_st  = st[FWUPD_SLOT_CAND];
     f->prev_ver = ver[FWUPD_SLOT_PREV];
     f->prev_st  = st[FWUPD_SLOT_PREV];
+    memcpy(f->run_id, in->run_id, sizeof f->run_id);
     memcpy(f->build, build, BRIDGE_BUILD_LEN);
     f->reset = reset;
 }

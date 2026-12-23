@@ -249,7 +249,7 @@ static void task(void *arg) {
     log_slots();
     for (;;) {
         if (restart_req) {
-            LOG("update: restart asked for (server's d/reboot)");
+            LOG("update: restart asked for");
             restart(); /* does not return */
         }
         if (abort_req) {
@@ -262,6 +262,10 @@ static void task(void *arg) {
             }
         }
         if (stage == SUBMITTED) {
+            BARRIER();
+            if (abort_req) {
+                continue; /* came before the block, which may be another sender's */
+            }
             block();
             continue;
         }
