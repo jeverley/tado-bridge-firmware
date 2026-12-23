@@ -7,12 +7,11 @@
  * the only lwIP context). */
 #include "net.h"
 
-#if LOCAL_FRAMEWORK
-#include "local/local.h"
-#include "local/model/local_keep.h"
-#include "local/model/local_learn.h"
-#include "local/model/zone_feed.h"
-#include "status/status_page.h"
+#if BRIDGE_FRAMEWORK
+#include "bridge_network.h"
+#include "devlist.h"
+#include "local_protocol.h"
+#include "status/status_tcp.h"
 #endif
 
 #include "board.h"
@@ -25,10 +24,6 @@
 #include "rng.h"
 #include "server_cfg.h"
 #include "server_mode.h"
-#if SERVER_MODE_NONE
-#include "local/coordinator/coord_schedule.h"
-#include "local/coordinator/coord_zones.h"
-#endif
 #include "session.h"
 #include "watchdog.h"
 
@@ -413,7 +408,7 @@ static void address_check(void) {
         leds();
         if (have_addr) {
             log_address();
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
             local_protocol_address_changed();
 #endif
             /* With no server there is no name to look up. */
@@ -506,19 +501,20 @@ void net_wake(void) {
 }
 #endif
 
-#if LOCAL_FRAMEWORK
-/* The devices' zone pushes to the bridge, for the local model, and the
- * commands that are due again. With no server the bridge also reads the
- * zones it does not know (src/local/model/zone_feed.h zone_feed_poll()). */
-static void zone_pushes(void) {
+#if BRIDGE_FRAMEWORK
+/* The devices' zone pushes to the bridge, then all that the framework does
+ * by itself (bridge/include/bridge_network.h). */
+static void bridge_pass(void) {
     uint8_t  b[LINK_PUSH_MAX];
     size_t   n;
-    uint32_t now_s = xTaskGetTickCount() / configTICK_RATE_HZ;
+    uint32_t now = (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
     while ((n = link_push_peek(b, sizeof b)) != 0) {
-        zone_feed_push(b, b + LINK_PUSH_HDR, n - LINK_PUSH_HDR, now_s);
+        bridge_push_receive(b, b + LINK_PUSH_HDR, n - LINK_PUSH_HDR, now);
         link_push_pop();
     }
-    zone_feed_poll(now_s, SERVER_MODE_NONE != 0);
+    if (devlist_ready()) {
+        bridge_poll(now);
+    }
 }
 #endif
 
@@ -541,24 +537,11 @@ void net_task_run(void) {
     board_led(LED_POWER, true); /* back to steady on */
 
     mac_choose(); /* before netif_add() copies it and enc28j60_init() writes it */
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
     /* After the identity and before the network: a protocol's work on the
      * first start then has the heap to itself. */
     local_protocol_boot();
-    unsigned kept = local_keep_boot();
-#if SERVER_MODE_NONE
-    coord_zones_boot();
-    coord_schedule_boot();
-#endif
-    if (kept & LOCAL_KEEP_LOADED_LAYOUT) {
-        LOG("local: layout of the last run loaded");
-    }
-    if (kept & LOCAL_KEEP_LOADED_ZONES) {
-        LOG("local: zone kinds of the last run loaded");
-    }
-    if (kept & LOCAL_KEEP_LOADED_LEARN) {
-        LOG("local: what was learned in the last run loaded");
-    }
+    bridge_boot();
 #endif
     lwip_init();
     netif_add(&eth, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4, NULL, eth_netif_init, netif_input);
@@ -587,11 +570,11 @@ void net_task_run(void) {
          * take hundreds of ms each, and the lower-priority housekeeping task,
          * which kicks the watchdog, must get the CPU in between. */
         TickType_t wait = more ? 0 : (session_busy ? 1 : pdMS_TO_TICKS(POLL_MS));
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
         /* The local protocol's next timer, if sooner. */
-        uint32_t local_wait = local_protocol_next_ms();
-        if (local_wait < wait) {
-            wait = (TickType_t)local_wait;
+        uint32_t bridge_wait = local_protocol_next_ms();
+        if (bridge_wait < wait) {
+            wait = (TickType_t)bridge_wait;
         }
 #endif
         (void)xTaskNotifyWait(0, UINT32_MAX, &bits, wait);
@@ -642,16 +625,14 @@ void net_task_run(void) {
         sys_check_timeouts();
         address_check();
         session_poll(link_up && have_addr && dns_state == DNS_DONE, &server_ip, &session_busy);
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
         /* Whoever keeps sending keeps this task awake, and housekeeping below
          * it from the watchdog. */
         watchdog_make_room(WDG_NET, 1000);
         /* After lwIP's input and timers: their events are recorded, and
          * the local protocol takes them now. */
         more |= local_protocol_poll(&eth, link_up && have_addr);
-        zone_pushes();
-        local_keep_poll(xTaskGetTickCount());
-        local_port_learn_log(xTaskGetTickCount());
+        bridge_pass();
         status_page_poll(xTaskGetTickCount());
 #endif
 

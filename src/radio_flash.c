@@ -21,12 +21,9 @@
 #include "network.h"
 #include "watchdog.h"
 
-#if LOCAL_FRAMEWORK
-#include "local/local.h"
-#include "local/model/local_kvs.h"
-#endif
-#if SERVER_MODE_NONE
-#include "local/coordinator/schedule_store.h"
+#if BRIDGE_FRAMEWORK
+#include "bridge_network.h"
+#include "local_protocol.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -124,8 +121,8 @@ bool radio_update_op(struct fwupd_op *op) {
 bool flash_ready; /* flash_boot() succeeded: the records may be read and written */
 
 /* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
- * and the counter log, keep the identity, restart. With the local framework
- * the zones and all that belongs to them go first (src/local/model/local_keep.h),
+ * and the counter log, keep the identity, restart. With the bridge framework
+ * the zones and all that belongs to them go first (bridge/storage/snapshot.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were
  * used and 8 s at worst). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
@@ -134,30 +131,24 @@ bool flash_ready; /* flash_boot() succeeded: the records may be read and written
  * ("network: no network record"), or whatever survived a failed one. */
 #define FACTORY_LOG_MS 200u /* time for the debugger to read the last RTT lines */
 
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
 /* How long the net task has to clear the local protocol's keys before the
  * radio task does it: the net task looks at every pass of its loop. */
-#define LOCAL_RESET_WAIT_MS 1000u
+#define BRIDGE_RESET_WAIT_MS 1000u
 
-/* The local protocol's keys and pairings go (src/local/local.h,
- * local_protocol_reset_request()). With everything, the zones, the time
- * zone and what was learned about the devices go too. */
-static bool local_clear(bool everything) {
+/* The local protocol's keys and pairings go (src/local_protocol.h). With
+ * everything, the zones, their schedules, the time zone and what was learned
+ * about the devices go too. */
+static bool bridge_clear(bool everything) {
     LOG("reset: clearing the local protocol's pairings%s",
         everything ? ", the zones and what was learned about the devices" : "");
     local_protocol_reset_request(everything);
-    for (unsigned waited = 0; !local_kvs_reset_applied() && waited < LOCAL_RESET_WAIT_MS;
+    for (unsigned waited = 0; !bridge_kvs_reset_is_applied() && waited < BRIDGE_RESET_WAIT_MS;
          waited += 10u) {
         vTaskDelay(pdMS_TO_TICKS(10));
         watchdog_checkin(WDG_RADIO);
     }
-    if (!local_kvs_reset_applied()) {
-        /* The net task is stuck; the bridge restarts next, so it never
-         * reads the arena again. */
-        LOG("reset: the net task did not answer; clearing them here");
-        local_kvs_reset_apply(xTaskGetTickCount());
-    }
-    return local_kvs_reset_finish(xTaskGetTickCount());
+    return bridge_reset(everything, xTaskGetTickCount());
 }
 #endif
 
@@ -167,7 +158,7 @@ void local_reset(void) {
         LOG("HomeKit reset: flash not ready at boot: nothing erased");
         return;
     }
-    bool ok = local_clear(false);
+    bool ok = bridge_clear(false);
     LOG("HomeKit reset: %s; restarting",
         ok ? "done" : "FAILED (the record was not rewritten); hold the button again");
     vTaskDelay(pdMS_TO_TICKS(FACTORY_LOG_MS));
@@ -185,12 +176,8 @@ void factory_reset(void) {
     bool ok = true;
     /* The network last: after a power cut before it the devices are still
      * paired, and holding the button again finishes the reset. */
-#if SERVER_MODE_NONE
-    LOG("factory reset: erasing the zones' schedules");
-    ok = schedule_store_erase_all();
-#endif
-#if LOCAL_FRAMEWORK
-    ok = local_clear(true) && ok;
+#if BRIDGE_FRAMEWORK
+    ok = bridge_clear(true);
 #endif
     ok = network_factory_reset() && ok;
     LOG("factory reset: %s; restarting",
@@ -381,54 +368,3 @@ void mx25r_port_radio_serve(void) {
     }
     serving = false;
 }
-
-#if LOCAL_FRAMEWORK
-/* The local framework's record (src/local/model/local_kvs.h): loaded at boot,
- * written at a quiet moment LOCAL_KVS_SETTLE_MS after it last changed. A write is
- * one sector erase and a record of at most 2 KB, as long as a device list
- * write (#22: the receiver is served throughout, the coordinator held).
- * Only sizes are logged: a local protocol keeps its keys there. */
-void local_flash_boot(bool flash_ok) {
-    struct local_kvs_boot_info i;
-    local_kvs_boot(flash_ok, &i);
-    if (!i.flash) {
-        LOG("local: flash not ready: what is learned is lost at the next restart");
-    } else if (i.found) {
-        LOG("local: record seq %lu, %u bytes", (unsigned long)i.seq, (unsigned)i.used);
-    } else {
-        LOG("local: no record at 0x10E000/0x10F000");
-    }
-}
-
-void local_flash_run(uint32_t now_ms) {
-    uint32_t              seq = 0;
-    enum local_kvs_run_rc rc  = local_kvs_run(now_ms, &seq);
-    if (rc == LOCAL_KVS_WROTE) {
-        LOG("local: record seq %lu written, %u bytes",
-            (unsigned long)seq,
-            (unsigned)local_kvs_used());
-    } else if (rc == LOCAL_KVS_FLASH_FAIL) {
-        LOG("local: record write FAILED; tried again later");
-    }
-    /* LOCAL_KVS_SAME: the change was undone, nothing was written.
-     * LOCAL_KVS_CHANGED: it changed meanwhile; the next quiet moment
-     * writes it, not logged. */
-}
-#endif
-
-#if SERVER_MODE_NONE
-void schedule_flash_boot(bool flash_ok) {
-    unsigned n = 0;
-    schedule_store_boot(flash_ok);
-    for (unsigned i = 0; i < SCHEDULE_STORE_SLOTS; i++) {
-        n += schedule_store_zone(i) != SCHEDULE_STORE_NONE;
-    }
-    LOG("schedules: %u in the flash%s", n, flash_ok ? "" : " (not ready: none can be kept)");
-}
-
-void schedule_flash_run(void) {
-    if (schedule_store_run()) {
-        LOG("schedules: record written");
-    }
-}
-#endif

@@ -1,0 +1,362 @@
+/* What the firmware calls on the framework (bridge/include/bridge_network.h). */
+#include "bridge_network.h"
+
+#include "bridge_internal.h"
+#include "bridge_port.h"
+#include "bridge_server.h"
+
+#include "messaging/exchange.h"
+#include "model/system.h"
+#include "storage/kvs.h"
+#include "storage/snapshot.h"
+#if BRIDGE_COORDINATOR
+#include "coap.h"
+#include "coordinator/request.h"
+#include "coordinator/schedule.h"
+#include "coordinator/utc_clock.h"
+#include "coordinator/zone_config.h"
+#include "model/device_slot.h"
+#include "storage/schedule_store.h"
+#endif
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+/* --- For its own files --------------------------------------------------------- */
+void bridge_log(const char *fmt, ...) {
+    char    line[BRIDGE_LOG_MAX];
+    va_list ap;
+    va_start(ap, fmt);
+    (void)vsnprintf(line, sizeof line, fmt, ap);
+    va_end(ap);
+    port_log_write(line);
+}
+
+static uint32_t at_ms, at_s, whole_ms; /* whole_ms: the ms that at_s stands for */
+
+static void clock_at(uint32_t now_ms) {
+    if (bridge_is_older(now_ms, whole_ms)) {
+        return; /* a time from before the last call's: 49 days on, if taken as later */
+    }
+    const uint32_t s = (now_ms - whole_ms) / 1000u;
+    at_ms            = now_ms;
+    at_s += s;
+    whole_ms += s * 1000u;
+}
+
+uint32_t bridge_ms_get(void) {
+    return at_ms;
+}
+
+uint32_t bridge_seconds_get(void) {
+    return at_s;
+}
+
+/* --- The framework's task ------------------------------------------------------ */
+static uint32_t own_answers; /* the last minute's */
+
+void bridge_boot(void) {
+    const unsigned kept = snapshot_load();
+#if BRIDGE_COORDINATOR
+    zone_config_boot();
+    schedule_boot();
+#endif
+    if (kept & SNAPSHOT_LOADED_LAYOUT) {
+        bridge_log("bridge: layout of the last run loaded");
+    }
+    if (kept & SNAPSHOT_LOADED_ZONES) {
+        bridge_log("bridge: zone kinds of the last run loaded");
+    }
+    if (kept & SNAPSHOT_LOADED_SYSTEM) {
+        bridge_log("bridge: system configuration of the last run loaded");
+    }
+}
+
+void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
+    clock_at(now_ms);
+    exchange_push_receive(ipv6, coap, len, bridge_seconds_get());
+}
+
+#if !BRIDGE_COORDINATOR
+static const struct bridge_server *server;
+
+void bridge_server_set(const struct bridge_server *s) {
+    server = s;
+}
+
+bool bridge_server_receive(const uint8_t  ipv6[16],
+                           uint16_t       udp_port,
+                           const uint8_t *coap,
+                           size_t         len) {
+    exchange_downlink_receive(ipv6, coap, len);
+    return port_message_send(ipv6 + 8, udp_port, coap, len);
+}
+#endif
+
+#if BRIDGE_COORDINATOR
+/* The last minute's, for the log. */
+static uint32_t answered[REQUEST_KINDS], not_queued, documents;
+_Static_assert(REQUEST_ANSWER_MAX <= ZONE_CONFIG_ANSWER_MAX, "every answer fits");
+_Static_assert(ZONE_CONFIG_ANSWER_MAX <= PORT_SEND_MAX, "and can be sent");
+
+static void log_answer(enum request_kind k, const struct coap_msg *m) {
+    char path[48];
+    switch (k) {
+        case REQUEST_SIGN_IN:
+            bridge_log("coord: a device signed in (mid %04x)", (unsigned)m->mid);
+            break;
+        case REQUEST_NO_DOCUMENT:
+            request_path_format(m, path, sizeof path);
+            bridge_log(
+                "coord: GET %s (mid %04x) from a device that holds none, or lost its place: 5.03. "
+                "It is in no zone, or its zone cannot be set up here",
+                path,
+                (unsigned)m->mid);
+            break;
+        case REQUEST_UNKNOWN:
+            request_path_format(m, path, sizeof path);
+            bridge_log("coord: NOT KNOWN: code 0.%02u %s (mid %04x, %u bytes): 4.04",
+                       (unsigned)(m->code & 31u),
+                       path,
+                       (unsigned)m->mid,
+                       (unsigned)m->payload_len);
+            break;
+        default:
+            break;
+    }
+}
+
+/* The model reads what the framework tells a device as it would a server's. */
+static void reply(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
+    if (port_message_send(ipv6 + 8, 0, coap, len)) {
+        exchange_downlink_receive(ipv6, coap, len);
+    } else {
+        not_queued++; /* the device repeats its request */
+    }
+}
+
+static void answer(const uint8_t ipv6[16], const struct coap_msg *m, uint32_t now_ms) {
+    uint8_t   out[ZONE_CONFIG_ANSWER_MAX];
+    size_t    len;
+    const int slot = device_slot_find(ipv6 + 8);
+    if (slot >= 0 && zone_config_document_answer((uint8_t)slot, m, out, &len)) {
+        documents++;
+        reply(ipv6, out, len);
+        return;
+    }
+    uint32_t                t;
+    const bool              timed = utc_clock_get(now_ms, &t);
+    const enum request_kind k     = request_answer(ipv6 + 8, m, timed ? &t : NULL, out, &len);
+    answered[k]++;
+    log_answer(k, m);
+    if (len != 0) {
+        reply(ipv6, out, len);
+    }
+}
+
+bool bridge_clock_set(uint32_t unix_s, uint32_t now_ms) {
+    return utc_clock_set(unix_s, now_ms);
+}
+
+bool bridge_clock_get(uint32_t now_ms, uint32_t *unix_s) {
+    return utc_clock_get(now_ms, unix_s);
+}
+#endif
+
+bool bridge_uplink_receive(
+    const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms) {
+    clock_at(now_ms);
+#if BRIDGE_COORDINATOR
+    struct coap_msg m;
+    if (!coap_parse(coap, len, &m)) {
+        bridge_log("coord: a device's message is not CoAP (%u bytes)", (unsigned)len);
+        return true;
+    }
+    (void)udp_port; /* the answer goes back to it */
+#endif
+    if (exchange_reply_receive(ipv6, coap, len, bridge_seconds_get())) {
+        own_answers++;
+        return true;
+    }
+    exchange_uplink_receive(ipv6, coap, len, bridge_seconds_get());
+#if BRIDGE_COORDINATOR
+    answer(ipv6, &m, now_ms);
+    return true;
+#else
+    return server == NULL || server->send(ipv6, udp_port, coap, len);
+#endif
+}
+
+static void system_log(uint32_t now_ms) {
+    struct bridge_system_missing m;
+    char                         a[28], b[28];
+    if (!system_missing_is_due(now_ms, &m)) {
+        return;
+    }
+    if (!bridge_system_missing_get(&m)) {
+        bridge_log("system: %u devices, nothing missing for running with no server", m.devices);
+        return;
+    }
+    /* The home's number itself is not logged: it names the owner's home. */
+    bridge_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s",
+               m.devices,
+               m.home ? "yes" : "no",
+               m.circuit_long ? "yes (longer than can be kept)"
+               : m.circuit    ? "yes"
+                              : "no",
+               m.source ? "yes" : "no",
+               m.hot_water ? "yes" : "no");
+    system_slots_format(m.zone, a, sizeof a);
+    system_slots_format(m.measuring, b, sizeof b);
+    bridge_log("system: missing: zone of devices %s; measuring device of zone slots %s", a, b);
+    system_slots_format(m.offset, a, sizeof a);
+    system_slots_format(m.interface, b, sizeof b);
+    bridge_log("system: missing: offset of devices %s; boiler interface of devices %s", a, b);
+}
+
+void bridge_poll(uint32_t now_ms) {
+    clock_at(now_ms);
+#if BRIDGE_COORDINATOR
+    uint32_t   t;
+    const bool timed = utc_clock_get(now_ms, &t);
+    zone_config_poll(now_ms);
+    schedule_poll(now_ms, timed ? &t : NULL);
+#endif
+    exchange_poll(bridge_seconds_get(), BRIDGE_COORDINATOR);
+    snapshot_poll(now_ms);
+    system_log(now_ms);
+}
+
+void bridge_minute_log(void) {
+#if BRIDGE_COORDINATOR
+    bridge_log("coord: 60 s: sign-ins %lu, time %lu (not known yet %lu), reports %lu, "
+               "unchanged %lu, no document %lu, zone reads %lu, dial %lu, window %lu, not "
+               "known %lu",
+               (unsigned long)answered[REQUEST_SIGN_IN],
+               (unsigned long)answered[REQUEST_TIME],
+               (unsigned long)answered[REQUEST_NO_TIME],
+               (unsigned long)answered[REQUEST_REPORT],
+               (unsigned long)answered[REQUEST_KEEP],
+               (unsigned long)answered[REQUEST_NO_DOCUMENT],
+               (unsigned long)answered[REQUEST_ZONE_STATE],
+               (unsigned long)answered[REQUEST_DIAL],
+               (unsigned long)answered[REQUEST_WINDOW],
+               (unsigned long)answered[REQUEST_UNKNOWN]);
+    bridge_log("coord: 60 s: answers not sent (queue full) %lu, answers to the bridge's own "
+               "commands %lu; time %s",
+               (unsigned long)not_queued,
+               (unsigned long)own_answers,
+               utc_clock_is_known() ? "known" : "NOT KNOWN");
+    const struct exchange_counts *z = exchange_counts();
+    bridge_log("coord: zones since the start: pushes read %lu, states asked for %lu, told %lu; "
+               "commands sent again %lu, given up %lu",
+               (unsigned long)z->pushes,
+               (unsigned long)z->asked,
+               (unsigned long)z->told,
+               (unsigned long)z->resent,
+               (unsigned long)z->given_up);
+    unsigned n_due = 0;
+    for (uint64_t due = zone_config_due_get(); due != 0; due &= due - 1u) {
+        n_due++;
+    }
+    bridge_log("coord: 60 s: documents and states sent %lu; devices still to read theirs %u",
+               (unsigned long)documents,
+               n_due);
+    const struct schedule_counts w = schedule_counts();
+    bridge_log("coord: schedules %u, time zone %s; since the start: scheduled targets %s %lu, "
+               "flash failures %lu",
+               w.schedules,
+               schedule_time_zone_is_known() ? "set" : "NOT SET",
+               BRIDGE_SEND ? "written" : "due but not sent (built with BRIDGE_SEND=0)",
+               (unsigned long)w.targets,
+               (unsigned long)w.failed);
+    memset(answered, 0, sizeof answered);
+    not_queued = documents = 0;
+#else
+    if (own_answers != 0) {
+        bridge_log("bridge: 60 s: answers to the bridge's own pushes, kept from the server %lu",
+                   (unsigned long)own_answers);
+    }
+#endif
+    own_answers = 0;
+}
+
+/* --- The flash's task ---------------------------------------------------------- */
+/* Only sizes are logged of the key-value store: a local protocol keeps its
+ * keys there. */
+void bridge_flash_boot(bool flash_ok) {
+    struct kvs_boot_info i;
+#if BRIDGE_COORDINATOR
+    unsigned n = 0;
+    schedule_store_boot(flash_ok);
+    for (unsigned k = 0; k < SCHEDULE_STORE_SLOTS; k++) {
+        n += schedule_store_zone_get(k) != SCHEDULE_STORE_NONE;
+    }
+    bridge_log("schedules: %u in the flash%s", n, flash_ok ? "" : " (not ready: none is kept)");
+#endif
+    kvs_boot(flash_ok, &i); /* last: the framework's task waits for it */
+    if (!i.flash) {
+        bridge_log("bridge: flash not ready: what is learned is lost at the next restart");
+    } else if (i.found) {
+        bridge_log("bridge: record seq %lu, %u bytes", (unsigned long)i.seq, (unsigned)i.used);
+    } else {
+        bridge_log("bridge: no record in the flash");
+    }
+}
+
+bool bridge_flash_is_due(uint32_t now_ms) {
+#if BRIDGE_COORDINATOR
+    if (schedule_store_is_due()) {
+        return true;
+    }
+#endif
+    return kvs_is_due(now_ms);
+}
+
+/* The key-value store: one sector erase and a record of at most 2 KB. */
+static void record_run(uint32_t now_ms) {
+    uint32_t              seq = 0;
+    const enum kvs_run_rc rc  = kvs_run(now_ms, &seq);
+    if (rc == KVS_WROTE) {
+        bridge_log("bridge: record seq %lu written, %u bytes",
+                   (unsigned long)seq,
+                   (unsigned)kvs_used_get());
+    } else if (rc == KVS_FLASH_FAIL) {
+        bridge_log("bridge: record write FAILED; tried again later");
+    }
+    /* KVS_SAME: the change was undone, nothing was written.
+     * KVS_CHANGED: it changed meanwhile; the next quiet moment writes
+     * it, not logged. */
+}
+
+void bridge_flash_run(uint32_t now_ms) {
+    if (kvs_is_due(now_ms)) {
+        record_run(now_ms);
+        return;
+    }
+#if BRIDGE_COORDINATOR
+    if (schedule_store_run()) {
+        bridge_log("schedules: record written");
+    }
+#endif
+}
+
+bool bridge_reset(bool everything, uint32_t now_ms) {
+    bool ok = true;
+    if (!bridge_kvs_reset_is_applied()) {
+        /* The framework's task is stuck; the bridge restarts next, so it
+         * never reads the arena again. */
+        bridge_log("reset: the framework's task did not answer; clearing them here");
+        bridge_kvs_reset_apply(now_ms);
+    }
+#if BRIDGE_COORDINATOR
+    if (everything) {
+        bridge_log("reset: erasing the zones' schedules");
+        ok = schedule_store_erase();
+    }
+#else
+    (void)everything; /* no schedules are kept here */
+#endif
+    return kvs_reset_finish(now_ms) && ok;
+}

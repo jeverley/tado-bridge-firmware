@@ -1,29 +1,29 @@
-/* Host test of a HomeKit write over the bridge's own port
- * (src/local/local_port.c): with LOCAL_SEND=0 the controller gets an error
- * and reads the old value back; with 1 the command goes out. The stand-ins
- * are those of test_hk_accessories.c and test_local_port.c, without the
- * former's port. */
-#define zone_model_port_command    unused_port_command
-#define zone_model_port_serial     unused_port_serial
-#define zone_model_port_set_serial unused_port_set_serial
-#define main                       hk_accessories_main
+/* Host test of a HomeKit write through bridge/command.c: with BRIDGE_SEND=0
+ * the controller gets an error and reads the old value back; with 1 the
+ * command goes out. The stand-ins are those of test_hk_accessories.c and
+ * test_command.c, without the former's of the framework. */
+#define command_send           unused_command_send
+#define device_slot_serial_get unused_serial_get
+#define device_slot_serial_set unused_serial_set
+#define main                   hk_accessories_main
 #include "test_hk_accessories.c"
-#undef zone_model_port_command
-#undef zone_model_port_serial
-#undef zone_model_port_set_serial
+#undef command_send
+#undef device_slot_serial_get
+#undef device_slot_serial_set
 #undef main
 
-#define main local_port_main
-#include "test_local_port.c"
+#define main command_main
+#include "test_command.c"
 #undef main
 
 int main(void) {
-    const bool     sends = LOCAL_SEND;
+    const bool     sends = BRIDGE_SEND;
     const HAPError want  = sends ? kHAPError_None : kHAPError_InvalidState;
-    zone_model_reset();
-    CHECK(zone_model_room_add(5, "Office") == zone_model_slot(0));
-    zone_model_device_set(7, 5, ZONE_KIND_VALVE); /* a room is shown once it has a device */
-    CHECK(zone_model_set_setpoint(5, 2000) && zone_model_set_mode(5, true));
+    zone_reset();
+    device_reset();
+    CHECK(zone_add(5, "Office") == bridge_zone_slot_get(0));
+    device_zone_set(7, 5, BRIDGE_KIND_VALVE); /* a room is shown once it has a device */
+    CHECK(zone_target_set(5, 2000) && zone_mode_set(5, true));
 
     const HAPAccessory                *z = &hk_zone_accessories[0];
     const HAPService                  *svc;

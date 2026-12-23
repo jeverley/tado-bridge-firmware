@@ -1,9 +1,9 @@
 /* The zone, device and hot water accessories (src/homekit/hk_device_db.h).
- * Values come from src/local/model/zone_model.h; nothing is cached here. */
+ * Values come from bridge/include/bridge.h; nothing is cached here. */
 #include "hk_device_db.h"
 
+#include "bridge.h"
 #include "hk_db.h"
-#include "local/local.h"
 
 #include <string.h>
 
@@ -71,38 +71,38 @@ static const HAPUUID demand_type = {{0x52,
     }
 
 int hk_device_db_dev(const HAPAccessory *a) {
-    return a->aid >= HK_AID_DEVICE0 && a->aid < HK_AID_DEVICE(2u * ZONE_DEVICES_MAX)
-               ? (int)((a->aid - HK_AID_DEVICE0) % ZONE_DEVICES_MAX)
+    return a->aid >= HK_AID_DEVICE0 && a->aid < HK_AID_DEVICE(2u * BRIDGE_DEVICES_MAX)
+               ? (int)((a->aid - HK_AID_DEVICE0) % BRIDGE_DEVICES_MAX)
                : -1;
 }
 
 int hk_device_db_zone(const HAPAccessory *a) {
-    return a->aid >= HK_AID_ZONE0 && a->aid < HK_AID_ZONE(2u * ZONE_ROOMS_MAX)
-               ? (int)((a->aid - HK_AID_ZONE0) % ZONE_ROOMS_MAX)
+    return a->aid >= HK_AID_ZONE0 && a->aid < HK_AID_ZONE(2u * BRIDGE_ZONES_MAX)
+               ? (int)((a->aid - HK_AID_ZONE0) % BRIDGE_ZONES_MAX)
                : -1;
 }
 
 /* The device of the accessory, if the model shows it. */
-static const struct zone_device *device_of(const HAPAccessory *a) {
+static const struct bridge_device *device_of(const HAPAccessory *a) {
     int dev = hk_device_db_dev(a);
-    return dev >= 0 && zone_view_device_shown((uint8_t)dev) ? zone_model_device((uint8_t)dev)
+    return dev >= 0 && bridge_device_is_shown((uint8_t)dev) ? bridge_device_get((uint8_t)dev)
                                                             : NULL;
 }
 
 /* The room of a zone accessory, if the model shows it under the
  * accessory's generation: an accessory left over from the slot's other
  * zone finds nothing. */
-static const struct zone_room *room_of(const HAPAccessory *a) {
+static const struct bridge_zone *room_of(const HAPAccessory *a) {
     int i = hk_device_db_zone(a);
-    if (i < 0 || !zone_view_room_shown((size_t)i)) {
+    if (i < 0 || !bridge_zone_is_shown((size_t)i)) {
         return NULL;
     }
-    const struct zone_room *r = zone_model_slot((size_t)i);
-    return r->gen == (a->aid >= HK_AID_ZONE(ZONE_ROOMS_MAX) ? 1u : 0u) ? r : NULL;
+    const struct bridge_zone *r = bridge_zone_slot_get((size_t)i);
+    return r->gen == (a->aid >= HK_AID_ZONE(BRIDGE_ZONES_MAX) ? 1u : 0u) ? r : NULL;
 }
 
 static uint8_t zone_of(const HAPAccessory *a) {
-    const struct zone_room *r = room_of(a);
+    const struct bridge_zone *r = room_of(a);
     return r ? r->zone : 0; /* 0: no such zone, the command fails */
 }
 
@@ -123,16 +123,16 @@ HAPError hk_db_device_name_read(HAPAccessoryServerRef                    *s,
                                 void                                     *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r != NULL) {
         return copy(r->name, value, max);
     }
     int dev = hk_device_db_dev(rq->accessory);
-    if (dev < 0 || !zone_view_device_shown((uint8_t)dev)) {
+    if (dev < 0 || !bridge_device_is_shown((uint8_t)dev)) {
         return kHAPError_InvalidState;
     }
-    char name[ZONE_DEVICE_NAME_MAX];
-    zone_view_device_name((uint8_t)dev, name, sizeof name);
+    char name[BRIDGE_DEVICE_NAME_MAX];
+    bridge_device_name_get((uint8_t)dev, name, sizeof name);
     return copy(name, value, max);
 }
 
@@ -150,7 +150,7 @@ HAPError hk_db_device_model_read(HAPAccessoryServerRef                    *s,
     if (dev < 0) {
         return kHAPError_InvalidState;
     }
-    return copy(zone_view_device_model((uint8_t)dev), value, max);
+    return copy(bridge_device_model_get((uint8_t)dev), value, max);
 }
 
 HAPError hk_db_device_serial_read(HAPAccessoryServerRef                    *s,
@@ -160,8 +160,8 @@ HAPError hk_db_device_serial_read(HAPAccessoryServerRef                    *s,
                                   void                                     *ctx) {
     (void)s;
     (void)ctx;
-    char                    sn[32];
-    const struct zone_room *r = room_of(rq->accessory);
+    char                      sn[32];
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r != NULL) {
         return hk_device_db_port_zone_serial(r->zone, sn, sizeof sn) ? copy(sn, value, max)
                                                                      : kHAPError_InvalidState;
@@ -170,7 +170,7 @@ HAPError hk_db_device_serial_read(HAPAccessoryServerRef                    *s,
      * named itself; until then the port's. */
     int dev = hk_device_db_dev(rq->accessory);
     if (dev < 0
-        || (!zone_model_device_serial((uint8_t)dev, sn, sizeof sn)
+        || (!bridge_device_serial_get((uint8_t)dev, sn, sizeof sn)
             && !hk_device_db_port_serial((uint8_t)dev, sn, sizeof sn))) {
         return kHAPError_InvalidState;
     }
@@ -184,7 +184,7 @@ static HAPError read_current_state(HAPAccessoryServerRef                   *s,
                                    void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -199,7 +199,7 @@ static HAPError read_target_state(HAPAccessoryServerRef                   *s,
                                   void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -218,13 +218,13 @@ static HAPError write_target_state(HAPAccessoryServerRef                    *s,
     /* Auto is to follow the schedule (docs/schedules.md): refused for a room with
      * none. */
     if (v == kHAPCharacteristicValue_TargetHeatingCoolingState_Auto) {
-        return zone_model_command(zone_of(rq->accessory), ZONE_CMD_RESUME, 0)
+        return bridge_command_send(zone_of(rq->accessory), BRIDGE_COMMAND_RESUME, 0)
                    ? kHAPError_None
                    : kHAPError_InvalidState;
     }
-    return zone_model_command(zone_of(rq->accessory),
-                              ZONE_CMD_MODE,
-                              v == kHAPCharacteristicValue_TargetHeatingCoolingState_Heat)
+    return bridge_command_send(zone_of(rq->accessory),
+                               BRIDGE_COMMAND_MODE,
+                               v == kHAPCharacteristicValue_TargetHeatingCoolingState_Heat)
                ? kHAPError_None
                : kHAPError_InvalidState;
 }
@@ -243,14 +243,14 @@ static float within(int32_t v100, float min, float max) {
 }
 
 /* The room's temperature is its measuring device's, or the zone's own or
- * a member's until the owner is known (zone_view_room_temp_from()). */
+ * a member's until the owner is known (bridge_zone_temp_source_get()). */
 static HAPError read_current_temp(HAPAccessoryServerRef                   *s,
                                   const HAPFloatCharacteristicReadRequest *rq,
                                   float                                   *v,
                                   void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -264,11 +264,11 @@ static HAPError read_target_temp(HAPAccessoryServerRef                   *s,
                                  void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
-    *v = within(r->setpoint_c100, SETPOINT_MIN, SETPOINT_MAX);
+    *v = within(r->target_c100, SETPOINT_MIN, SETPOINT_MAX);
     return kHAPError_None;
 }
 
@@ -279,7 +279,7 @@ static HAPError write_target_temp(HAPAccessoryServerRef                    *s,
     (void)s;
     (void)ctx;
     int32_t c100 = (int32_t)(v * 100.0f + (v >= 0 ? 0.5f : -0.5f));
-    return zone_model_command(zone_of(rq->accessory), ZONE_CMD_SETPOINT, c100)
+    return bridge_command_send(zone_of(rq->accessory), BRIDGE_COMMAND_TARGET, c100)
                ? kHAPError_None
                : kHAPError_InvalidState;
 }
@@ -312,7 +312,7 @@ static HAPError read_humidity(HAPAccessoryServerRef                   *s,
                               void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -327,7 +327,7 @@ static HAPError read_demand(HAPAccessoryServerRef                   *s,
                             void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_room *r = room_of(rq->accessory);
+    const struct bridge_zone *r = room_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -342,7 +342,7 @@ static const uint8_t *const current_state_values[] = {
 static const uint8_t *const target_state_values[] = {
     &(const uint8_t){kHAPCharacteristicValue_TargetHeatingCoolingState_Off},
     &(const uint8_t){kHAPCharacteristicValue_TargetHeatingCoolingState_Heat},
-#if LOCAL_CONFIGURABLE /* else a server has the schedules */
+#if BRIDGE_CONFIGURABLE /* else a server has the schedules */
     &(const uint8_t){kHAPCharacteristicValue_TargetHeatingCoolingState_Auto},
 #endif
     NULL};
@@ -450,7 +450,7 @@ static HAPError read_dev_temp(HAPAccessoryServerRef                   *s,
                               void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_device *d = device_of(rq->accessory);
+    const struct bridge_device *d = device_of(rq->accessory);
     if (d == NULL) {
         return kHAPError_InvalidState;
     }
@@ -464,7 +464,7 @@ static HAPError read_dev_humidity(HAPAccessoryServerRef                   *s,
                                   void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_device *d = device_of(rq->accessory);
+    const struct bridge_device *d = device_of(rq->accessory);
     if (d == NULL) {
         return kHAPError_InvalidState;
     }
@@ -512,7 +512,7 @@ static const HAPService humidity_sensor = {
 
 /* --- Battery ---------------------------------------------------------------------- */
 /* The level from the device's battery voltage, the low status from it and
- * from a valve's motor (src/local/model/zone_model.h, "Battery"). */
+ * from a valve's motor (bridge/include/bridge.h, "Battery"). */
 static HAPError read_level(HAPAccessoryServerRef                   *s,
                            const HAPUInt8CharacteristicReadRequest *rq,
                            uint8_t                                 *v,
@@ -522,7 +522,7 @@ static HAPError read_level(HAPAccessoryServerRef                   *s,
     if (device_of(rq->accessory) == NULL) {
         return kHAPError_InvalidState;
     }
-    *v = zone_model_device_battery_pct((uint8_t)hk_device_db_dev(rq->accessory));
+    *v = bridge_device_battery_get((uint8_t)hk_device_db_dev(rq->accessory));
     return kHAPError_None;
 }
 
@@ -543,12 +543,12 @@ static HAPError read_low(HAPAccessoryServerRef                   *s,
                          void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct zone_device *d = device_of(rq->accessory);
+    const struct bridge_device *d = device_of(rq->accessory);
     if (d == NULL) {
         return kHAPError_InvalidState;
     }
-    *v = (d->flags & ZONE_DEV_LOW) ? kHAPCharacteristicValue_StatusLowBattery_Low
-                                   : kHAPCharacteristicValue_StatusLowBattery_Normal;
+    *v = (d->flags & BRIDGE_DEVICE_LOW) ? kHAPCharacteristicValue_StatusLowBattery_Low
+                                        : kHAPCharacteristicValue_StatusLowBattery_Normal;
     return kHAPError_None;
 }
 
@@ -624,15 +624,15 @@ identify(HAPAccessoryServerRef *s, const HAPAccessoryIdentifyRequest *r, void *c
 #define DEVICE4(i)  DEVICE(i), DEVICE(i + 1u), DEVICE(i + 2u), DEVICE(i + 3u)
 #define DEVICE16(i) DEVICE4(i), DEVICE4(i + 4u), DEVICE4(i + 8u), DEVICE4(i + 12u)
 
-const HAPAccessory hk_device_accessories[2u * ZONE_DEVICES_MAX] = {DEVICE16(0u),
-                                                                   DEVICE16(16u),
-                                                                   DEVICE16(32u),
-                                                                   DEVICE16(48u),
-                                                                   DEVICE16(64u),
-                                                                   DEVICE16(80u),
-                                                                   DEVICE16(96u),
-                                                                   DEVICE16(112u)};
-_Static_assert(ZONE_DEVICES_MAX == 64u, "hk_device_accessories lists 64 under each generation");
+const HAPAccessory hk_device_accessories[2u * BRIDGE_DEVICES_MAX] = {DEVICE16(0u),
+                                                                     DEVICE16(16u),
+                                                                     DEVICE16(32u),
+                                                                     DEVICE16(48u),
+                                                                     DEVICE16(64u),
+                                                                     DEVICE16(80u),
+                                                                     DEVICE16(96u),
+                                                                     DEVICE16(112u)};
+_Static_assert(BRIDGE_DEVICES_MAX == 64u, "hk_device_accessories lists 64 under each generation");
 
 /* A zone accessory is tado's zone, so tado is named as for a device. */
 #define ZONE_ACC(i)                                                \
@@ -651,8 +651,8 @@ _Static_assert(ZONE_DEVICES_MAX == 64u, "hk_device_accessories lists 64 under ea
 #define ZONE_ACC4(i)  ZONE_ACC(i), ZONE_ACC(i + 1u), ZONE_ACC(i + 2u), ZONE_ACC(i + 3u)
 #define ZONE_ACC16(i) ZONE_ACC4(i), ZONE_ACC4(i + 4u), ZONE_ACC4(i + 8u), ZONE_ACC4(i + 12u)
 
-const HAPAccessory hk_zone_accessories[2u * ZONE_ROOMS_MAX] = {ZONE_ACC16(0u), ZONE_ACC16(16u)};
-_Static_assert(ZONE_ROOMS_MAX == 16u, "hk_zone_accessories lists 16 under each generation");
+const HAPAccessory hk_zone_accessories[2u * BRIDGE_ZONES_MAX] = {ZONE_ACC16(0u), ZONE_ACC16(16u)};
+_Static_assert(BRIDGE_ZONES_MAX == 16u, "hk_zone_accessories lists 16 under each generation");
 
 /* --- Hot water -------------------------------------------------------------------- */
 /* A switch for the prototype; stage H4 settles how hot water shows (a
@@ -662,7 +662,7 @@ read_on(HAPAccessoryServerRef *s, const HAPBoolCharacteristicReadRequest *rq, bo
     (void)s;
     (void)rq;
     (void)ctx;
-    const struct zone_hot_water *h = zone_model_hot_water();
+    const struct bridge_hot_water *h = bridge_hot_water_get();
     if (h == NULL) {
         return kHAPError_InvalidState;
     }
@@ -675,7 +675,8 @@ write_on(HAPAccessoryServerRef *s, const HAPBoolCharacteristicWriteRequest *rq, 
     (void)s;
     (void)rq;
     (void)ctx;
-    return zone_model_command(0, ZONE_CMD_HOT_WATER, v) ? kHAPError_None : kHAPError_InvalidState;
+    return bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, v) ? kHAPError_None
+                                                               : kHAPError_InvalidState;
 }
 
 static const HAPBoolCharacteristic switch_on = {
@@ -707,17 +708,17 @@ void hk_device_db_raise(HAPAccessoryServerRef *server,
         const HAPCharacteristic *c;
         const HAPService        *s;
     } map[] = {
-        {ZONE_CH_TEMP, &current_temp, &thermostat},
-        {ZONE_CH_SETPOINT, &target_temp, &thermostat},
-        {ZONE_CH_HUMIDITY, &humidity, &thermostat},
-        {ZONE_CH_MODE, &target_state, &thermostat},
-        {ZONE_CH_HEATING, &current_state, &thermostat},
-        {ZONE_CH_DEMAND, &demand, &thermostat},
-        {ZONE_CH_TEMP, &dev_temp, &temp_sensor},
-        {ZONE_CH_HUMIDITY, &dev_humidity, &humidity_sensor},
-        {ZONE_CH_BATTERY, &battery_level, &battery},
-        {ZONE_CH_BATTERY, &low_battery, &battery},
-        {ZONE_CH_ON, &switch_on, &hot_water_switch},
+        {BRIDGE_CHANGE_TEMP, &current_temp, &thermostat},
+        {BRIDGE_CHANGE_TARGET, &target_temp, &thermostat},
+        {BRIDGE_CHANGE_HUMIDITY, &humidity, &thermostat},
+        {BRIDGE_CHANGE_MODE, &target_state, &thermostat},
+        {BRIDGE_CHANGE_HEATING, &current_state, &thermostat},
+        {BRIDGE_CHANGE_DEMAND, &demand, &thermostat},
+        {BRIDGE_CHANGE_TEMP, &dev_temp, &temp_sensor},
+        {BRIDGE_CHANGE_HUMIDITY, &dev_humidity, &humidity_sensor},
+        {BRIDGE_CHANGE_BATTERY, &battery_level, &battery},
+        {BRIDGE_CHANGE_BATTERY, &low_battery, &battery},
+        {BRIDGE_CHANGE_ON, &switch_on, &hot_water_switch},
     };
     /* The same bit means a room's reading on a zone accessory and a
      * device's on a device accessory; each takes only its own services. */

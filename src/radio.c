@@ -90,17 +90,11 @@
 
 #include "radio_internal.h"
 
-#if LOCAL_FRAMEWORK
-#include "local/model/local_kvs.h"
-#define LOCAL_DUE(now) local_kvs_due((uint32_t)(now))
+#if BRIDGE_FRAMEWORK
+#include "bridge_network.h"
+#define BRIDGE_DUE(now) bridge_flash_is_due((uint32_t)(now))
 #else
-#define LOCAL_DUE(now) false
-#endif
-#if SERVER_MODE_NONE
-#include "local/coordinator/schedule_store.h"
-#define SCHEDULES_DUE() schedule_store_due()
-#else
-#define SCHEDULES_DUE() false
+#define BRIDGE_DUE(now) false
 #endif
 
 #include "airtime.h"
@@ -660,12 +654,9 @@ void radio_task_run(void) {
     /* Before the session's first GET d/<IB>/config (#59), which waits for
      * etag_ready(). Reads only. */
     etag_flash_boot(flash_ok);
-#if LOCAL_FRAMEWORK
-    /* The net task waits for local_kvs_ready(). Reads only. */
-    local_flash_boot(flash_ok);
-#endif
-#if SERVER_MODE_NONE
-    schedule_flash_boot(flash_ok);
+#if BRIDGE_FRAMEWORK
+    /* The net task waits for it (bridge_kvs_is_ready()). Reads only. */
+    bridge_flash_boot(flash_ok);
 #endif
     /* Before network_boot(), which binds it to the network (#61). Reads
      * only. */
@@ -814,8 +805,8 @@ void radio_task_run(void) {
         bool pairing = link_pair_engaged((uint32_t)now);
         csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
-                 || SCHEDULES_DUE());
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
+                 || BRIDGE_DUE(now));
         if (flash_due && flash_quiet()) {
             flash_due = false;
             flash_check();
@@ -850,20 +841,15 @@ void radio_task_run(void) {
         if (devlist_due((uint32_t)now, pairing) && flash_quiet()) {
             devlist_flash_run((uint32_t)now, pairing);
         }
-#if LOCAL_FRAMEWORK
-        if (local_kvs_due((uint32_t)now) && flash_quiet()) {
-            local_flash_run((uint32_t)now);
-        }
-#endif
-#if SERVER_MODE_NONE
-        if (schedule_store_due() && flash_quiet()) {
-            schedule_flash_run();
+#if BRIDGE_FRAMEWORK
+        if (bridge_flash_is_due((uint32_t)now) && flash_quiet()) {
+            bridge_flash_run((uint32_t)now);
         }
 #endif
         csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing) || LOCAL_DUE(now)
-                 || SCHEDULES_DUE());
+                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
+                 || BRIDGE_DUE(now));
         if (quiet()) {
             if ((int32_t)(now - next_health) >= 0) {
                 next_health = now + pdMS_TO_TICKS(HEALTH_PERIOD_MS);

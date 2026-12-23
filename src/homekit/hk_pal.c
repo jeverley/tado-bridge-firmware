@@ -1,11 +1,11 @@
 /* The rest of the ADK's platform on the bridge: identification, abort, log,
- * random numbers, the key-value store's interface over src/local/model/local_kvs.h,
+ * random numbers, the key-value store's interface over bridge/storage/kvs.h,
  * the accessory setup information, and the platform parts this bridge does
  * not have (setup display, NFC, token
  * authentication). */
 #include "hk_pal.h"
 
-#include "local/local.h"
+#include "bridge.h"
 
 #include "HAP.h"
 #include "HAPAccessorySetup.h"
@@ -88,7 +88,7 @@ HAPError HAPPlatformKeyValueStoreGet(HAPPlatformKeyValueStoreRef    s,
                                      bool                          *found) {
     HAPPrecondition(s == &kvs && found);
     size_t len = 0;
-    if (!local_kvs_get(domain, key, bytes, bytes ? maxBytes : 0u, &len, found)) {
+    if (!bridge_kvs_get(domain, key, bytes, bytes ? maxBytes : 0u, &len, found)) {
         return kHAPError_Unknown;
     }
     if (numBytes) {
@@ -103,7 +103,7 @@ HAPError HAPPlatformKeyValueStoreSet(HAPPlatformKeyValueStoreRef    s,
                                      const void                    *bytes,
                                      size_t                         numBytes) {
     HAPPrecondition(s == &kvs);
-    if (!local_kvs_set(domain, key, bytes, numBytes, now_ms())) {
+    if (!bridge_kvs_set(domain, key, bytes, numBytes, now_ms())) {
         LOG("homekit: store full or not ready: %u bytes for %02x/%02x refused",
             (unsigned)numBytes,
             (unsigned)domain,
@@ -117,7 +117,7 @@ HAPError HAPPlatformKeyValueStoreRemove(HAPPlatformKeyValueStoreRef    s,
                                         HAPPlatformKeyValueStoreDomain domain,
                                         HAPPlatformKeyValueStoreKey    key) {
     HAPPrecondition(s == &kvs);
-    return local_kvs_remove(domain, key, now_ms()) ? kHAPError_None : kHAPError_Unknown;
+    return bridge_kvs_remove(domain, key, now_ms()) ? kHAPError_None : kHAPError_Unknown;
 }
 
 struct each {
@@ -140,7 +140,7 @@ HAPError HAPPlatformKeyValueStoreEnumerate(HAPPlatformKeyValueStoreRef          
                                            void                                     *context) {
     HAPPrecondition(s == &kvs && callback);
     struct each e = {.cb = callback, .ctx = context, .domain = domain, .err = kHAPError_None};
-    if (!local_kvs_each(domain, each_fn, &e)) {
+    if (!bridge_kvs_visit(domain, each_fn, &e)) {
         return kHAPError_Unknown;
     }
     return e.err;
@@ -149,7 +149,7 @@ HAPError HAPPlatformKeyValueStoreEnumerate(HAPPlatformKeyValueStoreRef          
 HAPError HAPPlatformKeyValueStorePurgeDomain(HAPPlatformKeyValueStoreRef    s,
                                              HAPPlatformKeyValueStoreDomain domain) {
     HAPPrecondition(s == &kvs);
-    return local_kvs_purge(domain, now_ms()) ? kHAPError_None : kHAPError_Unknown;
+    return bridge_kvs_purge(domain, now_ms()) ? kHAPError_None : kHAPError_Unknown;
 }
 
 /* --- Accessory setup ---------------------------------------------------------------- */
@@ -170,7 +170,7 @@ static HAPPlatformAccessorySetup setup;
 static bool load(uint8_t key, void *out, size_t n) {
     size_t len   = 0;
     bool   found = false;
-    return local_kvs_get(DOMAIN_SETUP, key, out, n, &len, &found) && found && len == n;
+    return bridge_kvs_get(DOMAIN_SETUP, key, out, n, &len, &found) && found && len == n;
 }
 
 /* The setup code's salt and verifier, made new. */
@@ -192,7 +192,7 @@ __attribute__((noinline)) static bool boot_info(bool make) {
         return load(KEY_INFO, &info, sizeof info);
     }
     make_info(&info);
-    return local_kvs_set(DOMAIN_SETUP, KEY_INFO, &info, sizeof info, now_ms());
+    return bridge_kvs_set(DOMAIN_SETUP, KEY_INFO, &info, sizeof info, now_ms());
 }
 
 HAPPlatformAccessorySetupRef hk_pal_setup_boot(void) {
@@ -210,8 +210,8 @@ HAPPlatformAccessorySetupRef hk_pal_setup_boot(void) {
         HAPAccessorySetupGenerateRandomSetupID(&setup.id);
         uint32_t t = now_ms();
         if (!boot_info(true)
-            || !local_kvs_set(DOMAIN_SETUP, KEY_CODE, &setup.code, sizeof setup.code, t)
-            || !local_kvs_set(DOMAIN_SETUP, KEY_ID, &setup.id, sizeof setup.id, t)) {
+            || !bridge_kvs_set(DOMAIN_SETUP, KEY_CODE, &setup.code, sizeof setup.code, t)
+            || !bridge_kvs_set(DOMAIN_SETUP, KEY_ID, &setup.id, sizeof setup.id, t)) {
             LOG("homekit: setup information could not be stored");
         }
         LOG("homekit: new setup code made");

@@ -24,7 +24,7 @@ set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/mbedtls")
 # below. Passed to every application source as SERVER_MODE_TADO=0 or 1
 # (src/server_mode.h). `none` is no server at all: the bridge runs its
 # network itself (docs/coordinator.md, SERVER_MODE_NONE=1), which needs
-# LOCAL_FRAMEWORK=1. From the top-level Makefile: `make SERVER_MODE=tado
+# BRIDGE_FRAMEWORK=1. From the top-level Makefile: `make SERVER_MODE=tado
 # SERVER_CA_PEM=<root>` (docs/build.md "Build options").
 set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default), tado (tado's cloud directly) or none")
 set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado none)
@@ -46,7 +46,7 @@ endif()
 set(NTP_SERVER "pool.ntp.org" CACHE STRING "Time server with SERVER_MODE=none")
 
 # SERVER_MODE=none: the owner's public key, 128 hex digits, which signs the
-# bridge's updates (src/local/coordinator/coord_update.h); `upload.py keygen` makes
+# bridge's updates (src/update_direct/coord_update.h); `upload.py keygen` makes
 # it. Without one the image can only be replaced with the debug probe.
 set(UPDATE_KEY "" CACHE STRING "Public key for updates with SERVER_MODE=none (128 hex digits)")
 string(TOLOWER "${UPDATE_KEY}" UPDATE_KEY_LC)
@@ -404,32 +404,32 @@ endforeach()
 include(${FAMILY_CMAKE})
 
 ################################################################################
-# The local framework (docs/local-framework.md): ON keeps what the devices
+# The bridge framework (docs/bridge.md): ON keeps what the devices
 # report in the bridge, with a status page, beside a server or with none
 # (SERVER_MODE=none needs it). Passed to every application source as
-# LOCAL_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
-# `make LOCAL_FRAMEWORK=1`.
-option(LOCAL_FRAMEWORK "The local framework: the home's state kept in the bridge" OFF)
-string(TOUPPER "${LOCAL_FRAMEWORK}" local_framework_on)
-if(local_framework_on STREQUAL "ON" OR local_framework_on STREQUAL "1" OR local_framework_on STREQUAL "TRUE")
-    set(LOCAL_FRAMEWORK_DEF 1)
-    message("Local framework: ON (LOCAL_FRAMEWORK=1): local model, status page, its own record in flash")
-elseif(local_framework_on STREQUAL "OFF" OR local_framework_on STREQUAL "0" OR local_framework_on STREQUAL "FALSE")
-    set(LOCAL_FRAMEWORK_DEF 0)
+# BRIDGE_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
+# `make BRIDGE_FRAMEWORK=1`.
+option(BRIDGE_FRAMEWORK "The bridge framework: the home's state kept in the bridge" OFF)
+string(TOUPPER "${BRIDGE_FRAMEWORK}" bridge_framework_on)
+if(bridge_framework_on STREQUAL "ON" OR bridge_framework_on STREQUAL "1" OR bridge_framework_on STREQUAL "TRUE")
+    set(BRIDGE_FRAMEWORK_DEF 1)
+    message("Bridge framework: ON (BRIDGE_FRAMEWORK=1): model, status page, its own record in flash")
+elseif(bridge_framework_on STREQUAL "OFF" OR bridge_framework_on STREQUAL "0" OR bridge_framework_on STREQUAL "FALSE")
+    set(BRIDGE_FRAMEWORK_DEF 0)
 else()
-    message(FATAL_ERROR "LOCAL_FRAMEWORK '${LOCAL_FRAMEWORK}' must be ON or OFF (1 or 0)")
+    message(FATAL_ERROR "BRIDGE_FRAMEWORK '${BRIDGE_FRAMEWORK}' must be ON or OFF (1 or 0)")
 endif()
-if(SERVER_MODE_NONE_DEF AND NOT LOCAL_FRAMEWORK_DEF)
-    message(FATAL_ERROR "SERVER_MODE=none needs LOCAL_FRAMEWORK=1")
+if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_FRAMEWORK_DEF)
+    message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_FRAMEWORK=1")
 endif()
-# Its commands pushed to the zone's owner (src/local/model/zone_feed.h
-# "Commands"); 0 logs and refuses them. `make LOCAL_SEND=1`.
-set(LOCAL_SEND 0 CACHE STRING "The local framework's commands sent to the devices (0 or 1)")
-if(NOT LOCAL_SEND MATCHES "^[01]$")
-    message(FATAL_ERROR "LOCAL_SEND '${LOCAL_SEND}' must be 0 or 1")
+# Its commands pushed to the zone's owner (bridge/messaging/exchange.h
+# "Commands"); 0 logs and refuses them. `make BRIDGE_SEND=1`.
+set(BRIDGE_SEND 0 CACHE STRING "The bridge framework's commands sent to the devices (0 or 1)")
+if(NOT BRIDGE_SEND MATCHES "^[01]$")
+    message(FATAL_ERROR "BRIDGE_SEND '${BRIDGE_SEND}' must be 0 or 1")
 endif()
-if(LOCAL_SEND AND NOT LOCAL_FRAMEWORK_DEF)
-    message(FATAL_ERROR "LOCAL_SEND=1 needs LOCAL_FRAMEWORK=1: the commands it sends are the framework's")
+if(BRIDGE_SEND AND NOT BRIDGE_FRAMEWORK_DEF)
+    message(FATAL_ERROR "BRIDGE_SEND=1 needs BRIDGE_FRAMEWORK=1: the commands it sends are the framework's")
 endif()
 
 ################################################################################
@@ -437,7 +437,7 @@ endif()
 # Apple's ADK (vendor/HomeKitADK) beside the server session, in either
 # SERVER_MODE. Passed to every application source as HOMEKIT=0 or 1. OFF
 # (the default) builds the image as before the option existed: no ADK, no
-# mDNS, no multicast. It needs the local framework. From the top-level
+# mDNS, no multicast. It needs the bridge framework. From the top-level
 # Makefile: `make HOMEKIT=1`, which turns that on.
 option(HOMEKIT "HomeKit bridge accessory (Apple's ADK) beside the server session" OFF)
 string(TOUPPER "${HOMEKIT}" homekit_on)
@@ -449,8 +449,8 @@ elseif(homekit_on STREQUAL "OFF" OR homekit_on STREQUAL "0" OR homekit_on STREQU
 else()
     message(FATAL_ERROR "HOMEKIT '${HOMEKIT}' must be ON or OFF (1 or 0)")
 endif()
-if(HOMEKIT_DEF AND NOT LOCAL_FRAMEWORK_DEF)
-    message(FATAL_ERROR "HOMEKIT=1 needs LOCAL_FRAMEWORK=1")
+if(HOMEKIT_DEF AND NOT BRIDGE_FRAMEWORK_DEF)
+    message(FATAL_ERROR "HOMEKIT=1 needs BRIDGE_FRAMEWORK=1")
 endif()
 # HomeKit connections at once (src/homekit/hk_config.h): 1, as stock, or 2
 # for a home hub and Home Assistant side by side. `make HK_SESSIONS=2`.
@@ -599,7 +599,7 @@ add_executable(${BINARY}
     ../src/entropy.c
     ../src/rng.c
     ../src/mbed_heap.c
-    ../src/coap.c
+    ../bridge/messaging/coap.c
     ../src/bridge_cmd.c
     ../src/members.c
     ../src/session_req.c
@@ -640,17 +640,17 @@ add_executable(${BINARY}
 # The server session, or with no server what stands in for it.
 if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
-        ../src/local/coordinator/coord_answer.c
-        ../src/local/coordinator/coord_zones.c
-        ../src/local/coordinator/coord_tz.c
-        ../src/local/coordinator/coord_schedule.c
-        ../src/local/coordinator/schedule_store.c
-        ../src/local/coordinator/schedule_flash.c
-        ../src/local/coordinator/coord_clock.c
-        ../src/local/coordinator/coord_port.c
-        ../src/local/coordinator/coord_update.c
-        ../src/local/coordinator/coord_update_port.c
-        ../src/local/coordinator/coord_update_sig.c
+        ../bridge/coordinator/request.c
+        ../bridge/coordinator/zone_config.c
+        ../bridge/coordinator/time_zone.c
+        ../bridge/coordinator/schedule.c
+        ../bridge/storage/schedule_store.c
+        ../bridge/coordinator/utc_clock.c
+        ../src/board/coord_sntp.c
+        ../src/board/coord_port.c
+        ../src/update_direct/coord_update.c
+        ../src/update_direct/coord_update_port.c
+        ../src/update_direct/coord_update_sig.c
     )
     target_compile_definitions(${BINARY} PRIVATE
         NTP_SERVER="${NTP_SERVER}" UPDATE_KEY="${UPDATE_KEY_LC}")
@@ -668,27 +668,29 @@ if(SERVER_MODE_TADO_DEF)
     target_sources(${BINARY} PRIVATE ../src/cloud_guard.c)
 endif()
 
-# The local framework (src/local): its interface (local.h) with the start-up
-# code and ports of this board, the local model, and the status page
-# (src/status), which uses the interface as a local protocol does. The local
-# coordinator is above, with no server.
-if(LOCAL_FRAMEWORK_DEF)
+# The bridge framework (bridge/, docs/bridge-framework.md), this board's
+# side of it (src/board) and the status page's port. The coordinator is
+# above, with no server.
+if(BRIDGE_FRAMEWORK_DEF)
     target_sources(${BINARY} PRIVATE
-        ../src/local/local.c
-        ../src/local/local_configure.c
-        ../src/local/local_port.c
-        ../src/local/model/kvs_flash.c
-        ../src/local/model/local_keep.c
-        ../src/local/model/local_kvs.c
-        ../src/local/model/local_learn.c
-        ../src/local/model/zone_feed.c
-        ../src/local/model/zone_model.c
-        ../src/local/model/zone_view.c
-        ../src/status/status_page.c
+        ../bridge/bridge_network.c
+        ../bridge/command.c
+        ../bridge/bridge.c
+        ../bridge/bridge_configure.c
+        ../bridge/model/device_slot.c
+        ../bridge/storage/snapshot.c
+        ../bridge/storage/kvs.c
+        ../bridge/model/system.c
+        ../bridge/messaging/exchange.c
+        ../bridge/model/device.c
+        ../bridge/model/zone.c
+        ../bridge/status/status_page.c
+        ../src/board/port.c
+        ../src/board/port_flash.c
         ../src/status/status_tcp.c
     )
     if(NOT HOMEKIT_DEF)
-        target_sources(${BINARY} PRIVATE ../src/local/no_protocol.c)
+        target_sources(${BINARY} PRIVATE ../src/board/no_protocol.c)
     endif()
 endif()
 
@@ -765,10 +767,16 @@ if(HOMEKIT_DEF)
 else()
     set(MBEDTLS_CONFIG "tado_mbedtls_config.h")
 endif()
+# Only the framework's own files see its other headers.
+get_target_property(FRAMEWORK_SRCS ${BINARY} SOURCES)
+list(FILTER FRAMEWORK_SRCS INCLUDE REGEX "^\\.\\./bridge/")
+set_source_files_properties(${FRAMEWORK_SRCS} PROPERTIES
+    INCLUDE_DIRECTORIES "${REPO_ROOT}/bridge")
 
 target_include_directories(${BINARY} PRIVATE
     ${OPENCM3_DIR}/include
     ../src
+    ../bridge/include # all that the firmware sees of it
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F
     ${LWIP_DIR}/src/include
@@ -790,8 +798,9 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
     HOMEKIT=${HOMEKIT_DEF}
-    LOCAL_FRAMEWORK=${LOCAL_FRAMEWORK_DEF}
-    LOCAL_SEND=${LOCAL_SEND}
+    BRIDGE_FRAMEWORK=${BRIDGE_FRAMEWORK_DEF}
+    BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
+    BRIDGE_SEND=${BRIDGE_SEND}
     MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"
 )
 

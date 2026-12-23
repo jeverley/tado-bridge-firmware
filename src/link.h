@@ -225,16 +225,21 @@ bool link_downlink_put(const uint8_t *msg, size_t len);
 size_t link_uplink_peek(uint8_t *out, size_t cap);
 void   link_uplink_pop(void);
 
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
 /* The oldest zone push a member sent to the bridge itself (src/zone.h
  * ZONE_ANSWER): the member's link-local address and the CoAP message, for
- * the local model (src/local/model/zone_feed.h zone_feed_push()). Never the
+ * the model (bridge/messaging/exchange.h exchange_push_receive()). Never the
  * server's. One that finds the queue full is not kept: the next push
  * brings the zone's whole state again. */
 #define LINK_PUSH_HDR 16u
 #define LINK_PUSH_MAX (LINK_PUSH_HDR + LOWPAN_FRAME_MAX)
 size_t link_push_peek(uint8_t *out, size_t cap);
 void   link_push_pop(void);
+
+/* As link_downlink_put(), from the message's parts: the framework hands on
+ * the CoAP bytes alone (src/session.c, src/board/coord_port.c). udp_port 0:
+ * the usual. */
+bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 #endif
 
 /* A copy of the network key in use (link_set_key(); cleared by

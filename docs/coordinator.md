@@ -1,6 +1,6 @@
 # Coordinator: running the network with no server (H6)
 
-Design (2026-12-22). Built so far, and tested on the host only: listening (H6.0), the first image with no server (H6a, `make SERVER_MODE=none`), the zones' state (H6b) and setting up zones, of valves and sensors (H6c) and with the wall thermostat that drives the boiler (H6d), and running each zone's week (H7a). It covers `SERVER_MODE=none`: what a server does for the network today, and how the bridge takes each part over. The local framework is in [`local-framework.md`](local-framework.md); schedules are in [`schedules.md`](schedules.md).
+Design (2026-12-22). Built so far, and tested on the host only: listening (H6.0), the first image with no server (H6a, `make SERVER_MODE=none`), the zones' state (H6b) and setting up zones, of valves and sensors (H6c) and with the wall thermostat that drives the boiler (H6d), and running each zone's week (H7a). It covers `SERVER_MODE=none`: what a server does for the network today, and how the bridge takes each part over. The bridge framework is in [`bridge.md`](bridge.md); schedules are in [`schedules.md`](schedules.md).
 
 Status tags: **[V]** seen on hardware, **[D]** stated in a repo, **[I]** our own inference. `:N` alone is a line of `freedo/docs/PROTOCOL.md`.
 
@@ -9,7 +9,7 @@ Status tags: **[V]** seen on hardware, **[D]** stated in a repo, **[I]** our own
 - The devices of a zone run it between themselves: they share its target, its temperature and its heat demand, and the bridge passes that on. What is missing with no server is the part that **answers** the devices and **writes the documents** that say which device is in which zone.
 - **Adopt the network, do not rebuild it.** Devices keep the configuration they have. The bridge answers their checks with "unchanged" until the owner edits something.
 - **The devices hold the state.** The bridge follows it and carries commands out. It keeps no wanted state of its own, and a target stays until something changes it.
-- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. The framework reports the facts and carries out commands.
+- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. The framework reports what the devices say and carries out commands.
 - **Two documents can do harm** if served wrong: the wall thermostat's (it can stop the boiler interface) and any valve's (each new one homes the motor). Both have rules of their own below.
 
 ## What moves into the bridge
@@ -23,11 +23,11 @@ flowchart LR
   subgraph none["No server"]
     D2[Devices] <-->|radio| B2[Bridge: radio, pairing, relay between devices]
     B2 <--> C2[Coordinator: answers, sets up zones]
-    C2 <--> H2[Local framework]
+    C2 <--> H2[Bridge framework]
   end
 ```
 
-The coordinator sits where the session is. An uplink the net task gives to the server today (`relay_uplinks()`, `src/session.c`) goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `zone_feed` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`local-framework.md`, "Commands"), and the owner tells the others.
+The coordinator sits where the session is. An uplink that the framework gives to a server (`bridge-framework.md`, "A server") goes to the coordinator instead, and the coordinator's messages go down the way the server's do. `exchange` keeps reading both directions, so the model, the zone view and what reads them keep working as they are. A local protocol's command still goes to the zone's owner as a turn of its dial does (`bridge.md`, "Commands"), and the owner tells the others.
 
 ## Everything to manage
 
@@ -57,24 +57,26 @@ Radio, network key, Router Advertisements, pairing, `z/extui` and the forwarding
 ```mermaid
 flowchart TB
   HK[Local protocol] -->|commands| ZF
-  HK -->|configure| CZ[coord_zones: zones and documents]
-  UP[Traffic from devices, and between them] --> ZF[zone_feed: reads it, sends commands again until answered]
-  UP --> AN[coord_answer: replies to each request]
+  HK -->|configure| CZ[zone_config: zones and documents]
+  UP[Traffic from devices, and between them] --> ZF[exchange: reads it, sends commands again until answered]
+  UP --> AN[request: answers each request]
   UP --> CZ
-  ZF -->|facts| ZM[Zone model and view]
+  ZF -->|what devices report| ZM[Model: zones and devices]
   CZ -->|zone, measuring device, name| ZM
   ZF & AN & CZ --> DOWN[Downlinks to devices]
-  CLK[coord_clock] --> AN
+  CLK[utc_clock] --> AN
 ```
 
-In `src/local/coordinator/`, beside the local model and portable like it, reached by a protocol only through `src/local/local.h`:
+In `bridge/coordinator/`, beside the model and portable like it, reached by a protocol only through `bridge/include/bridge.h`. The last two are the bridge's own, in `src/board/`:
 
 | File | Job |
 | :--- | :--- |
-| `coord_answer` | Replies to a device's request |
-| `coord_zones` | Zones: the edits, the two documents, and telling the devices |
-| `coord_clock` | The time |
-| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h` |
+| `request` | Answers a device's request |
+| `zone_config` | Zones: the edits, the two documents, and telling the devices |
+| `utc_clock` | The time |
+| `schedule`, `time_zone` | The weekly schedules and the time zone's rule (`schedules.md`) |
+| `coord_sntp` | A time server's packets; the bridge's own |
+| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h`: it hands each message to `bridge/include/bridge_network.h`, which has it answered, and asks for the time |
 
 The commands exist; nothing configures zones yet (see "Zones and devices").
 
@@ -101,7 +103,7 @@ The wall thermostat sends no reports until its `d/config` read gets a 2.05 or 2.
 - A configuration read with no ETag, or for a later block, gets 5.03 and a log line. That device is new, was reset, or was cut off in the middle of a server's document. Since H6c a valve or a sensor in a zone gets its document instead ("Zones and devices"); one in no zone gets the 5.03 until it is given one. **Do not reset or pair a wall thermostat** while the log names something missing for it: it would stay silent.
 - `auth/key`, which a device sends when it holds no credential, gets the same answer as `auth/token`, as freedo does. No capture shows it **[I]**.
 - The dial and an open window are answered and shown in the model, and nothing is written back. The owner tells the other devices of a dial change itself. An open window does not turn the heating off.
-- Commands reach the devices as beside a server, as a push to the zone's owner, and only in an image built with `LOCAL_SEND=1`. In any other image a command is refused, and the schedule is a dry run: each target is logged, not sent.
+- Commands reach the devices as beside a server, as a push to the zone's owner, and only in an image built with `BRIDGE_SEND=1`. In any other image a command is refused, and the schedule is a dry run: each target is logged, not sent.
 - The cloud LED is on with the network and the time, blinks without the time, and is off without the network.
 
 ## Adopting a network
@@ -125,19 +127,19 @@ So a network that ran on tado or tanoclo with this firmware can go to no server 
 
 **What must be learned first**, by listening while a server still runs:
 
-- each zone's devices, owner and kind (kept today by `local_keep` and `zone_feed`);
+- each zone's devices, owner and kind (kept today by `snapshot` and `exchange`);
 - the home number, from any `h/<home>/...` path;
 - the thermostat's boiler interface, `015d`, which it also reports in `hvac/codes` (`:685-687`);
 - the circuit document, with the flow limit `2040` (`:1877-1895`);
 - which device drives the boiler, and which the hot water, if any;
 - each device's temperature offset, `0140`: writing 0 would clear one the owner set (`:770-771`), and so would leaving it out, as a new document first empties the device's store (`:2697-2699`).
 
-**Built 2026-12-22 (H6.0) [V host]**, in every image with the local framework, beside any server (`src/local/model/local_learn.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the local store. It logs a minute after the start, whenever the picture changes, and every hour, either `learn: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
+**Built 2026-12-22 (H6.0) [V host]**, in every image with the bridge framework, beside any server (`bridge/model/system.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the framework's store. It logs a minute after the start, whenever the picture changes, and every hour, either `system: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
 
 - Zones are watched for all devices, owners and offsets too. Owners are heard again after each restart, or kept with the zones once one was set up here.
 - The thermostat's `hvac/codes` comes about every 30 minutes, so its interface should be known within the hour.
 - **The offset** comes from a document, or from a valve's or thermostat's own reports. They carry the temperature with the offset and without (`012d`, `012e`), 0.01 to 0.03 °C off (`:2115`, `:2507`) **[D]**. Three reports in a row that agree on a tenth of a degree settle it.
-- **A wireless sensor's reports do not tell its offset.** freedo saw its two readings differ by up to 0.22 °C with none set (`:2634`) **[D]**. Without a document, the owner states it with `coord_zones_offset`, as the app shows it.
+- **A wireless sensor's reports do not tell its offset.** freedo saw its two readings differ by up to 0.22 °C with none set (`:2634`) **[D]**. Without a document, the owner states it with `zone_config_offset_set`, as the app shows it.
 - **The heat source** is the device that reads the circuit's document or reports `h/<home>/c/N/act`. The hot water is its own if its document or its requests name zone 0. If they do not for 50 minutes, a whole round of its hourly reads, there is none.
 - **The circuit's document** passes only after the thermostat got a new one of its own (`:639`), which may be long ago. A change of the thermostat's offset in the server's app and back makes that happen.
 - 0, 112, 200 and `7fff` name no boiler and are not taken as an interface. tanoclo lists 200 as a room unit that only measures. Such a thermostat stays on the missing list.
@@ -163,14 +165,14 @@ So a table of rules in the bridge, its own record of the wanted state and a deli
 
 ## Following the state and getting a command through (H6b)
 
-Built and host-tested 2026-12-22, not on hardware yet (`src/local/model/zone_feed.h`) **[V host]**:
+Built and host-tested 2026-12-22, not on hardware yet (`bridge/messaging/exchange.h`) **[V host]**:
 
-- **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the local framework.
+- **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the bridge framework.
 - **A command is sent again** until the owner answers: the same message after 10, 30, 70 and 150 s, given up after 230 s. Only the newest command of a zone waits. A turn of the dial or a server's write ends it, so an old target is never sent after a newer one. An answer of 5.03 means the device is reading its configuration, and the next try is a new message.
 - **After a restart**, with no server, the bridge asks each zone's owner once with `GET z/s?lid=N`, as another device of the zone does (`:1421-1422`) **[D]**: from 20 s after the start, a zone every 5 s, three tries a minute apart, then every hour until one is answered. It also asks after a command that was given up.
 - An empty answer to a device's state read changes nothing. H6a took it for the zone's new state and then refused commands to that zone.
 
-The repos answer whether that works. The handler for a push tests neither the sender nor its own role (`:1757-1775`), and a sensor answered the same question from freedo (`SENSOR.md`) **[D]**. Our bridge asking has not run on hardware. Commands are sent only in an image built with `LOCAL_SEND=1`; the questions are sent in every no-server image.
+The repos answer whether that works. The handler for a push tests neither the sender nor its own role (`:1757-1775`), and a sensor answered the same question from freedo (`SENSOR.md`) **[D]**. Our bridge asking has not run on hardware. Commands are sent only in an image built with `BRIDGE_SEND=1`; the questions are sent in every no-server image.
 
 ## After a restart or a power cut
 
@@ -182,7 +184,7 @@ The repos answer whether that works. The handler for a push tests neither the se
 
 ## Zones and devices
 
-Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`src/local/coordinator/coord_zones.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
+Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`bridge/coordinator/zone_config.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
 
 | Document | Says |
 | :--- | :--- |
@@ -191,10 +193,10 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 
 | Command | What it does |
 | :--- | :--- |
-| `coord_zones_create`, `_rename`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
-| `coord_zones_assign` | Puts a device in a zone, out of the one it was in |
-| `coord_zones_measuring` | Chooses the measuring device |
-| `coord_zones_offset` | States a device's temperature offset, where it cannot be learned |
+| `zone_config_create`, `_name_set`, `_delete` | A zone and its name, which stays in the bridge. Only an empty zone can be deleted, as no document tells a device to have no zone |
+| `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
+| `zone_config_measuring_set` | Chooses the measuring device |
+| `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
 
 - **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
 - **The wall thermostat that drives the boiler** has a record for every zone, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit reaches it, and the boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
@@ -209,7 +211,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
 - **A new home** gets a random home number with its first device.
 - **Leaving** needs the button on the device; nothing sent by radio can do it (`:1251-1252`) **[D]**.
-- **Nothing calls them yet.** The local interface offers them as its configure part (`src/local/local.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
+- **Nothing calls them yet.** The framework's interface offers them as its configure part (`bridge/include/bridge.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
 
 The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
 
@@ -225,12 +227,12 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 
 | What | Where | About |
 | :--- | :--- | --: |
-| Each device's zone and kind, each room's slot | The local store, `local_keep` | 2 B a device or room |
-| Each zone's name and measuring device, and which devices have this bridge's documents | The local store, `coord_zones` | 9 B, and 27 B a zone at most |
-| Offsets, the interface, the circuit, the home number | The local store, `local_learn` | |
-| Each zone's kind | The local store, `zone_feed` | |
+| Each device's zone and kind, each room's slot | The framework's store, `snapshot` | 2 B a device or room |
+| Each zone's name and measuring device, and which devices have this bridge's documents | The framework's store, `zone_config` | 9 B, and 27 B a zone at most |
+| Offsets, the interface, the circuit, the home number | The framework's store, `system` | |
+| Each zone's kind | The framework's store, `exchange` | |
 | Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |
-| The time zone rule | The local store, `coord_schedule` | 47 B at most |
+| The time zone rule | The framework's store, `schedule` | 47 B at most |
 
 The documents are not kept: they are made from this each time. A backup is this store and the week, without the network key; the owner's own system could hold it.
 
@@ -242,7 +244,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 - **A write that fails** is tried again after 2 s, then after twice as long each time, up to 10 minutes.
 - **The other records** (network, counters, device list, config ETag, update) already skip a write that would change nothing, or write only when they must (`design.md`).
 
-**RAM.** With no server the session's heap is free: 7976 B in steady use and 11232 B more in a handshake (`design.md`, "RAM measured", before the later radio work) **[V]**. The coordinator needs roughly 1 to 2 KB **[I]**. The image with no server uses 201988 B of flash and 108028 B of static RAM (`local-framework.md`, "Resources").
+**RAM.** With no server the session's heap is free: 7976 B in steady use and 11232 B more in a handshake (`design.md`, "RAM measured", before the later radio work) **[V]**. The coordinator needs roughly 1 to 2 KB **[I]**. The image with no server uses 201988 B of flash and 108028 B of static RAM (`bridge.md`, "Resources").
 
 ## What is lost, and what takes its place
 
@@ -258,13 +260,13 @@ The documents are not kept: they are made from this each time. A backup is this 
 
 **Today every log line goes to the debug probe and nowhere else**, in every image, with a server or without. `log_printf()` writes to a 1 KB buffer in RAM (RTT, `src/rtt.c`), which `tools/rtt.sh` reads through an ST-Link on the SWD pads (`build.md`). With no probe attached the buffer fills after about 2 minutes and new lines are dropped (`build.md`, "Start `tools/rtt.sh` before testing") **[V]**. Nothing is written to flash or sent over the network, and a power cut empties the buffer. So wherever this document says that the bridge logs something, an owner with no probe attached never sees it.
 
-What was **learned** is different: it is kept in the local store over restarts and updates ("Adopting a network"). The status page shows it.
+What was **learned** is different: it is kept in the framework's store over restarts and updates ("Adopting a network"). The status page shows it.
 
-**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the local framework (`src/status/status_page.h`, `src/status/status_tcp.c`):
+**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the bridge framework (`bridge/include/status_page.h`, `src/status/status_tcp.c`):
 
 ```mermaid
 flowchart LR
-  D[Traffic between devices and server] --> L[Local model: what was learned]
+  D[Traffic between devices and server] --> L[Model: what was learned]
   L --> K[(Local store, kept)]
   L --> P[Status page, home network, read only]
   F[Log lines] --> R[1 KB in RAM] --> S[Debug probe]
@@ -302,7 +304,7 @@ The cloud sends a document only when it changes, so each device's offset is chan
 
 ## Updating the bridge
 
-Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/local/coordinator/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
+Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/update_direct/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
 
 1. `tools/update/upload.py keygen` makes the key, once, in `~/.config/tado-bridge/update-key`, and prints its public half. Keep a copy of the file: without it only the debug probe can update the bridge.
 2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The build refuses a mistyped key. It cannot tell another person's key from yours. The first such image goes on with the debug probe or through tanoclo.

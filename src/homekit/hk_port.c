@@ -1,5 +1,5 @@
 /* The ADK run loop's ports on the bridge: FreeRTOS for time, locks and
- * wake-ups. The local framework's own are in src/local/local_port.c. */
+ * wake-ups. The bridge framework's own are in src/board/port.c. */
 #include "hk_runloop.h"
 
 #include "net.h"

@@ -8,7 +8,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 
 | Repo | What it is |
 | :--- | :--- |
-| `freedo/` | Local coordinator for tado V3+ 868 MHz devices: Go daemon, ESP32 + CC1101 radio, Home Assistant integration. |
+| `freedo/` | Coordinator for tado V3+ 868 MHz devices: Go daemon, ESP32 + CC1101 radio, Home Assistant integration. |
 | `tanoclo/` | Self-hosted Tado backend: REST/WebSocket server, patched Internet Bridge, ESP32 + SX1276 sniffer and emulator. |
 | `Tado_Hardware_Teardown/` | Teardown material: logic captures and an over-the-air protocol dissector for Wireshark. |
 | `Tado_Hardware_Teardown.wiki/` | Wiki for the teardown: CC110L registers, RF parameters, board analysis, link protocol. |
@@ -51,11 +51,12 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 | [`stock-capture-results.md`](stock-capture-results.md) | Stage P8.2 results: desk work, saved state, review (stock bootloader descriptor format, tanoclo CRC bug), flashing the stock image, captures A-C, step 6 and step 7 (#59) bench checks, write-up check (#57). |
 | [`prototype-plan.md`](prototype-plan.md) | Staged prototype plan P0-P9 (with P7.1 and P8.1) based on `stm-template`, with GitHub progress tracking. |
 | [`build.md`](build.md) | Build, flash (OpenOCD) and RTT log commands. |
-| [`local-framework.md`](local-framework.md) | The local framework, off by default: what the bridge keeps of its devices, its interface, how it is fed beside a server and how commands go out, what is kept over a restart. Host-tested only. |
-| [`homekit.md`](homekit.md) | HomeKit on the local framework (`HOMEKIT=1`): Apple's ADK, how it fits the IB01, the MFi coprocessor, setup code, what a controller sees, stages, open questions. Host-tested only. |
+| [`bridge.md`](bridge.md) | The bridge framework, off by default: what the bridge keeps of its devices, its interface, how it is fed beside a server and how commands go out, what is kept over a restart. Host-tested only. |
+| [`homekit.md`](homekit.md) | HomeKit on the bridge framework (`HOMEKIT=1`): Apple's ADK, how it fits the IB01, the MFi coprocessor, setup code, what a controller sees, stages, open questions. Host-tested only. |
 | [`coordinator.md`](coordinator.md) | Running the network with no server (H6): what a server does today, how the bridge takes it over, adopting a network without pairing again, stages and open decisions. H6.0 and H6a are built, host-tested only. |
 | [`schedules.md`](schedules.md) | Schedules with no server (H7): how the bridge keeps and runs each zone's week, the devices' own copy, how a manual change ends, the steps. H7a, the bridge running the week, is built and host-tested; nothing can enter a week yet. |
-| [`companion.md`](companion.md) | Entering schedules from Home Assistant (H7c), a design: sharing Home Assistant's HomeKit pairing, the three characteristics and their messages, the companion integration, the steps |
+| [`bridge-framework.md`](bridge-framework.md) | Steps 1 to 3 of 5 built: the bridge framework for this firmware and an ESP32, and how a server plugs in. Folder layout, the one port interface, steps. |
+| [`companion.md`](companion.md) | Entering schedules from Home Assistant (H7c), a design: sharing Home Assistant's HomeKit pairing, the three characteristics and their messages, the companion integration, the steps. |
 | [`design.md`](design.md) | Firmware design proposals. Persistent storage, entropy, software stack, self-update and first flash. |
 | [`radio.md`](radio.md) | 868 MHz PHY, CC110L registers, frames, coordinator behaviour, repo conflicts, reuse. |
 | [`cleanup-p8.md`](cleanup-p8.md) | P8 clean-up survey (#32): baseline sizes, rules per commit, the ordered #33 commit list, #34 proposals, progress by module. |
@@ -63,8 +64,8 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 ## Project decisions
 
 - Server certificate and trust on first use (owner, 2026-12-19): the server stays tanoclo, the most stock-like interface. `install.md` step 3 sets tanoclo up with one self-signed P-256 certificate valid 20 years (SAN `IP:<address>`, no separate CA, no CA step for the user). Step 7 writes the server record with `tools/server/provision.sh`, which by default (no `--ca`; owner, 2026-12-19) fetches the certificate from the server over the network on first connection from the laptop and writes it as the trust anchor after the user's `y` ("route A": the user trusts the server at provisioning time). The firmware does not change: mbedTLS trusts a self-signed end-entity certificate that is byte for byte in its trust list, with no CA bit or keyCertSign needed (`vendor/mbedtls/library/x509_crt.c:2448-2470`, `2595-2599`), and matches the host string against the iPAddress SAN (`x509_crt.c:2912-2932`, `2951-2985`) [D]; host test `tests/host/test_tls_trust.c` runs the handshake with the firmware's mbedTLS settings against the step-3 recipe. `--ca <file>` stays for a CA of one's own.
-- The local framework (fork owner, 2026-12-21 and 2026-12-22): one interface (`src/local/local.h`: read, command, configure) over a local model, which knows the home beside any server, and a local coordinator, which runs the home and is built only with `SERVER_MODE=none`. The coordinator uses the model, never the other way round. It is its own build option, `LOCAL_FRAMEWORK`, off by default. Design: `local-framework.md`.
-- A room's values are its zone owner's, each device keeps its own readings and battery, and the battery level follows freedo's curve (fork owner, 2026-12-21). Design: `local-framework.md`, "Rooms and devices".
+- The bridge framework (fork owner, 2026-12-21 and 2026-12-22): one interface (`bridge/include/bridge.h`: read, command, configure) over a model, which knows the home beside any server, and a coordinator, which runs the home and is built only with `SERVER_MODE=none`. The coordinator uses the model, never the other way round. It is its own build option, `BRIDGE_FRAMEWORK`, off by default. Design: `bridge.md`.
+- A zone's values are its owner's, each device keeps its own readings and battery, and the battery level follows freedo's curve (fork owner, 2026-12-21). Design: `bridge.md`, "Zones and devices".
 - tado's serials are kept with the device list, record v3, in every image (fork owner, 2026-12-21). It is a storage format change: an older firmware starts with an empty list. Design: `design.md`, "Record v3".
 - HomeKit shows a thermostat per room and each device as sensors with its battery, named as stock names them (fork owner, 2026-12-21). One connection by default, as stock; a second does not fit in RAM. Design: `homekit.md`, "One model of rooms and devices".
 - Hot water through the wireless receiver (fork owner, 2026-12-21): only a valve or a sensor joins a zone from its own requests before the zone's kind is known, so a receiver that owns the hot water's zone makes no room. Each zone's kind is kept over a restart.

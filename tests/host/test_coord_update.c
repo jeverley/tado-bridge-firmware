@@ -1,4 +1,4 @@
-/* The update with no server (src/local/coordinator/coord_update.h): signatures,
+/* The update with no server (src/update_direct/coord_update.h): signatures,
  * replays, limits, and whole updates on the flash and bootloader models of
  * test_fwupd.c, which is part of this program. The signature check is the
  * firmware's (coord_update_sig.c).
@@ -14,7 +14,7 @@ int fwupd_model_main(int argc, char **argv);
 #undef send
 #undef main
 
-#include "local/coordinator/coord_update.h"
+#include "update_direct/coord_update.h"
 
 #include "mbedtls/ecdh.h"
 #include "mbedtls/ecdsa.h"

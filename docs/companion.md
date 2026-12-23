@@ -9,7 +9,7 @@ Marks as in the other notes: **[D]** read in the source of Home Assistant (`dev`
 - The bridge stays paired once, with Home Assistant's own HomeKit integration. The companion sends its messages over that connection, so there is no second pairing, no second session and no login.
 - The bridge gets one small HomeKit service with three characteristics: a request, its answer, and a number that says something changed.
 - This replaces the earlier plan of one custom characteristic for each room.
-- The messages belong to the local framework. HomeKit only carries them, and Matter could carry the same ones.
+- The messages belong to the bridge framework. HomeKit only carries them, and Matter could carry the same ones.
 
 ```mermaid
 flowchart LR
@@ -19,7 +19,7 @@ flowchart LR
     T["Climate entities"] --> K
   end
   subgraph br["Bridge, no server"]
-    S["HomeKit: three characteristics"] --> M["Local framework: messages"]
+    S["HomeKit: three characteristics"] --> M["Bridge framework: messages"]
     M --> W["Weeks and time zone"]
     M -. "a later step" .-> Z["Zone set-up"]
   end
@@ -72,7 +72,7 @@ A controller that pairs directly is an admin **[D]**, so Home Assistant can use 
 | Choose when a manual change ends | At the next block, or when changed | None |
 | Set the time zone | The rule as text | None |
 
-Results are those of `coord_schedule.h` (no such zone, no week, not valid, no time zone, busy, not kept, not sent), and "unknown command" and "unknown version". The week is in the bridge's own format, 266 bytes at most. Resuming the schedule needs no command, as Auto on the room's thermostat does it.
+Results are those of `bridge_schedule_set()` (no such zone, no week, not valid, no time zone, busy, not kept, not sent), and "unknown command" and "unknown version". The week is in the bridge's own format, 266 bytes at most. Resuming the schedule needs no command, as Auto on the room's thermostat does it.
 
 **One exchange:**
 
@@ -85,7 +85,7 @@ Results are those of `coord_schedule.h` (no such zone, no week, not valid, no ti
 
 ## The bridge's side
 
-- **The messages:** `src/local/local_command.[ch]`, plain bytes in and out, on the net task like the other schedule calls. It calls the local interface's configure part (`local.h`, built 2026-12-22) and knows no HomeKit.
+- **The messages:** `bridge/protocol_command.[ch]`, plain bytes in and out, on the net task like the other schedule calls. It calls the configure part of `bridge.h` (built 2026-12-22) and knows no HomeKit.
 - **HomeKit:** the service, and two callbacks that pass bytes on.
 - **Learning of the service:** Home Assistant caches the accessory's services until the configuration number rises. `config_hash_of()` in `hk_app.c` covers rooms and devices, not our own services, so it must change with this step.
 - **Cost:** about 0.6 KB of RAM (one 288 byte buffer, four more HomeKit attributes) and 2 to 3 KB of code **[I]**. The image with no server has 7.0 KB above its reserve. To be measured.

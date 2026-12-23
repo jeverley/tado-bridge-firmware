@@ -1,5 +1,5 @@
 /* The status page's TCP port and the image's facts on the bridge
- * (src/status/status_page.h). As src/local/coordinator/coord_update_port.c, lwIP's
+ * (bridge/include/status_page.h). As src/update_direct/coord_update_port.c, lwIP's
  * callbacks only record what happened, and the net task's pass does the
  * work.
  *
@@ -7,13 +7,15 @@
  * priority, which its connections take over. So one can never push another
  * out when all are in use, and gives way to the server's, the local protocol's or the
  * update's. */
+#include "status_tcp.h"
+
 #include "status_page.h"
 
 #include "build_id.h"
 #include "log.h"
 
-#include "local/local.h"
-#include "session.h"
+#include "bridge_port.h"
+#include "server_mode.h"
 
 #include "lwip/tcp.h"
 
@@ -152,34 +154,10 @@ void status_page_poll(uint32_t now_ms) {
     }
 }
 
-void status_page_port_image(struct status_page_image *out) {
-    out->build = build_id;
-    out->up_s  = (uint32_t)(up_ms / 1000u);
-#if LOCAL_CONFIGURABLE
-    char     rule[LOCAL_TIME_ZONE_MAX];
-    uint32_t t;
-    out->server    = "with no server";
-    out->schedules = local_schedule_count() == 0             ? "none set"
-                     : local_time_zone_get(rule) != LOCAL_OK ? "waiting for the time zone"
-                     : !session_unix_time(&t)                ? "waiting for the time"
-                                                             : "running";
-    switch (local_zones_ready()) {
-        case LOCAL_OK:
-            out->configure = "possible, for zones whose devices' offsets are known";
-            break;
-        case LOCAL_UNKNOWN_KIND:
-            out->configure = "refused, a device's kind is not known";
-            break;
-        case LOCAL_WALL:
-            out->configure = "refused, a wall thermostat does not drive the boiler";
-            break;
-        default:
-            out->configure = "refused, not enough is known of what drives the boiler";
-            break;
-    }
-#else
-    out->server    = SERVER_MODE_TADO ? "beside tado's cloud" : "beside its own server";
-    out->configure = "done through the server";
-    out->schedules = NULL;
-#endif
+void port_image_get(struct status_page_image *out) {
+    out->build  = build_id;
+    out->up_s   = (uint32_t)(up_ms / 1000u);
+    out->server = SERVER_MODE_NONE   ? "with no server"
+                  : SERVER_MODE_TADO ? "beside tado's cloud"
+                                     : "beside its own server";
 }

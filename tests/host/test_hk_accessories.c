@@ -1,11 +1,14 @@
 /* Host tests for the zone and device accessories (src/homekit/hk_device_db.h)
- * over the local model: the ADK's own validation of every zone and device
+ * over the model: the ADK's own validation of every zone and device
  * accessory and the hot water's; the attribute counts the storage is sized
  * from; HomeKit reads coming from the model; writes going to it; events
  * raised for each change bit. */
 #include "hk_db.h"
 #include "hk_device_db.h"
-#include "local/model/zone_model.h"
+#include "bridge_internal.h"
+#include "model/device.h"
+#include "model/device_slot.h"
+#include "model/zone.h"
 
 #include "HAP+Internal.h"
 #include "HAPAccessoryValidation.h"
@@ -20,27 +23,27 @@
 static struct {
     unsigned          n;
     uint8_t           zone;
-    enum zone_command what;
+    enum bridge_command what;
     int32_t           value;
     bool              refuse;
 } cmd;
 
-/* The device list's serials (src/local/local_port.c on the bridge): kept
+/* The device list's serials (bridge/model/device_slot.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
-static uint8_t port_serials[ZONE_DEVICES_MAX][8];
-void           zone_model_port_serial(uint8_t dev, uint8_t packed[8]) {
-    memcpy(packed, port_serials[dev < ZONE_DEVICES_MAX ? dev : 0], 8);
-    if (dev >= ZONE_DEVICES_MAX) {
+static uint8_t port_serials[BRIDGE_DEVICES_MAX][8];
+void           device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
+    memcpy(packed, port_serials[dev < BRIDGE_DEVICES_MAX ? dev : 0], 8);
+    if (dev >= BRIDGE_DEVICES_MAX) {
         memset(packed, 0, 8);
     }
 }
-void zone_model_port_set_serial(uint8_t dev, const uint8_t packed[8]) {
-    if (dev < ZONE_DEVICES_MAX) {
+void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
+    if (dev < BRIDGE_DEVICES_MAX) {
         memcpy(port_serials[dev], packed, 8);
     }
 }
 
-bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value) {
+bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     cmd.n++;
     cmd.zone  = zone;
     cmd.what  = what;
@@ -200,9 +203,9 @@ static void test_accessories(void) {
     /* The ADK's own checks, which HAPAccessoryServerStartBridge() asserts,
      * on every zone and device accessory; each aid is its slot's under its
      * generation and no other accessory's (src/devlist.h: a reused slot
-     * takes its other generation; zone_model_room_add() the same). */
+     * takes its other generation; zone_add() the same). */
     for (unsigned gen = 0; gen < 2u; gen++) {
-        for (uint8_t d = 0; d < ZONE_DEVICES_MAX; d++) {
+        for (uint8_t d = 0; d < BRIDGE_DEVICES_MAX; d++) {
             const HAPAccessory *acc = &hk_device_accessories[HK_DEVICE_ACCESSORY(d, gen)];
             CHECK(HAPBridgedAccessoryIsValid(acc));
             CHECK_EQ(acc->aid, HK_AID_DEVICE0 + d + 64u * gen);
@@ -211,20 +214,20 @@ static void test_accessories(void) {
             CHECK(acc->aid != 1u && acc->aid != HK_AID_HOT_WATER);
             CHECK(acc->services == hk_device_accessories[0].services);
         }
-        for (uint8_t i = 0; i < ZONE_ROOMS_MAX; i++) {
+        for (uint8_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
             const HAPAccessory *acc = &hk_zone_accessories[HK_ZONE_ACCESSORY(i, gen)];
             CHECK(HAPBridgedAccessoryIsValid(acc));
             CHECK_EQ(acc->aid, HK_AID_ZONE0 + i + 16u * gen);
             CHECK_EQ(hk_device_db_zone(acc), i);
             CHECK_EQ(hk_device_db_dev(acc), -1);
-            CHECK(acc->aid > HK_AID_DEVICE(2u * ZONE_DEVICES_MAX - 1u));
+            CHECK(acc->aid > HK_AID_DEVICE(2u * BRIDGE_DEVICES_MAX - 1u));
             CHECK(acc->services == hk_zone_accessories[0].services);
         }
     }
     HAPAccessory past = hk_device_accessories[0];
-    past.aid          = HK_AID_DEVICE(2u * ZONE_DEVICES_MAX);
+    past.aid          = HK_AID_DEVICE(2u * BRIDGE_DEVICES_MAX);
     CHECK_EQ(hk_device_db_dev(&past), -1);
-    past.aid = HK_AID_ZONE(2u * ZONE_ROOMS_MAX);
+    past.aid = HK_AID_ZONE(2u * BRIDGE_ZONES_MAX);
     CHECK_EQ(hk_device_db_zone(&past), -1);
     HAPAccessory hw = accessory(HK_AID_HOT_WATER, "Hot water", hk_hot_water_services);
     CHECK(HAPBridgedAccessoryIsValid(&hw));
@@ -289,19 +292,20 @@ static HAPError read_u8(const HAPAccessory *acc, uint64_t iid, uint8_t *v) {
  * battery, each zone's setpoint, mode, readings and demand; and each change
  * bit raises its characteristics' events on the accessory it belongs to. */
 static void test_reads_and_events(void) {
-    zone_model_reset();
-    zone_model_room_add(5, "Office");
-    zone_model_device_set(7, 5, ZONE_KIND_VALVE);
-    zone_model_device_set(8, 5, ZONE_KIND_VALVE);
-    zone_model_device_set(63, 5, ZONE_KIND_SENSOR);
-    zone_model_device_temp(7, 1690);
-    zone_model_device_humidity(7, 5900);
-    zone_model_device_temp(8, 1750);
-    zone_model_set_measuring(5, 8);
-    zone_model_device_demand(8, 42);
-    zone_model_set_setpoint(5, 1500);
-    zone_model_device_battery_mv(7, 2600, 0); /* 50 % of 2 AA */
-    zone_model_device_battery_mv(8, 2100, 0); /* under 2200: low */
+    zone_reset();
+    device_reset();
+    zone_add(5, "Office");
+    device_zone_set(7, 5, BRIDGE_KIND_VALVE);
+    device_zone_set(8, 5, BRIDGE_KIND_VALVE);
+    device_zone_set(63, 5, BRIDGE_KIND_SENSOR);
+    device_temp_set(7, 1690);
+    device_humidity_set(7, 5900);
+    device_temp_set(8, 1750);
+    zone_measuring_set(5, 8);
+    device_demand_set(8, 42);
+    zone_target_set(5, 1500);
+    device_battery_set(7, 2600, 0); /* 50 % of 2 AA */
+    device_battery_set(8, 2100, 0); /* under 2200: low */
     const HAPAccessory *a7 = &hk_device_accessories[7], *a8 = &hk_device_accessories[8];
     const HAPAccessory *z = &hk_zone_accessories[0];
 
@@ -319,17 +323,17 @@ static void test_reads_and_events(void) {
     CHECK(read_string(a7, 0x06, str, sizeof str) == kHAPError_None
           && strcmp(str, "70AC08FFFE000007") == 0);
     /* tado's serial once the device has named itself. */
-    zone_model_device_set_serial(7, "VA1234567807");
+    device_serial_set(7, "VA1234567807");
     CHECK(read_string(a7, 0x06, str, sizeof str) == kHAPError_None
           && strcmp(str, "VA1234567807") == 0);
-    zone_model_device_set_serial(63, "SU0000000063");
+    device_serial_set(63, "SU0000000063");
     CHECK(read_string(&hk_device_accessories[63], 0x06, str, sizeof str) == kHAPError_None
           && strcmp(str, "SU0000000063") == 0);
     CHECK(read_string(a7, 0x05, str, sizeof str) == kHAPError_None
           && strcmp(str, "tado Smart Radiator Thermostat VA1234567807") == 0);
     memset(port_serials[63], 0, 8); /* the slot went to another device (src/devlist.c) */
-    zone_model_device_clear(63);
-    zone_model_device_set(63, 5, ZONE_KIND_SENSOR);
+    device_clear(63);
+    device_zone_set(63, 5, BRIDGE_KIND_SENSOR);
     CHECK(read_string(a7, 0x05, str, 8) == kHAPError_OutOfResources); /* too small a buffer */
     /* A device without a serial number answers with an error. */
     CHECK(read_string(&hk_device_accessories[63], 0x06, str, sizeof str) != kHAPError_None);
@@ -369,9 +373,9 @@ static void test_reads_and_events(void) {
                {INT16_MIN, INT16_MIN, UINT16_MAX},
                {INT16_MAX, INT16_MAX, 10001}};
     for (size_t i = 0; i < sizeof odd / sizeof odd[0]; i++) {
-        zone_model_device_temp(8, odd[i].temp);
-        zone_model_device_humidity(8, odd[i].humidity);
-        zone_model_set_setpoint(5, odd[i].setpoint);
+        device_temp_set(8, odd[i].temp);
+        device_humidity_set(8, odd[i].humidity);
+        zone_target_set(5, odd[i].setpoint);
         const struct {
             const HAPAccessory *acc;
             uint64_t            iid;
@@ -388,9 +392,9 @@ static void test_reads_and_events(void) {
             CHECK(v >= c->constraints.minimumValue && v <= c->constraints.maximumValue);
         }
     }
-    zone_model_device_temp(8, 1750);
-    zone_model_device_humidity(8, 5900);
-    zone_model_set_setpoint(5, 1500);
+    device_temp_set(8, 1750);
+    device_humidity_set(8, 5900);
+    zone_target_set(5, 1500);
 
     /* A write on the zone goes through the model to the port. */
     const HAPService                  *svc;
@@ -398,7 +402,7 @@ static void test_reads_and_events(void) {
     HAPFloatCharacteristicWriteRequest wrq = {.characteristic = sp, .service = svc, .accessory = z};
     memset(&cmd, 0, sizeof cmd);
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 21.5f, NULL) == kHAPError_None);
-    CHECK(cmd.n == 1 && cmd.zone == 5 && cmd.what == ZONE_CMD_SETPOINT && cmd.value == 2150);
+    CHECK(cmd.n == 1 && cmd.zone == 5 && cmd.what == BRIDGE_COMMAND_TARGET && cmd.value == 2150);
     CHECK(read_float(z, 0x34, &v) == kHAPError_None && NEAR(v, 21.50f));
 
     /* Power and target in one request, as a controller sends them to turn
@@ -410,15 +414,15 @@ static void test_reads_and_events(void) {
     CHECK(ts->callbacks.handleWrite(
               NULL, &mrq, kHAPCharacteristicValue_TargetHeatingCoolingState_Off, NULL)
           == kHAPError_None);
-    CHECK(!zone_model_room(5)->heat && cmd.n == 2);
-    (void)zone_model_take(0);
+    CHECK(!bridge_zone_get(5)->heat && cmd.n == 2);
+    (void)bridge_zone_changes_take(0);
     CHECK(ts->callbacks.handleWrite(
               NULL, &mrq, kHAPCharacteristicValue_TargetHeatingCoolingState_Heat, NULL)
           == kHAPError_None);
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 19.0f, NULL) == kHAPError_None);
-    CHECK(cmd.n == 4 && cmd.what == ZONE_CMD_SETPOINT && cmd.value == 1900);
-    CHECK(zone_model_room(5)->heat && zone_model_room(5)->setpoint_c100 == 1900);
-    CHECK_EQ(zone_model_take(0), ZONE_CH_MODE | ZONE_CH_SETPOINT);
+    CHECK(cmd.n == 4 && cmd.what == BRIDGE_COMMAND_TARGET && cmd.value == 1900);
+    CHECK(bridge_zone_get(5)->heat && bridge_zone_get(5)->target_c100 == 1900);
+    CHECK_EQ(bridge_zone_changes_take(0), BRIDGE_CHANGE_MODE | BRIDGE_CHANGE_TARGET);
     CHECK(read_u8(z, 0x32, &u) == kHAPError_None
           && u == kHAPCharacteristicValue_TargetHeatingCoolingState_Heat);
     CHECK(read_float(z, 0x34, &v) == kHAPError_None && NEAR(v, 19.00f));
@@ -429,7 +433,7 @@ static void test_reads_and_events(void) {
     CHECK(ts->callbacks.handleWrite(
               NULL, &mrq, kHAPCharacteristicValue_TargetHeatingCoolingState_Auto, NULL)
           == kHAPError_None);
-    CHECK(cmd.n == 5 && cmd.what == ZONE_CMD_RESUME && cmd.zone == 5);
+    CHECK(cmd.n == 5 && cmd.what == BRIDGE_COMMAND_RESUME && cmd.zone == 5);
     CHECK(read_u8(z, 0x32, &u) == kHAPError_None
           && u == kHAPCharacteristicValue_TargetHeatingCoolingState_Auto);
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 19.0f, NULL) == kHAPError_None);
@@ -457,26 +461,26 @@ static void test_reads_and_events(void) {
 
     /* Events: each bit raises only the accessory's own characteristics. */
     memset(&raised, 0, sizeof raised);
-    hk_device_db_raise(NULL, a7, zone_model_device_take(7));
+    hk_device_db_raise(NULL, a7, bridge_device_changes_take(7));
     /* temperature, humidity, battery level and low */
     CHECK(raised.n == 4 && raised.iids[0] == 0x31 && raised.iids[1] == 0x39);
     CHECK(raised.acc == a7);
     memset(&raised, 0, sizeof raised);
     hk_device_db_raise(NULL,
                        z,
-                       ZONE_CH_TEMP | ZONE_CH_SETPOINT | ZONE_CH_HUMIDITY | ZONE_CH_HEATING
-                           | ZONE_CH_DEMAND);
+                       BRIDGE_CHANGE_TEMP | BRIDGE_CHANGE_TARGET | BRIDGE_CHANGE_HUMIDITY | BRIDGE_CHANGE_HEATING
+                           | BRIDGE_CHANGE_DEMAND);
     /* current temperature, setpoint, humidity, heating, demand */
     CHECK_EQ(raised.n, 5);
     CHECK(raised.acc == z);
     memset(&raised, 0, sizeof raised);
-    hk_device_db_raise(NULL, z, ZONE_CH_MODE | ZONE_CH_HEATING | ZONE_CH_BATTERY);
+    hk_device_db_raise(NULL, z, BRIDGE_CHANGE_MODE | BRIDGE_CHANGE_HEATING | BRIDGE_CHANGE_BATTERY);
     CHECK(raised.n == 2 && raised.iids[0] == 0x32 && raised.iids[1] == 0x31);
     memset(&raised, 0, sizeof raised);
-    hk_device_db_raise(NULL, z, ZONE_CH_DEMAND);
+    hk_device_db_raise(NULL, z, BRIDGE_CHANGE_DEMAND);
     CHECK(raised.n == 1 && raised.iids[0] == 0x37);
     memset(&raised, 0, sizeof raised);
-    hk_device_db_raise(NULL, a8, ZONE_CH_BATTERY | ZONE_CH_SETPOINT | ZONE_CH_DEMAND);
+    hk_device_db_raise(NULL, a8, BRIDGE_CHANGE_BATTERY | BRIDGE_CHANGE_TARGET | BRIDGE_CHANGE_DEMAND);
     CHECK(raised.n == 2 && raised.iids[0] == 0x41 && raised.iids[1] == 0x43);
 }
 

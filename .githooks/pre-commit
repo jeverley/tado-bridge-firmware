@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Enable once per clone with: git config core.hooksPath .githooks
 #
-# 1. Format staged C sources under src/ with clang-format (.clang-format).
+# 1. Format staged C sources under src/ and bridge/ with clang-format (.clang-format).
 #    A fully staged file is formatted in place and re-staged. A file with
 #    unstaged changes as well is only checked, so the hook never stages work
 #    that was left out on purpose; the commit stops if it needs formatting.
@@ -11,7 +11,7 @@ top="$(git rev-parse --show-toplevel)"
 cd "$top"
 
 mapfile -t files < <(git diff --cached --name-only --diff-filter=ACMR -- \
-    'src/*.c' 'src/*.h' 'src/*.cpp' 'src/*.hpp')
+    'src/*.c' 'src/*.h' 'src/*.cpp' 'src/*.hpp' 'bridge/*.c' 'bridge/*.h')
 
 if ((${#files[@]})); then
     if ! command -v clang-format >/dev/null 2>&1; then

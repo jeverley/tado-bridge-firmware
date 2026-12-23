@@ -41,7 +41,7 @@ Commands:
   upload IMAGE [--bridge SERIAL] [--blind] [--watch]
 
 A bridge with no server (SERVER_MODE=none) takes updates over the home
-network instead, signed with the owner's key (src/local/coordinator/coord_update.h,
+network instead, signed with the owner's key (src/update_direct/coord_update.h,
 docs/coordinator.md "Updating the bridge"):
   keygen [--key FILE]            make the key once; prints the UPDATE_KEY
                                  to build the bridge's image with
@@ -365,7 +365,7 @@ def ecdsa(key, msg=None):
     return b"".join(v.to_bytes(32, "big") for v in pair)
 
 
-# --- The bridge itself, with no server (src/local/coordinator/coord_update.h) -----------
+# --- The bridge itself, with no server (src/update_direct/coord_update.h) -----------
 DIRECT_PORT = 47110
 DIRECT_MAGIC = b"TBU1"
 OK, DONE, REFUSED = 0, 1, 2

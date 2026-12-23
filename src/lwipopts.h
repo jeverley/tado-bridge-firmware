@@ -44,7 +44,7 @@ uint32_t rng_u32(void);
 #define LWIP_DHCP_DOES_ACD_CHECK 1 /* probe the offered address before using it (RFC 5227) */
 #define LWIP_DNS                 1
 /* With no server the bridge asks a time server, the router's first
- * (src/local/coordinator/coord_clock.h): option 42 of the lease. */
+ * (src/board/coord_sntp.h): option 42 of the lease. */
 #define LWIP_DHCP_GET_NTP_SRV     SERVER_MODE_NONE
 #define LWIP_DHCP_MAX_NTP_SERVERS 1
 #define LWIP_AUTOIP               0
@@ -81,7 +81,7 @@ uint32_t rng_u32(void);
 /* DHCP, DNS, one spare; mDNS; the time (SERVER_MODE=none) */
 #define MEMP_NUM_UDP_PCB (3 + HOMEKIT + SERVER_MODE_NONE)
 /* The server connection and one spare; with no server, the update's
- * (src/local/coordinator/coord_update_port.c). The status page takes the
+ * (src/update_direct/coord_update_port.c). The status page takes the
  * spare one (src/status/status_tcp.c). HomeKit adds its own. A listener
  * each for the status page, the update and HomeKit. */
 #if HOMEKIT
@@ -93,7 +93,7 @@ uint32_t rng_u32(void);
 #endif
 #define MEMP_NUM_TCP_SEG 8
 #endif
-#if LOCAL_FRAMEWORK
+#if BRIDGE_FRAMEWORK
 #define MEMP_NUM_TCP_PCB_LISTEN (1 + SERVER_MODE_NONE + HOMEKIT)
 #else
 #define MEMP_NUM_TCP_PCB_LISTEN 1

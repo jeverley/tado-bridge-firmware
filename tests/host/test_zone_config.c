@@ -1,0 +1,710 @@
+/* Host test for bridge/coordinator/zone_config.c: zones set up with no server.
+ * The device's document is the cloud's, from freedo
+ * (tado/build_resources_test.go captureConfigBody, with made-up numbers);
+ * the zones' follow tado/build_zone_config_test.go, which pins them to the
+ * cloud's. The ports are the exchange test's. */
+#define main feed_main
+int feed_main(void);
+#include "test_exchange.c"
+#undef main
+
+#include "coordinator/schedule.h"
+#include "coordinator/zone_config.h"
+#include "storage/schedule_store.h"
+
+bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+    return exchange_program_set(zone, on, c100, resume, 0);
+}
+
+/* The weeks' records in RAM, enough of each sector for a small week. */
+static uint8_t schedule_flash[PORT_SCHEDULES_UNITS][PORT_FLASH_XFER];
+void           port_flash_open(enum port_area a) {
+    CHECK(a == PORT_AREA_SCHEDULES);
+}
+void port_flash_close(enum port_area a) {
+    CHECK(a == PORT_AREA_SCHEDULES);
+}
+bool port_flash_read(enum port_area a, uint32_t at, uint8_t *dst, size_t n) {
+    const uint32_t off = at % PORT_FLASH_UNIT;
+    CHECK(a == PORT_AREA_SCHEDULES);
+    memset(dst, 0xFF, n);
+    if (off + n <= PORT_FLASH_XFER) {
+        memcpy(dst, &schedule_flash[at / PORT_FLASH_UNIT][off], n);
+    }
+    return true;
+}
+bool port_flash_program(enum port_area a, uint32_t at, const uint8_t *src, size_t n) {
+    const uint32_t off = at % PORT_FLASH_UNIT;
+    CHECK(a == PORT_AREA_SCHEDULES && off + n <= PORT_FLASH_XFER);
+    memcpy(&schedule_flash[at / PORT_FLASH_UNIT][off], src, n);
+    return true;
+}
+bool port_flash_erase(enum port_area a, unsigned unit) {
+    CHECK(a == PORT_AREA_SCHEDULES);
+    memset(schedule_flash[unit], 0xFF, PORT_FLASH_XFER);
+    return true;
+}
+
+#define LIVE(...) (port_gone = ~(uint64_t)0 & ~bits((const int[]){__VA_ARGS__, -1}))
+static uint64_t bits(const int *s) {
+    uint64_t b = 0;
+    for (; *s >= 0; s++) {
+        b |= (uint64_t)1 << *s;
+    }
+    return b;
+}
+
+static void is_a(uint8_t slot, const char *serial) {
+    struct msg m = {0};
+    char       p[40];
+    snprintf(p, sizeof p, "d/%s/sen", serial);
+    request(&m, 0x03, p, NULL, NULL, 0);
+    up(slot, &m, 1);
+}
+
+/* A device that holds no document, as after a reset: it asks with no ETag. */
+static void is_new(uint8_t slot, const char *serial) {
+    struct msg m = {0};
+    char       p[40];
+    is_a(slot, serial);
+    snprintf(p, sizeof p, "d/%s/config", serial);
+    request(&m, 0x01, p, NULL, NULL, 0);
+    up(slot, &m, 1);
+}
+
+static void start(void) {
+    fresh();
+    memset(&kvs, 0, sizeof kvs);
+    zone_config_boot();
+    LIVE(1, 2, 3);
+    is_new(1, "VA1234567891");
+    is_new(2, "VA1234567892");
+    is_new(3, "SU1234567893");
+}
+
+/* One GET, with an ETag and a Block2 value if given. */
+static uint8_t         out[ZONE_CONFIG_ANSWER_MAX];
+static struct coap_msg ans;
+static bool            get(uint8_t slot, const char *path, const uint8_t *tag, int block) {
+    uint8_t            b[128], v = (uint8_t)block;
+    struct coap_writer w;
+    struct coap_msg    m;
+    char               p[64];
+    size_t             len;
+    coap_begin(&w, b, sizeof b, 0, 0x01, 0x4321, (const uint8_t *)"\x01\x02", 2);
+    if (tag) {
+        coap_option(&w, 4, tag, 8);
+    }
+    snprintf(p, sizeof p, "%s", path);
+    for (char *s = strtok(p, "/"); s; s = strtok(NULL, "/")) {
+        coap_option(&w, 11, s, strlen(s));
+    }
+    if (block >= 0) {
+        coap_option(&w, 23, &v, 1);
+    }
+    CHECK(!w.overflow && coap_parse(b, w.len, &m));
+    if (!zone_config_document_answer(slot, &m, out, &len)) {
+        CHECK(len == 0);
+        return false;
+    }
+    CHECK(len <= sizeof out && coap_parse(out, len, &ans));
+    CHECK(ans.type == 2 && ans.mid == 0x4321 && ans.tkl == 2
+          && memcmp(ans.token, "\x01\x02", 2) == 0);
+    return true;
+}
+
+/* The whole document, read as a device does, block by block. A sensor asks
+ * for 128 bytes each time, and counts in the 64 it gets (PROTOCOL.md:
+ * 2640-2662). */
+static uint8_t doc[2048], etag[8];
+static size_t  doc_len;
+static bool    read_doc(uint8_t slot, const char *path, const uint8_t *tag) {
+    const bool     sensor = bridge_device_get(slot)->kind == BRIDGE_KIND_SENSOR;
+    const unsigned size   = sensor ? 64u : 128u;
+    doc_len               = 0;
+    for (unsigned n = 0; n < 16u; n++) {
+        uint32_t       num;
+        bool           more;
+        unsigned       szx;
+        size_t         pos = 0, vl;
+        unsigned       o   = 0;
+        const uint8_t *v;
+        if (!get(slot, path, n == 0 ? tag : NULL, (int)(n << 4 | 3u))) {
+            return false;
+        }
+        bool found = false;
+        while (!found && coap_next_option(&ans, &pos, &o, &v, &vl)) {
+            found = o == 4u;
+        }
+        CHECK(found && vl == 8u && (n == 0 || memcmp(etag, v, 8) == 0));
+        memcpy(etag, v, 8);
+        CHECK(coap_block(&ans, 23, &num, &more, &szx) == COAP_BLOCK_OK && num == n
+              && szx == (sensor ? 2u : 3u));
+        if (ans.code == 0x43) {
+            CHECK(ans.payload_len == 0);
+            return true;
+        }
+        CHECK(ans.code == 0x45 && (more ? ans.payload_len == size : ans.payload_len != 0));
+        memcpy(doc + doc_len, ans.payload, ans.payload_len);
+        doc_len += ans.payload_len;
+        if (!more) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static uint8_t want_b[2048];
+static size_t  want_n;
+static void    w_raw(uint16_t tag, const void *v, size_t n) {
+    CHECK(tlv_put(want_b, sizeof want_b, &want_n, tag, v, n));
+}
+static void w_uri(uint16_t tag, unsigned slot, const char *what) {
+    char t[64];
+    int  n = snprintf(t, sizeof t, "coap://[fe80:0:0:0:21b:c5ff:fe00:%x]/z/%s", slot, what);
+    w_raw(tag, t, (size_t)n);
+}
+static void w_num(uint16_t tag, unsigned v, size_t n) {
+    uint8_t b[2] = {(uint8_t)(v >> 8), (uint8_t)v};
+    w_raw(tag, n == 2u ? b : b + 1, n);
+}
+/* The zone's document for these devices, the owner first, with the slot of
+ * the thermostat that drives the boiler, or -1. */
+static void w_heated(const int *slots, const int *valves, int source) {
+    bool in = false;
+    want_n  = 0;
+    w_num(0x6020, 1, 1);
+    w_num(0x63E0, 1, 1);
+    w_uri(0x63A0, (unsigned)slots[0], "s");
+    for (const int *s = valves; *s >= 0; s++) {
+        w_uri(0x8200, (unsigned)*s, "cpe");
+    }
+    for (const int *s = slots; *s >= 0; s++) {
+        w_uri(0x8400, (unsigned)*s, "p");
+    }
+    for (const int *s = slots; *s >= 0; s++) {
+        in = in || *s == source;
+    }
+    if (source >= 0 && !in) {
+        w_uri(0x8000, (unsigned)source, "s");
+    }
+    for (const int *s = slots; *s >= 0; s++) {
+        w_uri(0x8000, (unsigned)*s, "s");
+    }
+    if (source >= 0) {
+        w_num(0x6060, 1, 1);
+    }
+    w_uri(0x6040, (unsigned)slots[0], "p");
+    w_num(0x6080, 1000, 2);
+    w_num(0x60A0, 500, 2);
+    w_num(0x60C0, 1500, 2);
+    w_num(0x60E0, 1, 1);
+    w_num(0x62C0, 900, 2);
+    w_num(0x6380, 900, 2);
+}
+static void w_zone(const int *slots, const int *valves) {
+    w_heated(slots, valves, -1);
+}
+#define DOC_IS_WANT() CHECK(doc_len == want_n && memcmp(doc, want_b, want_n) == 0)
+#define L(...)        ((const int[]){__VA_ARGS__, -1})
+
+/* Its zone and role, from its document. */
+static unsigned role(uint8_t slot) {
+    const uint8_t       *v;
+    size_t               n;
+    static const uint8_t ff[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    CHECK(read_doc(slot, "d/VA1234567890/config", ff));
+    CHECK(tlv_find(doc, doc_len, 0x015E, &v, &n) && n == 2u);
+    return (unsigned)(v[0] << 8 | v[1]);
+}
+
+static void test_from_nothing(void) {
+    start();
+    uint8_t a = 0, b = 0;
+    /* A new device: no document before it has a zone. */
+    CHECK(!get(1, "d/VA1234567891/config", NULL, 3));
+    CHECK_EQ(zone_config_create("Lounge", &a), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Study", &b), ZONE_CONFIG_OK);
+    CHECK(a == 1 && b == 2 && strcmp(bridge_zone_get(1)->name, "Lounge") == 0);
+    CHECK(!system_home_get(NULL));
+    CHECK_EQ(zone_config_device_set(1, a), ZONE_CONFIG_OK);
+    CHECK(system_home_get(NULL)); /* a home's number was made up */
+    CHECK(bridge_device_get(1)->zone == 1 && bridge_zone_get(1)->measuring == 1);
+    CHECK_EQ(role(1), 0x0D01);
+    w_zone(L(1), L(1));
+    CHECK(read_doc(1, "h/9/z/1/config", NULL));
+    DOC_IS_WANT();
+    /* It asks again with what it holds: unchanged. */
+    uint8_t held[8];
+    memcpy(held, etag, 8);
+    CHECK(get(1, "h/9/z/1/config", held, 3) && ans.code == 0x43 && ans.payload_len == 0);
+    /* Its zone has no state yet: on at 20 C, no overlay. */
+    static const uint8_t st[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
+                                 1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
+                                 0xD0, 0x62, 0x40, 1,    0,    0x62, 0xE0, 1,    0};
+    CHECK(get(1, "h/9/z/1/s", NULL, 3) && ans.code == 0x45 && ans.payload_len == sizeof st
+          && memcmp(ans.payload, st, sizeof st) == 0);
+    /* Once the zone runs, a read changes nothing again. */
+    struct msg      m = {0};
+    struct coap_msg c;
+    size_t          len;
+    tlv(&m, 0x40A0, 0, 1);
+    request(&m, 0x03, "h/9/z/1/act", NULL, NULL, 0);
+    CHECK(coap_parse(m.b, m.len, &c) && !zone_config_document_answer(1, &c, out, &len));
+    CHECK(!get(1, "h/9/z/1/s", NULL, 3));
+    /* Not its zone's, or not a document. */
+    CHECK(!get(1, "h/9/z/2/config", NULL, 3) && !get(1, "h/9/c/1/config", NULL, 3));
+    CHECK(!get(1, "d/VA1234567891/lock", NULL, 3) && !get(63, "d/VA1/config", NULL, 3));
+    /* A second valve: a member, and both documents name it. */
+    CHECK_EQ(zone_config_device_set(2, a), ZONE_CONFIG_OK);
+    CHECK(role(1) == 0x0D01 && role(2) == 0x0501);
+    w_zone(L(1, 2), L(1, 2));
+    CHECK(read_doc(1, "h/9/z/1/config", held));
+    DOC_IS_WANT();
+    CHECK(doc_len > 256u && read_doc(2, "h/9/z/1/config", NULL));
+    DOC_IS_WANT();
+    /* A sensor that joins is a member, until it is chosen. */
+    CHECK_EQ(zone_config_device_set(3, a), ZONE_CONFIG_OK);
+    CHECK(role(3) == 0x0501 && role(1) == 0x0D01);
+    w_zone(L(1, 2, 3), L(1, 2));
+    CHECK(read_doc(2, "h/9/z/1/config", NULL));
+    DOC_IS_WANT();
+    CHECK(doc_len > 5u * 64u && read_doc(3, "h/9/z/1/config", NULL));
+    DOC_IS_WANT();
+    CHECK_EQ(zone_config_measuring_set(a, 3), ZONE_CONFIG_OK);
+    CHECK(role(3) == 0x0D01 && role(1) == 0x0501 && role(2) == 0x0501);
+    w_zone(L(3, 1, 2), L(1, 2));
+    CHECK(read_doc(1, "h/9/z/1/config", NULL));
+    DOC_IS_WANT();
+    /* It holds that one: 2.03, with the block size it is served in. */
+    CHECK(read_doc(3, "h/9/z/1/config", NULL));
+    memcpy(held, etag, 8);
+    CHECK(read_doc(3, "h/9/z/1/config", held) && ans.code == 0x43);
+    /* A smaller block than it is given is as it asks. */
+    CHECK(get(3, "h/9/z/1/config", NULL, 0x11) && ans.payload_len == 32u
+          && memcmp(ans.payload, want_b + 32, 32) == 0);
+    /* The chosen one moves away: the first that is left. */
+    CHECK_EQ(zone_config_device_set(3, b), ZONE_CONFIG_OK);
+    CHECK(role(3) == 0x0D02 && role(1) == 0x0D01 && role(2) == 0x0501);
+    CHECK_EQ(bridge_zone_get(1)->measuring, 1);
+}
+
+static bool told_is(uint8_t slot, const uint8_t *body, size_t n) {
+    static const uint8_t opts[] = {0x72, 0xFF, 0xFF, 0x41, 'd', 0x06, 'c', 'o', 'n', 'f', 'i', 'g'};
+    static const uint8_t cf[]   = {0x11, 0x2A, 0xFF};
+    uint8_t              iid[8];
+    const uint8_t       *b = sent.b + 8u + sizeof opts;
+    return device_slot_iid_get(slot, iid) && memcmp(sent.iid, iid, 8) == 0 && sent.b[0] == 0x44
+           && sent.b[1] == 0x03 && memcmp(sent.b + 8, opts, sizeof opts) == 0
+           && sent.len == 8u + sizeof opts + (n != 0 ? sizeof cf + n : 0u)
+           && (n == 0 || (memcmp(b, cf, sizeof cf) == 0 && memcmp(b + sizeof cf, body, n) == 0));
+}
+
+/* The write a valve gets: its document as it reads it, and its ETag. */
+static bool told_valve(uint8_t slot) {
+    static const uint8_t ff[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
+    CHECK(read_doc(slot, "d/VA1234567890/config", ff));
+    memcpy(doc + doc_len, "\x01\x5A\x08", 3);
+    memcpy(doc + doc_len + 3u, etag, 8);
+    return told_is(slot, doc, doc_len + 11u);
+}
+
+/* The valve's document as the cloud writes it (freedo captureConfigBody).
+ * The write ends with its ETag; the answer to a read has it as an option
+ * alone. */
+static void test_device_document(void) {
+    start();
+    struct msg m = {0};
+    tlv(&m, 0x0143, 0, 1);
+    tlv(&m, 0x0140, 0x00B4, 2);
+    tlv(&m, 0x015C, 0x0074CBB1, 4);
+    tlv(&m, 0x015E, 0x0D03, 2);
+    request(&m, 0x03, "d/config", NULL, NULL, 0);
+    down(1, &m);
+    /* An adopted device that holds a document keeps it, and one that was
+     * reset gets it again. */
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    acts(1, "h/7654321/z/3/act", 2);
+    CHECK(!get(1, "d/VA1234567891/config", held, 3) && !get(1, "h/7654321/z/3/config", held, 3));
+    CHECK(!get(1, "d/VA1234567891/config", NULL, 0x13)); /* in the middle of a server's */
+    CHECK(read_doc(1, "d/VA1234567891/config", NULL));
+    static const uint8_t cap[] = {0x01, 0x43, 1,    0,    0x01, 0x40, 2,    0x00, 0xB4, 0x01, 0x5D,
+                                  2,    0x00, 0x70, 0x01, 0x5C, 4,    0x00, 0x74, 0xCB, 0xB1, 0x02,
+                                  0xB3, 1,    0,    0x02, 0x1A, 2,    0,    0,    0x01, 0x49, 1,
+                                  0,    0x01, 0x5E, 2,    0x0D, 0x03, 0x01, 0x58, 2,    0x02, 0x00};
+    CHECK(doc_len == sizeof cap && doc_len == 44u && memcmp(doc, cap, sizeof cap) == 0);
+    /* The sensor's (PROTOCOL.md:2607), with its offset. */
+    CHECK_EQ(zone_config_offset_set(3, -20), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(3, 3), ZONE_CONFIG_OK);
+    CHECK(read_doc(3, "d/SU1234567893/config", NULL));
+    static const uint8_t sen[] = {0x01, 0x43, 1,    0,    0x01, 0x40, 2,    0xFF, 0xEC, 0x01,
+                                  0x5C, 4,    0x00, 0x74, 0xCB, 0xB1, 0x02, 0xB3, 1,    0,
+                                  0x01, 0x5E, 2,    0x05, 0x03, 0x01, 0x58, 2,    0x02, 0x00};
+    CHECK(doc_len == sizeof sen && memcmp(doc, sen, sizeof sen) == 0);
+    /* The edit reaches the adopted device whatever it holds: the whole
+     * document, 55 bytes, as the cloud's. */
+    CHECK(get(1, "d/VA1234567891/config", held, 3) && ans.code == 0x45);
+    zone_config_poll(1000);
+    CHECK(sent.n == 1 && told_valve(1) && doc_len + 11u == 55u);
+    CHECK(memcmp(doc, cap, sizeof cap) == 0);
+    zone_config_poll(61000);
+    CHECK(sent.n == 2 && told_is(3, NULL, 0));
+    /* Another offset for a device of ours reaches it too. */
+    CHECK(read_doc(3, "h/9/z/3/config", NULL) && read_doc(1, "h/9/z/3/config", NULL));
+    CHECK_EQ(zone_config_due_get(), 0u);
+    CHECK_EQ(zone_config_offset_set(3, -20), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 0u);
+    CHECK_EQ(zone_config_offset_set(3, 50), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 8u);
+    CHECK_EQ(zone_config_offset_set(3, 1001), ZONE_CONFIG_OFFSET);
+    CHECK_EQ(zone_config_offset_set(9, 0), ZONE_CONFIG_NO_DEVICE);
+}
+
+/* No edit until the offset of each device it reaches is known: the one
+ * that moves, and those of both zones. */
+static void test_offsets_first(void) {
+    start();
+    LIVE(1, 2, 3, 4, 5);
+    is_a(4, "VA1234567894");
+    is_a(5, "SU1234567895");
+    acts(4, "h/7/z/5/act", 1);
+    acts(1, "h/7/z/6/act", 1);
+    CHECK_EQ(zone_config_device_set(1, 5), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_device_set(4, 6), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_measuring_set(5, 4), ZONE_CONFIG_NOT_LEARNED);
+    CHECK(bridge_device_get(1)->zone == 6 && bridge_device_get(4)->zone == 5);
+    /* Another zone's edit is free. */
+    CHECK_EQ(zone_config_device_set(2, 6), ZONE_CONFIG_OK);
+    for (unsigned i = 0; i < 3u; i++) {
+        reads(4, "d/VA1234567894/sen", 2000, 2160);
+    }
+    CHECK_EQ(zone_config_device_set(1, 5), ZONE_CONFIG_OK);
+    CHECK(read_doc(4, "d/VA1234567894/config", NULL));
+    CHECK(memcmp(doc + 4, "\x01\x40\x02\xFF\x60", 5) == 0);
+    /* A sensor's comes from its owner. */
+    CHECK_EQ(zone_config_device_set(5, 5), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_offset_set(5, 0), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(5, 5), ZONE_CONFIG_OK);
+}
+
+static void test_refused(void) {
+    start();
+    uint8_t z = 0, y = 0;
+    CHECK_EQ(zone_config_create("", &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create(NULL, &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create("A name of 24 characters.", &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create("a\nb", &z), ZONE_CONFIG_NAME);
+    CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(1, 9), ZONE_CONFIG_NO_ZONE);
+    CHECK_EQ(zone_config_device_set(9, z), ZONE_CONFIG_NO_DEVICE);
+    CHECK_EQ(zone_config_device_set(200, z), ZONE_CONFIG_NO_DEVICE);
+    CHECK_EQ(zone_config_measuring_set(z, 1), ZONE_CONFIG_NOT_IN_ZONE);
+    CHECK_EQ(zone_config_name_set(9, "x"), ZONE_CONFIG_NO_ZONE);
+    CHECK_EQ(zone_config_name_set(z, "Landing"), ZONE_CONFIG_OK);
+    CHECK(strcmp(bridge_zone_get(z)->name, "Landing") == 0);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_HAS_DEVICES);
+    CHECK_EQ(zone_config_delete(9), ZONE_CONFIG_NO_ZONE);
+    /* Deleted once empty; the next of its number is another room. */
+    CHECK_EQ(zone_config_create("Attic", &y), ZONE_CONFIG_OK);
+    uint8_t gen = bridge_zone_get(y)->gen, again = 0;
+    CHECK_EQ(zone_config_delete(y), ZONE_CONFIG_OK);
+    CHECK(bridge_zone_get(y) == NULL);
+    CHECK(zone_config_create("Cellar", &again) == ZONE_CONFIG_OK && again == y);
+    CHECK(bridge_zone_get(y)->gen != gen);
+    /* Every room taken. */
+    for (unsigned i = 2; i < BRIDGE_ZONES_MAX; i++) {
+        CHECK_EQ(zone_config_create("More", &y), ZONE_CONFIG_OK);
+    }
+    CHECK_EQ(zone_config_create("Too many", &y), ZONE_CONFIG_FULL);
+    /* A device of a kind not known, as a receiver is: no edit. */
+    LIVE(1, 2, 3, 4);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_UNKNOWN_KIND);
+    CHECK(!get(1, "d/VA1234567891/config", NULL, 3) && bridge_device_get(2)->zone == 0);
+}
+
+static void number(uint8_t slot, uint8_t code, const char *path, uint16_t tag, uint32_t v) {
+    struct msg m = {0};
+    tlv(&m, tag, v, 2);
+    request(&m, code, path, NULL, NULL, 0);
+    up(slot, &m, 1);
+}
+
+/* A home of a thermostat in room 1, which drives the boiler and the hot
+ * water, and a valve in room 2, both adopted. */
+static void start_heated(void) {
+    struct msg m = {0};
+    start();
+    LIVE(1, 2, 3, 4);
+    is_a(4, "RU1234567894");
+    tlv(&m, 0x0143, 0, 1);
+    tlv(&m, 0x0140, 0, 1);
+    tlv(&m, 0x015D, 71, 2);
+    tlv(&m, 0x015C, 0x0074CBB1, 4);
+    tlv(&m, 0x015E, 0x0D00, 2);
+    tlv(&m, 0x015E, 0x0B01, 2);
+    tlv(&m, 0x015E, 0x0202, 2);
+    request(&m, 0x03, "d/config", NULL, NULL, 0);
+    down(4, &m);
+    tlv(&m, 0x2040, 4800, 2);
+    device_document(4, "h/7654321/c/1/config", &m);
+    cloud_room_write(4, 1, 0);
+    cloud_room_write(1, 2, 0);
+}
+
+static void test_wall(void) {
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    start_heated();
+    CHECK(bridge_device_get(4)->zone == 1 && bridge_device_get(1)->zone == 2);
+    CHECK(bridge_zone_get(1)->measuring == 4 && bridge_zone_get(2)->measuring == 1);
+    /* It keeps the cloud's until an edit. */
+    CHECK(!get(4, "d/RU1234567894/config", held, 3));
+    CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 0x16u);
+    /* Its document in the cloud's order, with no 021a, 0149 or 015a. */
+    CHECK(read_doc(4, "d/RU1234567894/config", held));
+    static const uint8_t ru[] = {
+        0x01, 0x43, 1,    0,    0x01, 0x40, 2,    0,    0,    0x01, 0x5D, 2,    0, 71,   0x01,
+        0x5C, 4,    0x00, 0x74, 0xCB, 0xB1, 0x02, 0xB3, 1,    0,    0x01, 0x5E, 2, 0x0D, 0x00,
+        0x01, 0x5E, 2,    0x0B, 0x01, 0x01, 0x5E, 2,    0x02, 0x02, 0x01, 0x58, 2, 0,    0};
+    CHECK(doc_len == sizeof ru && memcmp(doc, ru, sizeof ru) == 0);
+    uint8_t own[8];
+    memcpy(own, etag, 8);
+    /* Then the circuit's, as it was learned, and the zones'. */
+    CHECK(read_doc(4, "h/7654321/c/1/config", NULL) && doc_len == 5u
+          && memcmp(doc, "\x20\x40\x02\x12\xC0", 5) == 0);
+    CHECK(!get(4, "h/7654321/c/2/config", NULL, 3) && !get(1, "h/7654321/c/1/config", NULL, 3));
+    CHECK_EQ(zone_config_due_get(), 0x06u);
+    /* Two valves in a zone it only heats, as freedo's zone 5: 442 bytes
+     * there, with longer addresses. */
+    w_heated(L(1, 2), L(1, 2), 4);
+    CHECK(read_doc(1, "h/7654321/z/2/config", NULL));
+    DOC_IS_WANT();
+    CHECK(read_doc(4, "h/7654321/z/2/config", NULL));
+    DOC_IS_WANT();
+    w_heated(L(4), L(-1), 4);
+    CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
+    DOC_IS_WANT();
+    CHECK(role(1) == 0x0D02 && role(2) == 0x0502);
+    /* The hot water's, as captured. */
+    want_n = 0;
+    w_num(0x6020, 2, 1);
+    w_num(0x63E0, 1, 1);
+    w_uri(0x63A0, 4, "s");
+    w_uri(0x8400, 4, "p");
+    w_uri(0x8400, 4, "p");
+    w_uri(0x8000, 4, "s");
+    CHECK(read_doc(4, "h/7654321/z/0/config", NULL));
+    DOC_IS_WANT();
+    CHECK(!get(1, "h/7654321/z/0/config", NULL, 3));
+    /* Another owner of a zone it only heats: the same records, but it must
+     * read again to follow that device. */
+    CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x43);
+    CHECK_EQ(zone_config_measuring_set(2, 2), ZONE_CONFIG_OK);
+    CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x45);
+    CHECK(memcmp(doc, ru, sizeof ru) == 0 && memcmp(etag, own, 8) != 0);
+    memcpy(own, etag, 8);
+    /* And another flow limit. */
+    struct msg m = {0};
+    tlv(&m, 0x2040, 5500, 2);
+    device_document(4, "h/7654321/c/1/config", &m);
+    CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x45);
+    /* A valve of its room measures it: role 03, never 0d or 05. */
+    CHECK_EQ(zone_config_device_set(1, 1), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_measuring_set(1, 1), ZONE_CONFIG_OK);
+    /* It is told with an empty write, as it takes no other. */
+    unsigned n = 0;
+    for (uint32_t t = 1000; t < 400000u && !(sent.n != n && told_is(4, NULL, 0)); t += 60000u) {
+        n = sent.n;
+        zone_config_poll(t);
+    }
+    CHECK(told_is(4, NULL, 0));
+    CHECK(read_doc(4, "d/RU1234567894/config", own));
+    CHECK(memcmp(doc + 25, "\x01\x5E\x02\x0D\x00\x01\x5E\x02\x03\x01", 10) == 0);
+    w_heated(L(1, 4), L(1), 4);
+    CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
+    DOC_IS_WANT();
+    /* It leaves: the zones no longer name it. */
+    zone_config_poll(500000);
+    LIVE(1, 2, 3);
+    zone_config_poll(560000);
+    CHECK(role(1) == 0x0D01 && role(2) == 0x0D02);
+    CHECK_EQ(zone_config_due_get() & 0x10u, 0u);
+    w_zone(L(2), L(2));
+    CHECK(read_doc(2, "h/7654321/z/2/config", NULL));
+    DOC_IS_WANT();
+}
+
+/* What it would lose, or that is not known, refuses every edit. */
+static void test_wall_refused(void) {
+    struct msg m = {0};
+    start();
+    LIVE(1, 2, 3, 4);
+    is_new(4, "RU1234567894");
+    acts(1, "h/7/z/5/act", 1);
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_NOT_LEARNED); /* what drives the boiler */
+    number(4, 0x03, "h/7/c/1/act", 0x40A0, 0);
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_NOT_LEARNED); /* its interface */
+    CHECK(!get(4, "h/7/c/1/config", NULL, 3));
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 71);
+    tlv(&m, 0x2040, 4800, 2);
+    device_document(4, "h/7/c/1/config", &m);
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_NOT_LEARNED); /* the hot water */
+    CHECK(!get(4, "d/RU1234567894/config", NULL, 3));
+    /* The circuit's is answered all the same: without it nothing drives
+     * the boiler. */
+    CHECK(get(4, "h/7/c/1/config", NULL, 3) && ans.code == 0x45);
+    number(4, 0x03, "h/7/z/0/act", 0x40A0, 0);
+    CHECK_EQ(zone_config_device_set(2, 5), ZONE_CONFIG_OK);
+    /* It was reset, and is in no zone: a record for the one it heats. */
+    CHECK(read_doc(4, "d/RU1234567894/config", NULL));
+    CHECK(memcmp(doc + 25, "\x01\x5E\x02\x0D\x00\x01\x5E\x02\x02\x05", 10) == 0);
+    /* It joins the room. */
+    CHECK_EQ(zone_config_device_set(4, 5), ZONE_CONFIG_OK);
+    CHECK(read_doc(4, "d/RU1234567894/config", NULL));
+    CHECK(memcmp(doc + 30, "\x01\x5E\x02\x03\x05", 5) == 0);
+    /* A second one, which only measures: its document is not known. */
+    LIVE(1, 2, 3, 4, 5);
+    is_new(5, "RU1234567895");
+    CHECK_EQ(zone_config_device_set(3, 5), ZONE_CONFIG_WALL);
+    CHECK_EQ(zone_config_measuring_set(5, 2), ZONE_CONFIG_WALL);
+    uint8_t y = 0;
+    CHECK_EQ(zone_config_create("x", &y), ZONE_CONFIG_WALL);
+    /* And nobody is told until it is gone. */
+    zone_config_poll(1000);
+    CHECK_EQ(sent.n, 0);
+    LIVE(1, 2, 3, 4);
+    zone_config_poll(2000);
+    CHECK_EQ(sent.n, 1);
+}
+
+/* Until it has read its documents, a device reports as its old zone's. */
+static void test_old_reports(void) {
+    start();
+    acts(1, "h/7/z/5/act", 1);
+    acts(2, "h/7/z/6/act", 1);
+    CHECK_EQ(zone_config_device_set(1, 6), ZONE_CONFIG_OK);
+    acts(1, "h/7/z/5/act", 2);
+    CHECK(bridge_device_get(1)->zone == 6 && bridge_zone_get(5)->measuring == BRIDGE_DEVICE_NONE);
+    CHECK_EQ(bridge_zone_get(6)->measuring, 2);
+    acts(1, "h/7/z/6/act", 3); /* as if it still had its owner's role */
+    CHECK_EQ(bridge_zone_get(6)->measuring, 2);
+}
+
+static void test_tell(void) {
+    start();
+    uint8_t z = 0;
+    CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    CHECK_EQ(sent.n, 0);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 6u);
+    zone_config_poll(1000);
+    CHECK(sent.n == 1 && told_valve(1));
+    zone_config_poll(60999);
+    CHECK_EQ(sent.n, 1);
+    zone_config_poll(61000);
+    CHECK(sent.n == 2 && told_valve(2));
+    /* It reads them: done. */
+    CHECK_EQ(role(2), 0x0501);
+    CHECK(zone_config_due_get() == 6u && read_doc(2, "h/9/z/1/config", NULL));
+    CHECK_EQ(zone_config_due_get(), 2u);
+    /* The other never does: five times in all, then its own hourly look. */
+    for (uint32_t t = 62000; t < 3000000u; t += 1000u) {
+        zone_config_poll(t);
+    }
+    CHECK(sent.n == 6 && told_valve(1) && zone_config_due_get() == 2u);
+    /* The owner leaves the network: another takes over and is told. */
+    LIVE(2, 3);
+    zone_config_poll(3000000u);
+    CHECK(bridge_zone_get(z)->measuring == 2 && zone_config_due_get() == 4u);
+    CHECK(sent.n == 7 && told_valve(2));
+    CHECK_EQ(role(2), 0x0D01);
+    w_zone(L(2), L(2));
+    CHECK(read_doc(2, "h/9/z/1/config", NULL));
+    DOC_IS_WANT();
+}
+
+static void test_kept(void) {
+    start();
+    uint8_t z = 0, e = 0;
+    CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Empty", &e), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_measuring_set(z, 2), ZONE_CONFIG_OK);
+    CHECK(read_doc(1, "h/9/z/1/config", NULL));
+    uint8_t held[8];
+    memcpy(held, etag, 8);
+    snapshot_poll(5000); /* the zones' kinds */
+    zone_config_poll(5000);
+    unsigned n = kvs.sets;
+    zone_config_poll(6000);
+    CHECK_EQ(kvs.sets, n);
+    /* A restart: the same documents, without waiting for a report. */
+    fresh();
+    CHECK(snapshot_load() & SNAPSHOT_LOADED_LAYOUT);
+    zone_config_boot();
+    CHECK(strcmp(bridge_zone_get(z)->name, "Hall") == 0 && bridge_zone_get(z)->measuring == 2);
+    CHECK(bridge_zone_get(e) && strcmp(bridge_zone_get(e)->name, "Empty") == 0);
+    CHECK(get(1, "h/9/z/1/config", held, 3) && ans.code == 0x43);
+    CHECK(role(2) == 0x0D01 && role(1) == 0x0501);
+    /* A sensor that joins does not take over. */
+    CHECK_EQ(zone_config_device_set(3, z), ZONE_CONFIG_OK);
+    CHECK_EQ(bridge_zone_get(z)->measuring, 2);
+    /* A record cut short is not loaded. */
+    unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY);
+    CHECK(i < KVS_MAX);
+    kvs.e[i].len--;
+    fresh();
+    (void)snapshot_load();
+    zone_config_boot();
+    CHECK(strcmp(bridge_zone_get(z)->name, "Room 1") == 0);
+    CHECK(!get(1, "h/9/z/1/config", held, 3));
+}
+
+/* A zone that is removed takes its week with it: another zone given its
+ * number has none, now or after a restart. */
+static void test_schedule_goes(void) {
+    uint8_t  z = 0, again = 0, w[BRIDGE_SCHEDULE_MAX];
+    size_t   n;
+    uint32_t t = 1000u;
+    start();
+    memset(schedule_flash, 0xFF, sizeof schedule_flash);
+    schedule_store_boot(true);
+    schedule_boot();
+    CHECK_EQ(zone_config_create("Lounge", &z), ZONE_CONFIG_OK);
+    schedule_poll(t, NULL);
+    CHECK_EQ(schedule_time_zone_set("GMT0", t), SCHEDULE_OK);
+    uint8_t week[5] = {0x7F, 1};
+    bridge_schedule_block_put(week + 2, 0, 190);
+    CHECK_EQ(schedule_set(z, week, sizeof week), SCHEDULE_OK);
+    CHECK(schedule_store_run());
+    schedule_poll(t += 1000u, NULL);
+    CHECK(schedule_get(z, w, &n) == SCHEDULE_OK && n == sizeof week);
+    CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Study", &again), ZONE_CONFIG_OK);
+    CHECK_EQ(again, z);
+    CHECK_EQ(schedule_get(z, w, &n), SCHEDULE_NO_SCHEDULE);
+    schedule_poll(t += 1000u, NULL);
+    CHECK(schedule_store_run());
+    schedule_store_boot(true);
+    schedule_boot();
+    schedule_poll(t += 1000u, NULL);
+    CHECK_EQ(schedule_get(z, w, &n), SCHEDULE_NO_SCHEDULE);
+}
+
+int main(void) {
+    test_schedule_goes();
+    test_from_nothing();
+    test_device_document();
+    test_offsets_first();
+    test_refused();
+    test_wall();
+    test_wall_refused();
+    test_old_reports();
+    test_tell();
+    test_kept();
+    return TEST_REPORT("test_zone_config");
+}

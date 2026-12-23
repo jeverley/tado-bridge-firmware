@@ -1096,8 +1096,8 @@ static void test_zone(uint32_t *now_ms) {
     CHECK_EQ(link_stats()->zone_acks_queued, q0 + 1u);
     CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL - 1u);
     CHECK_EQ(link_uplink_peek(out, sizeof out), 0); /* not for the server */
-#if LOCAL_FRAMEWORK
-    /* For the local model: its address and the CoAP message, once. The one
+#if BRIDGE_FRAMEWORK
+    /* For the model: its address and the CoAP message, once. The one
      * before it was a member was not kept. */
     size_t          pl = link_push_peek(out, sizeof out);
     struct coap_msg pm;
@@ -1876,6 +1876,71 @@ static void test_tx_kinds(uint32_t *now_ms) {
     auto_ack = NULL;
 }
 
+#if BRIDGE_FRAMEWORK
+/* The datagram to dst in data_log[0..], put together. */
+static size_t dgram_sent(const uint8_t *dst, uint8_t *out) {
+    static struct lowpan_reasm ra;
+    static uint8_t             b[MAC_FRAME_MAX];
+    memset(&ra, 0, sizeof ra);
+    for (unsigned i = 0; i < n_data_log; i++) {
+        struct mac_data d;
+        if (mac_open_data(&key, data_log[i], data_log_len[i], b, sizeof b, &d) != MAC_OPEN_OK
+            || memcmp(d.dst, dst, 8) != 0) {
+            continue;
+        }
+        const uint8_t *dg = d.dgram;
+        size_t         dl = d.dgram_len;
+        if (lowpan_is_fragment(dg, dl)
+            && lowpan_reasm_add(&ra, d.src, d.dgram, d.dgram_len, 0, &dg, &dl) != LOWPAN_REASM_DONE) {
+            continue;
+        }
+        memcpy(out, dg, dl);
+        return dl;
+    }
+    return 0;
+}
+
+/* What the framework hands on in parts goes on air as the server's whole
+ * frame does: the same datagram, ports included. */
+static void test_message_parts(uint32_t *now_ms) {
+    static uint8_t        coap[RELAY_COAP_MAX + 1u], msg[RELAY_MSG_MAX];
+    static uint8_t        a[LOWPAN_PKT_MAX], b[LOWPAN_PKT_MAX];
+    static const uint16_t ports[] = {0, 5683, 1234};
+    static const size_t   lens[]  = {4, 60, 96, 97, 155, 400};
+    uint8_t               ip[16];
+    relay_ipv6_from_wire(dev, ip);
+    link_init(own);
+    link_set_key(MAC_PAN_TADO, v_key.p, 80000, UINT32_MAX);
+    sim_pan  = MAC_PAN_TADO;
+    auto_ack = dev;
+    for (size_t i = 0; i < sizeof coap; i++) {
+        coap[i] = (uint8_t)(i * 7u);
+    }
+    for (unsigned k = 0; k < 36u; k++) {
+        const size_t   n    = lens[k % 6u];
+        const uint16_t port = ports[k / 6u % 3u];
+        coap[0]             = 0x40;
+        coap[1]             = k < 18u ? 0x03 : 0x44; /* a request, then an answer */
+        size_t m            = downlink_msg(msg, coap, n);
+        msg[20]             = 4; /* as tanoclo sends them */
+        msg[22]             = (uint8_t)(port >> 8);
+        msg[23]             = (uint8_t)port;
+        n_data_log          = 0;
+        CHECK(link_downlink_put(msg, m));
+        run_ms(now_ms, 4000);
+        const size_t an = dgram_sent(dev, a);
+        n_data_log      = 0;
+        CHECK(link_message_put(ip, port, coap, n));
+        run_ms(now_ms, 4000);
+        CHECK(an > n);
+        CHECK_EQ(dgram_sent(dev, b), an);
+        CHECK_MEM(a, b, an);
+    }
+    CHECK(!link_message_put(ip, 0, coap, RELAY_COAP_MAX + 1u));
+    auto_ack = NULL;
+}
+#endif
+
 /* --- ICMPv6 for our own addresses (#88) ---------------------------------------- */
 /* fe80:: (ctx0 false) or aaaa:: plus the IID of wire. */
 static void ip_of(const uint8_t wire[8], bool ctx0, uint8_t out[16]) {
@@ -2563,6 +2628,9 @@ int main(void) {
     test_several_joiners(&now_ms);
     test_dpair_list_full(&now_ms);
     test_from_network();
+#if BRIDGE_FRAMEWORK
+    test_message_parts(&now_ms);
+#endif
     test_zone(&now_ms);
     test_member_add(&now_ms);
     test_extui_link(&now_ms);

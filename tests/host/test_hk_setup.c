@@ -1,13 +1,14 @@
 /* Host tests for the accessory setup information in src/homekit/hk_pal.c:
  * the salt and verifier are kept in the store alone, and what the ADK is
  * given always goes with the setup code. Over the real store
- * (src/local/model/local_kvs.c) and the real SRP. */
+ * (bridge/storage/kvs.c) and the real SRP. */
 #include "FreeRTOS.h"
 #include <stdlib.h>
 TickType_t xTaskGetTickCount(void); /* not in the shim */
 #include "homekit/hk_pal.c"
 
-#include "local/model/local_kvs.h"
+#include "bridge_port.h"
+#include "storage/kvs.h"
 
 #include "test.h"
 
@@ -40,22 +41,26 @@ void tls_free(void *p) {
     free(p);
 }
 /* No flash: the store lives in RAM. */
-void local_kvs_port_open(void) {}
-void local_kvs_port_close(void) {}
-bool local_kvs_port_read(unsigned slot, uint32_t off, uint8_t *dst, size_t n) {
-    (void)slot, (void)off, (void)dst, (void)n;
+void port_flash_open(enum port_area a) {
+    (void)a;
+}
+void port_flash_close(enum port_area a) {
+    (void)a;
+}
+bool port_flash_read(enum port_area a, uint32_t off, uint8_t *dst, size_t n) {
+    (void)a, (void)off, (void)dst, (void)n;
     return false;
 }
-bool local_kvs_port_program(unsigned slot, uint32_t off, const uint8_t *src, size_t n) {
-    (void)slot, (void)off, (void)src, (void)n;
+bool port_flash_program(enum port_area a, uint32_t off, const uint8_t *src, size_t n) {
+    (void)a, (void)off, (void)src, (void)n;
     return false;
 }
-bool local_kvs_port_erase(unsigned slot) {
-    (void)slot;
+bool port_flash_erase(enum port_area a, unsigned unit) {
+    (void)a, (void)unit;
     return false;
 }
-void local_kvs_port_lock(void) {}
-void local_kvs_port_unlock(void) {}
+void port_lock(void) {}
+void port_unlock(void) {}
 
 /* --- Tests ------------------------------------------------------------------- */
 /* The verifier is the one of this code with this salt. */
@@ -72,8 +77,8 @@ static bool fits_code(const HAPSetupInfo *info) {
 }
 
 int main(void) {
-    struct local_kvs_boot_info bi;
-    local_kvs_boot(false, &bi);
+    struct kvs_boot_info bi;
+    kvs_boot(false, &bi);
 
     /* The first start makes a code; what the ADK gets fits it, each time. */
     HAPPlatformAccessorySetupRef s    = hk_pal_setup_boot();
@@ -92,7 +97,7 @@ int main(void) {
     CHECK(memcmp(&a, &b, sizeof a) == 0);
 
     /* Gone from the store, or never stored: a new pair for the same code. */
-    CHECK(local_kvs_remove(DOMAIN_SETUP, KEY_INFO, 1000u));
+    CHECK(bridge_kvs_remove(DOMAIN_SETUP, KEY_INFO, 1000u));
     HAPPlatformAccessorySetupLoadSetupInfo(s, &b);
     CHECK(memcmp(&a, &b, sizeof a) != 0);
     CHECK(fits_code(&b));

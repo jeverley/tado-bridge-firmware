@@ -73,8 +73,8 @@ enum mx25r_area {
     MX25R_AREA_SLOTS,     /* FLASH_SLOTS_BEGIN..END: candidate and previous image */
     MX25R_AREA_ETAG,      /* FLASH_ETAG_BEGIN..END: the config ETag record (#59) */
     MX25R_AREA_DEVLIST,   /* FLASH_DEVLIST_BEGIN..END: the device list record (#61) */
-    MX25R_AREA_LOCAL,     /* FLASH_LOCAL_BEGIN..END: the local framework's record
-                               (LOCAL_FRAMEWORK=1 only) */
+    MX25R_AREA_LOCAL,     /* FLASH_LOCAL_BEGIN..END: the bridge framework's record
+                               (BRIDGE_FRAMEWORK=1 only) */
     MX25R_AREA_SCHEDULES, /* FLASH_SCHEDULES_BEGIN..END: the zones' schedules (SERVER_MODE=none
                              only) */
 };

@@ -11,7 +11,10 @@
 
 #include "hk_db.h"
 #include "hk_device_db.h"
-#include "local/model/zone_model.h"
+#include "bridge_internal.h"
+#include "model/device.h"
+#include "model/device_slot.h"
+#include "model/zone.h"
 
 #include "test.h"
 
@@ -19,22 +22,22 @@
 #include <string.h>
 
 /* --- Stand-ins ----------------------------------------------------------------------- */
-/* The device list's serials (src/local/local_port.c on the bridge): kept
+/* The device list's serials (bridge/model/device_slot.c): kept
  * here across fresh(), as the device list keeps them across a restart. */
-static uint8_t port_serials[ZONE_DEVICES_MAX][8];
-void           zone_model_port_serial(uint8_t dev, uint8_t packed[8]) {
-    memcpy(packed, port_serials[dev < ZONE_DEVICES_MAX ? dev : 0], 8);
-    if (dev >= ZONE_DEVICES_MAX) {
+static uint8_t port_serials[BRIDGE_DEVICES_MAX][8];
+void           device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
+    memcpy(packed, port_serials[dev < BRIDGE_DEVICES_MAX ? dev : 0], 8);
+    if (dev >= BRIDGE_DEVICES_MAX) {
         memset(packed, 0, 8);
     }
 }
-void zone_model_port_set_serial(uint8_t dev, const uint8_t packed[8]) {
-    if (dev < ZONE_DEVICES_MAX) {
+void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
+    if (dev < BRIDGE_DEVICES_MAX) {
         memcpy(port_serials[dev], packed, 8);
     }
 }
 
-bool zone_model_port_command(uint8_t zone, enum zone_command what, int32_t value) {
+bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     (void)zone;
     (void)what;
     (void)value;
@@ -142,7 +145,7 @@ HAPError HAPHandleServiceSignatureRead(HAPAccessoryServerRef                  *s
 
 /* --- The bridge -------------------------------------------------------------------------- */
 #define NOTIFYING                                                                \
-    (ZONE_ROOMS_MAX * HK_ZONE_NOTIFYING + ZONE_DEVICES_MAX * HK_DEVICE_NOTIFYING \
+    (BRIDGE_ZONES_MAX * HK_ZONE_NOTIFYING + BRIDGE_DEVICES_MAX * HK_DEVICE_NOTIFYING \
      + HK_HOT_WATER_NOTIFYING)
 #define REFS ((NOTIFYING + 31u) / 32u) /* as src/homekit/hk_app.c */
 
@@ -170,7 +173,7 @@ static HAPAccessory hot_water = {
 };
 
 static HAPAccessoryServer          srv;
-static const HAPAccessory         *bridged[ZONE_ROOMS_MAX + ZONE_DEVICES_MAX + 2u];
+static const HAPAccessory         *bridged[BRIDGE_ZONES_MAX + BRIDGE_DEVICES_MAX + 2u];
 static HAPIPSession                sessions[2];
 static HAPIPEventNotificationRef   events[2][REFS];
 static HAPIPAccessoryServerStorage storage = {.sessions = sessions, .numSessions = 2};
@@ -257,13 +260,13 @@ static void raise_event(uint64_t aid, uint64_t iid) {
 /* --- Tests ------------------------------------------------------------------------------- */
 /* Every characteristic that notifies has one index, in database order;
  * nothing else has one. */
-static uint8_t all[ZONE_DEVICES_MAX];
+static uint8_t all[BRIDGE_DEVICES_MAX];
 
 static void setup_all(size_t refs) {
-    for (uint8_t d = 0; d < ZONE_DEVICES_MAX; d++) {
+    for (uint8_t d = 0; d < BRIDGE_DEVICES_MAX; d++) {
         all[d] = d;
     }
-    setup(all, ZONE_ROOMS_MAX, all, ZONE_DEVICES_MAX, refs);
+    setup(all, BRIDGE_ZONES_MAX, all, BRIDGE_DEVICES_MAX, refs);
 }
 
 static void test_indexes(void) {
@@ -292,9 +295,9 @@ static void test_indexes(void) {
     CHECK(event_index((HAPAccessoryServerRef *)&srv, HK_AID_HOT_WATER, 0x51, &index) && index == 0);
     CHECK(event_index((HAPAccessoryServerRef *)&srv, HK_AID_ZONE(0), 0x31, &index) && index == 1);
     CHECK(event_index((HAPAccessoryServerRef *)&srv, HK_AID_ZONE(15), 0x37, &index)
-          && index == ZONE_ROOMS_MAX * HK_ZONE_NOTIFYING);
+          && index == BRIDGE_ZONES_MAX * HK_ZONE_NOTIFYING);
     CHECK(event_index((HAPAccessoryServerRef *)&srv, HK_AID_DEVICE(0), 0x31, &index)
-          && index == 1u + ZONE_ROOMS_MAX * HK_ZONE_NOTIFYING);
+          && index == 1u + BRIDGE_ZONES_MAX * HK_ZONE_NOTIFYING);
     CHECK(event_index((HAPAccessoryServerRef *)&srv, HK_AID_DEVICE(63), 0x43, &index)
           && index == NOTIFYING - 1u);
     /* Display units, charging state, a name, the bridge's own: no index. */
@@ -378,7 +381,8 @@ static void test_capacity(void) {
 }
 
 int main(void) {
-    zone_model_reset();
+    zone_reset();
+    device_reset();
     test_indexes();
     test_subscriptions();
     test_capacity();
