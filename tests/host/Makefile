@@ -329,10 +329,12 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	@echo "framework-neutral: $(words $(FRAMEWORK_NEUTRAL)) files build with bridge/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
+SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(SESSION_TESTS) $(OUT)/test_model $(OUT)/test_exchange $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
+	for t in $(SESSION_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_model || fail=1; \
 	$(OUT)/test_exchange || fail=1; \
 	for t in $(COMMAND_TESTS) $(BRIDGE_TESTS); do $$t || fail=1; done; \
@@ -401,6 +403,20 @@ $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/server/tls.c $(SRC)/se
 $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h $(SRC)/server/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=1 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/server/ws_ping.c $(TLS_OBJS) -o $@
+
+# The session as a whole, src/server/session.c with all of its own code, over a
+# scripted server and a pretend radio: for tanoclo and tado's cloud, each with
+# the framework (_1) and without it (_0).
+SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server/report.c \
+    server/config_get.c server/bridge_cmd.c server/cloud_guard.c server/uplink_hold.c \
+    pair_found.c pair_remote.c members.c relay.c lowpan.c mac.c store.c) \
+    $(FW)/messaging/coap.c
+$(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
+	$(CC) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
+	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
+	    -DRADIO_ALLOW_CH26=0 -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
+	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_FRAMEWORK=$(lastword $(subst _, ,$*)) \
+	    -ffunction-sections -Wl,--gc-sections $< $(SESSION_SRCS) $(OUT)/platform_util.o -o $@
 
 # The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.

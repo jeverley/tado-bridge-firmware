@@ -1,6 +1,6 @@
 # What a server's connection needs from the bridge
 
-**Proposed 2026-12-23. Nothing here is built.** The files that connect to a server are in `src/server/`. This page is the interface that lets them stop calling this bridge's radio, update and board code directly, so that the same files can serve an ESP32.
+**Agreed 2026-12-23. Step 1, the test, is built; the interface is not.** The files that connect to a server are in `src/server/`. This page is the interface that lets them stop calling this bridge's radio, update and board code directly, so that the same files can serve an ESP32.
 
 ## In short
 
@@ -199,7 +199,7 @@ The table is the one place where the two sides share memory. Both use it from th
 
 ## Steps
 
-1. **A test of the whole session, on today's code.** There is none yet. It runs the real `session.c`, pairing modules and table against a scripted server and a pretend radio: signing in, two devices pairing at once, a full send queue, a lost connection in the middle of a report, a pairing request that is repeated, an update, and a restart. It checks every message and its order.
+1. **A test of the whole session, on today's code. Built 2026-12-23 [V host].** `tests/host/test_session.c` runs the real `session.c`, pairing modules and table against a scripted server and a pretend radio: signing in, two devices pairing at once, a full send queue, a lost connection in the middle of a report, a pairing request that is repeated, an update, a restart, and what is reported. It checks the messages, their order, and that no secret is logged, in 28 cases, for tanoclo and tado's cloud, with and without the framework. Of 39 mistakes put into the code on purpose, it catches 37. The other two change nothing that can be seen, as the session refuses the same thing in a second place.
 2. **Split the two pairing modules.** Moves only.
 3. **Add the interface**, with `src/board/server_port.c`. The test from step 1 must pass with its checks unchanged.
 4. **Tighten the layer check.** `session.c` loses its exception: nothing in `src/server/` may include the radio's code.
@@ -214,10 +214,10 @@ Expect about the same flash and memory, as the calls are the same ones behind an
 - **The task.** `session.c`, `ws.c` and `tls.c` use FreeRTOS for the time. ESP-IDF has it too.
 - **The step after.** With those done the folder can become `servers/`, as in [`bridge-framework.md`](bridge-framework.md).
 
-## To decide
+## Decided 2026-12-23 (fork owner)
 
-| # | Question | Suggestion |
+| # | Question | Decision |
 | :--- | :--- | :--- |
-| 1 | Write the session's test first | Yes. It takes longer than the interface, but it is the only proof that the order around a new device is kept. The session has no test of its own today |
-| 2 | The name `server_port.h` | Keep. `port_` alone already means what the framework needs from a board |
-| 3 | Share the table of devices, or pass entries through functions | Share it, as above |
+| 1 | Write the session's test first | Yes. It is the only proof that the order around a new device is kept |
+| 2 | The name `server_port.h` | Kept. `port_` alone already means what the framework needs from a board |
+| 3 | Share the table of devices, or pass entries through functions | Shared, as above |
