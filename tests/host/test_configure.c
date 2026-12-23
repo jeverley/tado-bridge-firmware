@@ -33,7 +33,7 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_OFFSET]       = BRIDGE_INVALID,
                                       [ZONE_CONFIG_NO_NETWORK]   = BRIDGE_NO_NETWORK,
                                       [ZONE_CONFIG_CONTROLLER]   = BRIDGE_INVALID,
-                                      [ZONE_CONFIG_RECEIVER]     = BRIDGE_RECEIVER};
+                                      [ZONE_CONFIG_NOT_FOR_ZONE] = BRIDGE_NOT_FOR_ZONE};
     for (unsigned i = 0; i < sizeof W / sizeof W[0]; i++) {
         CHECK_EQ(schedule_rc((enum schedule_rc)i), W[i]);
     }

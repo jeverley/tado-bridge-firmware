@@ -35,10 +35,12 @@
  * What the server set is learned (bridge/model/system.h), and goes on until
  * the owner sets another.
  *
- * Not possible here, as no document of theirs is known: a wall thermostat
- * that only measures, and a wireless receiver. With one in the network every
- * edit is refused: a zone would go on in the receiver as it last was, and which
- * zones it heats is learned, never certain. The names can be changed.
+ * A wireless receiver does the job of a wall thermostat that drives the boiler,
+ * and gets the same documents, as tanoclo has it (lib/db-zones/state.js). That is not
+ * proven: no capture has its own. It measures nothing, so it is in no zone and has no
+ * offset. Not possible here: a second device beside the one that drives the
+ * boiler that could do so too, as a wall thermostat that only measures, whose
+ * documents are not known either.
  *
  * Net task only. Hardware independent; host test
  * tests/host/test_zone_config.c. */
@@ -58,13 +60,13 @@ enum zone_config_rc {
     ZONE_CONFIG_FULL,         /* BRIDGE_ZONES_MAX zones, or ZONE_CONFIG_MEMBERS_MAX devices */
     ZONE_CONFIG_NAME,         /* empty, too long, or with control characters */
     ZONE_CONFIG_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    ZONE_CONFIG_WALL,         /* a wall thermostat that does not drive the boiler */
+    ZONE_CONFIG_WALL,         /* a second device that could drive the boiler */
     ZONE_CONFIG_UNKNOWN_KIND, /* a device has not said yet what it is */
     ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
     ZONE_CONFIG_CONTROLLER, /* the device cannot be the zone's, or the zone keeps the one it has */
-    ZONE_CONFIG_RECEIVER,   /* a wireless receiver, which cannot be told of an edit */
-    ZONE_CONFIG_NO_NETWORK, /* no network since the start: which devices are left is not known */
+    ZONE_CONFIG_NOT_FOR_ZONE, /* it is never in one: a receiver, or the hot water's control */
+    ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
 
@@ -126,12 +128,11 @@ uint64_t zone_config_due_get(void);
 /* --- Kept over a restart -----------------------------------------------------------
  * In the bridge framework's domain, beside the layout and written with it:
  * version u8 | the devices whose documents are this file's, a bit per slot,
- * u64 little endian | the zones whose devices are still to hear that the owner
- * removed one, a bit per zone slot, u16 | the zones whose controller was set here, u16 | those of
- * them set to none, u16 | then for each zone with something to keep: number u8
- * | measuring device's slot u8 | the name's length u8 | the name. */
+ * u64 little endian | then for each zone: number u8 | measuring device's slot u8
+ * | flags u8: bit 0 its devices are still to hear that the owner removed one, bit 1
+ * its controller was set here, bit 2 to none | the name's length u8 | the name. */
 #define ZONE_CONFIG_KEY          0x03u
-#define ZONE_CONFIG_SAVE_VERSION 3u
-#define ZONE_CONFIG_SAVE_MAX     (15u + BRIDGE_ZONES_MAX * (3u + BRIDGE_ZONE_NAME_MAX - 1u))
+#define ZONE_CONFIG_SAVE_VERSION 4u
+#define ZONE_CONFIG_SAVE_MAX     (9u + BRIDGE_ZONES_MAX * (4u + BRIDGE_ZONE_NAME_MAX - 1u))
 
 #endif

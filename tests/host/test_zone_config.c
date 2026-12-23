@@ -464,7 +464,8 @@ static void test_boiler_removed(void) {
     start_heated();
     cloud_room_write(2, 3, 0);
     CHECK_EQ(effects_of(4),
-             BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER | BRIDGE_REMOVAL_ZONE_EMPTY);
+             BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER | BRIDGE_REMOVAL_ZONE_EMPTY
+                 | BRIDGE_REMOVAL_HEAT_STAYS);
     CHECK_EQ(zone_config_due_get(), 0);
     zone_config_device_drop(4, true);
     LIVE(1, 2, 3);
@@ -506,9 +507,10 @@ static void test_boiler_removed(void) {
     LIVE(1, 2, 3, 4, 5);
     is_new(4, "RU1234567894");
     acts(1, "h/7/z/5/act", 1);
-    CHECK_EQ(effects_of(4), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_TOLD_LATER);
-    CHECK_EQ(effects_of(5), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_TOLD_LATER);
-    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY);
+    const uint8_t later = BRIDGE_REMOVAL_TOLD_LATER | BRIDGE_REMOVAL_HEAT_STAYS;
+    CHECK_EQ(effects_of(4), BRIDGE_REMOVAL_BOILER | later);
+    CHECK_EQ(effects_of(5), BRIDGE_REMOVAL_BOILER | later);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY | later);
     uint8_t e = 1;
     CHECK(bridge_device_removal_effects_get(9, &e) == BRIDGE_NO_DEVICE && e == 0);
 }
@@ -586,7 +588,8 @@ static void test_wall(void) {
     CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
     DOC_IS_WANT();
     /* What the owner hears before removing one. */
-    CHECK_EQ(effects_of(4), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER);
+    CHECK_EQ(effects_of(4),
+             BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER | BRIDGE_REMOVAL_HEAT_STAYS);
     CHECK_EQ(effects_of(1), 0);
     CHECK_EQ(effects_of(2), BRIDGE_REMOVAL_ZONE_EMPTY);
     /* It leaves: the zones no longer name it. */
@@ -607,12 +610,13 @@ static uint8_t controller_of(uint8_t zone) {
 }
 
 /* A home with a wireless receiver, which heats room 2 and switches the hot
- * water; a sensor to control that from; and room 3, which is on its own. */
+ * water; a sensor to control that from; and room 3, which is on its own. Its
+ * documents were seen but for the interface and the circuit. */
 static uint32_t round_at;
 static void     start_receiver(void) {
     start();
     LIVE(1, 2, 3, 4, 5);
-    is_new(4, "BP1234567894");
+    is_a(4, "BP1234567894"); /* its offset is not known, nor needed */
     is_new(5, "SU1234567895");
     cloud_room_write(1, 2, 0);
     cloud_room_write(2, 3, 0);
@@ -626,133 +630,249 @@ static void rounds(unsigned n) {
         heat_round(4, "BP1234567894", round_at += SYSTEM_CYCLE_S, "2");
     }
 }
-
-/* Nothing of the home is changed or told while a receiver is in it, whatever is
- * known of its rooms. */
-static void untouched(uint8_t dev, uint8_t zone) {
-    uint8_t        z = 0;
-    const unsigned n = sent.n;
-    CHECK_EQ(zone_config_check(), ZONE_CONFIG_RECEIVER);
-    CHECK_EQ(zone_config_create("Study", &z), ZONE_CONFIG_RECEIVER);
-    CHECK_EQ(zone_config_device_set(dev, zone), ZONE_CONFIG_RECEIVER);
-    CHECK_EQ(zone_config_measuring_set(zone, dev), bridge_device_get(dev)->zone == zone
-                                                       ? ZONE_CONFIG_RECEIVER
-                                                       : ZONE_CONFIG_NOT_IN_ZONE);
-    for (uint32_t t = 0; t < 10u; t++) {
-        zone_config_poll(1000000u + t * ZONE_CONFIG_TELL_MS);
-    }
-    CHECK_EQ(sent.n, n);
+/* All of it known. */
+static void start_relay(void) {
+    struct msg m = {0};
+    start_receiver();
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 112); /* a wall thermostat's is never this */
+    tlv(&m, 0x2040, 4800, 2);
+    device_document(4, "h/7/c/1/config", &m);
+    rounds(3);
 }
 
+/* It is told of an edit as the wall thermostat that drives the boiler is. */
 static void test_receiver(void) {
-    uint8_t dev;
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    struct msg           m       = {0};
+    uint8_t              z       = 0, own[8];
     start_receiver();
-    /* Not known yet which rooms it heats, then known: no edit either way. */
-    CHECK_EQ(zone_config_controller_get(3, &dev), ZONE_CONFIG_NOT_LEARNED);
-    untouched(3, 3);
+    CHECK_EQ(zone_config_device_set(3, 3), ZONE_CONFIG_NOT_LEARNED); /* its interface */
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 112);
+    CHECK_EQ(zone_config_device_set(3, 3), ZONE_CONFIG_NOT_LEARNED); /* the circuit */
+    tlv(&m, 0x2040, 4800, 2);
+    device_document(4, "h/7/c/1/config", &m);
+    /* Not seen yet which rooms it heats: each, so that none goes cold. */
+    CHECK(controller_of(2) == 4 && controller_of(3) == 4);
     rounds(3);
     CHECK(controller_of(2) == 4 && controller_of(3) == BRIDGE_DEVICE_NONE);
-    untouched(3, 3);
-    untouched(2, 3);
-    untouched(1, 3);
-    untouched(4, 3);
-    untouched(5, 3);
-    CHECK_EQ(zone_config_controller_set(2, BRIDGE_DEVICE_NONE), ZONE_CONFIG_RECEIVER);
-    CHECK_EQ(zone_config_controller_set(3, 4), ZONE_CONFIG_RECEIVER);
-    CHECK_EQ(zone_config_controller_set(2, 4), ZONE_CONFIG_OK); /* as it is */
-    CHECK_EQ(zone_config_controller_set(3, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
-    CHECK_EQ(zone_config_controller_set(3, 9), ZONE_CONFIG_NO_DEVICE);
-    CHECK_EQ(zone_config_name_set(2, "Lounge"), ZONE_CONFIG_OK); /* the bridge's alone */
-    /* No document, also not for a device that was reset. */
-    CHECK(!get(1, "d/VA1234567891/config", NULL, 3) && !get(1, "h/7/z/2/config", NULL, 3)
-          && !get(2, "d/VA1234567892/config", NULL, 3) && !get(2, "h/7/z/3/config", NULL, 3)
-          && !get(4, "d/BP1234567894/config", NULL, 3) && !get(4, "h/7/z/2/config", NULL, 3)
-          && !get(5, "d/SU1234567895/config", NULL, 3));
-    /* A valve that is in no known room yet. */
-    LIVE(1, 2, 3, 4, 5, 6);
-    is_a(6, "VA1234567896");
-    untouched(6, 3);
-    /* A receiver that comes to a home set up here: what was due is not told. */
-    start();
-    LIVE(1, 2, 3);
-    cloud_room_write(1, 2, 0);
+    /* It keeps the server's documents until an edit. */
+    CHECK(!get(4, "d/BP1234567894/config", held, 3));
     CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_OK);
-    CHECK_EQ(zone_config_due_get(), 0x06u);
+    CHECK(bridge_device_is_due(4) && bridge_device_is_due(1) && !bridge_device_is_due(5));
+    zone_config_poll(500);
+    CHECK(sent.n == 1 && told_is(4, NULL, 0)); /* first */
+    /* As a thermostat's in no room, but with no offset. */
+    CHECK(read_doc(4, "d/BP1234567894/config", held));
+    static const uint8_t bp[] = {0x01, 0x43, 1,    0,    0x01, 0x5D, 2,    0,    112,  0x01, 0x5C,
+                                 4,    0,    0,    0,    7,    0x02, 0xB3, 1,    0,    0x01, 0x5E,
+                                 2,    0x0D, 0x00, 0x01, 0x5E, 2,    0x02, 0x02, 0x01, 0x58, 2,
+                                 0,    0};
+    CHECK(doc_len == sizeof bp && memcmp(doc, bp, sizeof bp) == 0);
+    memcpy(own, etag, 8);
+    CHECK(read_doc(4, "h/7/c/1/config", NULL) && doc_len == 5u);
+    w_heated(L(1, 2), L(1, 2), 4);
+    CHECK(read_doc(4, "h/7/z/2/config", held));
+    DOC_IS_WANT();
+    CHECK(!bridge_device_is_due(4) && bridge_device_is_due(1));
+    CHECK(read_doc(1, "h/7/z/2/config", NULL));
+    DOC_IS_WANT();
+    CHECK(!get(4, "h/7/z/3/config", NULL, 3));
+    /* The hot water's names the sensor too, which keeps what it has. */
+    want_n = 0;
+    w_num(0x6020, 2, 1);
+    w_num(0x63E0, 1, 1);
+    w_uri(0x63A0, 4, "s");
+    w_uri(0x8400, 4, "p");
+    w_uri(0x8400, 4, "p");
+    w_uri(0x8000, 4, "s");
+    w_uri(0x8400, 5, "p");
+    w_uri(0x8000, 5, "s");
+    CHECK(read_doc(4, "h/7/z/0/config", NULL));
+    DOC_IS_WANT();
+    CHECK(!get(5, "h/7/z/0/config", NULL, 3) && !get(5, "d/SU1234567895/config", NULL, 3));
+    /* Another device measures: it must read again to follow that one. */
+    CHECK_EQ(zone_config_measuring_set(2, 2), ZONE_CONFIG_OK);
+    CHECK(read_doc(4, "d/BP1234567894/config", own) && ans.code == 0x45);
+    memcpy(own, etag, 8);
+    /* The room that measures by the device that leaves it. */
+    CHECK_EQ(zone_config_create("Study", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(controller_of(z), 4);
+    CHECK_EQ(zone_config_device_set(2, z), ZONE_CONFIG_OK);
+    CHECK(read_doc(4, "d/BP1234567894/config", own) && ans.code == 0x45);
+    w_heated(L(1), L(1), 4);
+    CHECK(read_doc(4, "h/7/z/2/config", NULL));
+    DOC_IS_WANT();
+    /* A room's controller, to none and back. */
+    CHECK_EQ(zone_config_controller_set(2, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+    CHECK(!get(4, "h/7/z/2/config", NULL, 3));
+    w_zone(L(1), L(1));
+    CHECK(read_doc(1, "h/7/z/2/config", NULL));
+    DOC_IS_WANT();
+    CHECK_EQ(zone_config_controller_set(2, 4), ZONE_CONFIG_OK);
+    CHECK(get(4, "h/7/z/2/config", NULL, 3));
+    CHECK_EQ(zone_config_controller_set(2, 1), ZONE_CONFIG_CONTROLLER);
+    /* Neither of these is ever in a room. */
+    CHECK_EQ(zone_config_device_set(4, 2), ZONE_CONFIG_NOT_FOR_ZONE);
+    CHECK_EQ(zone_config_device_set(5, 2), ZONE_CONFIG_NOT_FOR_ZONE);
+    /* An empty room goes. */
+    CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_OK);
+    /* The sensor of the hot water leaves: the receiver's documents named it. */
+    CHECK(read_doc(4, "d/BP1234567894/config", NULL) && read_doc(4, "h/7/z/2/config", NULL));
+    CHECK(!bridge_device_is_due(4));
+    zone_config_device_drop(5, true);
+    system_device_clear(5);
     LIVE(1, 2, 3, 4);
-    is_new(4, "BP1234567894");
-    CHECK_EQ(zone_config_offset_set(2, 50), ZONE_CONFIG_OK);
-    untouched(2, 2);
-    /* One beside a thermostat, whichever of them spoke of the boiler last. */
+    CHECK(bridge_device_is_due(4));
+    CHECK(read_doc(4, "h/7/z/0/config", NULL));
+    want_n = 0;
+    w_num(0x6020, 2, 1);
+    w_num(0x63E0, 1, 1);
+    w_uri(0x63A0, 4, "s");
+    w_uri(0x8400, 4, "p");
+    w_uri(0x8400, 4, "p");
+    w_uri(0x8000, 4, "s");
+    DOC_IS_WANT();
+}
+
+/* Two devices that could drive the boiler: which does what is not known. */
+static void test_two_relays(void) {
+    uint8_t dev;
     start_heated();
     LIVE(1, 2, 3, 4, 5);
     is_new(5, "BP1234567895");
     CHECK_EQ(zone_config_controller_get(2, &dev), ZONE_CONFIG_NOT_LEARNED);
-    untouched(2, 2);
-    number(5, 0x03, "h/7654321/c/2/act", 0x40A0, 0);
-    untouched(2, 2);
+    CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_WALL);
+    /* Either may heat a room, whichever spoke of the boiler last. */
+    for (unsigned i = 0; i < 2u; i++) {
+        number(i ? 5 : 4, 0x03, i ? "h/7654321/c/2/act" : "h/7654321/c/1/act", 0x40A0, 0);
+        const uint8_t both = BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HEAT_STAYS;
+        CHECK_EQ(effects_of(4) & both, both);
+        CHECK_EQ(effects_of(5) & both, both);
+    }
+    /* The receiver leaves: the rooms it may have heated hear of it. */
     number(4, 0x03, "h/7654321/c/1/act", 0x40A0, 0);
-    untouched(2, 2);
-    /* A valve taken for what drives the boiler does not hide it. */
-    start_receiver();
-    number(1, 0x03, "h/7/c/1/act", 0x40A0, 0);
-    CHECK_EQ(zone_config_controller_get(2, &dev), ZONE_CONFIG_NOT_LEARNED);
-    untouched(3, 3);
+    zone_config_device_drop(5, true);
+    system_device_clear(5);
+    LIVE(1, 2, 3, 4);
+    CHECK_EQ(controller_of(2), 4);
+    zone_config_poll(1000);
+    CHECK_EQ(zone_config_due_get(), 0x12u);
 }
 
 /* Devices leave a home with a receiver. */
 static void test_receiver_removed(void) {
-    uint8_t hot;
+    uint8_t   hot;
+    const int later = BRIDGE_REMOVAL_TOLD_LATER | BRIDGE_REMOVAL_HEAT_STAYS;
+    /* While it cannot be told, a call for heat may stay. */
     start_receiver();
-    /* While it is not known which rooms it heats, it may heat each. */
-    CHECK_EQ(effects_of(2), BRIDGE_REMOVAL_ZONE_EMPTY | BRIDGE_REMOVAL_HEAT_STAYS);
+    CHECK_EQ(effects_of(2), BRIDGE_REMOVAL_ZONE_EMPTY | later);
     rounds(3);
+    CHECK_EQ(effects_of(2), BRIDGE_REMOVAL_ZONE_EMPTY);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY | later);
     CHECK_EQ(effects_of(5), 0); /* the hot water goes on */
     CHECK_EQ(effects_of(3), 0); /* a new one, in no room */
-    CHECK_EQ(effects_of(2), BRIDGE_REMOVAL_ZONE_EMPTY);
-    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY | BRIDGE_REMOVAL_HEAT_STAYS);
-    CHECK_EQ(effects_of(4), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER);
-    /* An empty room stays while the receiver may still have it. */
+    /* Nor while it is not known what a device is. */
+    start_relay();
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY);
+    LIVE(1, 2, 3, 4, 5, 6);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY | later);
+    is_a(6, "VA1234567896"); /* not known where it is */
+    CHECK_EQ(effects_of(6), BRIDGE_REMOVAL_HEAT_STAYS);
+    /* It is told of a room with nobody left. */
+    start_relay();
     zone_config_device_drop(1, true);
     device_zone_set(1, 0, BRIDGE_KIND_NONE);
     LIVE(2, 3, 4, 5);
-    CHECK_EQ(zone_config_delete(2), ZONE_CONFIG_RECEIVER);
-    /* A valve beside it cannot be told. */
-    start_receiver();
-    LIVE(1, 2, 3, 4, 5, 6, 7);
-    is_a(7, "VA1234567897"); /* not known where it is */
-    CHECK_EQ(effects_of(7), BRIDGE_REMOVAL_HEAT_STAYS);
-    is_new(6, "VA1234567896");
-    LIVE(1, 2, 3, 4, 5, 6);
-    cloud_room_write(6, 2, 0);
-    rounds(3);
-    (void)zone_measuring_set(2, 1);
-    CHECK_EQ(effects_of(6), BRIDGE_REMOVAL_TOLD_LATER);
-    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_TOLD_LATER | BRIDGE_REMOVAL_HEAT_STAYS);
-    zone_config_device_drop(6, true);
-    LIVE(1, 2, 3, 4, 5);
     zone_config_poll(1000);
-    CHECK_EQ(zone_config_due_get(), 0);
+    CHECK_EQ(zone_config_due_get(), 0x10u);
+    CHECK(!get(4, "h/7/z/2/config", NULL, 3));
+    CHECK_EQ(zone_config_delete(2), ZONE_CONFIG_OK);
+    /* The measuring device with another beside it, and that one. */
+    start_relay();
+    LIVE(1, 2, 3, 4, 5, 6);
+    is_new(6, "VA1234567896");
+    cloud_room_write(6, 2, 0);
+    (void)zone_measuring_set(2, 1);
+    CHECK(effects_of(1) == 0 && effects_of(6) == 0);
+    LIVE(1, 2, 3, 4, 5, 6, 7);
+    CHECK_EQ(effects_of(1), later);
+    CHECK_EQ(effects_of(6), BRIDGE_REMOVAL_TOLD_LATER);
+    /* A stale one, now in another room, still counts as measuring. */
+    LIVE(1, 2, 3, 4, 5, 6, 7);
+    (void)zone_measuring_set(2, 6);
+    device_zone_set(6, 3, BRIDGE_KIND_VALVE);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY | later);
     /* The receiver itself: every room stays, with no controller, and only those
      * it heated hear of it. */
+    start_relay();
+    CHECK_EQ(effects_of(4),
+             BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER | BRIDGE_REMOVAL_HEAT_STAYS);
     zone_config_device_drop(4, true);
     system_device_clear(4);
+    system_heat_source_none();
     LIVE(1, 2, 3, 5);
     CHECK(controller_of(2) == BRIDGE_DEVICE_NONE && controller_of(3) == BRIDGE_DEVICE_NONE);
     CHECK(bridge_zone_get(2) != NULL && bridge_zone_get(3) != NULL);
     zone_config_poll(2000);
     CHECK_EQ(zone_config_due_get(), 0x02u);
-    CHECK_EQ(role(1), 0x0D02);
     w_zone(L(1), L(1));
     CHECK(read_doc(1, "h/7/z/2/config", NULL));
     DOC_IS_WANT();
     CHECK(!bridge_system_hot_water_device_get(&hot));
-    /* With none, that is also what is set, whatever comes later. */
+}
+
+/* Its slot is lost, not by the owner: it is waited for, and no room is told that it has
+ * no boiler. Also after a restart. */
+static void test_receiver_lost(void) {
+    uint8_t s[SYSTEM_SAVE_LEN], dev;
+    start_relay();
+    CHECK_EQ(zone_config_device_set(3, 2), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    const unsigned n = sent.n;
+    zone_config_device_drop(4, false);
+    system_device_clear(4);
+    system_save(s);
+    CHECK(system_load(s, sizeof s));
+    LIVE(1, 2, 3, 5);
+    CHECK_EQ(zone_config_check(), ZONE_CONFIG_NOT_LEARNED);
+    for (uint32_t t = 0; t < 10u; t++) {
+        zone_config_poll(1000000u + t * ZONE_CONFIG_TELL_MS);
+    }
+    CHECK_EQ(sent.n, n);
+    CHECK_EQ(zone_config_controller_get(2, &dev), ZONE_CONFIG_NOT_LEARNED);
+    CHECK_EQ(zone_config_controller_get(3, &dev), ZONE_CONFIG_NOT_LEARNED);
+}
+
+/* A room takes the slot of one with no devices, not what was set for it. */
+static void test_slot_taken(void) {
+    uint8_t z = 0;
+    start_heated();
+    while (zone_config_create("x", &z) == ZONE_CONFIG_OK) {
+        CHECK_EQ(zone_config_controller_set(z, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+    }
+    cloud_room_write(2, 30, 0);
+    CHECK(bridge_zone_get(30) != NULL);
+    CHECK_EQ(controller_of(30), 4);
+    zone_config_poll(1000);
+    CHECK_EQ(controller_of(30), 4);
+    /* Nor that it was set to be heated, where the server's is seen not to be. */
+    start_relay();
+    CHECK_EQ(zone_config_create("x", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_delete(z), ZONE_CONFIG_OK);
+    cloud_room_write(3, z, 0);
+    rounds(3);
+    CHECK_EQ(controller_of(z), BRIDGE_DEVICE_NONE);
+    /* Nor, set to none, while nothing drives the boiler for certain. */
+    start_relay();
     CHECK_EQ(zone_config_controller_set(3, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
-    CHECK_EQ(zone_config_controller_set(3, 1), ZONE_CONFIG_CONTROLLER);
-    LIVE(1, 2, 3, 5, 7);
-    is_new(7, "RU1234567897");
-    number(7, 0x03, "h/7/c/1/act", 0x40A0, 0);
-    CHECK(controller_of(2) == BRIDGE_DEVICE_NONE && controller_of(3) == BRIDGE_DEVICE_NONE);
+    LIVE(1, 3, 4, 5);
+    device_zone_set(2, 0, BRIDGE_KIND_NONE);
+    CHECK_EQ(zone_config_delete(3), ZONE_CONFIG_OK);
+    cloud_room_write(3, 3, 0);
+    system_device_clear(4);
+    uint8_t dev;
+    CHECK_EQ(zone_config_controller_get(3, &dev), ZONE_CONFIG_NOT_LEARNED);
 }
 
 /* A thermostat that drives the boiler heats the rooms it is the controller of. */
@@ -873,7 +993,7 @@ static void test_wall_refused(void) {
     CHECK_EQ(zone_config_measuring_set(5, 2), ZONE_CONFIG_WALL);
     uint8_t y = 0;
     CHECK_EQ(zone_config_create("x", &y), ZONE_CONFIG_WALL);
-    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_TOLD_LATER);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_TOLD_LATER | BRIDGE_REMOVAL_HEAT_STAYS);
     CHECK_EQ(effects_of(5), 0);
     /* And nobody is told until it is gone. */
     zone_config_poll(1000);
@@ -1016,6 +1136,9 @@ int main(void) {
     test_wall_refused();
     test_receiver();
     test_receiver_removed();
+    test_receiver_lost();
+    test_two_relays();
+    test_slot_taken();
     test_controller();
     test_old_reports();
     test_tell();

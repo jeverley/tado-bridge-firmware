@@ -1515,7 +1515,7 @@ static void test_learn(void) {
     s2[7] = SYSTEM_CIRCUIT_MAX + 1u;
     CHECK(!system_load(s2, sizeof s2));
     memcpy(s2, s, sizeof s);
-    s2[8u + SYSTEM_CIRCUIT_MAX + 1u] = 112; /* the thermostat's 015d */
+    s2[8u + SYSTEM_CIRCUIT_MAX + 1u] = 0; /* the thermostat's 015d */
     CHECK(!system_load(s2, sizeof s2) && !system_load(s, sizeof s - 1u));
     CHECK(bridge_device_interface_get(4, &id) && id == 80);
 
@@ -1703,12 +1703,13 @@ static void test_learn_heated(void) {
     fresh();
     request(&m, 0x03, "d/BP1234567890/sen", NULL, NULL, 0);
     up(4, &m, 1);
-    CHECK(bridge_system_missing_get(&w) && w.source && !w.zone && !w.offset && !w.circuit);
+    CHECK(bridge_system_missing_get(&w) && w.source && !w.zone && !w.offset && w.circuit
+          && w.interface == 0x10u);
     cloud_room_write(1, 2, 0);
     cloud_room_write(2, 3, 0);
     request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
     up(4, &m, 1);
-    CHECK(bridge_system_missing_get(&w) && w.heated && !w.source);
+    CHECK(bridge_system_missing_get(&w) && !w.source);
     /* A zone it reads is one at once; of the others nothing is known. */
     heat_round(4, bp, t, "2");
     CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
@@ -1719,7 +1720,6 @@ static void test_learn_heated(void) {
     heat_round(4, bp, t + 10u, "");                    /* the same round still */
     heat_round(4, bp, t += SYSTEM_CYCLE_S, "2");
     CHECK(bridge_system_zone_heated_get(3, &heated) && !heated);
-    CHECK(!bridge_system_missing_get(&w) && !w.heated);
     system_save(s);
     /* Rounds with the server away read none, and say nothing. */
     for (unsigned i = 0; i < 3u; i++) {

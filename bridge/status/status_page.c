@@ -51,6 +51,9 @@ static int device_line(uint8_t dev, char *out, size_t max) {
     if (d->zone != 0) {
         snprintf(zone, sizeof zone, "zone %u", (unsigned)d->zone);
     }
+    if (d->kind == BRIDGE_KIND_RECEIVER) {
+        snprintf(offset, sizeof offset, "no offset");
+    }
     if (bridge_device_offset_get(dev, &c100)) {
         const unsigned a = (unsigned)(c100 < 0 ? -c100 : c100);
         snprintf(
@@ -61,13 +64,14 @@ static int device_line(uint8_t dev, char *out, size_t max) {
     }
     return snprintf(out,
                     max,
-                    "  %u: %s, %s%s, %s%s\n",
+                    "  %u: %s, %s%s, %s%s%s\n",
                     (unsigned)dev,
                     kind_name(d->kind),
                     zone,
                     r && r->measuring == dev ? " (measures it)" : "",
                     offset,
-                    wire);
+                    wire,
+                    bridge_device_is_due(dev) ? ", still to read a change" : "");
 }
 
 /* A device's number, or what stands in its place. */
@@ -87,10 +91,8 @@ static const char *configure(void) {
             return "refused, the bridge has no network";
         case BRIDGE_UNKNOWN_KIND:
             return "refused, a device's kind is not known";
-        case BRIDGE_RECEIVER:
-            return "refused, a wireless receiver cannot be told of a change yet";
         case BRIDGE_WALL:
-            return "refused, a wall thermostat does not drive the boiler";
+            return "refused, two devices could drive the boiler";
         default:
             return "refused, not enough is known of what drives the boiler";
     }

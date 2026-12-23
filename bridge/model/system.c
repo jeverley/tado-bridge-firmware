@@ -20,6 +20,7 @@
 #define HOME_KNOWN    0x01u
 #define HOME_DOCUMENT 0x02u
 #define ZONES_KNOWN   0x04u /* in the same byte: heated tells what is not heated too */
+#define HAS_SOURCE    0x08u
 
 static struct {
     uint32_t home;
@@ -110,14 +111,24 @@ void system_home_read(const char *path) {
     }
 }
 
-static bool usable(uint32_t id) {
-    return id != 0 && id != 112u && id != 200u && id < 0x7FFFu;
+static uint8_t kind(uint8_t dev) {
+    return dev < BRIDGE_DEVICES_MAX ? bridge_device_get(dev)->kind : (uint8_t)BRIDGE_KIND_NONE;
+}
+
+static bool is_interface(uint32_t id) {
+    return id != 0 && id < 0x7FFFu;
+}
+
+/* 112 and 200 name no boiler with a wall thermostat. What a receiver has is not
+ * known, so it is handed back whatever it was seen to be. */
+static bool usable(uint8_t dev, uint32_t id) {
+    return is_interface(id) && (kind(dev) == BRIDGE_KIND_RECEIVER || (id != 112u && id != 200u));
 }
 
 static void interface_is(uint8_t dev, const uint8_t *tlv, size_t n) {
     uint32_t id;
     unsigned at = SYSTEM_WALLS_MAX;
-    if (!find_uint(tlv, n, TAG_INTERFACE, &id) || !usable(id)) {
+    if (!find_uint(tlv, n, TAG_INTERFACE, &id) || !usable(dev, id)) {
         return;
     }
     for (unsigned i = SYSTEM_WALLS_MAX; i-- > 0;) {
@@ -229,10 +240,17 @@ void system_heat_source_set(uint8_t dev) {
         cycle_timed = false;
         rounds_reset();
     }
+    if (kind(dev) == BRIDGE_KIND_WALL || kind(dev) == BRIDGE_KIND_RECEIVER) {
+        got.home_flags |= HAS_SOURCE;
+    }
 }
 
-static uint8_t kind(uint8_t dev) {
-    return dev < BRIDGE_DEVICES_MAX ? bridge_device_get(dev)->kind : (uint8_t)BRIDGE_KIND_NONE;
+void system_heat_source_none(void) {
+    got.home_flags &= (uint8_t)~HAS_SOURCE;
+}
+
+bool system_heat_source_is_expected(void) {
+    return got.home_flags & HAS_SOURCE;
 }
 
 void system_hot_water_device_set(uint8_t dev) {
@@ -420,6 +438,7 @@ bool bridge_system_missing_get(struct bridge_system_missing *out) {
         out->devices++;
         if (d->kind == BRIDGE_KIND_RECEIVER) {
             receiver = true; /* it measures nothing, and is in no zone */
+            out->interface |= bridge_device_interface_get(i, &id) ? 0u : bit;
             continue;
         }
         if (d->zone == 0 && d->kind != BRIDGE_KIND_WALL && !system_is_blank(i)
@@ -447,22 +466,19 @@ bool bridge_system_missing_get(struct bridge_system_missing *out) {
             out->measuring |= (uint32_t)1 << r;
         }
     }
-    out->home = !(got.home_flags & HOME_KNOWN);
-    /* A receiver's circuit is no use while its documents cannot be made. */
-    out->circuit      = wall && kind(got.source) != BRIDGE_KIND_RECEIVER && got.circuit == 0;
+    out->home         = !(got.home_flags & HOME_KNOWN);
+    out->circuit      = (wall || receiver) && got.circuit == 0;
     out->circuit_long = out->circuit && circuit_long;
     out->source       = (wall || receiver) && got.source == SLOT_NONE;
     out->hot_water    = (wall || receiver) && got.hot == SLOT_NONE;
-    out->heated       = kind(got.source) == BRIDGE_KIND_RECEIVER && !(got.home_flags & ZONES_KNOWN);
-    return out->source || out->hot_water || out->heated || out->devices == 0 || out->home
-           || out->circuit || out->zone || out->offset || out->interface || out->measuring;
+    return out->source || out->hot_water || out->devices == 0 || out->home || out->circuit
+           || out->zone || out->offset || out->interface || out->measuring;
 }
 
 static bool same(const struct bridge_system_missing *a, const struct bridge_system_missing *b) {
     return a->devices == b->devices && a->home == b->home && a->circuit == b->circuit
            && a->circuit_long == b->circuit_long && a->source == b->source
-           && a->hot_water == b->hot_water && a->heated == b->heated && a->zone == b->zone
-           && a->offset == b->offset
+           && a->hot_water == b->hot_water && a->zone == b->zone && a->offset == b->offset
            && a->interface == b->interface && a->measuring == b->measuring;
 }
 
@@ -545,13 +561,13 @@ void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
 bool system_load(const uint8_t *in, size_t len) {
     const uint8_t *w = in + 8u + SYSTEM_CIRCUIT_MAX;
     if (len != SYSTEM_SAVE_LEN || in[0] != SYSTEM_SAVE_VERSION
-        || in[1] > (HOME_KNOWN | HOME_DOCUMENT | ZONES_KNOWN) || in[7] > SYSTEM_CIRCUIT_MAX
-        || (in[6] == 0) != (in[7] == 0)) {
+        || in[1] > (HOME_KNOWN | HOME_DOCUMENT | ZONES_KNOWN | HAS_SOURCE)
+        || in[7] > SYSTEM_CIRCUIT_MAX || (in[6] == 0) != (in[7] == 0)) {
         return false;
     }
     for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         uint32_t id = (uint32_t)w[3u * i + 1u] | (uint32_t)w[3u * i + 2u] << 8;
-        if (w[3u * i] != SLOT_NONE && (w[3u * i] >= BRIDGE_DEVICES_MAX || !usable(id))) {
+        if (w[3u * i] != SLOT_NONE && (w[3u * i] >= BRIDGE_DEVICES_MAX || !is_interface(id))) {
             return false;
         }
     }

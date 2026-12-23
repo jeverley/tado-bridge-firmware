@@ -57,8 +57,8 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_NOT_LEARNED;
         case ZONE_CONFIG_NO_NETWORK:
             return BRIDGE_NO_NETWORK;
-        case ZONE_CONFIG_RECEIVER:
-            return BRIDGE_RECEIVER;
+        case ZONE_CONFIG_NOT_FOR_ZONE:
+            return BRIDGE_NOT_FOR_ZONE;
         case ZONE_CONFIG_NAME:
         case ZONE_CONFIG_OFFSET:
         case ZONE_CONFIG_CONTROLLER:
@@ -128,6 +128,10 @@ enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
 }
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
+}
+
+bool bridge_device_is_due(uint8_t dev) {
+    return dev < BRIDGE_DEVICES_MAX && (zone_config_due_get() >> dev & 1u);
 }
 
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
@@ -241,6 +245,10 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)dev;
     (void)c100;
     return BRIDGE_NOT_HERE;
+}
+bool bridge_device_is_due(uint8_t dev) {
+    (void)dev;
+    return false;
 }
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
     (void)dev;

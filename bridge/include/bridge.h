@@ -215,14 +215,13 @@ uint8_t bridge_system_circuit_get(const uint8_t **doc, size_t *n);
 struct bridge_system_missing {
     unsigned devices; /* heard, of a known kind and still in the network */
     bool     home;
-    bool     circuit;      /* only with a wall thermostat */
+    bool     circuit;      /* only with a wall thermostat or a wireless receiver */
     bool     circuit_long; /* seen, but too long to keep */
-    bool     source;       /* only with a wall thermostat */
+    bool     source;       /* the same */
     bool     hot_water;    /* the same */
-    bool     heated;       /* which zones the heat source heats, once that is known */
     uint64_t zone;         /* valves and sensors in no zone, but blank ones */
     uint64_t offset;
-    uint64_t interface; /* wall thermostats */
+    uint64_t interface; /* wall thermostats and wireless receivers */
     uint32_t measuring; /* zones whose measuring device was not heard */
 };
 /* True if something is, or no device was heard yet. */
@@ -276,11 +275,12 @@ enum bridge_rc {
     BRIDGE_NOT_IN_ZONE,  /* the measuring device must be of the zone */
     BRIDGE_FULL,         /* no room for another zone, or another device in it */
     BRIDGE_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    BRIDGE_WALL,         /* a wall thermostat that does not drive the boiler */
+    BRIDGE_WALL,         /* a second device that could drive the boiler */
     BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
     BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
-    BRIDGE_RECEIVER, /* the home has a wireless receiver, which cannot be told of a change yet */
+    BRIDGE_NOT_FOR_ZONE, /* it is never in one: a receiver, or what the hot water is controlled from
+                          */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -356,7 +356,9 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
 /* The zone's controller: the device that calls the boiler when the zone wants
  * heat, or BRIDGE_DEVICE_NONE. With none the zone's valves still open and
  * close by its target and schedule. It becomes none when that device is removed.
- * A zone in which a wall thermostat drives the boiler has that one for good.
+ * A zone in which a wall thermostat drives the boiler has that one for good. A wireless
+ * receiver is told as a wall thermostat is; that it takes it is not proven, and
+ * bridge_device_is_due() says whether it has read what it was told.
  * _get(): BRIDGE_NOT_LEARNED if not known yet. */
 enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
@@ -364,6 +366,9 @@ enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
 
 /* --- Configure: devices ---------------------------------------------------- */
+/* A change concerns the device, and it has not read its new documents yet: until it
+ * has, it goes on as before. Within minutes, else at its next hourly look. */
+bool bridge_device_is_due(uint8_t dev);
 /* What a removal does beside it, for the owner to know before. None of it
  * refuses the removal. */
 /* It drives the boiler, or may, as that is not known: every zone it was the controller of has none
@@ -374,8 +379,9 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
 /* The others cannot be told yet (bridge_zones_check(), or an offset not known), so until then they
  * go on as if it were there. */
 #define BRIDGE_REMOVAL_TOLD_LATER 0x08u
-/* A wireless receiver that heats its zone, or may, is not told: the boiler may stay on with the
- * zone's last call for heat, and for how long is not known. */
+/* The boiler may stay on with a last call for heat, and for how long is not known: what drives it
+ * cannot be told that this device's zone calls no more, or is this device. That one is to be reset,
+ * or its power cut. */
 #define BRIDGE_REMOVAL_HEAT_STAYS 0x10u
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon

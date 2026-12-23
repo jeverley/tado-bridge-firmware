@@ -51,12 +51,16 @@ static void device_forget(uint8_t dev, bool by_owner) {
     zone_config_device_drop(dev, by_owner);
 #endif
     uint8_t    hot;
-    const bool drove = by_owner && bridge_system_hot_water_device_get(&hot) && hot == dev;
+    const bool drove  = by_owner && bridge_system_hot_water_device_get(&hot) && hot == dev;
+    const bool source = by_owner && bridge_system_heat_source_get() == dev;
     exchange_device_drop(dev);
     device_slot_clear(dev);
     if (drove) {
         exchange_hot_water_drop();
         system_hot_water_none();
+    }
+    if (source) {
+        system_heat_source_none();
     }
 }
 
@@ -228,16 +232,14 @@ static void system_log(uint32_t now_ms) {
         return;
     }
     /* The home's number itself is not logged: it names the owner's home. */
-    bridge_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s, "
-               "zones it heats %s",
+    bridge_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s",
                m.devices,
                m.home ? "yes" : "no",
                m.circuit_long ? "yes (longer than can be kept)"
                : m.circuit    ? "yes"
                               : "no",
                m.source ? "yes" : "no",
-               m.hot_water ? "yes" : "no",
-               m.heated ? "yes" : "no");
+               m.hot_water ? "yes" : "no");
     system_slots_format(m.zone, a, sizeof a);
     system_slots_format(m.measuring, b, sizeof b);
     bridge_log("system: missing: zone of devices %s; measuring device of zone slots %s", a, b);

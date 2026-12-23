@@ -780,9 +780,14 @@ static void test_remove(void) {
     (void)up(7, ms);
     make(COAP_PUT, "z/s", "id=0", 0x6160, 1, 0x6180, 0, 0x6020, 2, 0x61E0, 1, 0x62E0, 0, 0);
     down(7);
+    make(COAP_PUT, "h/424242/c/1/act", NULL, 0x40A0, 10, 0);
+    (void)up(7, ms);
+    CHECK(system_heat_source_is_expected());
     polls(120000);
     CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
-          && e == (BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER));
+          && e
+                 == (BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER
+                     | BRIDGE_REMOVAL_HEAT_STAYS));
     CHECK_EQ(zone_config_due_get(), 0);
     CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
     list[7].d.removed = true;
@@ -805,6 +810,7 @@ static void test_remove(void) {
     list[30].d.removed = list[31].d.removed = true;
     polls(120000);
     CHECK(bridge_schedule_get(0, held_week, &held_n) != BRIDGE_OK);
+    CHECK(!system_heat_source_is_expected());
     CHECK(bridge_zone_delete(8) == BRIDGE_OK && bridge_zone_delete(9) == BRIDGE_OK);
     CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1));

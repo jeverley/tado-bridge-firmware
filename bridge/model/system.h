@@ -73,6 +73,10 @@ void system_offset_set(uint8_t dev, int16_t c100);
  * has read its own document with nothing else to tell. */
 #define SYSTEM_CYCLE_S 3000u
 void system_heat_source_set(uint8_t dev);
+/* The owner removed it: the home has none until a device says that it drives it. */
+void system_heat_source_none(void);
+/* The home has one, though its slot may be gone. */
+bool system_heat_source_is_expected(void);
 void system_hot_water_device_set(uint8_t dev);
 /* The device reads the zone's document; held: it has one already. */
 void system_zone_read(uint8_t dev, uint8_t zone, bool held);
@@ -103,7 +107,7 @@ void system_slots_format(uint64_t bits, char *out, size_t n);
 
 /* --- Kept over a restart ----------------------------------------------------
  * version u8 | bit 0 home known, bit 1 from a document, bit 2 the zones the heat
- * source heats known | home u32 | circuit
+ * source heats known, bit 3 the home has a heat source | home u32 | circuit
  * u8 (0 none) | its length u8 | its document | SYSTEM_WALLS_MAX times
  * slot u8 (ff unused) and interface u16 | offsets known, a bit per slot,
  * u64 | offset i16 per slot | the heat source's slot u8 (ff unknown) | the
