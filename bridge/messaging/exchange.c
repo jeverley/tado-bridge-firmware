@@ -224,6 +224,26 @@ static uint8_t owner_of(const struct block *k) {
     return r && r->measuring != BRIDGE_DEVICE_NONE ? r->measuring : k->owner;
 }
 
+void exchange_device_drop(uint8_t dev) {
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        const struct bridge_zone *r = bridge_zone_slot_get(i);
+        if (r->used && r->measuring == dev) {
+            (void)zone_measuring_set(r->zone, BRIDGE_DEVICE_NONE);
+        }
+    }
+    for (unsigned i = 0; i < BLOCKS_MAX; i++) {
+        if (blocks[i].owner == dev) {
+            blocks[i].owner = OWNER_NONE;
+        }
+    }
+    for (unsigned i = 0; i < GETS_MAX; i++) {
+        gets[i].used = gets[i].used && gets[i].slot != dev;
+    }
+    for (unsigned i = 0; i < PUSHES_MAX; i++) {
+        pushes[i].used = pushes[i].used && pushes[i].slot != dev;
+    }
+}
+
 struct path {
     unsigned n;
     char     seg[SEGS_MAX][SEG_MAX];

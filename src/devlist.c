@@ -25,16 +25,17 @@ static uint64_t pend_remove, pend_back;
 static uint32_t gen;
 static bool     ready; /* release/acquire, as etag_ready() */
 
-/* Serials from the net task (devlist_serial()): a ring with one producer
+/* From the net task (devlist_serial(), devlist_remove_ask()): a ring with one producer
  * (the net task, which moves put) and one consumer (the radio task, which
  * moves got), so neither waits for the other. */
-struct serial_note {
+struct note {
+    bool    remove; /* the device goes; no serial */
     uint8_t slot;
     uint8_t iid[8];
     uint8_t serial[8];
 };
-static struct serial_note notes[DEVLIST_SERIAL_QUEUE];
-static uint32_t           notes_put, notes_got;
+static struct note notes[DEVLIST_NOTES];
+static uint32_t    notes_put, notes_got;
 
 /* Radio task only. */
 static bool     flash;                       /* the flash was read at boot: write changes */
@@ -194,7 +195,8 @@ static void changed(unsigned i, bool now) {
     }
 }
 
-void devlist_heard(const uint8_t ipv6[16], bool paired) {
+/* joining: it is about to be handed the network key. */
+static void heard(const uint8_t ipv6[16], bool paired, bool joining) {
     static const uint8_t ll[8] = {0xFE, 0x80, 0, 0, 0, 0, 0, 0};
     const uint8_t       *iid   = ipv6 + 8;
     if (!bound || memcmp(ipv6, ll, sizeof ll) != 0 || !store_devlist_entry_ok(iid)) {
@@ -220,7 +222,10 @@ void devlist_heard(const uint8_t ipv6[16], bool paired) {
         return;
     }
     unsigned k = list.n;
-    if (list.n >= STORE_DEVLIST_MAX && (writing || removed(&k) == 0u)) {
+    /* A device that is only heard takes no removed one's slot: it may be one
+     * that was removed itself and whose slot is taken, which still holds the
+     * key and would push out the next. */
+    if (list.n >= STORE_DEVLIST_MAX && (!(paired || joining) || writing || removed(&k) == 0u)) {
         refused++;
         return;
     }
@@ -238,6 +243,10 @@ void devlist_heard(const uint8_t ipv6[16], bool paired) {
     }
     unlock();
     changed(k, paired);
+}
+
+void devlist_heard(const uint8_t ipv6[16], bool paired) {
+    heard(ipv6, paired, false);
 }
 
 static void remove_now(unsigned i) {
@@ -293,7 +302,7 @@ bool devlist_take(const uint8_t ipv6[16]) {
         refused++;
         return false;
     }
-    devlist_heard(ipv6, false);
+    heard(ipv6, false, true);
     return true;
 }
 
@@ -339,10 +348,12 @@ enum devlist_run_rc devlist_run(uint32_t now_ms, bool pairing, unsigned *n, uint
 void devlist_poll(void) {
     uint32_t put = __atomic_load_n(&notes_put, __ATOMIC_ACQUIRE);
     while (!writing && notes_got != put) {
-        const struct serial_note *e = &notes[notes_got % DEVLIST_SERIAL_QUEUE];
-        unsigned                  i = e->slot;
-        if (bound && i < list.n && memcmp(list.iid[i], e->iid, 8) == 0
-            && memcmp(list.serial[i], e->serial, 8) != 0) {
+        const struct note *e = &notes[notes_got % DEVLIST_NOTES];
+        unsigned           i = e->slot;
+        if (e->remove) {
+            (void)devlist_remove(e->iid); /* not listed any more: nothing to do */
+        } else if (bound && i < list.n && memcmp(list.iid[i], e->iid, 8) == 0
+                   && memcmp(list.serial[i], e->serial, 8) != 0) {
             lock();
             memcpy(list.serial[i], e->serial, 8);
             unlock();
@@ -352,17 +363,28 @@ void devlist_poll(void) {
     }
 }
 
-bool devlist_serial(unsigned i, const uint8_t iid[8], const uint8_t serial[8]) {
+static bool note_put(unsigned i, const uint8_t iid[8], const uint8_t *serial) {
     uint32_t got = __atomic_load_n(&notes_got, __ATOMIC_ACQUIRE);
-    if (i >= STORE_DEVLIST_MAX || notes_put - got >= DEVLIST_SERIAL_QUEUE) {
+    if (notes_put - got >= DEVLIST_NOTES) {
         return false;
     }
-    struct serial_note *e = &notes[notes_put % DEVLIST_SERIAL_QUEUE];
-    e->slot               = (uint8_t)i;
+    struct note *e = &notes[notes_put % DEVLIST_NOTES];
+    e->remove      = serial == NULL;
+    e->slot        = (uint8_t)i;
     memcpy(e->iid, iid, 8);
-    memcpy(e->serial, serial, 8);
+    if (serial != NULL) {
+        memcpy(e->serial, serial, 8);
+    }
     __atomic_store_n(&notes_put, notes_put + 1u, __ATOMIC_RELEASE);
     return true;
+}
+
+bool devlist_serial(unsigned i, const uint8_t iid[8], const uint8_t serial[8]) {
+    return i < STORE_DEVLIST_MAX && note_put(i, iid, serial);
+}
+
+bool devlist_remove_ask(const uint8_t iid[8]) {
+    return note_put(0, iid, NULL);
 }
 
 bool devlist_erase(void) {

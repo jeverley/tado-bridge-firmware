@@ -44,17 +44,32 @@ uint32_t bridge_seconds_get(void) {
 /* --- The framework's task ------------------------------------------------------ */
 static uint32_t own_answers; /* the last minute's */
 
-/* What was kept is about the devices that the board has now. */
+/* What the model holds of a device that has left its slot goes. by_owner: the
+ * home has fewer devices from now on, and the others of its zone hear of it. */
+static void device_forget(uint8_t dev, bool by_owner) {
+#if BRIDGE_COORDINATOR
+    zone_config_device_drop(dev, by_owner);
+#else
+    (void)by_owner;
+#endif
+    exchange_device_drop(dev);
+    device_slot_clear(dev);
+}
+
+/* What is held is about the devices that the board has now. Before every
+ * message, so that none is read as another device's. */
 static void devices_check(void) {
     const uint64_t other   = snapshot_devices_check();
     unsigned       dropped = 0;
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         if (other >> i & 1u) {
             dropped += bridge_device_get(i)->zone != 0 ? 1u : 0u;
-#if BRIDGE_COORDINATOR
-            zone_config_device_drop(i);
-#endif
-            device_slot_clear(i);
+            device_forget(i, false);
+        } else if (device_slot_is_gone(i)) {
+            if (bridge_device_get(i)->kind != BRIDGE_KIND_NONE) {
+                bridge_log("bridge: device %u left the home", (unsigned)i);
+            }
+            device_forget(i, true);
         }
     }
     if (dropped != 0) {

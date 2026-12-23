@@ -21,6 +21,7 @@
 
 static const uint8_t valve[8] = {0x02, 0x1B, 0xC5, 0xFF, 0xFE, 0x00, 0x00, SLOT};
 static uint8_t       valve_serial[8];
+static bool          valve_removed;
 
 static uint8_t msg[128];
 static size_t  msg_len; /* 0: none waits */
@@ -167,10 +168,15 @@ bool board_device_get(unsigned slot, struct board_device *out) {
     memset(out, 0, sizeof *out);
     memcpy(out->iid, valve, 8);
     memcpy(out->serial, valve_serial, 8);
+    out->removed = valve_removed;
     return true;
 }
 void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     if (slot == SLOT && memcmp(iid, valve, 8) == 0) {
         memcpy(valve_serial, serial, 8);
     }
+}
+bool board_device_remove(const uint8_t iid[8]) {
+    valve_removed = valve_removed || memcmp(iid, valve, 8) == 0;
+    return true;
 }

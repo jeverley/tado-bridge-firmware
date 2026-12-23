@@ -32,3 +32,7 @@ bool board_device_get(unsigned slot, struct board_device *out) {
 void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     (void)slot, (void)iid, (void)serial;
 }
+bool board_device_remove(const uint8_t iid[8]) {
+    (void)iid;
+    return false;
+}

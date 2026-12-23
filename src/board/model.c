@@ -34,6 +34,10 @@ void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t 
     (void)devlist_serial(slot, iid, serial);
 }
 
+bool board_device_remove(const uint8_t iid[8]) {
+    return devlist_remove_ask(iid);
+}
+
 void board_random_get(uint8_t *out, size_t n) {
     rng_bytes(out, n);
 }

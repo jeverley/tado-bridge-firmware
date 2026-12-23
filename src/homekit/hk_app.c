@@ -137,7 +137,7 @@ static void rooms_now(uint16_t *l, uint16_t *g) {
 }
 
 /* The device slots HomeKit would show now, and their generations. A device
- * removed in the tado app is not shown; it keeps its slot, and its aid,
+ * that was removed is not shown; it keeps its slot, and its aid,
  * should it pair again (src/devlist.h). */
 static void shown_now(uint64_t *l, uint64_t *g) {
     *l = *g = 0;

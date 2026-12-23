@@ -130,7 +130,7 @@ Open until tried on the air, on tanoclo first: whether the owner takes a `lid=` 
   - what was learned for running with no server (key 2, 216 bytes), loaded only with the layout.
 
   With the kinds, after a restart the hot water's owner stays out of the rooms and the hot water has its zone before the cloud's next write. The zones' blocks and owners are not kept: a block from before a restart may be stale, and a push must restate the zone as it is. The owner's next report or the cloud's next write brings both again, and until then a command is refused. All three entries are new storage and need a `fw-reviewer` verdict. With no server, key 3 holds the zones set up here (`coordinator.md`, "What is kept"; 441 bytes at most). The store holds 2944 B; the rest is a local protocol's.
-- A slot that went to another device (`src/devlist.h`) is cleared in the model the first time the new device is heard.
+- A slot that went to another device (`src/devlist.h`) is cleared in the model at the next pass, before any message of the new device is read, as is the slot of a device that was removed. It then owns no zone either, so no command for the old one's zone reaches the new one.
 
 ## Schedules
 

@@ -256,7 +256,7 @@ enum bridge_rc {
     BRIDGE_OK,
     BRIDGE_NOT_HERE,  /* configuring: a server decides this */
     BRIDGE_NOT_KNOWN, /* a read: not seen yet, or a server has it and does not tell */
-    BRIDGE_BUSY,      /* the flash is being read or written: ask again */
+    BRIDGE_BUSY,      /* the flash or the board is at work: ask again */
     BRIDGE_NO_ZONE,
     BRIDGE_NO_SCHEDULE,
     BRIDGE_NO_DEVICE,    /* not in the network, or not of a known kind */
@@ -269,7 +269,7 @@ enum bridge_rc {
     BRIDGE_WALL,         /* a wall thermostat that does not drive the boiler */
     BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
-    BRIDGE_NO_NETWORK,   /* zones: none since the start, so the devices are not known */
+    BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -344,6 +344,13 @@ enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone);
 enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
 /* The device's temperature offset, 0.01 C, at most 10 C either way. */
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
+
+/* --- Configure: devices ---------------------------------------------------- */
+/* The device leaves the home, whatever is known of it: its zone goes on with
+ * the others, and bridge_device_is_present() soon turns false. It still holds
+ * the network key until it is reset by its own button, which nothing sent to
+ * it can do. Pairing brings it back, in no zone. BRIDGE_BUSY: ask again. */
+enum bridge_rc bridge_device_remove(uint8_t dev);
 
 /* --- Keep: a protocol's own state ------------------------------------------ */
 /* A protocol keeps its keys, pairings and the like in the framework's store

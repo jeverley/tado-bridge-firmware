@@ -20,9 +20,10 @@
  * The list belongs to one network: it is bound to a value derived from the
  * network's key (devlist_net_id()), and a record for another key is never
  * used. It never shrinks: the factory reset erases it with the network
- * record (devlist_erase()). The tado app removes a device from a home
- * (fork owner, 2026-12-21); what the bridge then sees is not known yet
- * (docs/open-questions.md), so devlist_remove() has no caller. A removed
+ * record (devlist_erase()). With no server the owner removes a device
+ * (bridge/include/bridge.h bridge_device_remove(), devlist_remove_ask()). With one,
+ * the tado app does (fork owner, 2026-12-21), and what the bridge then sees is
+ * not known yet (docs/open-questions.md row 39). A removed
  * device keeps its entry and slot, marked removed: if it pairs again it
  * gets the same slot back, and its uplinks alone do not bring it back.
  * A slot moves to another device only when the list is full, the one
@@ -42,8 +43,8 @@
  * turn, 100,000 cycles each, mx25r1635f.txt:142) and happens only when the
  * list holds an entry the flash does not hold as it is. Each added
  * device, removal, return and reuse costs one write, plus failed ones at
- * most one per DEVLIST_GAP_MS; removals come from the owner's own actions
- * in the tado app, so a network stays far below the slots' cycles.
+ * most one per DEVLIST_GAP_MS; removals come from the owner's own actions,
+ * so a network stays far below the slots' cycles.
  * A device that paired, came back or was removed is written at the next
  * quiet moment; a device first heard by an uplink waits until DEVLIST_GAP_MS after the boot or
  * the last write, so after an update from an image without the list the
@@ -110,8 +111,8 @@ void devlist_publish(void);
 /* A frame from the device at ipv6 opened under our network key and was
  * queued for the server (paired false), or the device just paired with us
  * (paired true): added if it is not listed yet and the list is bound and
- * not full, or full with a removed entry, whose slot it takes (a
- * link-local tado address only, src/store.h store_devlist_entry_ok()); a
+ * not full, or it paired and the list is full with a removed entry, whose
+ * slot it takes (a link-local tado address only, src/store.h store_devlist_entry_ok()); a
  * removed device that paired is a device of the home again, in its own
  * slot; a listed device that paired and is not yet in the flash is
  * written at the next quiet moment (devlist_take()). No flash access: called by
@@ -133,8 +134,7 @@ bool devlist_room(const uint8_t ipv6[16]);
  * marked removed, kept in its slot, written at the next quiet moment.
  * False if the list is not bound, or the device is not listed or already
  * removed. During a write (a frame handled inside devlist_run()) the
- * removal waits for the write's end. No flash access; radio task. No
- * caller yet (above). */
+ * removal waits for the write's end. No flash access; radio task. */
 bool devlist_remove(const uint8_t iid[8]);
 
 /* Pairing (#62 review L3): the joiner at ipv6 is about to be handed the
@@ -173,8 +173,9 @@ enum devlist_run_rc {
  * written, *seq: the record's seq (WRITTEN). */
 enum devlist_run_rc devlist_run(uint32_t now_ms, bool pairing, unsigned *n, uint32_t *seq);
 
-/* Once a loop, outside flash work: applies the serials the net task
- * handed over (devlist_serial()) to the entries they were meant for. A
+/* Once a loop, outside flash work: applies what the net task handed over,
+ * removals (devlist_remove_ask()) and serials (devlist_serial()), to the
+ * entries they were meant for. A
  * changed serial is written as a device first heard by an uplink is,
  * within DEVLIST_GAP_MS, so the serials heard in the first minutes after
  * an update go in one write. No flash access; radio task. */
@@ -218,10 +219,14 @@ bool devlist_slot(unsigned i, struct devlist_slot *out);
 /* The device in slot i, with this interface identifier, names itself with
  * this packed serial (bridge/messaging/exchange.c, from its d/<serial>/...
  * uplinks): handed to the radio task, which keeps it with the entry
- * (devlist_poll()). False if the handover is full (DEVLIST_SERIAL_QUEUE);
+ * (devlist_poll()). False if the handover is full (DEVLIST_NOTES);
  * the device's next uplink tries again. A serial for a slot that since
  * went to another device is dropped. Net task only (one producer). */
-#define DEVLIST_SERIAL_QUEUE 4u
+#define DEVLIST_NOTES 4u
 bool devlist_serial(unsigned i, const uint8_t iid[8], const uint8_t serial[8]);
+/* The owner removes the device with this interface identifier: handed to the
+ * radio task the same way, which calls devlist_remove(). False if the
+ * handover is full: ask again. */
+bool devlist_remove_ask(const uint8_t iid[8]);
 
 #endif

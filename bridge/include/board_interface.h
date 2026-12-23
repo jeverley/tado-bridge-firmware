@@ -140,4 +140,12 @@ void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t 
 /* Of cryptographic quality. */
 void board_random_get(uint8_t *out, size_t n);
 
+/* === For the coordinator, with no server ======================================= */
+
+/* The owner removes the device. Its slot reads as removed soon after and stays
+ * its own: it gets it back if it pairs again. The slot goes to a new device,
+ * the one removed longest ago first, only when no other is free. False if it
+ * cannot be taken now: ask again. */
+bool board_device_remove(const uint8_t iid[8]);
+
 #endif

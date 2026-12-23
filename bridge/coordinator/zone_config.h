@@ -90,8 +90,10 @@ bool zone_config_document_answer(uint8_t                dev,
                                  size_t                *len);
 
 /* Before what is known of this device goes, as its slot is not its own any
- * more: the next pass tells the others of its zone. */
-void zone_config_device_drop(uint8_t dev);
+ * more: the next pass tells the others of its zone, if they have this
+ * bridge's documents. by_owner: the owner removed it, so they get them now, if
+ * they can be made. */
+void zone_config_device_drop(uint8_t dev, bool by_owner);
 
 /* After snapshot_load(). */
 void zone_config_boot(void);

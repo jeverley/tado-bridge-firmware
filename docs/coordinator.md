@@ -197,6 +197,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
 | `zone_config_measuring_set` | Chooses the measuring device |
 | `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
+| `bridge_device_remove` | Takes a device out of the home ("Removing a device") |
 
 - **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
 - **The wall thermostat that drives the boiler** has a record for every zone, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit reaches it, and the boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
@@ -210,10 +211,23 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **Block sizes:** a wireless sensor asks for 128 bytes at a time but is served 64, and counts its blocks in those (`:2640-2662`) **[D]**. All others get 128.
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
 - **A new home** gets a random home number with its first device.
-- **Leaving** needs the button on the device; nothing sent by radio can do it (`:1251-1252`) **[D]**.
+- **A device leaves the network** only by the button on it; nothing sent by radio can do it (`:1251-1252`) **[D]**. The bridge can forget it without that ("Removing a device").
 - **Nothing calls them yet.** The framework's interface offers them as its configure part (`bridge/include/bridge.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
 
 The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
+
+### Removing a device
+
+Built and host-tested 2026-12-23 **[V host]**. `bridge_device_remove()` works for any device in the list, also one that is broken or never said what it is.
+
+1. The device list marks its slot as removed, and that is written to flash at once.
+2. The framework sees the mark, forgets the device's zone, readings and offset, and chooses the zone's measuring device again if it was that one. After a power cut in between it does this at the next start.
+3. The others of the zone get new documents, under the same rules as after an edit. If those cannot be made ("Refused until known"), the others keep what they have.
+
+- **Its slot** stays its own. If it pairs again it gets that back, in no zone. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory, never the old one under a new name.
+- **Reset the device too, with its button.** Until then it holds the network key and goes on with its last settings, and the bridge still answers it but shows nothing of it.
+- **With 64 devices and one of the removed ones not reset,** 65 devices speak and the tables of who was heard have 64 places. The device silent for longest then drops out until it is heard again, and a message sent to it meanwhile is refused.
+- **Beside a server** it answers "not here": the server decides who is in the home, and what the bridge sees of that is not known (`open-questions.md` row 39).
 
 ## The clock
 

@@ -611,20 +611,31 @@ static void test_load_rules(void) {
 }
 
 /* Reads that fail at a boot. */
-static void test_reads_fail(void) {
+static void reads_fail(uint32_t old, uint32_t newest) {
     fm.rnd = 4;
     flash_fresh();
     reboot();
     struct store_devlist a = mk(1, 5, 7), b = mk(1, 6, 7), got;
     uint32_t             seq;
     bool                 found, wrote;
-    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
-    plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
+    plant(old, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(newest, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
     memset(&rd, 0, sizeof rd);
-    rd.at = FLASH_DEVLIST_B;
+    rd.at = newest;
     got   = boot_load(&found, &seq);
     CHECK(found && seq == 10 && rd.n > 4u && rd.n % 2u == 0);
     const unsigned reads = rd.n; /* the newest is read twice */
+
+    /* Any one of the older one's: the newest all the same. */
+    rd.at = old;
+    for (unsigned k = 0; k < reads; k++) {
+        rd.from = k;
+        rd.fail = 1;
+        rd.n    = 0;
+        got     = boot_load(&found, &seq);
+        CHECK(found && seq == 10 && same(&got, &b));
+    }
+    rd.at = newest;
 
     /* Any one of them: the newest all the same, and also when it is alone. */
     for (unsigned alone = 0; alone < 2u; alone++) {
@@ -635,11 +646,11 @@ static void test_reads_fail(void) {
             got     = boot_load(&found, &seq);
             CHECK(found && seq == 10 && same(&got, &b));
         }
-        memset(mem + FLASH_DEVLIST_A, 0xFF, FLASH_SECTOR);
+        memset(mem + old, 0xFF, FLASH_SECTOR);
     }
     /* All from any one on: the older one, or none if there is no other. The
      * next save goes above the newest once that can be read again. */
-    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(old, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
     rd.fail = 1000000u;
     for (unsigned k = 0; k < reads; k++) {
         rd.from = k;
@@ -647,13 +658,17 @@ static void test_reads_fail(void) {
         got     = boot_load(&found, &seq);
         CHECK(found && seq == 9 && same(&got, &a));
     }
-    memset(mem + FLASH_DEVLIST_A, 0xFF, FLASH_SECTOR);
+    memset(mem + old, 0xFF, FLASH_SECTOR);
     rd.from = rd.n = 0;
     got            = boot_load(&found, &seq);
     CHECK(!found);
     memset(&rd, 0, sizeof rd);
-    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(old, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
     CHECK(save(&a, &wrote, &seq) && wrote && seq == 11);
+}
+static void test_reads_fail(void) {
+    reads_fail(FLASH_DEVLIST_A, FLASH_DEVLIST_B);
+    reads_fail(FLASH_DEVLIST_B, FLASH_DEVLIST_A);
 }
 
 /* Steps (programs + erases) of one uncut save. */
@@ -1311,7 +1326,7 @@ static void slot_of(unsigned i, struct devlist_slot *s) {
     CHECK(devlist_slot(i, s));
 }
 
-/* Removal (the tado app, fork owner 2026-12-21): a removed device keeps
+/* Removal (the owner, or the tado app, fork owner 2026-12-21): a removed device keeps
  * its slot and gets it back by pairing again; its slot goes to another
  * device only when the list is full, the one removed longest ago first,
  * under the slot's other generation. */
@@ -1398,6 +1413,12 @@ static void test_module_remove(void) {
      * longest ago (2), under generation 1; the other's rank closes up. */
     ip(b, 8, 100);
     CHECK(devlist_room(b));
+    /* A device that is only heard takes none of them. */
+    devlist_heard(b, false);
+    slot_of(2, &sl);
+    CHECK(sl.removed && !sl.gen);
+    devlist_state(&st);
+    CHECK_EQ(st.refused, 1);
     CHECK(devlist_take(b));
     CHECK_EQ(devlist_count(), 64);
     slot_of(2, &sl);
@@ -1425,7 +1446,7 @@ static void test_module_remove(void) {
     CHECK(!devlist_room(b));
     devlist_heard(b, true);
     devlist_state(&st);
-    CHECK(st.n == 64 && st.refused == 1);
+    CHECK(st.n == 64 && st.refused == 2);
     /* A slot reused twice is back at generation 0. */
     ip(a, 8, 10);
     CHECK(devlist_remove(a + 8));
@@ -1633,8 +1654,8 @@ static void test_module_serials(void) {
     CHECK(!devlist_due(t + 3u * DEVLIST_GAP_MS, false));
 
     /* A full handover refuses more until the radio task polls. */
-    for (unsigned i = 0; i < DEVLIST_SERIAL_QUEUE; i++) {
-        CHECK(devlist_serial(0, a + 8, i + 1u == DEVLIST_SERIAL_QUEUE ? sn2 : sn));
+    for (unsigned i = 0; i < DEVLIST_NOTES; i++) {
+        CHECK(devlist_serial(0, a + 8, i + 1u == DEVLIST_NOTES ? sn2 : sn));
     }
     CHECK(!devlist_serial(0, a + 8, sn));
     devlist_poll();
@@ -1651,6 +1672,24 @@ static void test_module_serials(void) {
     devlist_publish();
     slot_of(0, &sl);
     CHECK_MEM(sl.serial, sn, 8);
+
+    /* The owner's removal goes the same way, in turn with the serials. */
+    ip(b, 5, 7);
+    CHECK(devlist_serial(0, a + 8, sn2));
+    CHECK(devlist_remove_ask(b + 8)); /* not listed: nothing */
+    CHECK(devlist_remove_ask(a + 8));
+    CHECK(devlist_serial(0, a + 8, sn));
+    CHECK(!devlist_remove_ask(a + 8)); /* full */
+    slot_of(0, &sl);
+    CHECK(!sl.removed);
+    devlist_poll();
+    slot_of(0, &sl);
+    CHECK(sl.removed && devlist_count() == 1);
+    CHECK_MEM(sl.serial, sn, 8);
+    CHECK(devlist_due(t + 1u, false)); /* written at once */
+    devlist_heard(a, true);
+    slot_of(0, &sl);
+    CHECK(!sl.removed);
 
     /* A slot reused for another device starts with no serial. */
     for (unsigned i = 1; i < STORE_DEVLIST_MAX; i++) {

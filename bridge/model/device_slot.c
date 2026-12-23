@@ -43,17 +43,20 @@ void device_slot_clear(uint8_t dev) {
     seen_valid &= ~bit;
 }
 
+bool device_slot_is_gone(uint8_t dev) {
+    struct board_device d;
+    return dev < BRIDGE_DEVICES_MAX && (seen_valid >> dev & 1u) && board_device_get(dev, &d)
+           && (d.removed || is_reused(dev, d.gen));
+}
+
 int device_slot_find(const uint8_t iid[8]) {
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         struct board_device d;
         if (!board_device_get(i, &d) || memcmp(d.iid, iid, 8) != 0) {
             continue;
         }
-        if (d.removed) {
+        if (d.removed || is_reused((uint8_t)i, d.gen)) {
             return -1;
-        }
-        if (is_reused((uint8_t)i, d.gen)) {
-            device_slot_clear((uint8_t)i);
         }
         watch((uint8_t)i, d.gen);
         return (int)i;

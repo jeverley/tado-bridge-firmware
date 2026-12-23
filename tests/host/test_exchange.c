@@ -155,6 +155,10 @@ static bool     list_is_ready = true;
 void            device_slot_id_get(uint8_t dev, uint8_t id[DEVICE_SLOT_ID_LEN]) {
     memcpy(id, slot_ids[dev], DEVICE_SLOT_ID_LEN);
 }
+bool board_device_remove(const uint8_t iid[8]) {
+    (void)iid;
+    return true;
+}
 void device_slot_watch(uint8_t dev) {
     (void)dev;
 }

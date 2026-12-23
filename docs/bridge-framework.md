@@ -7,7 +7,7 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 ## In short
 
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
-- A board provides 35 functions in one header, `board_interface.h`: 25 for the core, which every image has, and 10 for the model (`bridge-interfaces.md`, with the target's diagram).
+- A board provides 36 functions in one header, `board_interface.h`: 25 for the core, which every image has, 10 for the model and 1 for the coordinator (`bridge-interfaces.md`, with the target's diagram).
 - A board calls the framework through one header as well, in the same way with a server and without.
 - A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.

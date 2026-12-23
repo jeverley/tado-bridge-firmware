@@ -4,10 +4,14 @@
 
 #if BRIDGE_CONFIGURABLE
 
+#include "board_interface.h"
+
 #include "coordinator/schedule.h"
 #include "coordinator/time_zone.h"
 #include "coordinator/utc_clock.h"
 #include "coordinator/zone_config.h"
+#include "model/device_slot.h"
+#include "storage/snapshot.h"
 
 _Static_assert(BRIDGE_TIME_ZONE_MAX == TIME_ZONE_MAX, "a rule fits");
 
@@ -118,6 +122,19 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
 }
 
+/* What follows from it: bridge/bridge_network.c, once the slot reads as
+ * removed, so that a power cut on the way leaves nothing half done. */
+enum bridge_rc bridge_device_remove(uint8_t dev) {
+    uint8_t iid[8];
+    if (!snapshot_is_checked()) {
+        return BRIDGE_NO_NETWORK;
+    }
+    if (!device_slot_iid_get(dev, iid)) {
+        return BRIDGE_NO_DEVICE;
+    }
+    return board_device_remove(iid) ? BRIDGE_OK : BRIDGE_BUSY;
+}
+
 #else /* a server decides */
 
 enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *schedule, size_t n) {
@@ -200,6 +217,10 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev) {
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)dev;
     (void)c100;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_device_remove(uint8_t dev) {
+    (void)dev;
     return BRIDGE_NOT_HERE;
 }
 

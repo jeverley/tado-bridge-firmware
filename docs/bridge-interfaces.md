@@ -27,6 +27,7 @@ The blue boxes are the interfaces. HomeKit uses the manage interface for its ser
 | A separate safety review, before anything is flashed | Done, step 5 |
 | A first run on a bridge | Next |
 | An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the status page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi and the wires to a real CC1101 are built and not tried ([`esp32-radio.md`](esp32-radio.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
+| Removing a device, and its slot for the next one | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
 | Matter | Later |
 
 ### The parts
@@ -145,9 +146,10 @@ An image with no server has none of these.
 | :--- | ---: | :--- |
 | Core | 25 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, what the bridge is, restart, light, log, borrowing memory |
 | Model | 10 | Storage, locks, whether the network is there, a device's serial, random numbers |
-| **Total** | **35** | |
+| Coordinator | 1 | Removing a device |
+| **Total** | **36** | |
 
-The coordinator and the status page need none of their own. The page's build, server and uptime come from `bridge_info_get()`, with the serial and the images.
+The status page needs none of its own. The page's build, server and uptime come from `bridge_info_get()`, with the serial and the images.
 
 A board that runs the core alone provides 25. So an ESP32 can start as a plain relay, and gain zones and HomeKit later.
 

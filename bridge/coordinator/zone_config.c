@@ -901,10 +901,18 @@ static void look_for_gone(void) {
     lost = 0;
 }
 
-void zone_config_device_drop(uint8_t dev) {
+void zone_config_device_drop(uint8_t dev, bool by_owner) {
+    const uint8_t zone = bridge_device_get(dev)->zone;
     for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
         const struct bridge_zone *r = bridge_zone_slot_get(k);
-        if ((ours & bit(dev)) && r->used && r->zone == bridge_device_get(dev)->zone) {
+        if (!r->used || r->zone != zone) {
+            continue;
+        }
+        if (by_owner && r->measuring == dev) {
+            (void)zone_measuring_set(zone, elect(zone));
+        }
+        if ((ours & bit(dev))
+            || (by_owner && editable(zone, zone, BRIDGE_DEVICE_NONE) == ZONE_CONFIG_OK)) {
             lost |= 1u << k;
         }
     }

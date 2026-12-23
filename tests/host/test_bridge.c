@@ -91,6 +91,18 @@ void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t 
     memcpy(list[slot].d.serial, serial, 8);
 }
 
+/* The board takes a removal, and does it a moment later. */
+static bool leave_full;
+static int  leaving = -1;
+bool        board_device_remove(const uint8_t iid[8]) {
+    for (int i = 0; !leave_full && i < 64; i++) {
+        if (list[i].used && memcmp(list[i].d.iid, iid, 8) == 0) {
+            leaving = i;
+        }
+    }
+    return !leave_full;
+}
+
 static struct {
     unsigned n;
     bool     full;
@@ -646,6 +658,117 @@ static void test_reused_slot(void) {
     (void)bridge_command_send(5, BRIDGE_COMMAND_TARGET, 1900);
     polls(30000);
     CHECK_EQ(sent.n, 0);
+    /* Nor once the new device has spoken: it does not own the zone. */
+    make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2153, 0);
+    (void)up(3, ms);
+    CHECK(bridge_device_get(3)->temp_c100 == 2153 && bridge_device_get(3)->zone == 0);
+    sent.n = 0;
+    (void)bridge_command_send(5, BRIDGE_COMMAND_TARGET, 2100);
+    polls(30000);
+    CHECK_EQ(sent.n, 0);
+}
+
+/* The owner removes a device: its zone goes on with the others, and a slot is
+ * as good as new for whoever gets it. */
+static void test_remove(void) {
+#if !BRIDGE_COORDINATOR
+    CHECK_EQ(bridge_device_remove(3), BRIDGE_NOT_HERE);
+#else
+    /* Two valves with a server's documents, not this bridge's. */
+    memset(list, 0, sizeof list);
+    polls(1000);
+    for (uint8_t d = 20; d < 22u; d++) {
+        device(d, 0, false);
+        for (unsigned i = 0; i < 3u; i++) { /* so often until the offset is known */
+            make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
+            (void)up(d, ms);
+        }
+        make(COAP_PUT, "h/424242/z/5/act", NULL, 0x40A0, 10, 0);
+        (void)up(d, ms);
+    }
+    CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
+    CHECK(zone_config_due_get() == 0 && bridge_device_remove(20) == BRIDGE_OK);
+    list[20].d.removed = true;
+    polls(250);
+    CHECK(bridge_zone_get(5)->measuring == 21 && zone_config_due_get() == 1u << 21);
+    list[21].d.removed = true;
+    polls(250);
+
+    device(3, 0, false);
+    device(6, 0, false);
+    for (unsigned i = 0; i < 3u; i++) { /* so often until the offset is known */
+        make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
+        (void)up(3, ms);
+        (void)up(6, ms);
+    }
+    zone_5(ms);
+    CHECK_EQ(bridge_device_zone_set(6, 5), BRIDGE_OK);
+    CHECK_EQ(bridge_zone_get(5)->measuring, 3);
+    polls(120000);
+
+    CHECK_EQ(bridge_device_remove(9), BRIDGE_NO_DEVICE);
+    leaving    = -1;
+    leave_full = true;
+    CHECK(bridge_device_remove(3) == BRIDGE_BUSY && leaving < 0);
+    leave_full = false;
+    CHECK(bridge_device_remove(3) == BRIDGE_OK && leaving == 3);
+    /* Until the board has done it nothing changes, so nothing is half done. */
+    polls(1000);
+    CHECK(bridge_device_get(3)->zone == 5 && bridge_zone_get(5)->measuring == 3);
+    const uint32_t hash = bridge_layout_hash_get();
+    list[3].d.removed   = true;
+    logged[0]           = '\0';
+    polls(250);
+    CHECK(!bridge_device_is_present(3) && bridge_device_get(3)->kind == BRIDGE_KIND_NONE);
+    CHECK(bridge_layout_hash_get() != hash && lines("device 3 left the home") == 1);
+    CHECK(bridge_zone_get(5)->measuring == 6 && bridge_device_get(6)->zone == 5);
+    CHECK_EQ(zone_config_due_get(), 1u << 6); /* it hears of it */
+    CHECK_EQ(bridge_device_remove(3), BRIDGE_NO_DEVICE);
+    /* It still speaks, as it holds the key: nothing comes back by it. */
+    make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0);
+    (void)up(3, ms);
+    CHECK_EQ(bridge_device_get(3)->kind, BRIDGE_KIND_NONE);
+    polls(120000);
+    CHECK(bridge_is_saved() && lines("left the home") == 1);
+
+    /* A start changes nothing. */
+    const uint32_t writes = bridge_kvs_writes_get();
+    list_ready            = false;
+    bridge_flash_boot(true);
+    bridge_boot();
+    list_ready = true;
+    polls(120000);
+    CHECK(bridge_device_get(3)->zone == 0 && bridge_zone_get(5)->measuring == 6);
+    CHECK_EQ(bridge_kvs_writes_get(), writes);
+
+    /* It pairs again: its own slot, in no zone. */
+    list[3].d.removed = false;
+    (void)up(3, ms);
+    CHECK(bridge_device_get(3)->kind == BRIDGE_KIND_VALVE && bridge_device_get(3)->zone == 0);
+
+    /* A power cut after the board kept the removal, before the framework did. */
+    polls(120000);
+    CHECK_EQ(bridge_zone_delete(5), BRIDGE_HAS_DEVICES);
+    CHECK(bridge_device_get(6)->zone == 5 && bridge_is_saved());
+    list_ready = false;
+    bridge_flash_boot(true);
+    bridge_boot();
+    CHECK_EQ(bridge_device_get(6)->zone, 5);
+    list[6].d.removed = list_ready = true;
+    polls(250);
+    CHECK(bridge_device_get(6)->zone == 0 && bridge_zone_get(5)->measuring == BRIDGE_DEVICE_NONE);
+
+    /* The slot goes to another device before the last one is found gone. */
+    device(3, 1, true);
+    make(COAP_PUT, "d/VA0987654321/sen", NULL, 0x012D, 1950, 0);
+    (void)up(3, ms);
+    char sn[BRIDGE_SERIAL_MAX];
+    CHECK(bridge_device_get(3)->temp_c100 == 1950 && bridge_device_get(3)->zone == 0);
+    CHECK(bridge_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA0987654321") == 0);
+    CHECK_EQ(bridge_zone_delete(5), BRIDGE_OK); /* empty now */
+    polls(120000);
+    CHECK(bridge_is_saved());
+#endif
 }
 
 /* A power cut after the framework's record was written and before the board's
@@ -677,7 +800,8 @@ static void test_power_cut(void) {
 
     /* It has not spoken since, and its slot goes to another. */
     device(3, 1, true);
-    CHECK(!device_slot_iid_get(3, iid));
+    CHECK(!device_slot_iid_get(3, iid) && device_slot_find(list[3].d.iid) == -1);
+    bridge_poll(ms);
     CHECK(device_slot_find(list[3].d.iid) == 3 && bridge_device_get(3)->zone == 0);
 
     for (unsigned k = 0; k < 3u; k++) {
@@ -698,7 +822,8 @@ static void test_power_cut(void) {
         CHECK_EQ(bridge_device_get(3)->zone, 0);
         CHECK_EQ(lines("zone of 1 devices dropped"), 1);
         device(3, 1, false);
-        CHECK(device_slot_find(list[3].d.iid) == 3 && bridge_device_get(3)->zone == 0);
+        CHECK_EQ(device_slot_find(list[3].d.iid), 3);
+        CHECK_EQ(bridge_device_get(3)->zone, 0);
     }
 }
 
@@ -773,6 +898,7 @@ int main(void) {
 #endif
     test_power_cut();
     test_no_network();
+    test_remove();
     test_reset();
     test_older_time();
     test_reused_slot();

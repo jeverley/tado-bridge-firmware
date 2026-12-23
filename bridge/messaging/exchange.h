@@ -169,6 +169,10 @@ void exchange_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t l
  * minute apart, then hourly. */
 void exchange_poll(uint32_t now_s, bool ask);
 
+/* The device has left its slot: it owns no zone any more, and nothing waits for
+ * its answer. Before its zone goes from the model. */
+void exchange_device_drop(uint8_t dev);
+
 /* --- Zones set up here (bridge/coordinator/zone_config.h) --------------------------
  * The devices, a bit per slot, whose zone and role the bridge decides: until
  * a device has read them it still reports as its old zone's, which then

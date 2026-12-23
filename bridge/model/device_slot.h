@@ -10,9 +10,12 @@
 #include <stdint.h>
 
 /* The slot of the device with this interface identifier, or -1 if it has
- * none or was removed. If the slot had another device before, what the model
- * holds of that one goes first. */
+ * none, was removed, or the model still holds the slot's device before
+ * (device_slot_is_gone()). */
 int device_slot_find(const uint8_t iid[8]);
+/* The device that the model holds in this slot was removed, or the slot went
+ * to another: what is held of it has to go (bridge/bridge_network.c). */
+bool device_slot_is_gone(uint8_t dev);
 /* The interface identifier of the device in this slot, false if it has none
  * or was removed. */
 bool device_slot_iid_get(uint8_t dev, uint8_t iid[8]);
