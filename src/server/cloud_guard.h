@@ -26,7 +26,7 @@
  *      it do was never seen [I].
  *   2. Our network only (owner decision 2, 2026-12-10): in src/members.h
  *      since it applies in both server modes (owner decision 2026-12-10,
- *      relay filter); in tado mode members_downlink() applies rule 1
+ *      relay filter); in tado mode session.c applies rule 1
  *      first.
  *   3. Certificate expiry: cloud_guard_expired(), for src/server/tls.c. */
 

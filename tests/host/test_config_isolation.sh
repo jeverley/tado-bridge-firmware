@@ -8,7 +8,7 @@
 #      the functions listed below (the CoAP codec, the retransmission
 #      schedule, the neighbour table, the C library): no radio, channel,
 #      network, storage or task code. Nor do the modules they call (coap.c,
-#      pair_found.c, pair_remote.c, members.c) call any radio, channel or network function.
+#      joiner_report.c, pair_request.c, members.c) call any radio, channel or network function.
 #   2. Only src/server/report.h, src/server/report.c, src/server/config_get.c and src/server/session.c
 #      include src/server/config_get.h.
 #   3. In src/server/session.c the config's bytes (rep.cfg) are read only by
@@ -45,7 +45,7 @@ obj() {
 LIBC='^(memcpy|memcmp|memset|memmove|strlen|strchr|snprintf|__stack_chk_fail|__stack_chk_guard)$'
 declare -A ALLOW=(
     [config_get]='^(coap_begin|coap_option|coap_next_option|coap_block|coap_block1_put)$'
-    [report]='^(coap_begin|coap_option|coap_payload|coap_block1_put|tlv_put|config_get_begin|config_get_build|config_get_answer|pair_found_tx_start|pair_found_tx_due|pair_found_tx_match|members_heard_neighbour|members_expire|members_neighbours)$'
+    [report]='^(coap_begin|coap_option|coap_payload|coap_block1_put|tlv_put|config_get_begin|config_get_build|config_get_answer|joiner_report_tx_start|joiner_report_tx_due|joiner_report_tx_match|members_heard_neighbour|members_expire|members_neighbours)$'
 )
 for m in config_get report; do
     obj "$m"
@@ -60,7 +60,7 @@ for m in config_get report; do
 done
 # The modules they call: no radio, channel, network, storage or task code.
 FORBIDDEN='^(radio_|cc110l_|txgate_|csl_|mac_|phy_|link_|network_|store_|etag_|mx25r_|spi1_|pair_(open|close|poll|start|beacon)|x[A-Z]|v[A-Z]|ul[A-Z])'
-for m in coap pair_found pair_remote members; do
+for m in coap joiner_report pair_request members; do
     obj "$m"
     if grep -E "$FORBIDDEN" "$T/$m.u" >"$T/hit.txt"; then
         bad "$m.c calls $(tr '\n' ' ' <"$T/hit.txt")"
@@ -77,12 +77,12 @@ if [[ $inc == "src/server/config_get.c src/server/report.h src/server/session.c 
 else
     bad "config_get.h is included by: $inc(want src/server/config_get.c src/server/report.h src/server/session.c)"
 fi
-# report.h is the way in: who includes it.
+# report.h is the way in: who includes it. image_report.c fills struct report_fw.
 inc=$(grep -rlE '#include "(server/)?report\.h"' "$ROOT"/src | sed "s|$ROOT/||" | sort | tr '\n' ' ')
-if [[ $inc == "src/server/report.c src/server/session.c " ]]; then
+if [[ $inc == "src/board/image_report.c src/server/report.c src/server/session.c " ]]; then
     ok
 else
-    bad "report.h is included by: $inc(want src/server/report.c src/server/session.c)"
+    bad "report.h is included by: $inc(want src/board/image_report.c src/server/report.c src/server/session.c)"
 fi
 
 # 3. session.c: rep.cfg only through config_get_tlv_line(), its lines only to LOG().

@@ -215,10 +215,11 @@ const uint8_t *link_beacon(size_t *len, const uint8_t **answered);
 void           link_beacon_done(bool sent, uint32_t now_ms);
 
 /* --- Net task ---------------------------------------------------------------- */
-/* A frame from the server for a device (the whole WebSocket message). False
- * if the queue is full; the server repeats its commands (docs/server-api.md
- * "Who does what"). Wake the radio task afterwards. */
-bool link_downlink_put(const uint8_t *msg, size_t len);
+/* CoAP for a device, from the server or the bridge itself. udp_port 0: the
+ * usual. False if the queue is full; the server repeats its commands
+ * (docs/server-api.md "Who does what"). Wake the radio task afterwards
+ * (src/board/devices.c does both). */
+bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 
 /* The oldest uplink (28-byte header and CoAP), 0 if none; it stays queued
  * until link_uplink_pop(). */
@@ -235,11 +236,6 @@ void   link_uplink_pop(void);
 #define LINK_PUSH_MAX (LINK_PUSH_HDR + LOWPAN_FRAME_MAX)
 size_t link_push_peek(uint8_t *out, size_t cap);
 void   link_push_pop(void);
-
-/* As link_downlink_put(), from the message's parts: the framework hands on
- * the CoAP bytes alone (src/server/session.c, src/board/coord_port.c). udp_port 0:
- * the usual. */
-bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 #endif
 
 /* A copy of the network key in use (link_set_key(); cleared by

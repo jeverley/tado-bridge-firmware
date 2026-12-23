@@ -10,6 +10,7 @@
 #include "server/uplink_hold.h"
 
 #include "pair_found.h"
+#include "server/joiner_report.h"
 #include "test.h"
 
 #include <stdint.h>
@@ -97,7 +98,7 @@ static bool     found_full;       /* the send queue refuses the report's copies 
 
 static bool held(void *ctx, const uint8_t ipv6[16]) {
     (void)ctx;
-    return ready && pair_found_unsent(ipv6, f.copy == 1u && f.active);
+    return ready && server_port_joiner_is_waiting(ipv6, f.copy == 1u && f.active);
 }
 
 static void found_poll(void) {
@@ -107,11 +108,11 @@ static void found_poll(void) {
         f.copy   = 0;
         return;
     }
-    if ((f.active || f.held) && f.copy == 2u && pair_found_next(now) == PAIR_FOUND_NEXT_FIRST) {
+    if ((f.active || f.held) && f.copy == 2u && joiner_report_next(now) == JOINER_REPORT_NEXT_FIRST) {
         /* Sent: done, never sent again. Not sent: set aside, it stays
          * the oldest second copy. */
         if (f.active) {
-            pair_found_second_done();
+            joiner_report_second_done();
         }
         f.active = false;
         f.held   = false;
@@ -121,30 +122,30 @@ static void found_poll(void) {
         if (answer_after != UINT32_MAX && now - f.sent_ms >= answer_after) {
             f.active = false;
             if (f.copy == 1u) {
-                pair_found_first_done(true, f.again_ms);
+                joiner_report_first_done(true, f.again_ms);
             } else {
-                pair_found_second_done();
+                joiner_report_second_done();
             }
             f.copy = 0;
         } else if (now - f.sent_ms >= 93000u) {
             f.active = false; /* given up */
             if (f.copy == 1u) {
-                pair_found_first_done(false, 0);
+                joiner_report_first_done(false, 0);
             } else {
-                pair_found_second_done();
+                joiner_report_second_done();
             }
             f.copy = 0;
         }
         return;
     }
     if (!f.held) {
-        struct pair_found_report r;
-        enum pair_found_next     nx = pair_found_next(now);
-        if (nx == PAIR_FOUND_NEXT_NONE
-            || !(nx == PAIR_FOUND_NEXT_FIRST ? pair_found_peek(&r) : pair_found_second_peek(&r))) {
+        struct server_port_joiner r;
+        enum joiner_report_next     nx = joiner_report_next(now);
+        if (nx == JOINER_REPORT_NEXT_NONE
+            || !(nx == JOINER_REPORT_NEXT_FIRST ? server_port_joiner_peek(&r) : joiner_report_second_peek(&r))) {
             return;
         }
-        f.copy = nx == PAIR_FOUND_NEXT_FIRST ? 1u : 2u;
+        f.copy = nx == JOINER_REPORT_NEXT_FIRST ? 1u : 2u;
         memcpy(f.ip, r.ipv6, 16);
     }
     if (found_full) {
@@ -155,7 +156,7 @@ static void found_poll(void) {
     f.active  = true;
     f.sent_ms = now;
     if (f.copy == 1u) {
-        f.again_ms = now + PAIR_FOUND_AGAIN_MS;
+        f.again_ms = now + JOINER_REPORT_AGAIN_MS;
     }
     ev_add(f.copy == 1u ? EV_FIRST : EV_SECOND, f.ip);
 }
@@ -241,9 +242,9 @@ static void reset(void) {
     CHECK_EQ(q.head, q.tail);
     CHECK_EQ(uplink_hold_count(&hold), 0);
     CHECK(lent == NULL && hold.buf == NULL);
-    struct pair_found_report r;
-    CHECK(!pair_found_peek(&r));
-    CHECK(!pair_found_second_peek(&r));
+    struct server_port_joiner r;
+    CHECK(!server_port_joiner_peek(&r));
+    CHECK(!joiner_report_second_peek(&r));
     CHECK(!f.active && !f.held);
     uplink_hold_init(&hold);
     n_ev = n_onhold = 0;
@@ -289,7 +290,7 @@ static void test_single_joiner(void) {
     run_ms(6000);
     CHECK_EQ(count(EV_SECOND, ip_j1), 1);
     CHECK_EQ(evs[find(EV_SECOND, ip_j1, 0)].at - evs[find(EV_FIRST, ip_j1, 0)].at,
-             PAIR_FOUND_AGAIN_MS);
+             JOINER_REPORT_AGAIN_MS);
     CHECK_EQ(n_onhold, 0);
     reset();
 }
@@ -339,7 +340,7 @@ static void test_held_second_copy_waits(void) {
     pass();
     run_ms(100); /* J1's first copy answered */
     found_full = true;
-    run_ms(PAIR_FOUND_AGAIN_MS + 1000u);
+    run_ms(JOINER_REPORT_AGAIN_MS + 1000u);
     CHECK(f.held && f.copy == 2u);
     CHECK_EQ(count(EV_SECOND, ip_j1), 0);
     CHECK_EQ(pair_found_post(ip_j2, netkey), PAIR_FOUND_QUEUED);

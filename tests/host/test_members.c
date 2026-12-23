@@ -1,37 +1,11 @@
-/* Host tests for src/members.c: the devices of our network and the check
- * every downlink for a device passes, in both server modes (owner decision
- * 2026-12-10, relay filter). The Makefile builds this file twice:
- * test_members as the tanoclo (default) build compiles src/members.c
- * (SERVER_MODE_TADO=0), test_members_tado as the tado build does
- * (SERVER_MODE_TADO=1, with src/server/cloud_guard.c). Addresses and paths are
- * made up. */
+/* Host tests for src/members.c: the devices of our network, which a message
+ * to a device is checked against, and which of them are neighbours. Addresses
+ * are made up. */
 #include "members.h"
 
-#include "server_mode.h"
 #include "test.h"
 
 #include <stdint.h>
-
-/* A CON request with the given Uri-Path segments (joined by '/'; "" for
- * none) and an option before and after them, as tado's requests carry. */
-static struct coap_msg msg(uint8_t *b, size_t cap, uint8_t code, const char *path) {
-    static const uint8_t tok[4] = {1, 2, 3, 4};
-    struct coap_writer   w;
-    struct coap_msg      m;
-    coap_begin(&w, b, cap, COAP_CON, code, 0x1234, tok, sizeof tok);
-    coap_option(&w, COAP_OPT_ETAG, "\x01\x02", 2);
-    for (const char *s = path; *s;) {
-        const char *e = strchr(s, '/');
-        size_t      n = e ? (size_t)(e - s) : strlen(s);
-        coap_option(&w, COAP_OPT_URI_PATH, s, n);
-        s += n + (e ? 1u : 0u);
-    }
-    coap_option(&w, COAP_OPT_CONTENT_FORMAT, "\x2a", 1);
-    coap_payload(&w, "\x01\x02\x03", 3);
-    memset(&m, 0, sizeof m);
-    CHECK(!w.overflow && coap_parse(b, w.len, &m));
-    return m;
-}
 
 static void addr(uint8_t a[16], uint8_t last) {
     static const uint8_t base[16] = {
@@ -110,55 +84,6 @@ static void test_members(void) {
     CHECK(!members_has(&z, a));
 }
 
-/* The check of every downlink for a device (src/server/session.c on_message()). */
-static void test_downlink(void) {
-    struct members s;
-    uint8_t        buf[256], ours[16], other[16];
-    members_init(&s);
-    addr(ours, 1);
-    addr(other, 2);
-
-    /* A boot: no device is ours before its first uplink or pairing. */
-    struct coap_msg m = msg(buf, sizeof buf, COAP_PUT, "c/setpoint");
-    CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_NOT_OURS);
-    members_heard(&s, ours, 0);
-
-    m = msg(buf, sizeof buf, COAP_PUT, "c/setpoint");
-    CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_RELAY);
-    CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_NOT_OURS);
-    m = msg(buf, sizeof buf, COAP_PUT, "");
-    CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_RELAY); /* an answer */
-    CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_NOT_OURS);
-    m = msg(buf, sizeof buf, COAP_PUT, "d/IB0000FT01234567/fw/state"); /* never firmware */
-    CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_RELAY);
-    CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_NOT_OURS);
-
-    /* Firmware: tado mode refuses it for every device, ours too, before
-     * membership; tanoclo mode has no firmware rule (tanoclo's proxy
-     * filters firmware), so only membership counts. */
-    static const char *const fw[] = {"d/fw", "fw/rq", "d/IB0000FT01234567/fw", "fw"};
-    for (size_t i = 0; i < sizeof fw / sizeof fw[0]; i++) {
-        m = msg(buf, sizeof buf, COAP_POST, fw[i]);
-#if SERVER_MODE_TADO
-        CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_FIRMWARE);
-        CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_FIRMWARE);
-#else
-        CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_RELAY);
-        CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_NOT_OURS);
-#endif
-    }
-
-    /* A device that left the full set is refused again. */
-    for (uint8_t i = 0; i < MEMBERS_MAX; i++) {
-        addr(other, (uint8_t)(100u + i));
-        members_heard(&s, other, 1000u + i);
-    }
-    m = msg(buf, sizeof buf, COAP_PUT, "c/setpoint");
-    CHECK_EQ(members_downlink(&s, ours, &m), MEMBERS_DOWN_NOT_OURS);
-    addr(other, 100);
-    CHECK_EQ(members_downlink(&s, other, &m), MEMBERS_DOWN_RELAY);
-}
-
 /* Neighbours are the members heard since the boot and in the last hour;
  * leaving them does not end the membership. */
 static void test_neighbours(void) {
@@ -198,9 +123,7 @@ static void test_neighbours(void) {
 }
 
 int main(void) {
-    printf("%s: server mode %s\n", TEST_NAME, SERVER_MODE_TADO ? "tado" : "tanoclo");
     test_members();
-    test_downlink();
     test_neighbours();
     return TEST_REPORT(TEST_NAME);
 }

@@ -1,11 +1,9 @@
 /* The bridge's own reports (#59). See report.h. */
 #include "report.h"
 
-#include "fwupd.h"
-
 #include <string.h>
 
-_Static_assert(REPORT_TOKEN_LEN == PAIR_FOUND_TOKEN_LEN, "the joiner report's retransmission");
+_Static_assert(REPORT_TOKEN_LEN == JOINER_REPORT_TOKEN_LEN, "the joiner report's retransmission");
 /* Block1 (RFC 7959 2.2): NUM << 4 | M << 3 | SZX in a uint of 0-3 bytes.
  * REPORT_COAP_MAX counts a two-byte value, NUM up to 4095 (#61: 64
  * devices take 23 blocks, NUM 0-22, two bytes from NUM 16 on). */
@@ -17,7 +15,6 @@ _Static_assert(REPORT_FW_MAJOR >= 40u && REPORT_FW_MAJOR <= 511u && REPORT_FW_MA
                    && REPORT_FW_MAJOR != 92u,
                "a major stock does not use, at least 40 (stock formatter) and at most 511 (the "
                "word stays positive as int16)");
-_Static_assert(FWUPD_SLOT_CAND == 0u && FWUPD_SLOT_PREV == 1u, "the slots' order");
 _Static_assert(CONFIG_GET_TOKEN_LEN == REPORT_TOKEN_LEN && CONFIG_GET_SESSION == REPORT_SESSION_LEN,
                "GET config: the same token and session as the other reports");
 _Static_assert(CONFIG_GET_COAP_MAX <= REPORT_COAP_MAX, "GET config: the request buffer");
@@ -104,49 +101,6 @@ void report_fw(struct report *r, const struct report_fw *f) {
 uint16_t report_fw_version(uint32_t fw_version) {
     uint32_t base = REPORT_FW_MAJOR << 6;
     return fw_version <= 0x7fffu - base ? (uint16_t)(base + fw_version) : 0x7fffu;
-}
-
-static bool same_id(const uint8_t a[FWIMG_ID_LEN], const uint8_t b[FWIMG_ID_LEN]) {
-    return memcmp(a, b, FWIMG_ID_LEN) == 0;
-}
-
-void report_fw_from(struct report_fw        *f,
-                    const struct fwupd_info *in,
-                    const char               build[REPORT_FW_BUILD_LEN],
-                    uint8_t                  reset) {
-    memset(f, 0, sizeof *f);
-    f->known          = in->boot_read && in->slots_read;
-    bool run_ok       = !in->testing;
-    f->run_ver        = report_fw_version(in->run_fw);
-    f->run_st         = (uint8_t)(REPORT_FW_ST_IMAGE | REPORT_FW_ST_ACTIVE
-                                  | (run_ok ? REPORT_FW_ST_CONFIRMED : 0u));
-    uint8_t  st[2]    = {0, 0};
-    uint16_t ver[2]   = {0, 0};
-    bool     has_boot = in->boot.state != FWIMG_BOOT_NONE; /* else no ids */
-    for (unsigned i = 0; i < 2u; i++) {
-        const struct fwupd_slot *sl = &in->slot[i];
-        if (!sl->valid) {
-            continue;
-        }
-        ver[i] = report_fw_version(sl->fw_version);
-        st[i]  = REPORT_FW_ST_IMAGE;
-        bool confirmed =
-            (run_ok && same_id(sl->id, in->run_id))
-            || (has_boot && same_id(sl->id, in->boot.prev_id))
-            || (in->boot.state == FWIMG_BOOT_CONFIRMED && same_id(sl->id, in->boot.cand_id));
-        if (confirmed) {
-            st[i] |= REPORT_FW_ST_CONFIRMED;
-        }
-        if (in->boot.state == FWIMG_BOOT_PENDING && same_id(sl->id, in->boot.cand_id)) {
-            st[i] |= REPORT_FW_ST_PENDING;
-        }
-    }
-    f->cand_ver = ver[FWUPD_SLOT_CAND];
-    f->cand_st  = st[FWUPD_SLOT_CAND];
-    f->prev_ver = ver[FWUPD_SLOT_PREV];
-    f->prev_st  = st[FWUPD_SLOT_PREV];
-    memcpy(f->build, build, REPORT_FW_BUILD_LEN);
-    f->reset = reset;
 }
 
 static bool fw_same(const struct report_fw *a, const struct report_fw *b) {
@@ -346,7 +300,7 @@ start(struct report *r, const struct report_ctx *c, uint32_t now_ms, struct repo
                                   r->payload + off,
                                   n);
     }
-    pair_found_tx_start(&r->tx, mid, r->token, now_ms, c->rnd());
+    joiner_report_tx_start(&r->tx, mid, r->token, now_ms, c->rnd());
     fill_out(r, out, now_ms);
     if (r->msg_len == 0u) {
         /* Never: REPORT_COAP_MAX holds the largest (host test). A GET
@@ -422,11 +376,11 @@ report_poll(struct report *r, const struct report_ctx *c, uint32_t now_ms, struc
             r->next_block = false;
             return start(r, c, now_ms, out);
         }
-        switch (pair_found_tx_due(&r->tx, now_ms)) {
-            case PAIR_FOUND_RESEND:
+        switch (joiner_report_tx_due(&r->tx, now_ms)) {
+            case JOINER_REPORT_RESEND:
                 fill_out(r, out, now_ms);
                 return REPORT_RESEND;
-            case PAIR_FOUND_GIVE_UP:
+            case JOINER_REPORT_GIVE_UP:
                 fill_out(r, out, now_ms);
                 out->done = true;
                 if (r->kind == REPORT_CONFIG) {
@@ -537,7 +491,7 @@ bool report_answer(struct report         *r,
                    const struct coap_msg *m,
                    uint32_t               now_ms,
                    struct report_out     *out) {
-    if (r->kind == REPORT_NONE || r->next_block || !pair_found_tx_match(&r->tx, m)) {
+    if (r->kind == REPORT_NONE || r->next_block || !joiner_report_tx_match(&r->tx, m)) {
         return false;
     }
     fill_out(r, out, now_ms);

@@ -37,9 +37,9 @@ AES_OBJS := $(OUT)/aes.o $(OUT)/platform_util.o $(OUT)/sha256.o
 TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coordinator \
          test_mx25r test_mx25r_none test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
-         test_freqoff test_pair_found test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
+         test_freqoff test_pair_found test_joiner_report test_pair_request test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
-         test_cloud_guard test_members test_members_tado test_zone test_extui test_devlist \
+         test_cloud_guard test_members test_zone test_extui test_devlist \
          test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
@@ -68,15 +68,20 @@ test_coap_SRCS := ../bridge/messaging/coap.c server/bridge_cmd.c
 # With no server (SERVER_MODE=none): what a device gets for each request,
 # and the time.
 test_coordinator_SRCS := ../bridge/coordinator/request.c ../bridge/coordinator/utc_clock.c board/coord_sntp.c ../bridge/messaging/coap.c
-# The server's remote pairing trigger (#40): path, payload, outcomes,
-# duplicates and the hand-over to the radio task.
-test_pair_remote_SRCS := pair_remote.c ../bridge/messaging/coap.c
-# The joiner report (#41): queue, request and answer bytes against
-# tanoclo's codec, retransmission schedule.
-test_pair_found_SRCS := pair_found.c pair_remote.c ../bridge/messaging/coap.c
+# The hand-over of a request for the pairing window to the radio task (#40),
+# and the queue of the devices that have just paired from it (#41).
+test_pair_remote_SRCS := pair_remote.c
+test_pair_found_SRCS := pair_found.c
+# The server's remote pairing trigger (#40): path, payload, codes, duplicates.
+test_pair_request_SRCS := server/pair_request.c pair_remote.c ../bridge/messaging/coap.c
+# The joiner report (#41): order of the copies, request and answer bytes
+# against tanoclo's codec, retransmission schedule.
+JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_found.c ../tests/host/joiner_port.c \
+    ../bridge/messaging/coap.c
+test_joiner_report_SRCS := $(JOINER_SRCS) pair_remote.c
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
-test_uplink_hold_SRCS := server/uplink_hold.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
+test_uplink_hold_SRCS := server/uplink_hold.c $(JOINER_SRCS)
 # The bridge's own requests (#15, #59): the stock login's auth/token with
 # the credential, the login without one, GET time, byte for byte.
 test_session_req_SRCS := server/session_req.c ../bridge/messaging/coap.c store.c
@@ -84,22 +89,17 @@ test_session_req_SRCS := server/session_req.c ../bridge/messaging/coap.c store.c
 test_ws_ping_SRCS := server/ws_ping.c
 # The bridge's own reports (#59): neighbors, act, err, fw/state, sen; bytes against
 # tanoclo's codec, their schedule, Block1, retransmission.
-test_report_SRCS := server/report.c members.c server/config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
+test_report_SRCS := server/report.c board/image_report.c members.c server/config_get.c $(JOINER_SRCS)
 # GET d/<IB>/config (#59): request bytes and Block2 answers against tanoclo's
 # codec, the edge cases of the transfer, the TLV text (log only), and its
 # schedule among the own reports (ETag per answer code, the hourly timer).
-test_config_get_SRCS := server/report.c members.c server/config_get.c pair_found.c pair_remote.c ../bridge/messaging/coap.c
+test_config_get_SRCS := server/report.c members.c server/config_get.c $(JOINER_SRCS)
 # What tado mode refuses from the cloud (#46): firmware paths as tanoclo's
 # proxy filters them, certificate expiry.
 test_cloud_guard_SRCS := server/cloud_guard.c ../bridge/messaging/coap.c
-# The devices of our network and the downlink check (owner decision
-# 2026-12-10, relay filter), in both server modes: test_members as the
-# tanoclo (default) build compiles it, test_members_tado as the tado build
-# does (with the firmware rule of cloud_guard.c).
-test_members_SRCS := members.c ../bridge/messaging/coap.c
-test_members_tado_MAIN := test_members.c
-test_members_tado_SRCS := members.c server/cloud_guard.c ../bridge/messaging/coap.c
-test_members_tado_MODE := 1
+# The devices of our network (owner decision 2026-12-10, relay filter).
+# test_session checks what is refused, in both server modes.
+test_members_SRCS := members.c
 # Network record and counter log against a flash model with power cuts (#37).
 test_store_SRCS := store.c
 # Identity record (#21), as the provisioning tool writes it and the boot loads it.
@@ -333,10 +333,12 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	@echo "framework-neutral: $(words $(FRAMEWORK_NEUTRAL)) files build with bridge/ alone"
 	touch $@
 
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
+SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
+	for t in $(SESSION_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_model || fail=1; \
 	$(OUT)/test_exchange || fail=1; \
 	for t in $(COMMAND_TESTS) $(BRIDGE_TESTS); do $$t || fail=1; done; \
@@ -413,6 +415,21 @@ $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/server/tls.c $(SRC)/se
 $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h $(SRC)/server/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=1 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/server/ws_ping.c $(TLS_OBJS) -o $@
+
+# The session as a whole, src/server/session.c with all of its own code, over a
+# scripted server and a pretend radio: for tanoclo and tado's cloud, each with
+# the framework (_1) and without it (_0).
+SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server/report.c \
+    server/config_get.c server/bridge_cmd.c server/cloud_guard.c server/uplink_hold.c \
+    server/joiner_report.c server/pair_request.c board/server_port.c board/devices.c board/image_report.c \
+    pair_found.c pair_remote.c members.c relay.c lowpan.c mac.c store.c) \
+    $(FW)/messaging/coap.c
+$(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/board/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
+	$(CC) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
+	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
+	    -DRADIO_ALLOW_CH26=0 -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
+	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_FRAMEWORK=$(lastword $(subst _, ,$*)) \
+	    -ffunction-sections -Wl,--gc-sections $< $(SESSION_SRCS) $(OUT)/platform_util.o -o $@
 
 # The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.

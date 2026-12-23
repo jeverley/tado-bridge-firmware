@@ -35,7 +35,7 @@ void radio_task_run(void);
  * Any task; no effect before the radio task has started. */
 void radio_request_flash_check(void);
 
-/* Wake the radio task after link_downlink_put() (src/link.h). Any task. */
+/* Wake the radio task after link_message_put() (src/link.h). Any task. */
 void radio_notify_link(void);
 
 /* The pair button was held (src/app.c): open a pairing window (any tado

@@ -136,7 +136,7 @@ Commits 2a8b359, cd1c89c, e75a3de, 3cee8ac, dba21c2 bring the firmware closer to
 - answers built by `coap_reply()` carry option 12 = 42 (not `b/fw`);
 - `d/identify` 2.04 (LED blinks 5 s), `d/info` 4.04, `d/reboot` 2.04 and a restart 5 s later (`src/server/bridge_cmd.c`); `d/rfkey` deliberately unanswered;
 - remote pair request answered 2.05 + option 12;
-- joiner report on `d/I/IB0000FT0100<digits>/pair/found` (`pair_remote_segment()`), 77 bytes, address only.
+- joiner report on `d/I/IB0000FT0100<digits>/pair/found` (`pair_request_segment()`), 77 bytes, address only.
 
 **Review:** fw-reviewer verdict **"safe to flash"** (2026-12-07): 0 critical, 0 high, 0 medium, 3 low (two of them in `design.md`, "Server reboots during the test window"). Rebuild identical. Application sha256 `71c9d0ccc441f4a0c90901edeb067c1fa398b4f9dc29a512c61e9e7f9b6201f8`, 179332 B; bootloader `ed7fce09...` unchanged. **Not flashed yet:** that is step 6, with the owner.
 
