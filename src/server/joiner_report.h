@@ -51,9 +51,9 @@
  * bridge never logs it; the queue slot and the request bytes are wiped
  * once the report is done. */
 
+#include "board_interface.h"
 #include "coap.h"
 #include "pair_request.h"
-#include "server_port.h"
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -87,7 +87,7 @@
  * ends it (joiner_report_second_done(), never a third copy, #62 delta review
  * L1); one not sent yet stays and goes later. The net task holds back a
  * device's uplinks while its report's first copy has not been sent
- * (server_port_joiner_is_waiting(), src/server/uplink_hold.h, at most UPLINK_HOLD_MS each). */
+ * (board_joiner_is_waiting(), src/server/uplink_hold.h, at most UPLINK_HOLD_MS each). */
 #define JOINER_REPORT_SECONDS 8u
 
 enum joiner_report_next {
@@ -106,7 +106,7 @@ enum joiner_report_next joiner_report_next(uint32_t now_ms);
 void joiner_report_first_done(bool second, uint32_t due_ms);
 
 /* The oldest second copy, copied to r (the caller wipes r): false if none. */
-bool joiner_report_second_peek(struct server_port_joiner *r);
+bool joiner_report_second_peek(struct board_joiner *r);
 /* Its copy is over (answered or given up): dropped, its entry wiped. */
 void joiner_report_second_done(void);
 
@@ -118,13 +118,13 @@ void joiner_report_second_done(void);
  * address> and, if r->has_key, 06 10 <r's key>. Returns its length, or 0
  * (and out zeroed) if cap is too small or serial gives no segment. The
  * caller wipes out once the report is done: it holds the key. */
-size_t joiner_report_build(uint8_t                         *out,
-                           size_t                           cap,
-                           uint16_t                         mid,
-                           const uint8_t                    token[JOINER_REPORT_TOKEN_LEN],
-                           const uint8_t                   *session,
-                           const char                      *serial,
-                           const struct server_port_joiner *r);
+size_t joiner_report_build(uint8_t                   *out,
+                           size_t                     cap,
+                           uint16_t                   mid,
+                           const uint8_t              token[JOINER_REPORT_TOKEN_LEN],
+                           const uint8_t             *session,
+                           const char                *serial,
+                           const struct board_joiner *r);
 
 enum joiner_report_answer {
     JOINER_REPORT_ANS_KEY,     /* 2.xx with 06 10 <16 bytes>: tanoclo has a factory key for it */

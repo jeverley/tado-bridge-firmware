@@ -215,7 +215,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
  * #62 a channel-16 build needed a device named in config/local.cmake
  * (PAIR_TARGET_EUI64) as well, and without one compiled nothing here;
  * since #62 CMake passes the name to channel-26 builds only, which cannot
- * be built without it (txgate.h rule 6). Returns PAIR_REMOTE_OPENED or why
+ * be built without it (txgate.h rule 6). Returns BRIDGE_PAIRING_OPENED or why
  * not (src/pair_remote.h); logs only the creation of a network. */
 
 /* The one test for a device named in the build: radio_pair_scope() for
@@ -253,10 +253,10 @@ bool radio_pairing_open(void) {
     return __atomic_load_n(&window_open_pub, __ATOMIC_RELAXED);
 }
 
-static enum pair_remote_rc pairing_open(uint32_t window_ms) {
+static enum bridge_pairing_result pairing_open(uint32_t window_ms) {
 #if !RADIO_TX_ALLOWED
     (void)window_ms;
-    return PAIR_REMOTE_RX_ONLY;
+    return BRIDGE_PAIRING_RX_ONLY;
 #else
     const uint8_t *only = NULL;
 #if PAIR_TARGET_NAMED
@@ -268,18 +268,18 @@ static enum pair_remote_rc pairing_open(uint32_t window_ms) {
     only = target;
 #endif
     if (!flash_ready || !link_own()) {
-        return !flash_ready ? PAIR_REMOTE_NO_FLASH : PAIR_REMOTE_NO_IDENTITY;
+        return !flash_ready ? BRIDGE_PAIRING_NO_FLASH : BRIDGE_PAIRING_NO_IDENTITY;
     }
     /* A named device must not be the bridge itself (its EUI-64 from the
      * identity record, #21); checked before any network is created. */
     if (only && memcmp(only, link_own(), MAC_EUI_LEN) == 0) {
-        return PAIR_REMOTE_SELF_TARGET;
+        return BRIDGE_PAIRING_SELF_TARGET;
     }
     if (!gdo_irq_on || !cc110l_cal_ok()) {
-        return PAIR_REMOTE_RADIO;
+        return BRIDGE_PAIRING_RADIO;
     }
     if (link_pair_frames_queued()) {
-        return PAIR_REMOTE_QUEUED;
+        return BRIDGE_PAIRING_QUEUED;
     }
     uint8_t key[CCM_KEY_LEN], rnd[PAIR_RAND_LEN];
     bool    ok;
@@ -297,13 +297,13 @@ static enum pair_remote_rc pairing_open(uint32_t window_ms) {
             RADIO_CHANNEL);
         ok = network_create(RADIO_CHANNEL, key);
     } else {
-        return PAIR_REMOTE_NETWORK;
+        return BRIDGE_PAIRING_NETWORK;
     }
     ok = ok && rng_random(NULL, rnd, sizeof rnd) == 0
          && link_pair_open(only, key, rnd, (uint32_t)xTaskGetTickCount(), window_ms);
     mbedtls_platform_zeroize(key, sizeof key);
     mbedtls_platform_zeroize(rnd, sizeof rnd);
-    return ok ? PAIR_REMOTE_OPENED : PAIR_REMOTE_OPEN_FAILED;
+    return ok ? BRIDGE_PAIRING_OPENED : BRIDGE_PAIRING_OPEN_FAILED;
 #endif
 }
 
@@ -315,17 +315,17 @@ void pairing_trigger(uint32_t now_ms) {
         LOG("pair: window closed by the pair button");
         return;
     }
-    enum pair_remote_rc rc = pairing_open(PAIR_WINDOW_MS);
-    if (rc == PAIR_REMOTE_OPENED) {
+    enum bridge_pairing_result rc = pairing_open(PAIR_WINDOW_MS);
+    if (rc == BRIDGE_PAIRING_OPENED) {
         LOG("pair: window open for %u s on channel %u, for %s; LED flashing until a joiner is "
             "found",
             PAIR_WINDOW_MS / 1000u,
             RADIO_CHANNEL,
             radio_pair_scope());
-    } else if (rc == PAIR_REMOTE_QUEUED) {
+    } else if (rc == BRIDGE_PAIRING_QUEUED) {
         LOG("pair: frames of the last window still queued: no window; hold the button again in "
             "a few seconds");
-    } else if (rc == PAIR_REMOTE_OPEN_FAILED) {
+    } else if (rc == BRIDGE_PAIRING_OPEN_FAILED) {
         LOG("pair: %s", pair_remote_text(rc));
     } else {
         LOG("pair: %s: no window", pair_remote_text(rc));
@@ -346,19 +346,19 @@ void pairing_remote(uint32_t now_ms) {
     if (!pair_remote_claim(&open, &window_ms)) {
         return;
     }
-    enum pair_remote_rc rc;
+    enum bridge_pairing_result rc;
     if (!open) {
-        rc = PAIR_REMOTE_WAS_CLOSED;
+        rc = BRIDGE_PAIRING_WAS_CLOSED;
         if (link_pair_active(now_ms)) {
             link_pair_close();
-            rc = PAIR_REMOTE_CLOSED;
+            rc = BRIDGE_PAIRING_CLOSED;
         }
     } else if (link_pair_active(now_ms)) {
-        rc   = PAIR_REMOTE_WAS_OPEN;
+        rc   = BRIDGE_PAIRING_WAS_OPEN;
         secs = link_pair_left_ms(now_ms) / 1000u;
     } else {
         rc   = pairing_open(window_ms);
-        secs = rc == PAIR_REMOTE_OPENED ? window_ms / 1000u : 0u;
+        secs = rc == BRIDGE_PAIRING_OPENED ? window_ms / 1000u : 0u;
     }
     pair_remote_finish(rc, secs);
 }

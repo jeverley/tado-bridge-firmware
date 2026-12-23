@@ -4,8 +4,8 @@
 /* The bridge framework's key-value store (docs/bridge.md): what the
  * framework keeps (bridge/storage/snapshot.h), and a local protocol's own
  * state, for HomeKit its keys, pairings and setup information. Kept over
- * reboots in two storage slots. Those are the two units of PORT_AREA_RECORD
- * (bridge/include/bridge_port.h), a slot each.
+ * reboots in two storage slots. Those are the two units of BOARD_AREA_RECORD
+ * (bridge/include/board_interface.h), a slot each.
  *
  * The whole store lives in RAM, as one packed arena, so a protocol's
  * calls never wait for the flash. The radio task, which
@@ -37,7 +37,7 @@
  * sectors out.
  *
  * Hardware independent (tests/host/test_kvs.c): storage and lock
- * through bridge/include/bridge_port.h, no logging. */
+ * through bridge/include/board_interface.h, no logging. */
 
 #include "bridge.h"
 

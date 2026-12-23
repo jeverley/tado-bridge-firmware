@@ -2,7 +2,7 @@
 #define DEVICE_SLOT_H
 
 /* The devices behind the model's slots: the board's device list
- * (port_device_get() in bridge/include/bridge_port.h), and noticing that a slot
+ * (board_device_get() in bridge/include/board_interface.h), and noticing that a slot
  * went to another device. Framework's task only; host test
  * tests/host/test_bridge.c. */
 

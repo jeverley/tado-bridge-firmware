@@ -97,7 +97,7 @@ static bool     found_full;       /* the send queue refuses the report's copies 
 
 static bool held(void *ctx, const uint8_t ipv6[16]) {
     (void)ctx;
-    return ready && server_port_joiner_is_waiting(ipv6, f.copy == 1u && f.active);
+    return ready && board_joiner_is_waiting(ipv6, f.copy == 1u && f.active);
 }
 
 static void found_poll(void) {
@@ -138,10 +138,10 @@ static void found_poll(void) {
         return;
     }
     if (!f.held) {
-        struct server_port_joiner r;
+        struct board_joiner r;
         enum joiner_report_next     nx = joiner_report_next(now);
         if (nx == JOINER_REPORT_NEXT_NONE
-            || !(nx == JOINER_REPORT_NEXT_FIRST ? server_port_joiner_peek(&r) : joiner_report_second_peek(&r))) {
+            || !(nx == JOINER_REPORT_NEXT_FIRST ? board_joiner_peek(&r) : joiner_report_second_peek(&r))) {
             return;
         }
         f.copy = nx == JOINER_REPORT_NEXT_FIRST ? 1u : 2u;
@@ -210,8 +210,8 @@ static void reset(void) {
     run_ms(200000); /* every report done or given up */
     CHECK_EQ(q.head, q.tail);
     CHECK_EQ(uplink_hold_count(&hold), 0);
-    struct server_port_joiner r;
-    CHECK(!server_port_joiner_peek(&r));
+    struct board_joiner r;
+    CHECK(!board_joiner_peek(&r));
     CHECK(!joiner_report_second_peek(&r));
     CHECK(!f.active && !f.held);
     uplink_hold_init(&hold);

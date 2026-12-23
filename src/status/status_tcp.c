@@ -14,7 +14,7 @@
 #include "build_id.h"
 #include "log.h"
 
-#include "bridge_port.h"
+#include "board_interface.h"
 #include "server_mode.h"
 
 #include "lwip/tcp.h"
@@ -154,7 +154,7 @@ void status_page_poll(uint32_t now_ms) {
     }
 }
 
-void port_image_get(struct status_page_image *out) {
+void board_image_get(struct status_page_image *out) {
     out->build  = build_id;
     out->up_s   = (uint32_t)(up_ms / 1000u);
     out->server = SERVER_MODE_NONE   ? "with no server"

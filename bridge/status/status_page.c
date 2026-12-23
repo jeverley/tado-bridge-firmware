@@ -1,8 +1,8 @@
 /* The status page's text (bridge/include/status_page.h). */
 #include "status_page.h"
 
+#include "board_interface.h"
 #include "bridge.h"
-#include "bridge_port.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -107,7 +107,7 @@ static int line(unsigned at, char *out, size_t max) {
     if (at >= L_DEVICE) {
         return device_line((uint8_t)(at - L_DEVICE), out, max);
     }
-    port_image_get(&im);
+    board_image_get(&im);
     const bool missing = bridge_system_missing_get(&m);
     switch (at) {
         case L_TITLE:

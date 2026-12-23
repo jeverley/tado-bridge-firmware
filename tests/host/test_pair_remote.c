@@ -20,24 +20,24 @@ static void test_window(void) {
 }
 
 static void test_texts(void) {
-    for (unsigned rc = 0; rc < PAIR_REMOTE_RC_COUNT; rc++) {
-        const char *t = pair_remote_text((enum pair_remote_rc)rc);
+    for (unsigned rc = 0; rc < BRIDGE_PAIRING_RESULT_COUNT; rc++) {
+        const char *t = pair_remote_text((enum bridge_pairing_result)rc);
         CHECK(t && *t && strlen(t) <= 80);
     }
-    CHECK(strcmp(pair_remote_text(PAIR_REMOTE_RC_COUNT), "?") == 0);
+    CHECK(strcmp(pair_remote_text(BRIDGE_PAIRING_RESULT_COUNT), "?") == 0);
 }
 
 static void test_handover(void) {
     bool                open;
     uint32_t            wms, secs;
-    enum pair_remote_rc rc;
+    enum bridge_pairing_result rc;
 
     /* Empty: nothing to claim, withdraw or collect. */
     CHECK(!pair_remote_pending());
     CHECK(!pair_remote_claim(&open, &wms));
     CHECK(!pair_remote_withdraw());
     CHECK(!pair_remote_result(&rc, &secs));
-    pair_remote_finish(PAIR_REMOTE_OPENED, 1); /* not claimed: no effect */
+    pair_remote_finish(BRIDGE_PAIRING_OPENED, 1); /* not claimed: no effect */
     CHECK(!pair_remote_result(&rc, &secs));
 
     /* Posted, claimed, done, collected. */
@@ -53,11 +53,11 @@ static void test_handover(void) {
     CHECK(!pair_remote_withdraw());         /* claimed: it runs to its end */
     CHECK(!pair_remote_post(false, 0));
     CHECK(!pair_remote_result(&rc, &secs));
-    pair_remote_finish(PAIR_REMOTE_OPENED, 300);
+    pair_remote_finish(BRIDGE_PAIRING_OPENED, 300);
     CHECK(!pair_remote_post(false, 0)); /* the outcome is not collected yet */
     CHECK(!pair_remote_claim(&open, &wms));
     CHECK(pair_remote_result(&rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_OPENED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_OPENED);
     CHECK_EQ(secs, 300);
     CHECK(!pair_remote_result(&rc, &secs)); /* once */
 
@@ -67,16 +67,16 @@ static void test_handover(void) {
     CHECK(!pair_remote_pending());
     CHECK(!pair_remote_claim(&open, &wms));
     CHECK(!pair_remote_withdraw());
-    pair_remote_finish(PAIR_REMOTE_CLOSED, 0);
+    pair_remote_finish(BRIDGE_PAIRING_CLOSED, 0);
     CHECK(!pair_remote_result(&rc, &secs));
 
     /* The slot is free again. */
     CHECK(pair_remote_post(false, 0));
     CHECK(pair_remote_claim(&open, &wms));
     CHECK(!open);
-    pair_remote_finish(PAIR_REMOTE_WAS_CLOSED, 0);
+    pair_remote_finish(BRIDGE_PAIRING_WAS_CLOSED, 0);
     CHECK(pair_remote_result(&rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_WAS_CLOSED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_WAS_CLOSED);
 }
 
 int main(void) {

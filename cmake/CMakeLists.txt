@@ -615,7 +615,7 @@ else()
         ../src/server/bridge_cmd.c
         ../src/server/joiner_report.c
         ../src/server/pair_request.c
-        ../src/board/server_port.c
+        ../src/board/core.c
         ../src/board/image_report.c
     )
 endif()
@@ -642,9 +642,9 @@ if(BRIDGE_FRAMEWORK_DEF)
         ../bridge/model/device.c
         ../bridge/model/zone.c
         ../bridge/status/status_page.c
-        ../src/board/port.c
+        ../src/board/model.c
         ../src/board/no_protocol.c
-        ../src/board/port_flash.c
+        ../src/board/storage.c
         ../src/status/status_tcp.c
     )
 endif()

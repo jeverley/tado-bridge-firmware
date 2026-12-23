@@ -17,31 +17,31 @@ bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
 }
 
 /* The weeks' records in RAM, enough of each sector for a small week. */
-static uint8_t schedule_flash[PORT_SCHEDULES_UNITS][PORT_FLASH_XFER];
-void           port_flash_open(enum port_area a) {
-    CHECK(a == PORT_AREA_SCHEDULES);
+static uint8_t schedule_flash[BOARD_SCHEDULES_UNITS][BOARD_FLASH_XFER];
+void           board_flash_open(enum board_area a) {
+    CHECK(a == BOARD_AREA_SCHEDULES);
 }
-void port_flash_close(enum port_area a) {
-    CHECK(a == PORT_AREA_SCHEDULES);
+void board_flash_close(enum board_area a) {
+    CHECK(a == BOARD_AREA_SCHEDULES);
 }
-bool port_flash_read(enum port_area a, uint32_t at, uint8_t *dst, size_t n) {
-    const uint32_t off = at % PORT_FLASH_UNIT;
-    CHECK(a == PORT_AREA_SCHEDULES);
+bool board_flash_read(enum board_area a, uint32_t at, uint8_t *dst, size_t n) {
+    const uint32_t off = at % BOARD_FLASH_UNIT;
+    CHECK(a == BOARD_AREA_SCHEDULES);
     memset(dst, 0xFF, n);
-    if (off + n <= PORT_FLASH_XFER) {
-        memcpy(dst, &schedule_flash[at / PORT_FLASH_UNIT][off], n);
+    if (off + n <= BOARD_FLASH_XFER) {
+        memcpy(dst, &schedule_flash[at / BOARD_FLASH_UNIT][off], n);
     }
     return true;
 }
-bool port_flash_program(enum port_area a, uint32_t at, const uint8_t *src, size_t n) {
-    const uint32_t off = at % PORT_FLASH_UNIT;
-    CHECK(a == PORT_AREA_SCHEDULES && off + n <= PORT_FLASH_XFER);
-    memcpy(&schedule_flash[at / PORT_FLASH_UNIT][off], src, n);
+bool board_flash_program(enum board_area a, uint32_t at, const uint8_t *src, size_t n) {
+    const uint32_t off = at % BOARD_FLASH_UNIT;
+    CHECK(a == BOARD_AREA_SCHEDULES && off + n <= BOARD_FLASH_XFER);
+    memcpy(&schedule_flash[at / BOARD_FLASH_UNIT][off], src, n);
     return true;
 }
-bool port_flash_erase(enum port_area a, unsigned unit) {
-    CHECK(a == PORT_AREA_SCHEDULES);
-    memset(schedule_flash[unit], 0xFF, PORT_FLASH_XFER);
+bool board_flash_erase(enum board_area a, unsigned unit) {
+    CHECK(a == BOARD_AREA_SCHEDULES);
+    memset(schedule_flash[unit], 0xFF, BOARD_FLASH_XFER);
     return true;
 }
 

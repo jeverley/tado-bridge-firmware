@@ -5,7 +5,7 @@
 
 #include "bridge.h"
 
-/* A line for port_log_write(). Either task. */
+/* A line for board_log_write(). Either task. */
 #define BRIDGE_LOG_MAX 192u
 void bridge_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 

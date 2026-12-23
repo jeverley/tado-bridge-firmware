@@ -1,10 +1,10 @@
 /* Host test for the bridge framework as a whole (bridge/include/bridge_network.h), on a
- * board made of plain RAM (bridge/include/bridge_port.h): nothing else of the
+ * board made of plain RAM (bridge/include/board_interface.h): nothing else of the
  * bridge is linked. Built beside a server and with none (tests/host/Makefile). */
 #include "coap.h"
 #include "bridge_network.h"
 #include "bridge_internal.h"
-#include "bridge_port.h"
+#include "board_interface.h"
 #include "bridge_server.h"
 #include "bridge.h"
 #include "status_page.h"
@@ -18,48 +18,48 @@
 #include <stdlib.h>
 
 /* --- The board ---------------------------------------------------------------- */
-static uint8_t record[PORT_RECORD_UNITS * PORT_FLASH_UNIT];
-static uint8_t schedules[PORT_SCHEDULES_UNITS * PORT_FLASH_UNIT];
+static uint8_t record[BOARD_RECORD_UNITS * BOARD_FLASH_UNIT];
+static uint8_t schedules[BOARD_SCHEDULES_UNITS * BOARD_FLASH_UNIT];
 static int     opened = -1; /* the area open for writes */
 
-static uint8_t *area(enum port_area a, uint32_t off, size_t n) {
-    const size_t size = a == PORT_AREA_RECORD ? sizeof record : sizeof schedules;
+static uint8_t *area(enum board_area a, uint32_t off, size_t n) {
+    const size_t size = a == BOARD_AREA_RECORD ? sizeof record : sizeof schedules;
     CHECK(off <= size && n <= size - off);
-    CHECK(BRIDGE_COORDINATOR || a == PORT_AREA_RECORD);
-    return (a == PORT_AREA_RECORD ? record : schedules) + off;
+    CHECK(BRIDGE_COORDINATOR || a == BOARD_AREA_RECORD);
+    return (a == BOARD_AREA_RECORD ? record : schedules) + off;
 }
-void port_flash_open(enum port_area a) {
+void board_flash_open(enum board_area a) {
     CHECK_EQ(opened, -1);
     opened = (int)a;
 }
-void port_flash_close(enum port_area a) {
+void board_flash_close(enum board_area a) {
     CHECK_EQ(opened, a);
     opened = -1;
 }
-bool port_flash_read(enum port_area a, uint32_t off, uint8_t *dst, size_t n) {
+bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n) {
     memcpy(dst, area(a, off, n), n);
     return true;
 }
-bool port_flash_program(enum port_area a, uint32_t off, const uint8_t *src, size_t n) {
+bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, size_t n) {
     uint8_t *p = area(a, off, n);
-    CHECK(opened == (int)a && n <= PORT_FLASH_XFER && off % PORT_FLASH_XFER == 0);
+    CHECK(opened == (int)a && n <= BOARD_FLASH_XFER && off % BOARD_FLASH_XFER == 0);
     for (size_t i = 0; i < n; i++) {
         CHECK_EQ(p[i], 0xFF);
         p[i] = src[i];
     }
     return true;
 }
-bool port_flash_erase(enum port_area a, unsigned unit) {
+bool board_flash_erase(enum board_area a, unsigned unit) {
     CHECK_EQ(opened, a);
-    memset(area(a, unit * PORT_FLASH_UNIT, PORT_FLASH_UNIT), 0xFF, PORT_FLASH_UNIT);
+    memset(area(a, unit * BOARD_FLASH_UNIT, BOARD_FLASH_UNIT), 0xFF, BOARD_FLASH_UNIT);
     return true;
 }
 
 static int locked;
-void       port_lock(void) {
+void       board_lock(void) {
     CHECK_EQ(locked++, 0);
 }
-void port_unlock(void) {
+void board_unlock(void) {
     CHECK_EQ(--locked, 0);
 }
 
@@ -67,7 +67,7 @@ void port_unlock(void) {
  * went to another. */
 static struct {
     bool               used;
-    struct port_device d;
+    struct board_device d;
 } list[64];
 static void device(uint8_t slot, uint8_t which, bool gen) {
     const uint8_t iid[8] = {0x02, 0x1B, 0xC5, 0xFF, 0xFE, 0x00, which, slot};
@@ -76,12 +76,12 @@ static void device(uint8_t slot, uint8_t which, bool gen) {
     list[slot].used  = true;
     list[slot].d.gen = gen;
 }
-bool port_device_get(unsigned slot, struct port_device *out) {
+bool board_device_get(unsigned slot, struct board_device *out) {
     CHECK(slot < 64u);
     *out = list[slot].d;
     return list[slot].used;
 }
-void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
+void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     CHECK_MEM(list[slot].d.iid, iid, 8);
     memcpy(list[slot].d.serial, serial, 8);
 }
@@ -89,12 +89,12 @@ void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t s
 static struct {
     unsigned n;
     bool     full;
-    uint8_t  iid[8], b[PORT_SEND_MAX];
+    uint8_t  iid[8], b[BOARD_SEND_MAX];
     size_t   len;
     uint16_t udp_port;
 } sent;
-bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
-    CHECK(len <= PORT_SEND_MAX);
+bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    CHECK(len <= BOARD_SEND_MAX);
     if (sent.full) {
         return false;
     }
@@ -110,12 +110,12 @@ bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *c
 static struct {
     unsigned n;
     bool     full;
-    uint8_t  ipv6[16], b[PORT_SEND_MAX];
+    uint8_t  ipv6[16], b[BOARD_SEND_MAX];
     size_t   len;
     uint16_t udp_port;
 } served;
 static bool serve(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len) {
-    CHECK(len <= PORT_SEND_MAX);
+    CHECK(len <= BOARD_SEND_MAX);
     if (served.full) {
         return false;
     }
@@ -128,7 +128,7 @@ static bool serve(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap
 }
 static const struct bridge_server connection = {.send = serve};
 #endif
-void port_random_get(uint8_t *out, size_t n) {
+void board_random_get(uint8_t *out, size_t n) {
     static uint8_t next;
     while (n-- > 0) {
         *out++ = next++;
@@ -143,14 +143,14 @@ static unsigned lines(const char *what) {
     }
     return n;
 }
-void port_log_write(const char *line) {
+void board_log_write(const char *line) {
     const size_t at = strlen(logged);
     CHECK(strchr(line, '\n') == NULL && strlen(line) + 1u < 192u);
     /* Nothing private is ever logged. */
     CHECK(strstr(line, "123456789") == NULL && strstr(line, "424242") == NULL);
     snprintf(logged + at, sizeof logged - at, "%s\n", line);
 }
-void port_image_get(struct status_page_image *out) {
+void board_image_get(struct status_page_image *out) {
     *out = (struct status_page_image){.build = "abc1234", .server = "in a test"};
 }
 
@@ -312,9 +312,9 @@ static void test_relay(void) {
     down(5);
 
     /* Anything at all, up to the longest, both ways. */
-    static uint8_t any[PORT_SEND_MAX], was[PORT_SEND_MAX];
+    static uint8_t any[BOARD_SEND_MAX], was[BOARD_SEND_MAX];
     for (unsigned k = 0; k < 4000u; k++) {
-        const size_t   n    = k < PORT_SEND_MAX ? k + 1u : 1u + r % PORT_SEND_MAX;
+        const size_t   n    = k < BOARD_SEND_MAX ? k + 1u : 1u + r % BOARD_SEND_MAX;
         const uint16_t port = (uint16_t)(r >> 8);
         for (size_t i = 0; i < n; i++) {
             r      = r * 1103515245u + 12345u;

@@ -1,7 +1,7 @@
 /* The model fed from the relayed traffic (bridge/messaging/exchange.h). */
 #include "messaging/exchange.h"
 
-#include "bridge_port.h"
+#include "board_interface.h"
 #include "coap.h"
 #include "model/device.h"
 #include "model/device_slot.h"
@@ -936,10 +936,10 @@ static void push_note(const struct block *k,
 }
 
 static uint16_t mid_new(uint8_t token[TOKEN_LEN]) {
-    port_random_get(token, TOKEN_LEN);
+    board_random_get(token, TOKEN_LEN);
     if (!mid_seeded) {
         uint8_t m2[2];
-        port_random_get(m2, sizeof m2);
+        board_random_get(m2, sizeof m2);
         mid_next   = (uint16_t)(m2[0] << 8 | m2[1]);
         mid_seeded = true;
     }
@@ -978,7 +978,7 @@ static bool send_block(
         uint8_t body[BODY_MAX];
         coap_payload(&w, body, body_of(k, body));
     }
-    if (w.overflow || !port_message_send(iid, 0, buf, w.len)) {
+    if (w.overflow || !board_message_send(iid, 0, buf, w.len)) {
         return false;
     }
     push_note(k, slot, ask, mid, token, now_s);
@@ -1220,7 +1220,7 @@ bool exchange_reply_receive(const uint8_t  ipv6[16],
             if (m.type == 0u /* CON: a separate response, or its repeat */) {
                 uint8_t a[4] = {
                     0x60u /* ACK, no token */, CODE_EMPTY, (uint8_t)(m.mid >> 8), (uint8_t)m.mid};
-                (void)port_message_send(ipv6 + 8, 0, a, sizeof a);
+                (void)board_message_send(ipv6 + 8, 0, a, sizeof a);
             }
             return true;
         }

@@ -1,12 +1,12 @@
-/* The new devices as src/board/server_port.c gives them to the server's
- * connection: the real queue (src/pair_found.c) behind server_port.h, for the
+/* The new devices as src/board/core.c gives them to the server's
+ * connection: the real queue (src/pair_found.c) behind board_interface.h, for the
  * tests of what uses it. */
 #include "pair_found.h"
-#include "server/server_port.h"
+#include "board_interface.h"
 
 #include <string.h>
 
-bool server_port_joiner_peek(struct server_port_joiner *out) {
+bool board_joiner_peek(struct board_joiner *out) {
     struct pair_found_report r;
     if (!out || !pair_found_peek(&r)) {
         return !out && pair_found_peek(NULL);
@@ -17,10 +17,10 @@ bool server_port_joiner_peek(struct server_port_joiner *out) {
     return true;
 }
 
-void server_port_joiner_pop(void) {
+void board_joiner_pop(void) {
     pair_found_pop();
 }
 
-bool server_port_joiner_is_waiting(const uint8_t ipv6[16], bool but_oldest) {
+bool board_joiner_is_waiting(const uint8_t ipv6[16], bool but_oldest) {
     return pair_found_unsent(ipv6, but_oldest);
 }

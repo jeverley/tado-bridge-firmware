@@ -1,9 +1,9 @@
 /* What the bridge provides to the bridge framework
- * (bridge/include/bridge_port.h), but for the storage (port_flash.c), sending
- * (devices.c) and the status page's build and uptime
+ * (bridge/include/board_interface.h), but for the storage (storage.c), sending
+ * (devices.c), what a server's connection needs (core.c) and the status page's build and uptime
  * (src/status/status_tcp.c). */
+#include "board_interface.h"
 #include "bridge_network.h"
-#include "bridge_port.h"
 
 #include "devlist.h"
 #include "log.h"
@@ -24,15 +24,15 @@
 
 /* It guards copies of at most the arena (2560 B): microseconds, shorter than
  * an SPI1 transaction's critical section (src/spi1.c). */
-void port_lock(void) {
+void board_lock(void) {
     taskENTER_CRITICAL();
 }
 
-void port_unlock(void) {
+void board_unlock(void) {
     taskEXIT_CRITICAL();
 }
 
-bool port_device_get(unsigned slot, struct port_device *out) {
+bool board_device_get(unsigned slot, struct board_device *out) {
     struct devlist_slot s;
     if (slot >= devlist_count()) {
         return false;
@@ -53,14 +53,14 @@ bool port_device_get(unsigned slot, struct port_device *out) {
 
 /* tado's serials live with the device list, which keeps them over a
  * restart. The radio task takes a new one at its next loop. */
-void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
+void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     (void)devlist_serial(slot, iid, serial);
 }
 
-void port_random_get(uint8_t *out, size_t n) {
+void board_random_get(uint8_t *out, size_t n) {
     rng_bytes(out, n);
 }
 
-void port_log_write(const char *line) {
+void board_log_write(const char *line) {
     log_line(line);
 }

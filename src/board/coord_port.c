@@ -15,8 +15,8 @@
 #include "update_direct/coord_update_port.h"
 
 #include "board.h"
+#include "board_interface.h"
 #include "bridge_network.h"
-#include "devices.h"
 #include "fault_led.h"
 #include "identity.h"
 #include "link.h"
@@ -70,7 +70,7 @@ static void take(const uint8_t *msg, size_t n) {
     }
     size_t cl = (size_t)(msg[26] << 8 | msg[27]);
     /* It opened under our network key: a device of our network. */
-    members_heard(devices(now_ms()), msg + 3, now_ms());
+    members_heard(board_devices_heard(), msg + 3, now_ms());
     if (cl > n - FRAME_HDR) {
         LOG("coord: a device's message is cut short (%u bytes)", (unsigned)cl);
         return;
@@ -84,7 +84,7 @@ static void take(const uint8_t *msg, size_t n) {
 static void joiners(void) {
     struct pair_found_report r;
     while (pair_found_peek(&r)) {
-        members_heard(devices(now_ms()), r.ipv6, now_ms());
+        members_heard(board_devices_heard(), r.ipv6, now_ms());
         mbedtls_platform_zeroize(&r, sizeof r); /* holds the network key */
         pair_found_pop();
         LOG("coord: a device has paired");

@@ -43,12 +43,12 @@ enum mx25r_area mx25r_area(enum mx25r_area a) {
     return a;
 }
 
-void port_lock(void) {
+void board_lock(void) {
     CHECK_EQ(fm.locks, 0); /* never nested */
     fm.locks++;
 }
 
-void port_unlock(void) {
+void board_unlock(void) {
     CHECK_EQ(fm.locks, 1);
     fm.locks--;
 }
@@ -609,10 +609,10 @@ static void test_reset_no_flash(void) {
 /* A unit that is not the area's is refused, also one so high that its
  * address would wrap back into it. */
 static void test_erase_bounds(void) {
-    port_flash_open(PORT_AREA_RECORD);
-    CHECK(!port_flash_erase(PORT_AREA_RECORD, PORT_RECORD_UNITS));
-    CHECK(!port_flash_erase(PORT_AREA_RECORD, 0x100000u));
-    port_flash_close(PORT_AREA_RECORD);
+    board_flash_open(BOARD_AREA_RECORD);
+    CHECK(!board_flash_erase(BOARD_AREA_RECORD, BOARD_RECORD_UNITS));
+    CHECK(!board_flash_erase(BOARD_AREA_RECORD, 0x100000u));
+    board_flash_close(BOARD_AREA_RECORD);
 }
 
 int main(void) {

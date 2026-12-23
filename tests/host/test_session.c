@@ -6,7 +6,7 @@
  * Only what the session sits on is pretend: the WebSocket (ws.h), the radio
  * task's queues (link.h, radio.h), the update task (fwupd_task.h), the
  * records in flash, the lights and the clock. The interface between the two
- * (docs/server-port.md) is the real one, src/board/server_port.c.
+ * (docs/bridge-interfaces.md) is the real one, src/board/core.c.
  *
  * The session keeps its state in static variables, so every case runs in a
  * process of its own, as after a restart. Built for tanoclo and for tado's
@@ -44,7 +44,7 @@
 
 #if BRIDGE_FRAMEWORK
 #include "bridge_network.h"
-#include "bridge_port.h"
+#include "board_interface.h"
 #include "bridge_server.h"
 #endif
 
@@ -485,7 +485,7 @@ bool bridge_uplink_receive(
     return coap_path_is(&m, "own") || plugged->send(ipv6, udp_port, coap, len);
 }
 bool bridge_server_receive(const uint8_t ipv6[16], uint16_t port, const uint8_t *coap, size_t len) {
-    return port_message_send(ipv6 + 8, port, coap, len);
+    return board_message_send(ipv6 + 8, port, coap, len);
 }
 void bridge_minute_log(void) {
 }
@@ -752,9 +752,9 @@ static void case_relay(void) {
     CHECK(place(A, 0x102) >= 0 && place(B, 0x103) == place(A, 0x102) + 1);
 #if BRIDGE_FRAMEWORK
     /* The framework's own messages go to the home's devices alone, too. */
-    CHECK(port_message_send(A + 8, 5683, c, n));
+    CHECK(board_message_send(A + 8, 5683, c, n));
     CHECK_EQ(n_down, 3);
-    CHECK(!port_message_send(C + 8, 5683, c, n));
+    CHECK(!board_message_send(C + 8, 5683, c, n));
     CHECK_EQ(n_down, 3);
     device_sends(A, 0x104, "own"); /* the framework's own business */
     pass();
@@ -1024,14 +1024,14 @@ static const uint8_t SECS_60[6] = {PAIR_REQUEST_TAG_DUR, 4, 0, 0, 0, 60};
 static const uint8_t SECS_0[6]  = {PAIR_REQUEST_TAG_DUR, 4, 0, 0, 0, 0};
 
 /* The radio task takes the request it was woken for. */
-static void radio_takes(bool want_open, enum pair_remote_rc rc, uint32_t secs) {
+static void radio_takes(bool want_open, enum bridge_pairing_result rc, uint32_t secs) {
     bool     open = !want_open;
     uint32_t ms   = 1;
     CHECK(pair_remote_claim(&open, &ms));
     CHECK_EQ(open, want_open);
     CHECK_EQ(ms, want_open ? 60000 : 0);
     pair_remote_finish(rc, secs);
-    window_open = rc == PAIR_REMOTE_OPENED;
+    window_open = rc == BRIDGE_PAIRING_OPENED;
 }
 
 static void case_pairing_window(void) {
@@ -1047,7 +1047,7 @@ static void case_pairing_window(void) {
     run(100);
     CHECK_EQ(asked_pairing, 1); /* another has to wait: the server repeats it */
     CHECK_EQ(answers(0x31), 0);
-    radio_takes(true, PAIR_REMOTE_OPENED, 60);
+    radio_takes(true, BRIDGE_PAIRING_OPENED, 60);
     run(100);
     CHECK_EQ(answers(0x30), 1);
     const struct sent *s = answered(0x30);
@@ -1067,7 +1067,7 @@ static void case_pairing_window(void) {
     server_asks(COAP_POST, 0x31, PAIR, SECS_0, 6);
     run(100);
     CHECK_EQ(asked_pairing, 2);
-    radio_takes(false, PAIR_REMOTE_CLOSED, 0);
+    radio_takes(false, BRIDGE_PAIRING_CLOSED, 0);
     run(100);
     CHECK_EQ(answered(0x31)->m.code, COAP_CONTENT);
     act = nth("d/" SERIAL "/act", 1);
@@ -1089,7 +1089,7 @@ static void case_pairing_window_refused(void) {
     /* The radio says no. */
     server_asks(COAP_POST, 0x43, PAIR, SECS_60, 6);
     pass();
-    radio_takes(true, PAIR_REMOTE_NETWORK, 0);
+    radio_takes(true, BRIDGE_PAIRING_NETWORK, 0);
     pass();
     CHECK_EQ(answered(0x43)->m.code, COAP_UNAVAILABLE);
     /* The radio does not take it: refused after 10 s, and it never happens. */
@@ -1105,7 +1105,7 @@ static void case_pairing_window_refused(void) {
     pass();
     ws.state = WS_CLOSED;
     pass();
-    radio_takes(true, PAIR_REMOTE_OPENED, 60);
+    radio_takes(true, BRIDGE_PAIRING_OPENED, 60);
     sign_in();
     CHECK_EQ(answers(0x45), 0);
     unsigned asked = asked_pairing;

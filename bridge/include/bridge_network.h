@@ -3,7 +3,7 @@
 
 /* What the firmware calls on the bridge framework (docs/bridge-framework.md).
  * What shows the home, such as HomeKit, uses bridge.h, a server's connection
- * bridge_server.h; what the board provides is bridge_port.h.
+ * bridge_server.h; what the board provides is board_interface.h.
  *
  * Two settings of the build:
  *   BRIDGE_COORDINATOR  1: there is no server, and the framework runs the
@@ -28,7 +28,7 @@
 void bridge_boot(void);
 /* A device's message, and the UDP port it came from. The framework sees to it:
  * it answers one of the framework's own, or goes on to the server
- * (bridge_server.h), or with none is answered through port_message_send().
+ * (bridge_server.h), or with none is answered through board_message_send().
  * False if the server cannot take it now: give the same one again, before
  * any later one. */
 bool bridge_uplink_receive(

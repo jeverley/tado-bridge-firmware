@@ -1,5 +1,5 @@
-#ifndef PAIR_REMOTE_H
-#define PAIR_REMOTE_H
+#ifndef BRIDGE_PAIRING_H
+#define BRIDGE_PAIRING_H
 
 /* A request to open or close the pairing window, from the net task to the
  * radio task: the hand-over, and what can become of it. With a server it is
@@ -9,34 +9,11 @@
  * identity), and its log uses the same texts. Hardware independent
  * (tests/host/test_pair_remote.c). */
 
+#include "bridge_manage.h" /* enum bridge_pairing_result */
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-
-/* Outcomes of one request, each with its CoAP code (pair_request_code()).
- * Success is 2.05, as the stock bridge answers tanoclo's request, opening
- * and closing alike (P8.2 capture B, #55: ACK 2.05, option 12 = 2a, no
- * payload) [V]; what stock answers when it refuses is not known [I]. */
-enum pair_remote_rc {
-    PAIR_REMOTE_FORWARD,     /* checks passed: for the radio task (never answered as such) */
-    PAIR_REMOTE_OPENED,      /* 2.05: a window opened */
-    PAIR_REMOTE_WAS_OPEN,    /* 2.05: a window was open already; left as it is */
-    PAIR_REMOTE_CLOSED,      /* 2.05: the open window closed */
-    PAIR_REMOTE_WAS_CLOSED,  /* 2.05: no window was open */
-    PAIR_REMOTE_NOT_OURS,    /* 4.04: the path names another serial */
-    PAIR_REMOTE_METHOD,      /* 4.05: not a POST */
-    PAIR_REMOTE_MALFORMED,   /* 4.00: no well-formed duration */
-    PAIR_REMOTE_RX_ONLY,     /* 5.01: receive-only image (RADIO_TX_ALLOWED 0) */
-    PAIR_REMOTE_SELF_TARGET, /* 5.01: a channel-26 build's named device is the bridge itself */
-    PAIR_REMOTE_NO_FLASH,    /* 5.03: flash not ready at boot */
-    PAIR_REMOTE_NO_IDENTITY, /* 5.03 */
-    PAIR_REMOTE_RADIO,       /* 5.03: radio not ready to transmit */
-    PAIR_REMOTE_QUEUED,      /* 5.03: frames of the last window still queued */
-    PAIR_REMOTE_NETWORK,     /* 5.03: a network record exists but is not in use */
-    PAIR_REMOTE_OPEN_FAILED, /* 5.03: key, random numbers or target refused */
-    PAIR_REMOTE_NO_RADIO,    /* 5.03: the radio task did not take it in time */
-    PAIR_REMOTE_RC_COUNT,
-};
 
 /* The window length for a duration above 0: dur_s seconds, at most
  * PAIR_WINDOW_MS (src/pair.h). */
@@ -44,7 +21,7 @@ uint32_t pair_remote_window_ms(uint32_t dur_s);
 
 /* A short text for the log ("no identity", ...); the button's log lines
  * use the same texts (src/radio_pair.c). */
-const char *pair_remote_text(enum pair_remote_rc rc);
+const char *pair_remote_text(enum bridge_pairing_result rc);
 
 /* --- Hand-over, net task (poster) to radio task (runner) -------------------- */
 /* One request at a time, four states:
@@ -62,7 +39,7 @@ bool pair_remote_post(bool open, uint32_t window_ms);
 /* Poster. True if the request was still unclaimed and is now withdrawn. */
 bool pair_remote_withdraw(void);
 /* Poster. The runner's outcome, once; the slot is then empty. */
-bool pair_remote_result(enum pair_remote_rc *rc, uint32_t *secs);
+bool pair_remote_result(enum bridge_pairing_result *rc, uint32_t *secs);
 
 /* Runner. A request is posted and not yet claimed. */
 bool pair_remote_pending(void);
@@ -71,6 +48,6 @@ bool pair_remote_pending(void);
 bool pair_remote_claim(bool *open, uint32_t *window_ms);
 /* Runner. The claimed request's outcome; secs: the window's length
  * (OPENED) or the time it has left (WAS_OPEN), else 0. */
-void pair_remote_finish(enum pair_remote_rc rc, uint32_t secs);
+void pair_remote_finish(enum bridge_pairing_result rc, uint32_t secs);
 
 #endif
