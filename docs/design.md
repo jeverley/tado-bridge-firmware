@@ -564,7 +564,7 @@ Preemption is required, because a TLS handshake uses hundreds of milliseconds of
 
 ### TLS and WebSocket (#15)
 
-Code: `src/server/tls.c` (TLS over lwIP TCP), `src/server/ws.c` (WebSocket), `bridge/messaging/coap.c` (CoAP codec, TLV), `src/server/session.c` (auth, time, reconnect); mbedTLS options in `src/tado_mbedtls_config.h`. Build, provisioning and bench results: `build.md`, "P4: TLS and WebSocket (#15)".
+Code: `src/server/tls.c` (TLS over lwIP TCP), `src/server/ws.c` (WebSocket), `bridge/core/coap.c` (CoAP codec, TLV), `src/server/session.c` (auth, time, reconnect); mbedTLS options in `src/tado_mbedtls_config.h`. Build, provisioning and bench results: `build.md`, "P4: TLS and WebSocket (#15)".
 
 **Transport: mbedTLS directly over lwIP's raw TCP API, not `altcp_tls_mbedtls` [I].** The lwIP port builds its own entropy context and a second CTR_DRBG (`vendor/lwip/src/apps/altcp_tls/altcp_tls_mbedtls.c:88-96,740-750`), allocates through lwIP's 6 KB heap (`altcp_tls_mbedtls_mem.c:165-198`), and steps the handshake inside TCP callbacks. The bridge has one connection, so the altcp layering buys nothing. The direct port (about 300 lines) uses the one DRBG of `src/rng.c` (`mbedtls_ssl_conf_rng(rng_random)`, as the entropy section planned), allocates mbedTLS memory from the FreeRTOS heap, and runs one `mbedtls_ssl_handshake_step()` per net-task pass. Received pbufs wait in a queue, and the TCP window is opened (`tcp_recved`) only once mbedTLS has taken the bytes.
 

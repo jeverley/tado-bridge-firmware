@@ -1,11 +1,6 @@
 # The bridge framework's interfaces
 
-**Agreed 2026-12-23 (fork owner).** This note has two diagrams, and a change to the plan or the code updates them in the same commit:
-
-- [**The target**](#the-target) is where this goes. What is not built yet has a dashed line.
-- [**Built so far**](#built-so-far) is what the code does today.
-
-Steps 1 and 2 of five are built. Nothing here has run on a bridge.
+**Agreed 2026-12-23 (fork owner).** The diagram below is the target, and the table under it says what is built. A change to the plan or the code updates both in the same commit. Steps 1 and 2 of five are built, and nothing here has run on a bridge.
 
 ## The target
 
@@ -16,53 +11,20 @@ Pairing, updates and a restart are not a server's business alone. HomeKit, Matte
 - **One interface to the board**, `board_interface.h`, which only the framework uses.
 - **Nothing changes** for a server or a device: the same messages in the same order. Flash is laid out as today.
 
-```mermaid
-flowchart TB
-  subgraph users["What people and servers use"]
-    SRV["Server's connection<br/>tanoclo or tado"]
-    HK["HomeKit"]
-    MT["Matter"]:::later
-  end
-  subgraph fw["Bridge framework"]
-    subgraph iface["Interfaces"]
-      BS["bridge_server.h<br/>relay, sign-in, network key"]
-      BM["bridge_manage.h<br/>pairing, updates, restart"]
-      BB["bridge.h<br/>zones: read, command, configure"]
-    end
-    PAGE["Status page<br/>chosen at build"]
-    COORD["Coordinator<br/>with no server"]
-    MODEL["Model<br/>chosen at build"]
-    CORE["Core<br/>always"]
-  end
-  BI["board_interface.h"]
-  BOARD["This bridge<br/>radio, flash, updates, identity, light"]
-  ESP["An ESP32"]:::later
-  SRV <--> BS
-  SRV --> BM
-  HK -.-> BM
-  HK --> BB
-  MT -.-> BM
-  MT -.-> BB
-  BS <--> CORE
-  BM --> CORE
-  BB --> MODEL
-  PAGE --> BB
-  COORD --> MODEL
-  MODEL --> CORE
-  CORE --> BI
-  MODEL --> BI
-  BI --> BOARD
-  BI -.-> ESP
-  classDef later stroke-dasharray: 6 4
-```
+![The target: HomeKit, Matter and a server's connection use the framework's three interfaces. Inside are the model, coordinator, storage and messaging, on a core that carries every message. Below are the board interface, the firmware and the devices](img/bridge-target.svg)
 
-Every arrow in the framework points down: the core never uses the model, and the model never uses the coordinator. That is what makes a part optional. `check_layers.sh` checks it. The model is told of each message through a small table of functions that it gives the core, and an image without a model has none.
+The blue boxes are the interfaces. HomeKit is to use the manage interface as Matter does. The status page is not drawn: it reads through `bridge.h`.
 
-| Still to build | Step |
-| :--- | ---: |
-| Choosing the model and the status page at build | 3 |
-| More than one user of `bridge_manage.h` at a time, and HomeKit and the update tool on it | 4 |
-| Matter, and an ESP32 behind `board_interface.h` | Later |
+**The core carries messages, and messaging understands them.** The core passes on the bytes unchanged. Messaging works out what they say, for the model, and sends commands until they are answered. So the core never uses the parts above it, and the model never uses the coordinator, which `check_layers.sh` checks. That is what makes a part optional. Messaging is told of each message through a small table of functions that it gives the core, and an image without a model has none.
+
+| Part of the target | State |
+| :--- | :--- |
+| One interface to the board | Built, step 1 |
+| The core in every image, the server interface, and the manage interface for one caller | Built, step 2 |
+| The model, HomeKit, and the coordinator for no server | Built, but the model always brings the status page |
+| Choosing the model and the status page at build | Next, step 3 |
+| The manage interface for more than one caller, with HomeKit and the update tool on it | Step 4 |
+| Matter, and an ESP32 behind the board interface | Later |
 
 ### The parts
 
@@ -195,48 +157,13 @@ Each one passes the session test with its checks unchanged, and all the others.
 ## In short
 
 - **Before** `session.c` did two jobs: it talked to the server, and it reached into about ten of the firmware's modules to do what the server asks of the bridge.
-- **Now** it talks to the server alone, and asks the bridge framework for the rest. The framework's core is in `bridge/core/`: `relay.c` passes messages on and knows the home's devices, `uplink_hold.c` holds a new device's messages, and `manage.c` manages the bridge.
+- **Now** it talks to the server alone, and asks the bridge framework for the rest. The framework's core is in `bridge/core/`: `relay.c` passes messages on and knows the home's devices, `uplink_hold.c` holds a new device's messages, `manage.c` manages the bridge, and `coap.c` is the message format.
 - **The firmware** provides `board_interface.h` in `src/board/`: `core.c` for the core, `model.c` and `storage.c` for the model.
 - **Nothing changes** for a server, a device or a user: the same messages in the same order, and no change to what is kept in flash.
 - **The order around a new device** is the risky part. A test of the whole session came first, and its checks pass unchanged after each step.
 - **This does not finish the ESP32 side.** The TLS connection and two flash records need their own work ("What this leaves").
 
-## The picture
-
-```mermaid
-flowchart TB
-  SRV["Server: tanoclo or tado"]
-  subgraph conn["src/server/"]
-    WS["Connection: TLS, WebSocket"]
-    SES["Session: signs in, answers the server, reports"]
-  end
-  HK["HomeKit, optional"]
-  subgraph fw["bridge/"]
-    subgraph iface["Interfaces"]
-      BS["bridge_server.h"]
-      BM["bridge_manage.h"]
-      BB["bridge.h"]
-    end
-    REST["Model, coordinator, status page<br/>all with BRIDGE_FRAMEWORK=1, or none"]
-    CORE["Core, in every image"]
-  end
-  BI["board_interface.h: 35 functions"]
-  BOARD["This bridge: radio, updates, flash, identity, light"]
-  DEV["Valves, sensors, thermostats"]
-  SRV <--> WS
-  WS <--> SES
-  SES <--> BS
-  SES --> BM
-  HK --> BB
-  BB --> REST
-  BS <--> CORE
-  BM --> CORE
-  REST --> CORE
-  REST --> BI
-  CORE --> BI
-  BI --> BOARD
-  BOARD <--> DEV
-```
+## A message's way
 
 A device's message comes from the board to the core. The core holds it if the server's rule says that the device must wait, lets the model read it, and gives it to the session, which sends it on. The server's message goes the other way: the session, the core, the model reading along, the board. With no server the coordinator answers in the session's place.
 

@@ -52,39 +52,39 @@ test_lowpan_SRCS := lowpan.c mac.c ccm.c
 test_txgate_SRCS := txgate.c mac.c ccm.c
 test_csl_SRCS := csl.c txgate.c mac.c ccm.c cca.c
 test_relay_SRCS := relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
-test_link_SRCS := link.c icmp6.c txkind.c zone.c extui.c ../bridge/core/members.c pair.c pair_found.c pair_remote.c ../bridge/messaging/coap.c relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
+test_link_SRCS := link.c icmp6.c txkind.c zone.c extui.c ../bridge/core/members.c pair.c pair_found.c pair_remote.c ../bridge/core/coap.c relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
 # The zone plane (#65): the decision whether a device's context-0 push gets
 # the bridge's empty 2.04, the answer's bytes against freedo's
 # BuildContextAck, and the log line.
-test_zone_SRCS := zone.c lowpan.c ../bridge/messaging/coap.c
+test_zone_SRCS := zone.c lowpan.c ../bridge/core/coap.c
 # z/extui (#65 step 2): the read and the write against freedo's builders,
 # the decision whether to write, and the exchanges' bounds and retries.
-test_extui_SRCS := extui.c lowpan.c ../bridge/messaging/coap.c
+test_extui_SRCS := extui.c lowpan.c ../bridge/core/coap.c
 # Pairing window, beacon and d/pair (#19).
 test_pair_SRCS := pair.c mac.c ccm.c
 # CoAP codec, the bridge's answer to PUT d/config (refs #19) and to the
 # control requests d/identify, d/info, d/reboot, d/rfkey (#59).
-test_coap_SRCS := ../bridge/messaging/coap.c server/bridge_cmd.c
+test_coap_SRCS := ../bridge/core/coap.c server/bridge_cmd.c
 # With no server (SERVER_MODE=none): what a device gets for each request,
 # and the time.
-test_coordinator_SRCS := ../bridge/coordinator/request.c ../bridge/coordinator/utc_clock.c board/coord_sntp.c ../bridge/messaging/coap.c
+test_coordinator_SRCS := ../bridge/coordinator/request.c ../bridge/coordinator/utc_clock.c board/coord_sntp.c ../bridge/core/coap.c
 # The hand-over of a request for the pairing window to the radio task (#40),
 # and the queue of the devices that have just paired from it (#41).
 test_pair_remote_SRCS := pair_remote.c
 test_pair_found_SRCS := pair_found.c
 # The server's remote pairing trigger (#40): path, payload, codes, duplicates.
-test_pair_request_SRCS := server/pair_request.c pair_remote.c ../bridge/messaging/coap.c
+test_pair_request_SRCS := server/pair_request.c pair_remote.c ../bridge/core/coap.c
 # The joiner report (#41): order of the copies, request and answer bytes
 # against tanoclo's codec, retransmission schedule.
 JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_remote.c pair_found.c ../tests/host/joiner_board.c \
-    ../bridge/messaging/coap.c
+    ../bridge/core/coap.c
 test_joiner_report_SRCS := $(JOINER_SRCS)
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
 test_uplink_hold_SRCS := ../bridge/core/uplink_hold.c $(JOINER_SRCS)
 # The bridge's own requests (#15, #59): the stock login's auth/token with
 # the credential, the login without one, GET time, byte for byte.
-test_session_req_SRCS := server/session_req.c ../bridge/messaging/coap.c store.c
+test_session_req_SRCS := server/session_req.c ../bridge/core/coap.c store.c
 # The WebSocket keepalive (#59): a ping every 30 s on a fixed phase.
 test_ws_ping_SRCS := server/ws_ping.c
 # The bridge's own reports (#59): neighbors, act, err, fw/state, sen; bytes against
@@ -96,7 +96,7 @@ test_report_SRCS := server/report.c board/image_report.c ../bridge/core/members.
 test_config_get_SRCS := server/report.c ../bridge/core/members.c server/config_get.c $(JOINER_SRCS)
 # What tado mode refuses from the cloud (#46): firmware paths as tanoclo's
 # proxy filters them, certificate expiry.
-test_cloud_guard_SRCS := server/cloud_guard.c ../bridge/messaging/coap.c
+test_cloud_guard_SRCS := server/cloud_guard.c ../bridge/core/coap.c
 # The devices of our network (owner decision 2026-12-10, relay filter).
 # test_session checks what is refused, in both server modes.
 test_members_SRCS := ../bridge/core/members.c
@@ -144,7 +144,7 @@ test_boot_SRCS := store.c fwimg.c boot/bootctl.c
 # with the real formats and bootloader decisions on the same flash models.
 # With tools/update/upload.py: test_upload_tool.sh feeds the tool's frames through
 # the session's parsers (coap.c) into fwupd.c.
-test_fwupd_SRCS := fwupd.c store.c fwimg.c boot/bootctl.c ../bridge/messaging/coap.c
+test_fwupd_SRCS := fwupd.c store.c fwimg.c boot/bootctl.c ../bridge/core/coap.c
 # The update task's hand-over of one operation to the radio task, with its
 # time limit (#24 review M1), against a scripted runner and clock.
 test_handoff_SRCS := handoff.c
@@ -317,9 +317,9 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # src/, with a server and with none. The bridge's side of it is in src/board.
 # check_layers.sh then checks who includes whom.
 FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
-    $(addprefix core/,relay.c manage.c members.c uplink_hold.c) \
+    $(addprefix core/,coap.c relay.c manage.c members.c uplink_hold.c) \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
-    $(addprefix messaging/,coap.c exchange.c) $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
+    messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
     status/status_page.c
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
@@ -424,7 +424,7 @@ SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server
     server/config_get.c server/bridge_cmd.c server/cloud_guard.c \
     server/joiner_report.c server/pair_request.c board/core.c board/image_report.c \
     pair_found.c pair_remote.c relay.c lowpan.c mac.c store.c) \
-    $(FW)/messaging/coap.c $(addprefix $(FW)/core/,relay.c manage.c members.c uplink_hold.c)
+    $(addprefix $(FW)/core/,coap.c relay.c manage.c members.c uplink_hold.c)
 $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/board/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
 	$(CC) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
 	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
@@ -445,7 +445,7 @@ $(OUT)/test_model: test_model.c test.h $(MODEL_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 # The exchange (bridge/messaging/exchange.h): the model from relayed messages.
 EXCHANGE_SRCS := $(FW)/messaging/exchange.c $(FW)/model/device.c $(FW)/model/zone.c \
     $(FW)/storage/snapshot.c $(FW)/model/system.c $(FW)/bridge.c $(FW)/status/status_page.c \
-    $(FW)/messaging/coap.c
+    $(FW)/core/coap.c
 $(OUT)/test_exchange: test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
@@ -510,7 +510,7 @@ $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW
 # real tool against it.
 COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
-    boot/bootctl.c ../bridge/messaging/coap.c)
+    boot/bootctl.c ../bridge/core/coap.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
 	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DHOMEKIT=0 -DBRIDGE_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@

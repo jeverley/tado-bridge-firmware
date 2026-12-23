@@ -68,7 +68,8 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `bridge_server.h` | Where a server's connection plugs in; the calls are in `core/` (`bridge-framework.md`, "A server") | |
 | `board_interface.h` | What a board provides (`bridge-interfaces.md`) | |
 | `bridge_manage.h` | The pairing window, updates, the images and a restart; the calls are in `core/manage.c` | |
-| `core/` | In every image: the relay, the home's devices, a new device's held messages (`bridge-interfaces.md`) | `board_interface.h` |
+| `core/` | In every image: the relay, the home's devices, a new device's held messages, managing the bridge (`bridge-interfaces.md`) | `board_interface.h` |
+| `core/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
 | `command.c` | What becomes of a command and of the schedules' writes, by `BRIDGE_SEND` and the server mode | The model; with no server the coordinator |
 | Bridge: `board/core.c`, `board/model.c`, `board/storage.c` | This board's side of `board_interface.h`: what the core needs; the lock, serials and random bytes; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN` | FreeRTOS, `src/link.h`, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
 | `model/device.h`, `.c` | The devices: readings, battery, serial and name, with a change bit per value ("Zones and devices") | The C library, `device_slot` |
@@ -81,7 +82,6 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | Bridge: `board/no_protocol.c` | The calls the core makes on a local protocol, for an image with none | The store |
 | `coordinator/` | `request`, `zone_config`, `schedule`, `utc_clock` and `time_zone`: running with no server (`coordinator.md`) | The other three folders |
 | `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | The port's storage and lock |
-| `messaging/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
 | Bridge: `board/coord_port.c`, `board/coord_sntp.c`, `update_direct/` | With no server: what stands in for the session, the time server and updates | FreeRTOS, lwIP, mbedTLS |
 
 The status page is `bridge/status/status_page.c`, its text, and `src/status/status_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface.

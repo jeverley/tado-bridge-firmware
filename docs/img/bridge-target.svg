@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-10 0 840 1059" width="840" height="1059" role="img" aria-label="The target. HomeKit and Matter use the protocol interface and the manage interface. The connection to tado or tanoclo uses the manage and server interfaces. Inside the framework are the model, coordinator, storage and messaging, on a core that is in every image. Below are the board interface, the firmware and the tado devices.">
+<style>svg{--ink:#1a1d21;--em:#1f5fbf;--bg:#fff}@media(prefers-color-scheme:dark){svg{--ink:#e8eaed;--em:#7fb0f5;--bg:#14171a}}</style>
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--ink)"/></marker></defs>
+<rect x="-10" width="840" height="1059" fill="var(--bg)"/>
+<g fill="var(--ink)" font-size="15" font-family="system-ui,sans-serif">
+<rect x="25" y="10" width="170" height="64" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="110.0" y="38" text-anchor="middle" font-weight="600" font-size="18">HomeKit</text>
+<text x="110.0" y="59" text-anchor="middle">optional</text>
+
+<rect x="225" y="10" width="170" height="64" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="7 5"/>
+<text x="310.0" y="38" text-anchor="middle" font-weight="600" font-size="18">Matter</text>
+<text x="310.0" y="59" text-anchor="middle">later</text>
+
+<rect x="415" y="10" width="380" height="64" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="605.0" y="38" text-anchor="middle" font-weight="600" font-size="18">tado or tanoclo</text>
+<text x="605.0" y="59" text-anchor="middle">sign-in, TLS; or none</text>
+
+<rect x="6" y="104" width="808" height="690" fill="none" stroke="var(--ink)" stroke-width="2" stroke-dasharray="8 6"/>
+<text x="210" y="134" text-anchor="middle" font-weight="600">Bridge framework</text>
+<path d="M110,77V151" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>
+<path d="M310,77V151" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" stroke-dasharray="7 5"/>
+<path d="M375,77V122H460V151" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" stroke-dasharray="7 5"/>
+<path d="M540,77V151" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>
+<path d="M705,77V151" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<rect x="25" y="155" width="370" height="62" fill="none" stroke="var(--em)" stroke-width="4"/>
+<text x="210.0" y="183" text-anchor="middle" font-weight="600" font-size="18">Protocol interface</text>
+<text x="210.0" y="204" text-anchor="middle">bridge.h</text>
+
+<rect x="415" y="155" width="180" height="62" fill="none" stroke="var(--em)" stroke-width="4"/>
+<text x="505.0" y="183" text-anchor="middle" font-weight="600" font-size="18">Manage interface</text>
+<text x="505.0" y="204" text-anchor="middle">bridge_manage.h</text>
+
+<rect x="615" y="155" width="180" height="62" fill="none" stroke="var(--em)" stroke-width="4"/>
+<text x="705.0" y="183" text-anchor="middle" font-weight="600" font-size="18">Server interface</text>
+<text x="705.0" y="204" text-anchor="middle">bridge_server.h</text>
+<path d="M110,221V275" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>
+
+<text x="120" y="253" text-anchor="start">read, command</text>
+<path d="M310,221V275" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>
+
+<text x="320" y="253" text-anchor="start">configure</text>
+
+<rect x="25" y="279" width="170" height="90" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="110.0" y="307" text-anchor="middle" font-weight="600" font-size="18">Model</text>
+<text x="110.0" y="328" text-anchor="middle">what is known</text>
+<text x="110.0" y="348" text-anchor="middle">with or without server</text>
+
+<rect x="225" y="279" width="170" height="90" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="310.0" y="307" text-anchor="middle" font-weight="600" font-size="18">Coordinator</text>
+<text x="310.0" y="328" text-anchor="middle">what is decided</text>
+<text x="310.0" y="348" text-anchor="middle">only with no server</text>
+<path d="M222,324H198" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>
+<path d="M80,373V429" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M160,373V401H260V429" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M350,373V429" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<text x="360" y="407" text-anchor="start">answers</text>
+
+<rect x="25" y="433" width="170" height="76" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="110.0" y="461" text-anchor="middle" font-weight="600" font-size="18">Storage</text>
+<text x="110.0" y="482" text-anchor="middle">what is kept</text>
+
+<rect x="225" y="433" width="170" height="76" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="310.0" y="461" text-anchor="middle" font-weight="600" font-size="18">Messaging</text>
+<text x="310.0" y="482" text-anchor="middle">what messages mean</text>
+<path d="M505,221V569" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)"/>
+
+<text x="515" y="380" text-anchor="start">pairing,</text>
+
+<text x="515" y="400" text-anchor="start">updates,</text>
+
+<text x="515" y="420" text-anchor="start">restart</text>
+<path d="M705,221V569" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<text x="715" y="380" text-anchor="start">raw</text>
+
+<text x="715" y="400" text-anchor="start">messages</text>
+<path d="M310,513V569" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<rect x="225" y="573" width="570" height="76" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="510.0" y="601" text-anchor="middle" font-weight="600" font-size="18">Core</text>
+<text x="510.0" y="622" text-anchor="middle">carries every message, manages the bridge</text>
+<path d="M110,513V709" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M510,653V709" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<text x="520" y="687" text-anchor="start">every message</text>
+
+<rect x="25" y="713" width="770" height="62" fill="none" stroke="var(--em)" stroke-width="4"/>
+<text x="410.0" y="741" text-anchor="middle" font-weight="600" font-size="18">Board interface</text>
+<text x="410.0" y="762" text-anchor="middle">board_interface.h</text>
+<path d="M410,779V845" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<text x="420" y="824" text-anchor="start">messages, time, storage, sending</text>
+
+<rect x="25" y="849" width="770" height="64" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="410.0" y="877" text-anchor="middle" font-weight="600" font-size="18">Firmware</text>
+<text x="410.0" y="898" text-anchor="middle">radio, pairing, flash, network: this bridge now, an ESP32 later</text>
+<path d="M410,917V971" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
+
+<text x="420" y="949" text-anchor="start">radio</text>
+
+<rect x="25" y="975" width="770" height="64" fill="none" stroke="var(--ink)" stroke-width="2"/>
+<text x="410.0" y="1003" text-anchor="middle" font-weight="600" font-size="18">tado devices</text>
+<text x="410.0" y="1024" text-anchor="middle">valves, sensors, thermostat</text>
+</g></svg>

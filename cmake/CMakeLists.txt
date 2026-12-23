@@ -599,7 +599,7 @@ add_executable(${BINARY}
     ../src/entropy.c
     ../src/rng.c
     ../src/mbed_heap.c
-    ../bridge/messaging/coap.c
+    ../bridge/core/coap.c
     ../bridge/core/members.c
     ../bridge/core/relay.c
     ../bridge/core/manage.c

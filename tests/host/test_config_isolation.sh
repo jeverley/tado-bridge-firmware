@@ -30,7 +30,7 @@ bad() { checks=$((checks + 1)); fails=$((fails + 1)); echo "FAIL test_config_iso
 obj() {
     local c="$ROOT/src/$1.c"
     [[ -f $c ]] || c="$ROOT/src/server/$1.c"
-    [[ $1 == coap ]] && c="$ROOT/bridge/messaging/coap.c"
+    [[ $1 == coap ]] && c="$ROOT/bridge/core/coap.c"
     [[ $1 == members ]] && c="$ROOT/bridge/core/members.c"
     "$CC" -std=c11 -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c -I"$ROOT/src" -I"$ROOT/bridge/include" -I"$ROOT/src/boot" \
         -I"$ROOT/tests/host" \

@@ -17,9 +17,9 @@ flowchart TB
   subgraph lib["bridge/"]
     P["bridge.h: read, command, configure"]
     M["Model: what is known"]
-    G["Messaging: what is said"]
+    G["Messaging: what messages mean"]
     C["Coordinator: what is decided"]
-    CO["Core: relay, home's devices, managing the bridge"]
+    CO["Core: carries every message, manages the bridge"]
     K["Storage: what is kept"]
     ST["Status page text"]
     BI["board_interface.h"]
@@ -70,13 +70,13 @@ bridge/
     uplink_hold         a new device's messages, until the server knows of it
     members             the home's devices
     manage              pairing, updates, restart
+    coap                the message format
   model/                what is known
     device              readings, battery, serial, name
     device_slot         which device is in which slot of the board's list
     zone                target, mode, climate, owner, name, hot water
     system              boiler interface, circuit, offsets
-  messaging/            what is said
-    coap                the message format
+  messaging/            what messages mean
     exchange            reading messages, sending commands until answered
   coordinator/          what is decided, with no server only
     zone_config         creating and changing zones
@@ -129,7 +129,7 @@ The left column is the code before step 1.
 | `src/local/coordinator/coord_update*` | Stays in the firmware, in `src/update_direct/` |
 | `src/status/status_page.*` | `bridge/status/` |
 | `src/status/status_tcp.c`, `src/homekit/` | Stay in the firmware |
-| `src/coap.[ch]` | `bridge/messaging/`; the rest of the firmware includes it from there |
+| `src/coap.[ch]` | `bridge/core/`, its header in `bridge/include/`; the rest of the firmware includes it from there |
 
 **Updates stay out [I].** `coord_update.c` builds without the board, but it is written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the framework.
 
