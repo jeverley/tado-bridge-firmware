@@ -802,13 +802,16 @@ void radio_task_run(void) {
         if (pair_remote_pending() && flash_quiet()) {
             pairing_remote((uint32_t)xTaskGetTickCount());
         }
+        /* In the order in which a power cut in between does least harm. The
+         * counter reservation first: nothing is sent without it. Then the
+         * device list, then what refers to its slots. */
         if (flash_quiet()) {
             network_service((uint32_t)now); /* writes only if network_service_due() */
         }
-        flash_records_run((uint32_t)now);
         if (devlist_due((uint32_t)now, pairing) && flash_quiet()) {
             devlist_flash_run((uint32_t)now, pairing);
         }
+        flash_records_run((uint32_t)now);
         csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
                  || network_service_due((uint32_t)now) || flash_records_due((uint32_t)now)
                  || devlist_due((uint32_t)now, pairing));

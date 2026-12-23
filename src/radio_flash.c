@@ -274,18 +274,22 @@ bool flash_records_due(uint32_t now_ms) {
     return handoff_pending() || etag_due(now_ms);
 }
 
+/* The framework's record first, which cannot be fetched again; losing the
+ * ETag costs one config transfer. The update operation last, as it may be the
+ * restart: what is due is then saved. The update task waits long enough
+ * for the writes before it (RADIO_UPDATE_OP_WAIT_MS). */
 void flash_records_run(uint32_t now_ms) {
-    if (handoff_pending() && flash_quiet()) {
-        update_op_run();
-    }
-    if (etag_due(now_ms) && flash_quiet()) {
-        etag_flash_run(now_ms);
-    }
 #if BRIDGE_MODEL
     if (bridge_flash_is_due(now_ms) && flash_quiet()) {
         bridge_flash_run(now_ms);
     }
 #endif
+    if (etag_due(now_ms) && flash_quiet()) {
+        etag_flash_run(now_ms);
+    }
+    if (handoff_pending() && flash_quiet()) {
+        update_op_run();
+    }
 }
 
 void flash_minute_log(const struct counters *snap, unsigned step) {
