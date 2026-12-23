@@ -168,7 +168,7 @@ Each one passes the session test with its checks unchanged, and all the others.
 
 **Built 2026-12-23, and not run on a bridge.** The files that connect to a server are in `src/server/`. They use the bridge through `board_interface.h` instead of calling its radio, update and board code directly, so that the same files can serve an ESP32.
 
-**Reviewed up to `11b7166`**, before the two interfaces became one: nothing above low. The default image, the one with the framework and the one with no server were found safe to flash; `HOMEKIT=1` for a bench test; tado's only by reading, as it could not be built here. Its two low findings are fixed: a server's message that is too long for a device is logged as that, and an update takes the status page's connection when all are in use (`homekit`). The single interface is checked by the tests alone so far.
+**Reviewed up to `11b7166`**, before the two interfaces became one: nothing above low. The default image, the one with the framework and the one with no server were found safe to flash; `HOMEKIT=1` for a bench test; tado's only by reading, as it could not be built here. Its two low findings are fixed: a server's message that is too long for a device is logged as that, and an update takes the status page's connection when all are in use. The single interface is checked by the tests alone so far.
 
 ## In short
 
@@ -281,7 +281,7 @@ The table is the one place where the two sides share memory. Both use it from th
 5. **Review**, by a separate agent. **Done 2026-12-23**, as above.
 6. **Put it together with the framework's interface to the board**, step 1 of the target. The session logs the same lines in every case of its test as before the change.
 
-The images stay about the same size, as the calls are the same ones behind another name: with everything above the default image grew by 112 bytes, and the one with the framework shrank by 20. The HomeKit image has the least memory to spare, 2384 bytes, 8 fewer than before.
+The images stay about the same size, as the calls are the same ones behind another name: with everything above the default image grew by 100 bytes, and the one with the framework shrank by 32. The HomeKit image has the least memory to spare, 2376 bytes, 16 fewer than before.
 
 ## What this leaves
 
