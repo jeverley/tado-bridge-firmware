@@ -269,6 +269,7 @@ enum bridge_rc {
     BRIDGE_WALL,         /* a wall thermostat that does not drive the boiler */
     BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
+    BRIDGE_NO_NETWORK,   /* zones: none since the start, so the devices are not known */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */

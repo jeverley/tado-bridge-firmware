@@ -74,7 +74,8 @@ void snapshot_poll(uint32_t now_ms);
 /* All of it where it differs from the store, without waiting: an edit. */
 void snapshot_save(uint32_t now_ms);
 
-/* The store holds all of it. */
+/* The store holds all of it. True before snapshot_devices_check() is done, as
+ * nothing can be learned or edited until then. */
 bool snapshot_is_saved(void);
 
 #endif

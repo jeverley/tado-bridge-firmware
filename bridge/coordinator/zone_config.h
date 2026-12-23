@@ -56,6 +56,7 @@ enum zone_config_rc {
     ZONE_CONFIG_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
     ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
+    ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
 

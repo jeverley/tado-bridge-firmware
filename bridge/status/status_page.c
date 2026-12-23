@@ -80,6 +80,8 @@ static const char *configure(void) {
             return "done through the server";
         case BRIDGE_OK:
             return "possible, for zones whose devices' offsets are known";
+        case BRIDGE_NO_NETWORK:
+            return "refused, the bridge has no network with devices";
         case BRIDGE_UNKNOWN_KIND:
             return "refused, a device's kind is not known";
         case BRIDGE_WALL:

@@ -730,6 +730,18 @@ static void test_no_network(void) {
     network_up                  = false;
     polls(200000);
     CHECK_EQ(bridge_device_get(3)->zone, 5);
+#if BRIDGE_COORDINATOR
+    /* An edit would be half kept, and zone 5 only looks empty. */
+    uint8_t z;
+    CHECK_EQ(bridge_zones_check(), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_zone_create("Study", &z), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_zone_name_set(5, "Study"), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_zone_delete(5), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_device_zone_set(3, 5), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_zone_measuring_set(5, 3), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_device_offset_set(3, 100), BRIDGE_NO_NETWORK);
+    polls(120000);
+#endif
     CHECK_EQ(bridge_kvs_writes_get(), writes);
 
     list[3].used = true;
@@ -740,6 +752,8 @@ static void test_no_network(void) {
     CHECK_EQ(bridge_device_get(3)->zone, 5);
 #if BRIDGE_COORDINATOR
     CHECK(bridge_device_get(6)->zone == 0 && zone_config_due_get() == 1u << 3);
+    CHECK_EQ(bridge_zones_check(), BRIDGE_OK);
+    CHECK_EQ(bridge_zone_delete(5), BRIDGE_HAS_DEVICES);
 #endif
 }
 

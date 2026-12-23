@@ -118,7 +118,12 @@ static bool source_known(uint8_t dev) {
 }
 
 /* Whether documents can be made for this network (coordinator/zone_config.h). */
+/* Before the devices are known an edit could not be kept whole (save()), and a
+ * zone with devices would look empty. */
 static enum zone_config_rc network(void) {
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
     enum zone_config_rc rc     = ZONE_CONFIG_OK;
     const uint8_t       source = source_dev();
     uint8_t             iid[8];
@@ -652,6 +657,9 @@ enum zone_config_rc zone_config_create(const char *name, uint8_t *zone) {
 }
 
 enum zone_config_rc zone_config_name_set(uint8_t zone, const char *name) {
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
     if (bridge_zone_get(zone) == NULL) {
         return ZONE_CONFIG_NO_ZONE;
     }
@@ -664,6 +672,9 @@ enum zone_config_rc zone_config_name_set(uint8_t zone, const char *name) {
 }
 
 enum zone_config_rc zone_config_delete(uint8_t zone) {
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
     if (bridge_zone_get(zone) == NULL) {
         return ZONE_CONFIG_NO_ZONE;
     }
@@ -679,6 +690,9 @@ enum zone_config_rc zone_config_delete(uint8_t zone) {
 
 enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone) {
     uint8_t iid[8];
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
     if (bridge_zone_get(zone) == NULL) {
         return ZONE_CONFIG_NO_ZONE;
     }
@@ -716,6 +730,9 @@ enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone) {
 enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev) {
     enum zone_config_rc       rc = editable(zone, 0, dev);
     const struct bridge_zone *r  = bridge_zone_get(zone);
+    if (rc == ZONE_CONFIG_NO_NETWORK) {
+        return rc;
+    }
     if (r == NULL) {
         return ZONE_CONFIG_NO_ZONE;
     }
@@ -735,6 +752,9 @@ enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev) {
 enum zone_config_rc zone_config_offset_set(uint8_t dev, int16_t c100) {
     uint8_t iid[8];
     int16_t was = 0;
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
     if (!live(dev, iid)) {
         return ZONE_CONFIG_NO_DEVICE;
     }

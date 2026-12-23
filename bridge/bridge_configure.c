@@ -52,6 +52,8 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_UNKNOWN_KIND;
         case ZONE_CONFIG_NOT_LEARNED:
             return BRIDGE_NOT_LEARNED;
+        case ZONE_CONFIG_NO_NETWORK:
+            return BRIDGE_NO_NETWORK;
         case ZONE_CONFIG_NAME:
         case ZONE_CONFIG_OFFSET:
             break;

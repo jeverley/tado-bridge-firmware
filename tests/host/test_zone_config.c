@@ -627,6 +627,9 @@ static void test_tell(void) {
 }
 
 static void test_kept(void) {
+    for (uint8_t d = 0; d < BRIDGE_DEVICES_MAX; d++) {
+        slot_ids[d][0] = (uint8_t)(d + 1u); /* the same devices after each start */
+    }
     start();
     uint8_t z = 0, e = 0;
     CHECK_EQ(zone_config_create("Hall", &z), ZONE_CONFIG_OK);
@@ -646,6 +649,7 @@ static void test_kept(void) {
     fresh();
     CHECK(snapshot_load() & SNAPSHOT_LOADED_LAYOUT);
     zone_config_boot();
+    check_devices();
     CHECK(strcmp(bridge_zone_get(z)->name, "Hall") == 0 && bridge_zone_get(z)->measuring == 2);
     CHECK(bridge_zone_get(e) && strcmp(bridge_zone_get(e)->name, "Empty") == 0);
     CHECK(get(1, "h/9/z/1/config", held, 3) && ans.code == 0x43);
@@ -660,6 +664,7 @@ static void test_kept(void) {
     fresh();
     (void)snapshot_load();
     zone_config_boot();
+    check_devices();
     CHECK(strcmp(bridge_zone_get(z)->name, "Room 1") == 0);
     CHECK(!get(1, "h/9/z/1/config", held, 3));
 }
