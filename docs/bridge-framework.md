@@ -229,12 +229,13 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 
 ## On an ESP32
 
-A first board is in [`boards/esp32s3/`](../boards/esp32s3/README.md), with storage and no radio, run in Espressif's emulator (2026-12-23).
+A first board is in [`boards/esp32s3/`](../boards/esp32s3/README.md), with storage, the time and the status page, and no radio, run in Espressif's emulator (2026-12-23).
 
 - **Storage.** A raw data partition of 144 KB (36 units), not NVS: the records already survive a power cut, and the partition calls match the five functions one for one. What was kept is there after a restart in the emulator. The partition must not be encrypted, as an erased byte would then not read 0xFF **[I]**. The schedules hold no secret.
 - **Radio.** freedo runs an ESP32 with a CC1101, near relative of our CC110L, against tado devices **[D]** (`freedo/firmware/cc1101_bridge/cc1101_bridge.ino`; `radio-runtime.md`). There the ESP32 is only the radio and a computer runs the logic, on two cores with the radio on one. All of it on one ESP32, beside Wi-Fi, is not shown by any repository we have.
 - **Protocol files.** `src/mac.c`, `ccm.c`, `lowpan.c`, `csl.c`, `relay.c` and others are derived from freedo (Apache-2.0, `THIRD_PARTY_NOTICES.md`). A second library could hold them later, once the ESP32's radio shows what really is common.
-- **Time, network, updates.** ESP-IDF's own.
+- **Network, updates.** ESP-IDF's own. Wi-Fi is the default, with no part to add, and Ethernet stays possible.
+- **Time.** The IB01's packets and checks (`src/board/coord_sntp.c`) over ESP-IDF's sockets. ESP-IDF's own client does not check that an answer belongs to a request.
 
 ## A server
 

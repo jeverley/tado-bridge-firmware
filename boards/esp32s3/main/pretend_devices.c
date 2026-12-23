@@ -1,12 +1,11 @@
 /* Made-up devices in place of a radio, for test_emulator.sh: a valve that asks
  * for the time and reports its zone and a temperature. The log then has what the framework
- * answered, what it kept, and the status page. On the second start it says what
+ * answered and what it kept. On the second start it says what
  * was still there. Every number here is made up. */
 #include "board_interface.h"
 #include "bridge_network.h"
 #include "coap.h"
 #include "devices.h"
-#include "status_page.h"
 
 #include "esp_log.h"
 
@@ -37,15 +36,6 @@ static void ask(uint8_t code, const char *const *path, const uint8_t *body, size
         coap_payload(&w, body, n);
     }
     msg_len = w.overflow ? 0 : w.len;
-}
-
-static void page(void) {
-    char     line[STATUS_PAGE_LINE_MAX];
-    unsigned at = 0;
-    while (status_page_next(&at, line) != 0) {
-        line[strcspn(line, "\n")] = '\0';
-        ESP_LOGI(TAG, "page: %s", line);
-    }
 }
 
 void devices_poll(uint32_t now_ms) {
@@ -81,7 +71,10 @@ void devices_poll(uint32_t now_ms) {
             break;
         }
         case 1:
-            ESP_LOGI(TAG, "clock %d", (int)bridge_clock_set(1800000000u, now_ms));
+            if (!bridge_time_is_known()) {
+                step = 1; /* it comes over the network */
+                return;
+            }
             ask(COAP_GET, time, NULL, 0);
             break;
         case 2: {
@@ -121,8 +114,7 @@ void devices_poll(uint32_t now_ms) {
                      "pairing refused %d",
                      (int)(ticket && bridge_pairing_result_take(ticket, &rc, &secs)
                            && rc == BRIDGE_PAIRING_NO_RADIO));
-            page();
-            ESP_LOGI(TAG, "the page ends");
+            ESP_LOGI(TAG, "all is set");
             break;
         }
         default:

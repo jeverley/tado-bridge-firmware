@@ -1,5 +1,44 @@
 menu "Bridge"
 
+    choice BRIDGE_NETWORK
+        prompt "Home network"
+        default BRIDGE_NETWORK_WIFI
+
+        config BRIDGE_NETWORK_WIFI
+            bool "Wi-Fi"
+
+        config BRIDGE_NETWORK_EMULATOR
+            bool "The emulator's Ethernet"
+            select ETH_USE_OPENETH
+            help
+                For test_emulator.sh. No real chip has it.
+    endchoice
+
+    config BRIDGE_WIFI_NAME
+        string "Wi-Fi name"
+        depends on BRIDGE_NETWORK_WIFI
+        default ""
+        help
+            Of a 2.4 GHz network. Empty: the bridge runs with no network.
+
+    config BRIDGE_WIFI_PASSWORD
+        string "Wi-Fi password"
+        depends on BRIDGE_NETWORK_WIFI
+        default ""
+        help
+            Kept in sdkconfig, which is never committed, and in the image: do
+            not share either. With a password, only WPA2 or later is used.
+
+    config BRIDGE_TIME_SERVER
+        string "Time server"
+        default "pool.ntp.org"
+        help
+            Asked in turn with the one that the router names, if it does.
+
+    config BRIDGE_TIME_PORT
+        int "Its port"
+        default 123
+
     config BRIDGE_PRETEND_DEVICES
         bool "Pretend devices, for the emulator"
         default n

@@ -1,2 +1,8 @@
-# For test_emulator.sh alone.
+# For test_emulator.sh alone. 10.0.2.2 is the computer it runs on.
 CONFIG_BRIDGE_PRETEND_DEVICES=y
+CONFIG_BRIDGE_NETWORK_EMULATOR=y
+CONFIG_BRIDGE_TIME_SERVER="10.0.2.2"
+CONFIG_BRIDGE_TIME_PORT=12123
+# The log over USB waits for a clock that the emulator never has ready.
+CONFIG_ESP_CONSOLE_SECONDARY_NONE=y
+CONFIG_USJ_ENABLE_USB_SERIAL_JTAG=n

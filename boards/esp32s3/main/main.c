@@ -3,6 +3,7 @@
  * up that task alone. A radio will need a task of its own, on the other core. */
 #include "bridge_network.h"
 #include "devices.h"
+#include "network.h"
 
 #include "bootloader_random.h"
 #include "esp_log.h"
@@ -21,18 +22,20 @@ static uint32_t now_ms(void) {
 
 void app_main(void) {
     /* Without Wi-Fi or Bluetooth running, the random numbers are good only with
-     * this noise source on. To be turned off before either starts. */
+     * this noise source on. network_wifi.c turns it off before Wi-Fi starts. */
     bootloader_random_enable();
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
     bridge_flash_boot(true);
     bridge_boot();
+    network_start();
     ESP_LOGI("bridge", "started");
 
     uint32_t minute = now_ms();
     for (;;) {
         uint32_t now = now_ms();
         devices_poll(now);
+        network_poll(now);
         bridge_uplink_poll(now);
         bridge_poll(now);
         if (bridge_flash_is_due(now)) {
