@@ -1,0 +1,11 @@
+menu "Bridge"
+
+    config BRIDGE_PRETEND_DEVICES
+        bool "Pretend devices, for the emulator"
+        default n
+        help
+            In place of a radio: a few made-up devices send messages, and the
+            log says what became of them. For test_emulator.sh. Never for a
+            board that is to run a home.
+
+endmenu

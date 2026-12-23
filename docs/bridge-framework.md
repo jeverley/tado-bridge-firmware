@@ -1,6 +1,6 @@
 # The bridge framework, for this firmware and an ESP32
 
-Design, 2026-12-22. Steps 1 and 2 are built: what the board provides and the calls below are in the code, and the files are in `bridge/` ("Steps"). The aim is one copy of the bridge framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `bridge.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
+Design, 2026-12-22. Steps 1 to 4 are built: what the board provides and the calls below are in the code, and the files are in `bridge/` ("Steps"). The aim is one copy of the bridge framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `bridge.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. Statements about our own code were read from the code on the day above.
 
@@ -53,7 +53,7 @@ flowchart TB
 
 ```text
 bridge/
-  CMakeLists.txt        step 4: a component under ESP-IDF
+  CMakeLists.txt        a component under ESP-IDF
   LICENSE, NOTICE       step 5
   include/
     bridge.h            what HomeKit, Matter or a page uses
@@ -89,7 +89,7 @@ bridge/
     snapshot            saving and restoring the model
     schedule_store      weekly schedules
   status/               status_page
-  tests/                step 4: the host tests, with a board made of plain RAM
+  tests/                step 5: the host tests, with a board made of plain RAM
   docs/                 step 5: bridge.md, schedules.md, the shared part of coordinator.md
 ```
 
@@ -229,7 +229,9 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 
 ## On an ESP32
 
-- **Storage.** A raw data partition of 144 KB (36 units), not NVS: the records already survive a power cut, and the partition calls match the five functions one for one **[I]**. The partition must not be encrypted, as an erased byte would then not read 0xFF **[I]**. The schedules hold no secret.
+A first board is in [`boards/esp32s3/`](../boards/esp32s3/README.md), with storage and no radio, run in Espressif's emulator (2026-12-23).
+
+- **Storage.** A raw data partition of 144 KB (36 units), not NVS: the records already survive a power cut, and the partition calls match the five functions one for one. What was kept is there after a restart in the emulator. The partition must not be encrypted, as an erased byte would then not read 0xFF **[I]**. The schedules hold no secret.
 - **Radio.** freedo runs an ESP32 with a CC1101, near relative of our CC110L, against tado devices **[D]** (`freedo/firmware/cc1101_bridge/cc1101_bridge.ino`; `radio-runtime.md`). There the ESP32 is only the radio and a computer runs the logic, on two cores with the radio on one. All of it on one ESP32, beside Wi-Fi, is not shown by any repository we have.
 - **Protocol files.** `src/mac.c`, `ccm.c`, `lowpan.c`, `csl.c`, `relay.c` and others are derived from freedo (Apache-2.0, `THIRD_PARTY_NOTICES.md`). A second library could hold them later, once the ESP32's radio shows what really is common.
 - **Time, network, updates.** ESP-IDF's own.
@@ -270,7 +272,7 @@ bool bridge_server_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint
 - **What is checked.** `test_bridge` passes 4,000 messages each way, of any bytes and every length up to the longest. `test_link` compares the datagrams on air with those of the server's whole frame, and `test_ws_send` the bytes to the server. `test_session` runs the session itself against a scripted server.
 - **Only without the coordinator, so far.** An image has a server or the coordinator. Choosing while running needs both in one image, so it suits an ESP32 better than the 448 KB here.
 
-Later, a repository of its own would have the framework in `bridge/`, and beside it `protocols/` (HomeKit, Matter), `servers/` (tado, tanoclo: sign-in, TLS, WebSocket) and `boards/` (STM32, ESP32).
+Later, a repository of its own would have the framework in `bridge/`, and beside it `protocols/` (HomeKit, Matter), `servers/` (tado, tanoclo: sign-in, TLS, WebSocket) and `boards/` (STM32, and the ESP32-S3 that is there now).
 
 ## Licences
 
@@ -281,7 +283,7 @@ This repository's MIT licence and copyright notice go with the files. `bridge/mo
 1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `bridge_network.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_bridge.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
 2. **Move the files. Built 2026-12-22 [V host].** Into `bridge/` as renames, with only the includes and the build files changed, so that the history follows them. The firmware's include path has only `bridge/include/`, so it cannot use what is behind it. The framework builds without `src/`. Not run on hardware.
 3. **Relay through the framework. Built 2026-12-22 [V host].** At first in images that had the framework, since 2026-12-23 in every image ("A server"). Not run on hardware.
-4. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
+4. **Build it under ESP-IDF. Built 2026-12-23, run in an emulator only.** `bridge/CMakeLists.txt` makes it a component, and `boards/esp32s3/` is a first board, with real storage and no radio. No file of the framework had to change. Its own test, `test_bridge.c`, passes on the ESP32-S3's processor with a server and without. The tests stay in `tests/host/` until step 5.
 5. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
 After step 2 the files were sorted into the layout above, with no change in what they do or keep (2026-12-22) **[V host]**. A second review compared the code before and after and found the same three images safe to flash. The whole then took the name "bridge framework", before that "local framework", as names only.

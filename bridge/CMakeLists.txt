@@ -1,0 +1,28 @@
+# The bridge framework as an ESP-IDF component (docs/bridge-framework.md). The
+# project that uses it sets, before project():
+#   BRIDGE_COORDINATOR  1: no server, the framework runs the home; 0: a server does
+#   BRIDGE_SEND         1: commands and schedules are sent; 0: only logged
+# and has a component that provides include/board_interface.h. The IB01's own
+# build lists these files itself (cmake/CMakeLists.txt).
+idf_build_get_property(coordinator BRIDGE_COORDINATOR)
+idf_build_get_property(send BRIDGE_SEND)
+
+set(srcs
+    core/coap.c core/members.c core/relay.c core/manage.c
+    bridge.c bridge_configure.c bridge_network.c command.c
+    model/device.c model/device_slot.c model/system.c model/zone.c
+    messaging/exchange.c
+    storage/kvs.c storage/snapshot.c
+    status/status_page.c)
+if(coordinator)
+    list(APPEND srcs
+        coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
+        coordinator/utc_clock.c coordinator/zone_config.c
+        storage/schedule_store.c)
+else()
+    list(APPEND srcs core/uplink_hold.c)
+endif()
+
+idf_component_register(SRCS ${srcs} INCLUDE_DIRS include PRIV_INCLUDE_DIRS .)
+target_compile_definitions(${COMPONENT_LIB} PUBLIC
+    BRIDGE_COORDINATOR=${coordinator} BRIDGE_SEND=${send})

@@ -26,7 +26,8 @@ The blue boxes are the interfaces. HomeKit uses the manage interface for its ser
 | The manage interface for more than one caller, with HomeKit, the status page and the update tool on it | Built, step 4 |
 | A separate safety review, before anything is flashed | Done, step 5 |
 | A first run on a bridge | Next |
-| Matter, and an ESP32 behind the board interface | Later |
+| An ESP32-S3 behind the board interface | Begun: storage and the framework run in an emulator, with no radio or network yet ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
+| Matter | Later |
 
 ### The parts
 

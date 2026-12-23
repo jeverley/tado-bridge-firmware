@@ -95,7 +95,7 @@
 
 <rect x="25" y="849" width="770" height="64" fill="none" stroke="var(--ink)" stroke-width="2"/>
 <text x="410.0" y="877" text-anchor="middle" font-weight="600" font-size="18">Firmware</text>
-<text x="410.0" y="898" text-anchor="middle">radio, pairing, flash, network: this bridge now, an ESP32 later</text>
+<text x="410.0" y="898" text-anchor="middle">radio, pairing, flash, network: on this bridge or an ESP32-S3</text>
 <path d="M410,917V971" fill="none" stroke="var(--ink)" stroke-width="2" marker-end="url(#a)" marker-start="url(#a)"/>
 
 <text x="420" y="949" text-anchor="start">radio</text>

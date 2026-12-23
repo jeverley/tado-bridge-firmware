@@ -41,5 +41,10 @@ board='(board_interface|radio(_[a-z]+)?|link|csl(_[a-z]+)?|cc110l|mac|lowpan|txg
 found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"($board)" "$root/src/server")
 [ -z "$found" ] || { echo "check_layers: src/server may use the bridge only through the framework:"
     echo "$found"; fail=1; }
+# The ESP-IDF component has every file of the framework.
+for f in $(cd "$root/bridge" && find . -name '*.c' | sed 's|^\./||'); do
+    grep -qE "(^|[ (])$f([ )]|\$)" "$root/bridge/CMakeLists.txt" \
+        || { echo "check_layers: bridge/CMakeLists.txt leaves out $f"; fail=1; }
+done
 [ "$fail" = 0 ] && echo "check_layers: the layers hold"
 exit "$fail"

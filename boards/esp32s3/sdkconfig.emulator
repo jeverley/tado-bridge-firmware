@@ -1,0 +1,2 @@
+# For test_emulator.sh alone.
+CONFIG_BRIDGE_PRETEND_DEVICES=y
