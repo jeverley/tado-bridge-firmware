@@ -12,6 +12,70 @@ Status tags: **[V]** seen on hardware, **[D]** stated in a repo, **[I]** our own
 - **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. The framework reports what the devices say and carries out commands.
 - **Two documents can do harm** if served wrong: the wall thermostat's (it can stop the boiler interface) and any valve's (each new one homes the motor). Both have rules of their own below.
 
+## Next: the bridge decides
+
+**Agreed in principle (fork owner, 2026-12-23), not built.** With no server the bridge is the authority on how the home is set up. The code up to `18156f7` works out what a server had decided and refuses an edit until it knows. That is the wrong way round, and this section replaces it. Where it differs from the rest of this document, this section is the target.
+
+```mermaid
+flowchart LR
+  O[Owner, through an app] -->|settings| B[Bridge: holds the home's set-up]
+  T[What was seen of a server's set-up] -.->|first values, once| B
+  B -->|documents| D[Devices]
+  D -->|readings, and what they have read| B
+```
+
+### What the bridge holds
+
+| Setting | Who sets it | First value | If nothing is set |
+| :--- | :--- | :--- | :--- |
+| The device that drives the boiler, or none | Owner | The one seen doing it | None: valves still follow target and schedule |
+| Its boiler connection, `015d` | The device's own report, else the owner from a list | What was seen | Never guessed. See "The one fact" |
+| Maximum water temperature, `2040` | Owner, 30 to 75 C in whole degrees | What was seen | No `2040` is sent. A wall thermostat then keeps to the boiler's own limit, or 70 C (`:1892-1896`) **[D]** |
+| Each zone's controller, or none | Owner | What was seen | The device that drives the boiler |
+| What switches the hot water, and what it is controlled from | Owner | What was seen | None |
+| Each zone's devices and measuring device | Owner | What was seen | As today |
+| Each device's temperature offset | Owner | What was seen | To settle, below |
+
+- **A first value is taken once.** After that the bridge's setting stands, and no message from a device changes it. If a device reports something else, it is told again and the difference is shown.
+- **Settings name a device by its identifier,** not by its slot. If the device list loses it, the setting stays, and the owner can choose another device or none at any time.
+- **Taking over changes nothing by itself.** Devices keep the documents they have until the owner changes something. This rule stays from "Adopting a network".
+
+### The one fact
+
+`015d` says how the thermostat or receiver is wired to the boiler. It is a fact, not a choice. A new document without it stops the boiler interface, and a wrong one makes a wall thermostat rewrite its interface chip, until it gets a right one (`:635-675`) **[D]**. A wall thermostat reports it in `hvac/codes`, with no server too.
+
+While it is not known, **the rooms can still be changed**. Only the document of the device that drives the boiler is held back, as freedo does (`docs/API.md`, "Interface module id") **[D]**: it goes on with the one it has. The owner is told that the boiler still follows the old set-up.
+
+### What goes
+
+- Learning which zones are heated from rounds of reads, and the rule that an unknown zone counts as heated.
+- Waiting for a heat source that was lost (`HAS_SOURCE`, `source_is_lost()`). A review found that it can refuse every edit for good.
+- Refusing edits because the circuit, the hot water, the heat source or `015d` is not known.
+- Taking whichever device last spoke of the boiler as the one that drives it.
+
+### What stays, and what to fix with it
+
+A review of `18156f7` found these. None can be reached in an image yet, but for the last:
+
+1. **A change counts as read too early.** `bridge_device_is_due()` turns false after a restart, and when only the circuit's document was read. It must stay true until the device has read its own document since the change. It says that a device has read a change, never that it acts on it.
+2. **Removals are tested in the wrong order.** In the bridge a removed device already counts as gone when `zone_config_device_drop()` runs. The tests must do the same. Because of this, removing the hot water's control device does not make the one that switches it due.
+3. **Removal effects** must also be right while the device that drives the boiler is missing.
+4. **An offset can be set for a receiver,** which has none.
+5. **A receiver that was reset gets this bridge's document at once,** with no edit, once enough is known. This is live in the images with no server. The owner must know it before a first run.
+
+### To settle
+
+1. **Two devices that could drive the boiler.** Once the owner says which one does, the other only measures. tanoclo gives such a thermostat role `09`, or `03` (`lib/db-zones/state.js`) **[D]**. No capture was seen.
+2. **An offset that was never seen,** which only happens with a wireless sensor. Writing 0 could clear one set in the tado app. Proposed: take 0, and tell the owner to check it.
+3. **Whether a receiver takes these documents.** No capture has a receiver's own **[I]**. The owner must be there for the first change, able to switch the receiver off.
+
+### Order of work
+
+1. The settings, their record and the interface functions, with host tests.
+2. The documents made from the settings, and the learning code removed.
+3. The fixes above.
+4. The host tests, all images, the radio timing comparison, then a separate `fw-reviewer` review. Ask it first whether the design holds, then for faults.
+
 ## What moves into the bridge
 
 ```mermaid
@@ -203,7 +267,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | `bridge_device_removal_effects_get` | What removing a device does beside it |
 | `bridge_device_remove` | Takes a device out of the home ("Removing a device") |
 
-- **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
+- **Refused until known** (to go, see "Next: the bridge decides")**.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
 - **The wall thermostat that drives the boiler** has a record for every zone, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit reaches it, and the boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
 - **A wireless receiver is the same to the bridge as a wall thermostat that drives the boiler** (fork owner, 2026-12-23): both switch the boiler when a zone calls for heat. It gets the same documents, as tanoclo gives it ("The wireless receiver"), but is in no zone and has no offset. **Not proven [I]:** no capture has a receiver's own. If it does not take them, it goes on with the old setup, and the boiler could stay on or a room get no heat. `bridge_device_is_due()` tells whether it has read what it was told, and the status page shows it. The first change in a home is tried with its owner there.
 - **Not with two devices that could drive the boiler,** as a second wall thermostat, one that only measures, or a wall thermostat beside a receiver. Which does what is not known, nor the documents of one that only measures.
