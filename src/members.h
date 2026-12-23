@@ -1,14 +1,13 @@
 #ifndef MEMBERS_H
 #define MEMBERS_H
 
-/* The devices of our network, and the check every downlink for a device
- * passes before it reaches the radio task's queue, in both server modes
- * (owner decision 2, 2026-12-10, for tado mode, P8.1 stage 2, #46; owner
- * decision 2026-12-10 "relay filter" for tanoclo mode too;
- * docs/design.md "Downlinks to our own network only"). Hardware
- * independent, tested on the host in both modes (tests/host/test_members.c,
- * built as test_members and test_members_tado); src/server/session.c uses it in
- * the net task.
+/* The devices of our network, against which every message to a device is
+ * checked before it reaches the radio task's queue, with any server and with
+ * none (owner decision 2, 2026-12-10, for tado mode, P8.1 stage 2, #46; owner
+ * decision 2026-12-10 "relay filter" for tanoclo mode too; docs/design.md
+ * "Downlinks to our own network only"). Hardware independent, tested on the
+ * host (tests/host/test_members.c). src/board/devices.h has the net task's
+ * table and the check.
  *
  * A downlink for a device is relayed only if that device is one of our
  * network, which the bridge knows only by evidence of this boot: it sent
@@ -21,20 +20,13 @@
  * device listed before a restart is ours at once; without the list (a
  * device first heard less than DEVLIST_GAP_MS before the restart, a full
  * list, no flash) it is not ours again until its next uplink (the spare
- * reports about every 12 min [I], src/server/report.h).
- *
- * In tado mode the check also refuses firmware first (src/server/cloud_guard.h
- * rule 1), so that no device, ours or not, gets one; tanoclo mode has no
- * firmware rule here (tanoclo's proxy filters firmware itself,
- * tanoclo/ws-server/lib/proxy-manager.js:274-306). */
-
-#include "coap.h"
+ * reports about every 12 min [I], src/server/report.h). */
 
 #include <stdbool.h>
 #include <stdint.h>
 
 /* As many as the relay keeps (RELAY_PEERS, the owner's 64 devices,
- * docs/any-device-plan.md); src/server/session.c checks they agree. */
+ * docs/any-device-plan.md); src/board/devices.c checks they agree. */
 #define MEMBERS_MAX 64u
 
 /* used[]: 0 for a free entry, else MEMBER_USED, with MEMBER_NEIGHBOUR while
@@ -80,18 +72,5 @@ bool members_has(const struct members *s, const uint8_t ipv6[16]);
 bool     members_heard_neighbour(struct members *s, const uint8_t ipv6[16], uint32_t now_ms);
 bool     members_expire(struct members *s, uint32_t max_ms, uint32_t now_ms);
 unsigned members_neighbours(const struct members *s);
-
-enum members_down {
-    MEMBERS_DOWN_RELAY,    /* to the radio task's queue */
-    MEMBERS_DOWN_FIRMWARE, /* tado mode only: a firmware path, not relayed */
-    MEMBERS_DOWN_NOT_OURS, /* the device is not one of our network: not relayed */
-};
-
-/* A downlink frame from the server for the device at ipv6 (the caller has
- * already found it a device address, not ours) carrying m. Tado mode
- * (SERVER_MODE_TADO, src/server_mode.h): firmware first
- * (cloud_guard_fw_path()), then membership. Tanoclo mode: membership only. */
-enum members_down
-members_downlink(const struct members *s, const uint8_t ipv6[16], const struct coap_msg *m);
 
 #endif

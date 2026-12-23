@@ -77,7 +77,7 @@
  *     a major stock never uses (stock: 60 and 92); 0x0035/0x0036 our
  *     candidate slot and 0x0039/0x003c our previous slot (the same
  *     external addresses as stock's two slots), 0 and 0 when the slot holds
- *     no valid header; the status bits as report_fw_from() sets them;
+ *     no valid header; the status bits as image_report_from() sets them;
  *     0x0210 our build id (src/build_id.h); 0x0180 from RCC_CSR as stock.
  *     Not sent before the update task has read the boot state and the
  *     slot headers (report_fw.known).
@@ -94,7 +94,7 @@
  *     The answer's ETag goes back to the caller (report_out.etag_do), which
  *     stores it; the TLVs only to the log.
  *   - One report in flight at a time, retransmitted as RFC 7252 4.2 (the
- *     joiner report's schedule, src/pair_found.h); any answer ends it, a
+ *     joiner report's schedule, src/server/joiner_report.h); any answer ends it, a
  *     refusal included (logged); after 5 unanswered sends it is given up.
  *     A session's end drops the report in flight; what was due stays due.
  *
@@ -119,10 +119,8 @@
 
 #include "coap.h"
 #include "config_get.h"
+#include "joiner_report.h"
 #include "members.h"
-#include "pair_found.h"
-
-struct fwupd_info; /* src/fwupd.h */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -213,7 +211,8 @@ enum report_etag {
     REPORT_ETAG_CLEAR, /* the server refused with a 4.xx other than 4.01 */
 };
 
-/* The fields of fw/state but 0x01a0 and 0x014c (report_fw_from()). */
+/* The fields of fw/state but 0x01a0 and 0x014c (on this bridge image_report_from(),
+ * src/board/image_report.h). */
 struct report_fw {
     bool     known; /* the update task has read the boot state and the slot headers */
     uint16_t run_ver, cand_ver, prev_ver;
@@ -258,17 +257,17 @@ struct report {
     struct config_get cfg;
 
     /* The report in flight (or, for neighbors, the transfer). */
-    enum report_kind     kind;
-    struct pair_found_tx tx;
-    uint32_t             value;
-    unsigned             nbrs;
-    uint8_t              token[REPORT_TOKEN_LEN];
-    uint8_t              payload[REPORT_NBR_PAYLOAD_MAX];
-    size_t               plen;
-    uint32_t             block;
-    bool                 next_block; /* the 2.31 came: the next block is due */
-    uint8_t              msg[REPORT_COAP_MAX];
-    size_t               msg_len;
+    enum report_kind        kind;
+    struct joiner_report_tx tx;
+    uint32_t                value;
+    unsigned                nbrs;
+    uint8_t                 token[REPORT_TOKEN_LEN];
+    uint8_t                 payload[REPORT_NBR_PAYLOAD_MAX];
+    size_t                  plen;
+    uint32_t                block;
+    bool                    next_block; /* the 2.31 came: the next block is due */
+    uint8_t                 msg[REPORT_COAP_MAX];
+    size_t                  msg_len;
 };
 
 /* What a poll or an answer did, for the caller's log line. */
@@ -309,8 +308,8 @@ void report_heard(struct report *r, const uint8_t ipv6[16], uint32_t now_ms);
 void report_pairing(struct report *r, bool open);
 /* The session became ready (after the login), or ended. */
 void report_session(struct report *r, bool ready, uint32_t now_ms);
-/* The fw/state fields now (report_fw_from()); a change of a known one
- * makes fw/state due. */
+/* The fw/state fields now (on this bridge image_report_from(), src/board/image_report.h); a change
+ * of a known one makes fw/state due. */
 void report_fw(struct report *r, const struct report_fw *f);
 
 /* The bytes and context of the next request. */
@@ -374,25 +373,6 @@ size_t report_build(uint8_t       *out,
  * fw_version (256.0 for 0, 256.63 for 63, 257.0 for 64), 0x7fff
  * (511.63) above 16383, so the word stays positive as an int16. */
 uint16_t report_fw_version(uint32_t fw_version);
-
-/* The fw/state fields from the update task's status (src/fwupd.h), the
- * build id (REPORT_FW_BUILD_LEN characters) and the reset code
- * (watchdog_stock_reset_code()). Our status bits [I]:
- *   running (0x003b): image and active always; confirmed unless it is the
- *     candidate under test (boot state TESTING; no boot state, or any other,
- *     counts as confirmed): 14 confirmed, 6 under test.
- *   a slot (0x0036, 0x003c): 0 without a valid header; else image, plus
- *     confirmed if its image is the running one and that is confirmed, or
- *     the boot state's previous image (it ran, not under test, when it was
- *     saved), or its candidate in state CONFIRMED; plus pending if it is the
- *     candidate of boot state PENDING (installed at the next boot). Never
- *     active: a slot holds a copy, the image runs from internal flash (stock
- *     reported 10 for both its slots, one of them its running image's
- *     source, capture A [V]). */
-void report_fw_from(struct report_fw        *f,
-                    const struct fwupd_info *in,
-                    const char               build[REPORT_FW_BUILD_LEN],
-                    uint8_t                  reset);
 
 /* The fw/state payload, in stock's order; 0x014c = 1 if first. Its length. */
 size_t report_fw_payload(const struct report_fw *f, bool first, uint8_t out[REPORT_FW_PAYLOAD_MAX]);

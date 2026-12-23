@@ -6,7 +6,7 @@
  * (src/server/session.c relay_uplinks(); tests/host/test_uplink_hold.c).
  *
  * Why: tanoclo refuses a device's auth request that comes before the
- * device's joiner report (POST found, src/pair_found.h; docs/server-api.md
+ * device's joiner report (POST found, src/server/joiner_report.h; docs/server-api.md
  * "Joiner report"), so a joiner's uplinks wait while its report's first
  * copy has not been sent (the caller says which devices, held()).
  *
@@ -18,7 +18,7 @@
  * ones go into the hold behind them. Every uplink is held at most
  * UPLINK_HOLD_MS, counted from when it first waited, then it goes whether
  * or not the report went (the server may be silent for up to 93 s per
- * copy, src/pair_found.h, and the auth request then simply comes first,
+ * copy, src/server/joiner_report.h, and the auth request then simply comes first,
  * as before #41). If the hold has no room for the next uplink of a held
  * device, that one waits at the queue's head, and every uplink behind it
  * with it, again at most UPLINK_HOLD_MS. So no uplink waits more than

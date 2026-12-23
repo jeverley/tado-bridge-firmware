@@ -1,11 +1,5 @@
-/* The devices of our network and the downlink check, both server modes.
- * See members.h. */
+/* The devices of our network. See members.h. */
 #include "members.h"
-
-#include "server_mode.h"
-#if SERVER_MODE_TADO
-#include "server/cloud_guard.h"
-#endif
 
 #include <string.h>
 
@@ -100,16 +94,4 @@ unsigned members_neighbours(const struct members *s) {
 
 bool members_has(const struct members *s, const uint8_t ipv6[16]) {
     return link_local(ipv6) && find(s, ipv6 + 8) >= 0;
-}
-
-enum members_down
-members_downlink(const struct members *s, const uint8_t ipv6[16], const struct coap_msg *m) {
-#if SERVER_MODE_TADO
-    if (cloud_guard_fw_path(m)) {
-        return MEMBERS_DOWN_FIRMWARE;
-    }
-#else
-    (void)m;
-#endif
-    return members_has(s, ipv6) ? MEMBERS_DOWN_RELAY : MEMBERS_DOWN_NOT_OURS;
 }

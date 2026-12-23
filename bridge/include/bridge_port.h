@@ -3,8 +3,8 @@
 
 /* What a board provides to the bridge framework (docs/bridge-framework.md):
  * these functions and nothing else. On this bridge they are in
- * src/board/port_flash.c, src/board/port.c, src/server/session.c (with no
- * server src/board/coord_port.c) and src/status/status_tcp.c.
+ * src/board/port_flash.c, src/board/port.c, src/board/devices.c and
+ * src/status/status_tcp.c.
  *
  * "The framework's task" is the one that calls all of bridge_network.h but its
  * flash part (net on the bridge); "the flash's task" calls that part (radio

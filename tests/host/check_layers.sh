@@ -20,11 +20,11 @@ refuse "the status page may use only bridge/include" "$root/bridge/status" "$ins
 for part in model messaging storage; do
     refuse "$part may not use the coordinator" "$root/bridge/$part" "$coordinator"
 done
-# The server's connection (src/server) uses the radio's code in session.c alone.
-radio='(radio(_[a-z]+)?|link|csl(_[a-z]+)?|cc110l|mac|lowpan|txgate|network)\.h'
-found=$(grep -rnE --include='*.[ch]' --exclude=session.c \
-    "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"$radio" "$root/src/server")
-[ -z "$found" ] || { echo "check_layers: in src/server only session.c may use the radio's code:"
+# The server's connection (src/server) reaches the bridge through
+# server_port.h alone: not its radio, update task or board.
+board='(radio(_[a-z]+)?|link|csl(_[a-z]+)?|cc110l|mac|lowpan|txgate|network|pair|pair_found|devlist|identity|board|fault_led|fwupd_task|watchdog|build_id|bridge_port)\.h|board/'
+found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"($board)" "$root/src/server")
+[ -z "$found" ] || { echo "check_layers: src/server may use the bridge only through server_port.h:"
     echo "$found"; fail=1; }
 [ "$fail" = 0 ] && echo "check_layers: the layers hold"
 exit "$fail"

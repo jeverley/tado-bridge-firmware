@@ -10,6 +10,7 @@
 #include "icmp6.h"
 #include "lowpan.h"
 #include "pair.h"
+#include "coap.h"
 #include "pair_found.h"
 #include "relay.h"
 #include "txgate.h"
@@ -225,6 +226,13 @@ uplink_frame(uint8_t *f, uint8_t seq, const uint8_t *to, const uint8_t *coap, si
     uint8_t dg[LOWPAN_FRAME_MAX];
     size_t  dl = lowpan_build_udp_ll(dg, sizeof dg, dev, to, 40001, 5683, coap, n);
     return mac_build_data(&key, f, MAC_FRAME_MAX, false, seq, to, dev, seq, dg, dl);
+}
+
+/* A server's frame, as the net task hands it on. */
+static bool downlink_put(const uint8_t *msg, size_t len) {
+    struct relay_frame f;
+    CHECK(relay_frame_parse(msg, len, &f));
+    return link_message_put(f.ipv6, f.port, f.coap, f.coap_len);
 }
 
 static size_t downlink_msg(uint8_t *msg, const uint8_t *coap, size_t n) {
@@ -1652,7 +1660,7 @@ static void test_review65_link(uint32_t *now_ms) {
     relay_frame_header(msg, ip, 0, sizeof ans);
     msg[1] = (uint8_t)RELAY_DIR_DOWN;
     memcpy(msg + RELAY_HDR_LEN, ans, sizeof ans);
-    CHECK(link_downlink_put(msg, RELAY_HDR_LEN + sizeof ans));
+    CHECK(downlink_put(msg, RELAY_HDR_LEN + sizeof ans));
     n_data_log = 0;
     run_ms(now_ms, 3000);
     struct lowpan_udp u;
@@ -1841,8 +1849,8 @@ static void test_tx_kinds(uint32_t *now_ms) {
     auto_ack    = dev;
     n_rep       = 0; /* the log holds 256 */
     unsigned r0 = 0;
-    CHECK(link_downlink_put(msg, downlink_msg(msg, req, sizeof req)));
-    CHECK(link_downlink_put(msg, downlink_msg(msg, ans, sizeof ans)));
+    CHECK(downlink_put(msg, downlink_msg(msg, req, sizeof req)));
+    CHECK(downlink_put(msg, downlink_msg(msg, ans, sizeof ans)));
     run_ms(now_ms, 5000);
     size_t n = mac_build_broadcast(&key, f, sizeof f, false, 0x71, dev, 0x7001, rs, sizeof rs);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
@@ -1900,11 +1908,10 @@ static size_t dgram_sent(const uint8_t *dst, uint8_t *out) {
     return 0;
 }
 
-/* What the framework hands on in parts goes on air as the server's whole
- * frame does: the same datagram, ports included. */
+/* Messages of every size and kind get on the air whole. */
 static void test_message_parts(uint32_t *now_ms) {
-    static uint8_t        coap[RELAY_COAP_MAX + 1u], msg[RELAY_MSG_MAX];
-    static uint8_t        a[LOWPAN_PKT_MAX], b[LOWPAN_PKT_MAX];
+    static uint8_t        coap[RELAY_COAP_MAX + 1u];
+    static uint8_t        a[LOWPAN_PKT_MAX];
     static const uint16_t ports[] = {0, 5683, 1234};
     static const size_t   lens[]  = {4, 60, 96, 97, 155, 400};
     uint8_t               ip[16];
@@ -1921,20 +1928,12 @@ static void test_message_parts(uint32_t *now_ms) {
         const uint16_t port = ports[k / 6u % 3u];
         coap[0]             = 0x40;
         coap[1]             = k < 18u ? 0x03 : 0x44; /* a request, then an answer */
-        size_t m            = downlink_msg(msg, coap, n);
-        msg[20]             = 4; /* as tanoclo sends them */
-        msg[22]             = (uint8_t)(port >> 8);
-        msg[23]             = (uint8_t)port;
         n_data_log          = 0;
-        CHECK(link_downlink_put(msg, m));
-        run_ms(now_ms, 4000);
-        const size_t an = dgram_sent(dev, a);
-        n_data_log      = 0;
         CHECK(link_message_put(ip, port, coap, n));
         run_ms(now_ms, 4000);
+        const size_t an = dgram_sent(dev, a);
         CHECK(an > n);
-        CHECK_EQ(dgram_sent(dev, b), an);
-        CHECK_MEM(a, b, an);
+        CHECK_MEM(a + an - n, coap, n);
     }
     CHECK(!link_message_put(ip, 0, coap, RELAY_COAP_MAX + 1u));
     auto_ack = NULL;
@@ -2490,7 +2489,7 @@ int main(void) {
     CHECK_EQ(link_on_frame(f, n, true, now_us, now_ms), LINK_RX_NO_KEY);
     CHECK_EQ(link_uplink_peek(out, sizeof out), 0);
     size_t m = downlink_msg(msg, coap, sizeof coap);
-    CHECK(link_downlink_put(msg, m));
+    CHECK(downlink_put(msg, m));
     run_ms(&now_ms, 3000);
     CHECK_EQ(link_stats()->down_refused, 1);
     CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL);
@@ -2574,7 +2573,7 @@ int main(void) {
 
     /* A server message becomes a job and goes out: a train, then the frame. */
     m = downlink_msg(msg, coap, sizeof coap);
-    CHECK(link_downlink_put(msg, m));
+    CHECK(downlink_put(msg, m));
     link_poll(now_ms, 0);
     CHECK_EQ(link_stats()->down_queued, 1);
     CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL - 1);
@@ -2582,7 +2581,7 @@ int main(void) {
     CHECK(n_wake > 20);
     /* More than the job pool holds: the rest waits in the queue, in order. */
     for (unsigned i = 0; i < CSL_JOB_POOL + 8u; i++) {
-        CHECK(link_downlink_put(msg, m));
+        CHECK(downlink_put(msg, m));
     }
     link_poll(now_ms, 0);
     CHECK_EQ(csl_free_jobs(), 0);

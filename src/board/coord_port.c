@@ -16,15 +16,13 @@
 
 #include "board.h"
 #include "bridge_network.h"
-#include "bridge_port.h"
-#include "devlist.h"
+#include "devices.h"
 #include "fault_led.h"
 #include "identity.h"
 #include "link.h"
 #include "log.h"
 #include "members.h"
 #include "pair_found.h"
-#include "radio.h"
 #include "relay.h"
 #include "rng.h"
 #include "server_mode.h"
@@ -50,9 +48,8 @@
 #define UPLINKS_PER_PASS 16u
 #define NTP_PORT         123u
 
-static struct members members;
-static uint8_t        up_msg[RELAY_MSG_MAX];
-static bool           ready; /* an identity, and the network is up */
+static uint8_t up_msg[RELAY_MSG_MAX];
+static bool    ready; /* an identity, and the network is up */
 
 static uint32_t now_ms(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -66,19 +63,6 @@ bool session_unix_time(uint32_t *now) {
     return bridge_clock_get(now_ms(), now);
 }
 
-/* --- To the devices ----------------------------------------------------------- */
-/* As the session's: only to a device of our network (src/members.h). */
-bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
-    struct coap_msg m;
-    uint8_t         ipv6[16] = {0xFE, 0x80};
-    memcpy(ipv6 + 8, iid, 8);
-    if (!coap_parse(coap, len, &m) || members_downlink(&members, ipv6, &m) != MEMBERS_DOWN_RELAY) {
-        return false;
-    }
-    bool queued = link_message_put(ipv6, udp_port, coap, len);
-    radio_notify_link();
-    return queued;
-}
 /* --- From the devices --------------------------------------------------------- */
 static void take(const uint8_t *msg, size_t n) {
     if (n < FRAME_HDR) {
@@ -86,7 +70,7 @@ static void take(const uint8_t *msg, size_t n) {
     }
     size_t cl = (size_t)(msg[26] << 8 | msg[27]);
     /* It opened under our network key: a device of our network. */
-    members_heard(&members, msg + 3, now_ms());
+    members_heard(devices(now_ms()), msg + 3, now_ms());
     if (cl > n - FRAME_HDR) {
         LOG("coord: a device's message is cut short (%u bytes)", (unsigned)cl);
         return;
@@ -100,30 +84,10 @@ static void take(const uint8_t *msg, size_t n) {
 static void joiners(void) {
     struct pair_found_report r;
     while (pair_found_peek(&r)) {
-        members_heard(&members, r.ipv6, now_ms());
+        members_heard(devices(now_ms()), r.ipv6, now_ms());
         mbedtls_platform_zeroize(&r, sizeof r); /* holds the network key */
         pair_found_pop();
         LOG("coord: a device has paired");
-    }
-}
-
-/* As the session's: the device list's devices are ours from the start. */
-static void members_from_list(void) {
-    static bool done;
-    if (done || !devlist_ready()) {
-        return;
-    }
-    done = true;
-    for (unsigned i = 0; i < devlist_count(); i++) {
-        uint8_t ll[16] = {0xFE, 0x80};
-        bool    ok     = false;
-        /* The radio task may append meanwhile (higher priority): ask again. */
-        for (unsigned t = 0; t < 4u && !ok; t++) {
-            ok = devlist_entry(i, ll + 8);
-        }
-        if (ok) {
-            members_heard(&members, ll, now_ms());
-        }
     }
 }
 
@@ -254,7 +218,6 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
         board_led(LED_POWER, fault_led_on(FAULT_IDENTITY, now_ms())); /* as src/server/session.c */
         return;
     }
-    members_from_list();
     joiners();
     for (unsigned i = 0; i < UPLINKS_PER_PASS; i++) {
         size_t n = link_uplink_peek(up_msg, sizeof up_msg);

@@ -10,6 +10,7 @@
  * buildAckWithOptions() with Block1 echoed, as sendCoAPAck() sends them. */
 #include "server/report.h"
 
+#include "board/image_report.h"
 #include "fwupd.h"
 #include "test.h"
 
@@ -714,14 +715,14 @@ static void test_fw_from(void) {
     memcpy(in.run_id, ida, 16);
     in.run_fw = 3;
     /* Not known until both the boot state and the slots are read. */
-    report_fw_from(&f, &in, "abc1234", 4);
+    image_report_from(&f, &in, "abc1234", 4);
     CHECK(!f.known);
     in.boot_read = true;
-    report_fw_from(&f, &in, "abc1234", 4);
+    image_report_from(&f, &in, "abc1234", 4);
     CHECK(!f.known);
     in.slots_read = true;
     /* Flashed over SWD: no boot state, both slots empty. */
-    report_fw_from(&f, &in, "abc1234", 4);
+    image_report_from(&f, &in, "abc1234", 4);
     CHECK(f.known);
     CHECK_EQ(f.run_ver, 0x4003);
     CHECK_EQ(f.run_st, 14);
@@ -738,7 +739,7 @@ static void test_fw_from(void) {
     memcpy(in.slot[FWUPD_SLOT_CAND].id, ida, 16);
     in.slot[FWUPD_SLOT_PREV] = (struct fwupd_slot){.valid = true, .fw_version = 2};
     memcpy(in.slot[FWUPD_SLOT_PREV].id, idb, 16);
-    report_fw_from(&f, &in, "abc1234", 2);
+    image_report_from(&f, &in, "abc1234", 2);
     CHECK_EQ(f.run_st, 6);
     CHECK_EQ(f.cand_ver, 0x4003);
     CHECK_EQ(f.cand_st, 2);
@@ -748,7 +749,7 @@ static void test_fw_from(void) {
     /* Confirmed: 14, 10, 10. */
     in.testing    = false;
     in.boot.state = FWIMG_BOOT_CONFIRMED;
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_report_from(&f, &in, "abc1234", 0);
     CHECK(f.run_st == 14 && f.cand_st == 10 && f.prev_st == 10);
     /* C written (PENDING): candidate C pending, not confirmed (3); the
      * previous slot holds A, the running image (10). */
@@ -757,15 +758,15 @@ static void test_fw_from(void) {
     memcpy(in.boot.prev_id, ida, 16);
     memcpy(in.slot[FWUPD_SLOT_CAND].id, idc, 16);
     memcpy(in.slot[FWUPD_SLOT_PREV].id, ida, 16);
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_report_from(&f, &in, "abc1234", 0);
     CHECK(f.run_st == 14 && f.cand_st == 3 && f.prev_st == 10);
     /* Rolled back to A: the failed C is an image only. */
     in.boot.state = FWIMG_BOOT_ROLLED_BACK;
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_report_from(&f, &in, "abc1234", 0);
     CHECK(f.run_st == 14 && f.cand_st == 2 && f.prev_st == 10);
     /* A slot without a valid header: 0 and 0. */
     in.slot[FWUPD_SLOT_CAND].valid = false;
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_report_from(&f, &in, "abc1234", 0);
     CHECK(f.cand_ver == 0 && f.cand_st == 0);
 }
 

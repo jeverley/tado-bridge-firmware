@@ -552,9 +552,8 @@ add_executable(${BINARY}
     ../src/rng.c
     ../src/mbed_heap.c
     ../bridge/messaging/coap.c
-    ../src/server/bridge_cmd.c
     ../src/members.c
-    ../src/server/session_req.c
+    ../src/board/devices.c
     ../src/ccm.c
     ../src/mac.c
     ../src/lowpan.c
@@ -571,9 +570,6 @@ add_executable(${BINARY}
     ../src/pair.c
     ../src/pair_remote.c
     ../src/pair_found.c
-    ../src/server/uplink_hold.c
-    ../src/server/report.c
-    ../src/server/config_get.c
     ../src/image_desc.c
     ../src/build_id.c
     ../src/fwimg.c
@@ -612,6 +608,15 @@ else()
         ../src/server/ws.c
         ../src/server/ws_ping.c
         ../src/server/session.c
+        ../src/server/uplink_hold.c
+        ../src/server/report.c
+        ../src/server/config_get.c
+        ../src/server/session_req.c
+        ../src/server/bridge_cmd.c
+        ../src/server/joiner_report.c
+        ../src/server/pair_request.c
+        ../src/board/server_port.c
+        ../src/board/image_report.c
     )
 endif()
 # Tado mode only (#46, src/server/cloud_guard.h): what the bridge refuses from the

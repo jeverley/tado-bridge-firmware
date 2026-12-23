@@ -5,8 +5,8 @@
  *
  * Only what the session sits on is pretend: the WebSocket (ws.h), the radio
  * task's queues (link.h, radio.h), the update task (fwupd_task.h), the
- * records in flash, the lights and the clock. So the interface planned in
- * docs/server-port.md goes in between, and this test stays as it is.
+ * records in flash, the lights and the clock. The interface between the two
+ * (docs/server-port.md) is the real one, src/board/server_port.c.
  *
  * The session keeps its state in static variables, so every case runs in a
  * process of its own, as after a restart. Built for tanoclo and for tado's
@@ -25,6 +25,7 @@
 #include "relay.h"
 #include "rng.h"
 #include "server/etag.h"
+#include "server/pair_request.h"
 #include "server/server_cfg.h"
 #include "server/session.h"
 #include "server/tls.h"
@@ -379,12 +380,6 @@ bool link_message_put(const uint8_t ipv6[16], uint16_t port, const uint8_t *coap
     memcpy(d->coap, coap, len);
     d->len = len;
     return true;
-}
-bool link_downlink_put(const uint8_t *msg, size_t len) {
-    struct relay_frame f;
-    CHECK(relay_frame_parse(msg, len, &f));
-    CHECK_EQ(f.direction, 2);
-    return link_message_put(f.ipv6, f.port, f.coap, f.coap_len);
 }
 bool link_net_key(uint8_t out[CCM_KEY_LEN]) {
     memset(out, 0, CCM_KEY_LEN);
@@ -1016,8 +1011,8 @@ static void case_join_nine(void) {
 }
 
 /* --- The server opens the pairing window ---------------------------------------------------------- */
-static const uint8_t SECS_60[6] = {PAIR_REMOTE_TAG_DUR, 4, 0, 0, 0, 60};
-static const uint8_t SECS_0[6]  = {PAIR_REMOTE_TAG_DUR, 4, 0, 0, 0, 0};
+static const uint8_t SECS_60[6] = {PAIR_REQUEST_TAG_DUR, 4, 0, 0, 0, 60};
+static const uint8_t SECS_0[6]  = {PAIR_REQUEST_TAG_DUR, 4, 0, 0, 0, 0};
 
 /* The radio task takes the request it was woken for. */
 static void radio_takes(bool want_open, enum pair_remote_rc rc, uint32_t secs) {

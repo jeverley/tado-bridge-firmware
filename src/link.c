@@ -1573,8 +1573,15 @@ bool link_pair_frames_queued(void) {
     return csl_pairing_jobs() != 0;
 }
 
-bool link_downlink_put(const uint8_t *msg, size_t len) {
-    return msgq_put(&down_q, msg, len, NULL, 0);
+bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    uint8_t hdr[RELAY_HDR_LEN];
+    if (len > RELAY_COAP_MAX) {
+        return false;
+    }
+    relay_frame_header(hdr, ipv6, udp_port, len);
+    hdr[0] = (uint8_t)(RELAY_DIR_DOWN >> 8);
+    hdr[1] = (uint8_t)RELAY_DIR_DOWN;
+    return msgq_put(&down_q, hdr, sizeof hdr, coap, len);
 }
 
 size_t link_uplink_peek(uint8_t *out, size_t cap) {
@@ -1592,16 +1599,5 @@ size_t link_push_peek(uint8_t *out, size_t cap) {
 
 void link_push_pop(void) {
     msgq_pop(&push_q);
-}
-
-bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len) {
-    uint8_t hdr[RELAY_HDR_LEN];
-    if (len > RELAY_COAP_MAX) {
-        return false;
-    }
-    relay_frame_header(hdr, ipv6, udp_port, len);
-    hdr[0] = (uint8_t)(RELAY_DIR_DOWN >> 8);
-    hdr[1] = (uint8_t)RELAY_DIR_DOWN;
-    return msgq_put(&down_q, hdr, sizeof hdr, coap, len);
 }
 #endif
