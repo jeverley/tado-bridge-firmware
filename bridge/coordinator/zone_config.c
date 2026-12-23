@@ -42,9 +42,10 @@
 _Static_assert(ZONE_CONFIG_SAVE_MAX <= KVS_VALUE_MAX, "the store takes it");
 _Static_assert(1184u + 420u + 60u + 748u + 51u + 4u + ZONE_CONFIG_SAVE_MAX <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
-_Static_assert(BRIDGE_DEVICES_MAX == 64u, "a bit per slot");
+_Static_assert(BRIDGE_DEVICES_MAX == 64u && BRIDGE_ZONES_MAX <= 32u, "a bit per slot");
 
 static uint64_t ours;   /* devices whose documents are this file's */
+static uint32_t lost;   /* zone slots of which a device was dropped, a bit each */
 static uint64_t due;    /* ... that have not read the newest yet */
 static uint64_t served; /* devices reading ours: a later block is ours too */
 static uint64_t fresh;  /* told their zone, and it has not run yet: they need its state */
@@ -782,6 +783,7 @@ void zone_config_boot(void) {
     size_t len   = 0;
     bool   found = false;
     ours = due = served = fresh = 0;
+    lost                        = 0;
     memset(told, 0, sizeof told);
     tell_timed = dirty = false;
     tell_next          = 0;
@@ -871,6 +873,21 @@ static void look_for_gone(void) {
             }
         }
     }
+    for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
+        if ((lost >> k & 1u) && bridge_zone_slot_get(k)->used) {
+            edited(bridge_zone_slot_get(k)->zone);
+        }
+    }
+    lost = 0;
+}
+
+void zone_config_device_drop(uint8_t dev) {
+    for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
+        const struct bridge_zone *r = bridge_zone_slot_get(k);
+        if ((ours & bit(dev)) && r->used && r->zone == bridge_device_get(dev)->zone) {
+            lost |= 1u << k;
+        }
+    }
 }
 
 /* Another thermostat drives the boiler, or none does any more: the zones'
@@ -894,8 +911,10 @@ static void look_for_source(void) {
 }
 
 void zone_config_poll(uint32_t now_ms) {
-    look_for_gone();
-    look_for_source();
+    if (snapshot_is_checked()) { /* with no network nobody is there, but nobody left */
+        look_for_gone();
+        look_for_source();
+    }
     if (dirty) {
         dirty = false;
         save(now_ms);

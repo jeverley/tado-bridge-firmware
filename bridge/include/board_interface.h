@@ -55,6 +55,10 @@ struct board_device {
 };
 /* It can be read, from now on. */
 bool board_devices_is_ready(void);
+/* The list is that of the bridge's own network. False with no network, or
+ * when it could not be loaded at this start: the list is then empty, which
+ * does not mean that the devices left. */
+bool board_network_is_active(void);
 /* False if the slot is empty or cannot be read. */
 bool board_device_get(unsigned slot, struct board_device *out);
 

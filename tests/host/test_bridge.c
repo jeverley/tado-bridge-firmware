@@ -9,6 +9,9 @@
 #include "bridge.h"
 #include "core/core.h"
 #include "model/device_slot.h"
+#if BRIDGE_COORDINATOR
+#include "coordinator/zone_config.h"
+#endif
 #include "status_page.h"
 #if BRIDGE_COORDINATOR
 #include "messaging/exchange.h"
@@ -121,6 +124,10 @@ void board_uplink_pop(void) {
 static bool list_ready;
 bool        board_devices_is_ready(void) {
     return list_ready;
+}
+static bool network_up = true;
+bool        board_network_is_active(void) {
+    return network_up;
 }
 static struct bridge_joiner joiner;
 static bool                 has_joiner;
@@ -695,6 +702,47 @@ static void test_power_cut(void) {
     }
 }
 
+/* A start without the network, whose list is then empty: nothing is lost by
+ * it, however long it lasts. With no server, the devices of a zone hear of it
+ * when one of them is really gone after a start. */
+static void test_no_network(void) {
+    memset(list, 0, sizeof list); /* the devices of the tests before */
+    device(3, 0, false);
+#if BRIDGE_COORDINATOR
+    device(6, 0, false);
+    for (unsigned i = 0; i < 3u; i++) { /* so often until the offset is known */
+        make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
+        (void)up(3, ms);
+        (void)up(6, ms);
+    }
+#endif
+    zone_5(ms);
+#if BRIDGE_COORDINATOR
+    CHECK_EQ(zone_config_device_set(6, 5), ZONE_CONFIG_OK);
+#endif
+    polls(120000);
+    CHECK(bridge_is_saved());
+    const uint32_t writes = bridge_kvs_writes_get();
+
+    restart();
+    list[3].used = list[6].used = false;
+    list_ready                  = true;
+    network_up                  = false;
+    polls(200000);
+    CHECK_EQ(bridge_device_get(3)->zone, 5);
+    CHECK_EQ(bridge_kvs_writes_get(), writes);
+
+    list[3].used = true;
+    restart();
+    list_ready = network_up = true;
+    ms += 250u;
+    bridge_poll(ms);
+    CHECK_EQ(bridge_device_get(3)->zone, 5);
+#if BRIDGE_COORDINATOR
+    CHECK(bridge_device_get(6)->zone == 0 && zone_config_due_get() == 1u << 3);
+#endif
+}
+
 int main(void) {
     test_boot();
 #if !BRIDGE_COORDINATOR
@@ -710,6 +758,7 @@ int main(void) {
     test_schedule();
 #endif
     test_power_cut();
+    test_no_network();
     test_reset();
     test_older_time();
     test_reused_slot();

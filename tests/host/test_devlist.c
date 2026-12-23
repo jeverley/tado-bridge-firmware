@@ -840,9 +840,11 @@ static void test_module(void) {
     /* No record: an empty list for the network; nothing due. */
     boot(true, t, &info);
     CHECK(info.flash && !info.found && info.n == 0);
+    CHECK(!devlist_is_bound());
     CHECK_EQ(devlist_bind(ida), DEVLIST_BIND_NONE);
     CHECK_EQ(devlist_bind(ida), DEVLIST_BIND_SAME);
     devlist_publish();
+    CHECK(devlist_is_bound());
     memset(&want, 0, sizeof want);
     check_net_view(&want);
     CHECK(!devlist_due(t + DEVLIST_GAP_MS, false));

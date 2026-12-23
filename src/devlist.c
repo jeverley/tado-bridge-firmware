@@ -124,8 +124,9 @@ enum devlist_bind_rc devlist_bind(const uint8_t net_id[STORE_DEVLIST_ID]) {
         memcpy(list.net_id, net_id, STORE_DEVLIST_ID);
     }
     unlock();
-    first_bind  = false; /* a later bind (a new network) never takes the record */
-    bound       = !erased;
+    first_bind = false; /* a later bind (a new network) never takes the record */
+    /* The net task may ask, devlist_is_bound(): after the list is in place. */
+    __atomic_store_n(&bound, !erased, __ATOMIC_RELEASE);
     saved       = list.n; /* what a boot loads for this network now */
     dirty       = 0;
     urgent      = 0;
@@ -379,6 +380,10 @@ void devlist_state(struct devlist_state *s) {
 
 bool devlist_ready(void) {
     return __atomic_load_n(&ready, __ATOMIC_ACQUIRE);
+}
+
+bool devlist_is_bound(void) {
+    return devlist_ready() && __atomic_load_n(&bound, __ATOMIC_ACQUIRE);
 }
 
 unsigned devlist_count(void) {

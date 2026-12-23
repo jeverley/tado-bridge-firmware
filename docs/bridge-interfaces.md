@@ -144,8 +144,8 @@ An image with no server has none of these.
 | Needed by | Functions | What for |
 | :--- | ---: | :--- |
 | Core | 25 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, what the bridge is, restart, light, log, borrowing memory |
-| Model | 9 | Storage, locks, a device's serial, random numbers |
-| **Total** | **34** | |
+| Model | 10 | Storage, locks, whether the network is there, a device's serial, random numbers |
+| **Total** | **35** | |
 
 The coordinator and the status page need none of their own. The page's build, server and uptime come from `bridge_info_get()`, with the serial and the images.
 

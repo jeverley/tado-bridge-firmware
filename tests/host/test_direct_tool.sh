@@ -49,6 +49,11 @@ expect "up check-key $PUB && up check-key $PUB2"
 expect "! up check-key ${PUB:0:127}$([[ ${PUB: -1} == 0 ]] && echo 1 || echo 0) 2>/dev/null"
 expect "! up check-key ${PUB:0:126} 2>/dev/null"
 expect "! up check-key $(printf '00%.0s' {1..64}) 2>/dev/null"
+# The curve's own point, a real key whose private half everyone knows.
+printf '%064x\n' 1 >"$T/one" && chmod 600 "$T/one"
+ONE=$(up keygen --key "$T/one" | sed -n 's/^UPDATE_KEY=//p')
+expect "[[ ${#ONE} == 128 ]]"
+expect "! up check-key $ONE 2>/dev/null"
 
 # image FILE SEED KEY [CRASH]: the key as bytes for the model and as text for
 # the tool, as an image holds it.

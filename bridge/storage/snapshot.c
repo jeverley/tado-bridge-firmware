@@ -86,30 +86,32 @@ unsigned snapshot_load(void) {
     return loaded;
 }
 
-unsigned snapshot_devices_check(void) {
-    if (!unchecked || !board_devices_is_ready()) {
+bool snapshot_is_checked(void) {
+    return !unchecked;
+}
+
+uint64_t snapshot_devices_check(void) {
+    if (!unchecked || !board_devices_is_ready() || !board_network_is_active()) {
         return 0;
     }
-    unchecked        = false;
-    unsigned dropped = 0;
+    unchecked      = false;
+    uint64_t other = 0;
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         static const uint8_t none[DEVICE_SLOT_ID_LEN];
         uint8_t              id[DEVICE_SLOT_ID_LEN];
         device_slot_watch(i); /* before the id is read, so no change is missed */
         device_slot_id_get(i, id);
-        const bool same = kvs_is_same(BRIDGE_KVS_DOMAIN_FRAMEWORK,
-                                      SNAPSHOT_KEY_LAYOUT,
-                                      SNAPSHOT_LAYOUT_LEN,
-                                      ID_AT(i),
-                                      id,
-                                      sizeof id);
-        if (same && memcmp(id, none, sizeof id) != 0) {
-            continue;
+        if (memcmp(id, none, sizeof id) == 0
+            || !kvs_is_same(BRIDGE_KVS_DOMAIN_FRAMEWORK,
+                            SNAPSHOT_KEY_LAYOUT,
+                            SNAPSHOT_LAYOUT_LEN,
+                            ID_AT(i),
+                            id,
+                            sizeof id)) {
+            other |= (uint64_t)1 << i;
         }
-        dropped += bridge_device_get(i)->zone != 0 ? 1u : 0u;
-        device_slot_clear(i);
     }
-    return dropped;
+    return other;
 }
 
 void snapshot_save(uint32_t now_ms) {

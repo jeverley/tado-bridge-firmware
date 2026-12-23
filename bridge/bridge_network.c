@@ -5,6 +5,7 @@
 #include "bridge_internal.h"
 
 #include "messaging/exchange.h"
+#include "model/device_slot.h"
 #include "model/system.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
@@ -14,7 +15,6 @@
 #include "coordinator/schedule.h"
 #include "coordinator/utc_clock.h"
 #include "coordinator/zone_config.h"
-#include "model/device_slot.h"
 #include "storage/schedule_store.h"
 #endif
 
@@ -44,8 +44,27 @@ uint32_t bridge_seconds_get(void) {
 /* --- The framework's task ------------------------------------------------------ */
 static uint32_t own_answers; /* the last minute's */
 
+/* What was kept is about the devices that the board has now. */
+static void devices_check(void) {
+    const uint64_t other   = snapshot_devices_check();
+    unsigned       dropped = 0;
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        if (other >> i & 1u) {
+            dropped += bridge_device_get(i)->zone != 0 ? 1u : 0u;
+#if BRIDGE_COORDINATOR
+            zone_config_device_drop(i);
+#endif
+            device_slot_clear(i);
+        }
+    }
+    if (dropped != 0) {
+        bridge_log("bridge: zone of %u devices dropped: no longer in their slot", dropped);
+    }
+}
+
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
+    devices_check();
     exchange_push_receive(ipv6, coap, len, bridge_seconds_get());
 }
 
@@ -118,14 +137,6 @@ bool bridge_clock_get(uint32_t now_ms, uint32_t *unix_s) {
     return utc_clock_get(now_ms, unix_s);
 }
 #endif
-
-/* What was kept is about the devices that the board has now. */
-static void devices_check(void) {
-    const unsigned dropped = snapshot_devices_check();
-    if (dropped != 0) {
-        bridge_log("bridge: zone of %u devices dropped: no longer in their slot", dropped);
-    }
-}
 
 /* What the core gives it (core/core.h). With no server it also answers. */
 static bool uplink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
@@ -302,7 +313,7 @@ bool bridge_flash_is_due(uint32_t now_ms) {
     return kvs_is_due(now_ms);
 }
 
-/* The key-value store: one sector erase and a record of at most 2 KB. */
+/* The key-value store: one sector erase and a record of at most 3 KB. */
 static void record_run(uint32_t now_ms) {
     uint32_t              seq = 0;
     const enum kvs_run_rc rc  = kvs_run(now_ms, &seq);

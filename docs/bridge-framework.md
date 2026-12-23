@@ -7,7 +7,7 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 ## In short
 
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
-- A board provides 35 functions in one header, `board_interface.h`: 25 for the core, which every image has, 9 for the model and 1 for the status page (`bridge-interfaces.md`, with the target's diagram).
+- A board provides 35 functions in one header, `board_interface.h`: 25 for the core, which every image has, and 10 for the model (`bridge-interfaces.md`, with the target's diagram).
 - A board calls the framework through one header as well, in the same way with a server and without.
 - A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
@@ -185,7 +185,7 @@ How the 33 became 13 at step 1:
 | :--- | ---: | :--- |
 | `local_kvs_port_*` and `schedule_store_port_*`, storage | 10 | 5, with the area as an argument |
 | `local_kvs_port_lock`, `_unlock` | 2 | 2 |
-| Slot, address, serial (read, set) and generations (read, set) | 6 | 2: the framework finds slots and compares generations itself |
+| Slot, address, serial (read, set) and generations (read, set) | 6 | 2: the framework finds slots and compares generations itself; `board_network_is_active()` came later, as an empty list means nothing without a network |
 | `zone_model_port_command`, `coord_schedule_port_write` | 2 | None: both only choose between functions of the framework |
 | `zone_feed_port_send`, `_random` | 2 | 2 |
 | `zone_feed_port_offline`, a log line | 1 | 1, `board_log_write`, which also takes the other log lines |

@@ -59,6 +59,10 @@ bool board_devices_is_ready(void) {
     return devlist_ready();
 }
 
+bool board_network_is_active(void) {
+    return devlist_is_bound();
+}
+
 bool board_device_get(unsigned slot, struct board_device *out) {
     struct devlist_slot s;
     if (slot >= devlist_count()) {

@@ -59,11 +59,14 @@
  * was kept. SNAPSHOT_LOADED_* bits. */
 unsigned snapshot_load(void);
 
-/* Before each message is read and each pass: once the board's device list can
- * be read, drops what was loaded for each slot that does not hold the
- * same device any more, and returns how many of them had a zone. Until then
- * nothing is written. */
-unsigned snapshot_devices_check(void);
+/* Before each message is read and each pass: once the board has its network
+ * and the list of its devices, the slots that do not hold the device that was
+ * kept for them, a bit each. What was loaded for those is for the caller to
+ * drop. 0 before that and ever after. Until then nothing is written, so a
+ * start without the network loses nothing. */
+uint64_t snapshot_devices_check(void);
+/* That is done: an empty slot now means that its device left. */
+bool snapshot_is_checked(void);
 
 /* Every pass of the net task's loop. */
 void snapshot_poll(uint32_t now_ms);

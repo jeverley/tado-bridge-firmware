@@ -49,7 +49,7 @@ for p in core model page none none_page; do
     [ -z "$x" ] || bad "$p needs more than the board:" $x
 done
 board core 25
-board model 34
-board page 34
+board model 35
+board page 35
 [ "$fail" = 0 ] && echo "check_parts: each choice of parts needs the board alone"
 exit "$fail"

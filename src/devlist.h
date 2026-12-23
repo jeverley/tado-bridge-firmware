@@ -197,6 +197,10 @@ void devlist_state(struct devlist_state *s);
 /* --- Net task --------------------------------------------------------------------- */
 /* devlist_publish() has run. */
 bool devlist_ready(void);
+/* ... and it is the active network's: an empty list has no devices. With no
+ * network active (none yet, or its record could not be used at this boot)
+ * the list is empty whatever the flash holds. */
+bool devlist_is_bound(void);
 /* Devices listed now (0 before devlist_ready()). */
 unsigned devlist_count(void);
 /* The interface identifier of device i (below devlist_count()): false if

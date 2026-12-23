@@ -157,6 +157,9 @@ void board_uplink_pop(void) {
 bool board_devices_is_ready(void) {
     return true;
 }
+bool board_network_is_active(void) {
+    return true;
+}
 bool board_device_get(unsigned slot, struct board_device *out) {
     if (slot != SLOT) {
         return false;

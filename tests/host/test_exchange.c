@@ -165,6 +165,19 @@ void device_slot_clear(uint8_t dev) {
 bool board_devices_is_ready(void) {
     return list_is_ready;
 }
+static bool network_is_active = true;
+bool        board_network_is_active(void) {
+    return network_is_active;
+}
+/* As bridge_network.c does. */
+static void check_devices(void) {
+    const uint64_t other = snapshot_devices_check();
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        if (other >> i & 1u) {
+            device_slot_clear(i);
+        }
+    }
+}
 
 /* What the exchange sent, the last of it kept. */
 static struct {
@@ -1195,7 +1208,7 @@ static void test_keep(void) {
     memset(slot_ids, 0, sizeof slot_ids);
     keep_now = 1;
     CHECK(snapshot_load() == 0);
-    (void)snapshot_devices_check();
+    check_devices();
     snapshot_poll(keep_now);
     cloud_hot_water_write(40, 2);
     struct msg m = {0};
@@ -1235,11 +1248,17 @@ static void test_keep(void) {
           == (SNAPSHOT_LOADED_ZONES | SNAPSHOT_LOADED_LAYOUT | SNAPSHOT_LOADED_SYSTEM));
     list_is_ready = false;
     slots_cleared = 0;
-    (void)snapshot_devices_check();
+    check_devices();
     snapshot_save(keep_now);
     CHECK(kvs.sets == 3 && slots_cleared == 0);
-    list_is_ready = true;
-    (void)snapshot_devices_check();
+    list_is_ready     = true;
+    network_is_active = false; /* the list is empty, which says nothing */
+    check_devices();
+    snapshot_save(keep_now);
+    CHECK(kvs.sets == 3 && slots_cleared == 0 && !snapshot_is_checked());
+    network_is_active = true;
+    check_devices();
+    CHECK(snapshot_is_checked());
     CHECK(slots_cleared == ~((uint64_t)1 << 3));
     CHECK(bridge_device_get(3)->zone == 5 && bridge_device_get(3)->kind == BRIDGE_KIND_VALVE);
     CHECK(bridge_zone_get(5) != NULL && bridge_hot_water_get() != NULL);
@@ -1255,7 +1274,7 @@ static void test_keep(void) {
         slot_ids[3][4] = other ? 0x44 : 0x00;
         (void)snapshot_load();
         CHECK(bridge_device_get(3)->zone == 5);
-        (void)snapshot_devices_check();
+        check_devices();
         CHECK(slots_cleared == ~(uint64_t)0 && bridge_device_get(3)->zone == 0);
     }
 
@@ -1276,14 +1295,14 @@ static void test_first_start(void) {
     system_hot_water_device_set(0);
     device_demand_set(0, 0);
     CHECK_EQ(snapshot_load(), 0);
-    (void)snapshot_devices_check();
+    check_devices();
     CHECK(bridge_system_heat_source_get() == BRIDGE_DEVICE_NONE && !bridge_system_hot_water_device_get(&hot));
     CHECK_EQ(bridge_device_get(0)->demand, BRIDGE_DEMAND_NONE);
     CHECK(bridge_system_missing_get(&w) && w.home && w.devices == 0);
     snapshot_save(1);
     CHECK_EQ(snapshot_load(),
              SNAPSHOT_LOADED_ZONES | SNAPSHOT_LOADED_LAYOUT | SNAPSHOT_LOADED_SYSTEM);
-    (void)snapshot_devices_check();
+    check_devices();
 }
 
 /* A value that never stops changing costs the first writes, then one an
@@ -1294,7 +1313,7 @@ static void test_keep_wear(void) {
     memset(slot_ids, 0, sizeof slot_ids);
     keep_now = 0xFFFFFFFFu - 3600000u; /* the tick count starts again on the way */
     (void)snapshot_load();
-    (void)snapshot_devices_check();
+    check_devices();
     snapshot_poll(keep_now);
     look();
     look();

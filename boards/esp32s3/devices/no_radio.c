@@ -22,6 +22,9 @@ void board_uplink_pop(void) {}
 bool board_devices_is_ready(void) {
     return true;
 }
+bool board_network_is_active(void) {
+    return false;
+}
 bool board_device_get(unsigned slot, struct board_device *out) {
     (void)slot, (void)out;
     return false;

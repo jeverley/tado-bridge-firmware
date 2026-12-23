@@ -450,6 +450,9 @@ def cmd_check_key(a):
         ok = False
     if not ok:
         raise Fail("not a public key: copy the UPDATE_KEY that keygen prints again")
+    # The curve's own point is a valid key whose private half is the number 1.
+    if int(a.pub[:64], 16) == G[0]:
+        raise Fail("a well known test key: anyone could sign an update for it. Use keygen's")
 
 
 def cmd_direct_status(a):
