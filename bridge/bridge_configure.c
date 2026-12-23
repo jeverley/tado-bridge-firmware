@@ -59,6 +59,13 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_NO_NETWORK;
         case ZONE_CONFIG_NOT_FOR_ZONE:
             return BRIDGE_NOT_FOR_ZONE;
+        case ZONE_CONFIG_BOILER_NOT_SET:
+            return BRIDGE_BOILER_NOT_SET;
+        case ZONE_CONFIG_BOILER_NOT_READY:
+            return BRIDGE_BOILER_NOT_READY;
+        case ZONE_CONFIG_BOILER_IN_USE:
+            return BRIDGE_BOILER_IN_USE;
+        case ZONE_CONFIG_INVALID:
         case ZONE_CONFIG_NAME:
         case ZONE_CONFIG_OFFSET:
         case ZONE_CONFIG_CONTROLLER:
@@ -128,6 +135,42 @@ enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
 }
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
+}
+
+enum bridge_rc bridge_boiler_device_set(uint8_t dev) {
+    return zones_rc(zone_config_boiler_set(dev));
+}
+enum bridge_rc bridge_boiler_device_get(uint8_t *dev) {
+    return zones_rc(zone_config_boiler_get(dev));
+}
+enum bridge_rc bridge_boiler_interface_set(uint16_t id) {
+    return zones_rc(zone_config_interface_set(id));
+}
+enum bridge_rc bridge_boiler_interface_get(uint16_t *id) {
+    return zone_config_interface_get(id) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_boiler_water_max_set(uint8_t c) {
+    return zones_rc(zone_config_water_max_set(c));
+}
+enum bridge_rc bridge_boiler_water_max_get(uint8_t *c) {
+    return zone_config_water_max_get(c) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_hot_water_device_set(uint8_t dev) {
+    return zones_rc(zone_config_hot_water_set(dev));
+}
+enum bridge_rc bridge_hot_water_device_get(uint8_t *dev) {
+    return zone_config_hot_water_get(dev) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
+    return zones_rc(zone_config_hot_water_control_set(dev));
+}
+enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
+    *dev = zone_config_hot_water_control_get();
+    return BRIDGE_OK;
+}
+enum bridge_rc bridge_boiler_needs_get(uint8_t *needs) {
+    *needs = zone_config_boiler_needs_get();
+    return BRIDGE_OK;
 }
 
 bool bridge_device_is_due(uint8_t dev) {
@@ -244,6 +287,50 @@ enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)dev;
     (void)c100;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_boiler_device_set(uint8_t dev) {
+    (void)dev;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_boiler_interface_set(uint16_t id) {
+    (void)id;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_boiler_water_max_set(uint8_t c) {
+    (void)c;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_hot_water_device_set(uint8_t dev) {
+    (void)dev;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
+    (void)dev;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_boiler_device_get(uint8_t *dev) {
+    *dev = BRIDGE_DEVICE_NONE;
+    return BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_boiler_interface_get(uint16_t *id) {
+    *id = 0;
+    return BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_boiler_water_max_get(uint8_t *c) {
+    *c = 0;
+    return BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_hot_water_device_get(uint8_t *dev) {
+    *dev = BRIDGE_DEVICE_NONE;
+    return BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
+    *dev = BRIDGE_DEVICE_NONE;
+    return BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_boiler_needs_get(uint8_t *needs) {
+    *needs = 0;
     return BRIDGE_NOT_HERE;
 }
 bool bridge_device_is_due(uint8_t dev) {

@@ -661,13 +661,16 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
         uint8_t c = zone_num(p.seg[3]);
         if (c != 0 && c <= BRIDGE_ZONE_NUMBER_MAX) {
             system_heat_source_set(dev);
+            system_circuit_seen(c);
             get_note(GET_CIRCUIT, dev, c, &m);
         }
         return;
     }
     if (p.n == 5u && m.code == CODE_PUT && strcmp(p.seg[2], "c") == 0
         && strcmp(p.seg[4], "act") == 0) {
+        const uint8_t c = zone_num(p.seg[3]);
         system_heat_source_set(dev);
+        system_circuit_seen(c <= BRIDGE_ZONE_NUMBER_MAX ? c : 0);
         return;
     }
     if (p.n != 5u || strcmp(p.seg[2], "z") != 0) {
@@ -686,10 +689,6 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
     uint8_t kind = bridge_device_get(dev)->kind;
     if (z == EXCHANGE_HOT_WATER) {
         system_hot_water_device_set(dev);
-    }
-    if (z != EXCHANGE_HOT_WATER && z != hot_water_zone && m.code == CODE_GET
-        && strcmp(p.seg[4], "config") == 0) {
-        system_zone_read(dev, z, has_etag(&m));
     }
     /* Every device of a zone reads its document, and so does the heat
      * source of each zone it heats, in which it need not be. */

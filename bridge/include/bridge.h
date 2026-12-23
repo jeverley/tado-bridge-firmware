@@ -206,7 +206,7 @@ bool bridge_system_hot_water_device_get(uint8_t *dev);
  * thermostat, beside the one that switches it, or BRIDGE_DEVICE_NONE: a home need
  * have none, and it can be removed without the hot water. */
 uint8_t bridge_system_hot_water_control_get(void);
-/* Whether the heat source heats the zone. False if not learned. */
+/* Whether the heat source's document says that it heats the zone. False if not learned. */
 bool bridge_system_zone_heated_get(uint8_t zone, bool *heated);
 /* The circuit's number, or 0, and its document. */
 uint8_t bridge_system_circuit_get(const uint8_t **doc, size_t *n);
@@ -275,12 +275,15 @@ enum bridge_rc {
     BRIDGE_NOT_IN_ZONE,  /* the measuring device must be of the zone */
     BRIDGE_FULL,         /* no room for another zone, or another device in it */
     BRIDGE_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    BRIDGE_WALL,         /* a second device that could drive the boiler */
+    BRIDGE_WALL,         /* the zone has a wall thermostat that does not drive the boiler */
     BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
     BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
     BRIDGE_NOT_FOR_ZONE, /* it is never in one: a receiver, or what the hot water is controlled from
                           */
+    BRIDGE_BOILER_NOT_SET,   /* say first which device drives the boiler, or none */
+    BRIDGE_BOILER_NOT_READY, /* it cannot be told now: bridge_boiler_needs_get() says why */
+    BRIDGE_BOILER_IN_USE,    /* another device does it now: remove that one first */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -359,20 +362,56 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
  * A zone in which a wall thermostat drives the boiler has that one for good. A wireless
  * receiver is told as a wall thermostat is; that it takes it is not proven, and
  * bridge_device_is_due() says whether it has read what it was told.
- * _get(): BRIDGE_NOT_LEARNED if not known yet. */
+ * _set() is refused while what drives the boiler cannot be told, and so is moving a
+ * heated zone's measuring device or choosing another: it would go on with the last call
+ * for heat. */
 enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
-/* The device's temperature offset, 0.01 C, at most 10 C either way. */
+/* The device's temperature offset, 0.01 C, at most 10 C either way. A wireless sensor's
+ * is taken as 0 while bridge_device_offset_get() knows none: the owner is to check it. */
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
 
+/* --- Configure: the boiler and the hot water ------------------------------- */
+/* These are the owner's to say. What was seen of a server's set-up gives each its
+ * first value, once; nothing a device reports changes it after that. */
+/* The wall thermostat or wireless receiver that drives the boiler, or
+ * BRIDGE_DEVICE_NONE. It stays set while that device is not in the network
+ * (_get(): BRIDGE_BOILER_NOT_READY) and goes when the owner removes it. */
+enum bridge_rc bridge_boiler_device_set(uint8_t dev);
+enum bridge_rc bridge_boiler_device_get(uint8_t *dev);
+/* How it is wired to the boiler, 015d. A fact, not a choice: a wall thermostat reports
+ * it, and with a wrong one the boiler stops until the right one is set. */
+enum bridge_rc bridge_boiler_interface_set(uint16_t id);
+enum bridge_rc bridge_boiler_interface_get(uint16_t *id);
+/* The highest temperature of the heating's water, whole degrees C. */
+#define BRIDGE_WATER_MAX_C_MIN 30u
+#define BRIDGE_WATER_MAX_C_MAX 75u
+enum bridge_rc bridge_boiler_water_max_set(uint8_t c);
+enum bridge_rc bridge_boiler_water_max_get(uint8_t *c);
+/* The device that switches the hot water: the one that drives the boiler, or none. */
+enum bridge_rc bridge_hot_water_device_set(uint8_t dev);
+enum bridge_rc bridge_hot_water_device_get(uint8_t *dev);
+/* The sensor or wall thermostat, in no zone, to control it from, or none. */
+enum bridge_rc bridge_hot_water_control_set(uint8_t dev);
+enum bridge_rc bridge_hot_water_control_get(uint8_t *dev);
+/* What is missing before the device that drives the boiler can be told of a change. Until
+ * then it goes on with the set-up it has, whatever is changed in the zones. */
+#define BRIDGE_BOILER_NEEDS_DEVICE    0x01u /* it is not in the network */
+#define BRIDGE_BOILER_NEEDS_INTERFACE 0x02u /* bridge_boiler_interface_set(), or its report */
+#define BRIDGE_BOILER_NEEDS_WATER_MAX 0x04u /* bridge_boiler_water_max_set() */
+#define BRIDGE_BOILER_NEEDS_HOT_WATER 0x08u /* bridge_hot_water_device_set() */
+#define BRIDGE_BOILER_NEEDS_REPORTS   0x10u /* its own, or those of a zone it heats: wait */
+enum bridge_rc bridge_boiler_needs_get(uint8_t *needs);
+
 /* --- Configure: devices ---------------------------------------------------- */
-/* A change concerns the device, and it has not read its new documents yet: until it
- * has, it goes on as before. Within minutes, else at its next hourly look. */
+/* A change concerns the device, and it has not read all of its new documents yet: until it
+ * has, it goes on as before. Within minutes, else at its next hourly look. That it has
+ * read them does not say that it does what they say. */
 bool bridge_device_is_due(uint8_t dev);
 /* What a removal does beside it, for the owner to know before. None of it
  * refuses the removal. */
-/* It drives the boiler, or may, as that is not known: every zone it was the controller of has none
- * from then on (bridge_zone_controller_set()), and calls no boiler for heat. */
+/* It drives the boiler, or may, as that is not set: no zone calls a boiler for heat from then on,
+ * until another device is set to drive it. */
 #define BRIDGE_REMOVAL_BOILER     0x01u
 #define BRIDGE_REMOVAL_HOT_WATER  0x02u /* it switches the hot water, which goes with it */
 #define BRIDGE_REMOVAL_ZONE_EMPTY 0x04u /* its zone's last: bridge_zone_delete() can follow */

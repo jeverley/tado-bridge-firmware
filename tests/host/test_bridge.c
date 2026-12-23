@@ -782,7 +782,6 @@ static void test_remove(void) {
     down(7);
     make(COAP_PUT, "h/424242/c/1/act", NULL, 0x40A0, 10, 0);
     (void)up(7, ms);
-    CHECK(system_heat_source_is_expected());
     polls(120000);
     CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
           && e
@@ -800,17 +799,17 @@ static void test_remove(void) {
     polls(250);
     CHECK_EQ(zone_config_due_get(), 3u << 30);
     polls(5000);
-    /* A start tells nobody again of a removal that was done. */
+    /* They have not read it: a start still knows. */
     list_ready = false;
     bridge_flash_boot(true);
     bridge_boot();
     list_ready = true;
     polls(1000);
-    CHECK_EQ(zone_config_due_get(), 0);
+    CHECK_EQ(zone_config_due_get(), 3u << 30);
     list[30].d.removed = list[31].d.removed = true;
     polls(120000);
     CHECK(bridge_schedule_get(0, held_week, &held_n) != BRIDGE_OK);
-    CHECK(!system_heat_source_is_expected());
+    CHECK(bridge_boiler_device_get(&hot) == BRIDGE_OK && hot == BRIDGE_DEVICE_NONE);
     CHECK(bridge_zone_delete(8) == BRIDGE_OK && bridge_zone_delete(9) == BRIDGE_OK);
     CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1));

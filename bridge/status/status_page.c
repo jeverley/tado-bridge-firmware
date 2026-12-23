@@ -20,6 +20,7 @@ enum {
     L_SOURCE,
     L_HOT,
     L_HOT_CONTROL,
+    L_NEEDS,
     L_DEVICES,
     L_DEVICE
 };
@@ -91,11 +92,29 @@ static const char *configure(void) {
             return "refused, the bridge has no network";
         case BRIDGE_UNKNOWN_KIND:
             return "refused, a device's kind is not known";
-        case BRIDGE_WALL:
-            return "refused, two devices could drive the boiler";
+        case BRIDGE_BOILER_NOT_SET:
+            return "refused until it is set which device drives the boiler, or that none does";
         default:
-            return "refused, not enough is known of what drives the boiler";
+            return "refused until the device that drives the boiler has reported";
     }
+}
+
+/* What the device that drives the boiler cannot be told for, or an empty string. */
+static const char *boiler_needs(void) {
+    uint8_t n;
+    return bridge_boiler_needs_get(&n) != BRIDGE_OK || n == 0 ? ""
+           : n & BRIDGE_BOILER_NEEDS_DEVICE                   ? "it is not in the network"
+           : n & BRIDGE_BOILER_NEEDS_INTERFACE                ? "its boiler interface is not set"
+           : n & BRIDGE_BOILER_NEEDS_WATER_MAX ? "the highest water temperature is not set"
+           : n & BRIDGE_BOILER_NEEDS_HOT_WATER ? "it is not set whether it switches hot water"
+                                               : "it or a zone it heats has yet to report";
+}
+
+/* The settings' devices where they are made here, else those seen. */
+static uint8_t boiler_device(void) {
+    uint8_t dev;
+    return bridge_boiler_device_get(&dev) == BRIDGE_NOT_KNOWN ? bridge_system_heat_source_get()
+                                                              : dev;
 }
 
 /* Whether the bridge can run the zones' schedules. */
@@ -152,6 +171,11 @@ static int line(unsigned at, char *out, size_t max) {
         case L_HOME:
             return snprintf(out, max, "Home number: %s\n", m.home ? "missing" : "known");
         case L_CIRCUIT:
+            if (BRIDGE_CONFIGURABLE) {
+                return bridge_boiler_water_max_get(&hot) == BRIDGE_OK
+                           ? snprintf(out, max, "Highest water temperature: %u C\n", (unsigned)hot)
+                           : snprintf(out, max, "Highest water temperature: not set\n");
+            }
             return snprintf(out,
                             max,
                             "Heating circuit: %s\n",
@@ -163,21 +187,38 @@ static int line(unsigned at, char *out, size_t max) {
             return device_or(out,
                              max,
                              "Drives the boiler",
-                             bridge_system_heat_source_get(),
-                             m.source ? "missing" : "none heard of");
-        case L_HOT:
+                             boiler_device(),
+                             BRIDGE_CONFIGURABLE
+                                 ? *boiler_needs() != '\0' ? "not in the network" : "none set"
+                             : m.source ? "missing"
+                                        : "none heard of");
+        case L_HOT: {
+            enum bridge_rc rc = bridge_hot_water_device_get(&hot);
+            const bool     known =
+                BRIDGE_CONFIGURABLE ? rc == BRIDGE_OK : bridge_system_hot_water_device_get(&hot);
             return device_or(out,
                              max,
                              "Drives the hot water",
-                             bridge_system_hot_water_device_get(&hot) ? hot : BRIDGE_DEVICE_NONE,
-                             bridge_system_hot_water_device_get(&hot) ? "none"
-                             : m.hot_water                            ? "missing"
-                                                                      : "none heard of");
+                             known ? hot : BRIDGE_DEVICE_NONE,
+                             known                 ? "none"
+                             : BRIDGE_CONFIGURABLE ? "not set"
+                             : m.hot_water         ? "missing"
+                                                   : "none heard of");
+        }
         case L_HOT_CONTROL:
-            hot = bridge_system_hot_water_control_get();
+            if (bridge_hot_water_control_get(&hot) != BRIDGE_OK) {
+                hot = bridge_system_hot_water_control_get();
+            }
             return hot == BRIDGE_DEVICE_NONE
                        ? 0
                        : device_or(out, max, "Controls the hot water", hot, "none");
+        case L_NEEDS:
+            return *boiler_needs() == '\0'
+                       ? 0
+                       : snprintf(out,
+                                  max,
+                                  "No change reaches what drives the boiler: %s\n",
+                                  boiler_needs());
         default:
             return snprintf(out, max, "\nDevices:\n");
     }

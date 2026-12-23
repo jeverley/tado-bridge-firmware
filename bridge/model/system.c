@@ -15,12 +15,12 @@
 #define TAG_INTERFACE 0x015Du
 #define SLOT_NONE     0xFFu
 #define TAG_ZONE_REC  0x015Eu
+#define ROLE_HEATS    0x02u /* a role's bit: it drives the boiler for the zone */
 #define NOTHING       0xFEu /* nothing drives the hot water */
 
 #define HOME_KNOWN    0x01u
 #define HOME_DOCUMENT 0x02u
 #define ZONES_KNOWN   0x04u /* in the same byte: heated tells what is not heated too */
-#define HAS_SOURCE    0x08u
 
 static struct {
     uint32_t home;
@@ -46,23 +46,16 @@ static struct {
 #define RESIDUAL    4    /* 0.01 C; 1 to 3 on the air (PROTOCOL.md:2507) */
 static uint32_t cycle_s; /* the heat source's first read of its document */
 static bool     cycle_timed;
-/* The heat source's round of reads: the zones of this one and the last. */
-static uint32_t round_s;
-static uint16_t round_now, round_was;
-static bool     round_timed, round_odd; /* odd: it may not have read them all */
-
-static bool circuit_long;
+static bool     circuit_long;
 
 static struct bridge_system_missing logged;
 static uint32_t                     look_due;
 static unsigned                     looks; /* since the last log; 0: none yet */
 static bool                         look_timed;
 
-static void rounds_reset(void) {
+static void heated_forget(void) {
     got.heated = 0;
     got.home_flags &= (uint8_t)~ZONES_KNOWN;
-    round_now = round_was = 0;
-    round_timed = round_odd = false;
 }
 
 void system_reset(void) {
@@ -73,7 +66,6 @@ void system_reset(void) {
     got.source = got.hot = got.control = SLOT_NONE;
     blank                              = 0;
     memset(seen, 0, sizeof seen);
-    rounds_reset();
     cycle_timed  = false;
     circuit_long = false;
     look_timed   = false;
@@ -146,6 +138,42 @@ static void interface_is(uint8_t dev, const uint8_t *tlv, size_t n) {
     }
 }
 
+void system_hot_water_forget(void) {
+    got.hot     = got.hot == NOTHING ? SLOT_NONE : got.hot;
+    cycle_timed = false;
+}
+
+static unsigned zone_slot(uint8_t zone) {
+    unsigned i = 0;
+    while (i < BRIDGE_ZONES_MAX
+           && !(bridge_zone_slot_get(i)->used && bridge_zone_slot_get(i)->zone == zone)) {
+        i++;
+    }
+    return i;
+}
+
+/* The records of the heat source's document: one for each zone it heats. */
+static void heated_read(const uint8_t *tlv, size_t n) {
+    uint16_t heated = 0;
+    bool     all    = true;
+    for (size_t i = 0; i + 3u <= n && i + 3u + tlv[i + 2] <= n; i += 3u + tlv[i + 2]) {
+        if ((uint16_t)(tlv[i] << 8 | tlv[i + 1]) != TAG_ZONE_REC || tlv[i + 2] != 2u
+            || tlv[i + 4] == 0 || !(tlv[i + 3] & ROLE_HEATS)) {
+            continue;
+        }
+        const unsigned slot = zone_slot(tlv[i + 4]);
+        all                 = all && slot < BRIDGE_ZONES_MAX;
+        if (slot < BRIDGE_ZONES_MAX) {
+            heated |= (uint16_t)(1u << slot);
+        }
+    }
+    if (heated != 0) {
+        got.heated = heated;
+        got.home_flags =
+            (uint8_t)(all ? got.home_flags | ZONES_KNOWN : got.home_flags & ~ZONES_KNOWN);
+    }
+}
+
 void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     uint32_t       v;
     const uint8_t *p;
@@ -173,6 +201,9 @@ void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     }
     blank &= ~((uint64_t)1 << dev);
     interface_is(dev, tlv, n);
+    if (kind(dev) == BRIDGE_KIND_WALL || kind(dev) == BRIDGE_KIND_RECEIVER) {
+        heated_read(tlv, n);
+    }
     bool zones = false, hot = false;
     for (size_t i = 0; i + 3u <= n && i + 3u + tlv[i + 2] <= n; i += 3u + tlv[i + 2]) {
         if ((uint16_t)(tlv[i] << 8 | tlv[i + 1]) == TAG_ZONE_REC && tlv[i + 2] == 2u) {
@@ -235,22 +266,13 @@ void system_readings_read(uint8_t dev, int16_t with_c100, int16_t without_c100) 
 }
 
 void system_heat_source_set(uint8_t dev) {
-    if (dev < BRIDGE_DEVICES_MAX && got.source != dev) {
+    /* Any other kind was taken for it by mistake. */
+    const bool held =
+        kind(got.source) == BRIDGE_KIND_WALL || kind(got.source) == BRIDGE_KIND_RECEIVER;
+    if (dev < BRIDGE_DEVICES_MAX && !held && got.source != dev) {
         got.source  = dev;
         cycle_timed = false;
-        rounds_reset();
     }
-    if (kind(dev) == BRIDGE_KIND_WALL || kind(dev) == BRIDGE_KIND_RECEIVER) {
-        got.home_flags |= HAS_SOURCE;
-    }
-}
-
-void system_heat_source_none(void) {
-    got.home_flags &= (uint8_t)~HAS_SOURCE;
-}
-
-bool system_heat_source_is_expected(void) {
-    return got.home_flags & HAS_SOURCE;
 }
 
 void system_hot_water_device_set(uint8_t dev) {
@@ -273,48 +295,6 @@ void system_hot_water_none(void) {
     got.control = SLOT_NONE;
 }
 
-static unsigned zone_slot(uint8_t zone) {
-    unsigned i = 0;
-    while (i < BRIDGE_ZONES_MAX
-           && !(bridge_zone_slot_get(i)->used && bridge_zone_slot_get(i)->zone == zone)) {
-        i++;
-    }
-    return i;
-}
-
-void system_zone_read(uint8_t dev, uint8_t zone, bool held) {
-    const unsigned i = zone_slot(zone);
-    if (dev != got.source || dev == SLOT_NONE) {
-        return;
-    }
-    if (i == BRIDGE_ZONES_MAX) {
-        /* Its slot would read as not heated once the zone is there. */
-        round_odd = true;
-        got.home_flags &= (uint8_t)~ZONES_KNOWN;
-        return;
-    }
-    round_odd = round_odd || !held;
-    round_now |= (uint16_t)(1u << i);
-    got.heated |= (uint16_t)(1u << i);
-}
-
-static void round_starts(uint32_t now_s) {
-    if (round_timed && now_s - round_s < SYSTEM_CYCLE_S) {
-        return;
-    }
-    if (round_timed && !round_odd && round_now != 0) {
-        if (round_now == round_was) {
-            got.heated = round_now;
-            got.home_flags |= ZONES_KNOWN;
-        }
-        round_was = round_now;
-    }
-    round_timed = true;
-    round_s     = now_s;
-    round_now   = 0;
-    round_odd   = false;
-}
-
 bool bridge_system_zone_heated_get(uint8_t zone, bool *heated) {
     const unsigned i = zone_slot(zone);
     *heated          = i < BRIDGE_ZONES_MAX && (got.heated >> i & 1u);
@@ -325,7 +305,6 @@ void system_cycle_read(uint8_t dev, uint32_t now_s) {
     if (dev != got.source) {
         return;
     }
-    round_starts(now_s);
     if (got.hot != SLOT_NONE) {
         return;
     }
@@ -343,6 +322,14 @@ void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     }
 }
 
+void system_circuit_seen(uint8_t circuit) {
+    if (circuit != 0 && (got.circuit == 0 || circuit < got.circuit)) {
+        got.circuit     = circuit;
+        got.circuit_len = 0; /* the document kept was of another */
+        memset(got.circuit_doc, 0, sizeof got.circuit_doc);
+    }
+}
+
 void system_circuit_read(uint8_t circuit, const uint8_t *tlv, size_t n, bool more) {
     if (circuit == 0 || tlv == NULL || n == 0 || (got.circuit != 0 && circuit > got.circuit)) {
         return;
@@ -350,7 +337,7 @@ void system_circuit_read(uint8_t circuit, const uint8_t *tlv, size_t n, bool mor
     circuit_long = more || n > SYSTEM_CIRCUIT_MAX;
     /* The document kept is out of date once a longer one was seen. */
     memset(got.circuit_doc, 0, sizeof got.circuit_doc);
-    got.circuit     = circuit_long ? 0 : circuit;
+    got.circuit     = circuit;
     got.circuit_len = circuit_long ? 0 : (uint8_t)n;
     memcpy(got.circuit_doc, tlv, got.circuit_len);
 }
@@ -366,7 +353,7 @@ void system_device_clear(uint8_t dev) {
     if (got.source == dev) {
         got.source  = SLOT_NONE;
         cycle_timed = false;
-        rounds_reset();
+        heated_forget();
     }
     got.hot     = got.hot == dev ? SLOT_NONE : got.hot;
     got.control = got.control == dev ? SLOT_NONE : got.control;
@@ -409,7 +396,11 @@ uint8_t bridge_system_hot_water_control_get(void) {
 uint8_t bridge_system_circuit_get(const uint8_t **doc, size_t *n) {
     *doc = got.circuit_doc;
     *n   = got.circuit_len;
-    return got.circuit;
+    return got.circuit_len != 0 ? got.circuit : 0;
+}
+
+uint8_t system_circuit_number_get(void) {
+    return got.circuit != 0 ? got.circuit : 1u;
 }
 
 bool bridge_device_interface_get(uint8_t dev, uint16_t *id) {
@@ -467,7 +458,7 @@ bool bridge_system_missing_get(struct bridge_system_missing *out) {
         }
     }
     out->home         = !(got.home_flags & HOME_KNOWN);
-    out->circuit      = (wall || receiver) && got.circuit == 0;
+    out->circuit      = (wall || receiver) && got.circuit_len == 0;
     out->circuit_long = out->circuit && circuit_long;
     out->source       = (wall || receiver) && got.source == SLOT_NONE;
     out->hot_water    = (wall || receiver) && got.hot == SLOT_NONE;
@@ -561,8 +552,8 @@ void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
 bool system_load(const uint8_t *in, size_t len) {
     const uint8_t *w = in + 8u + SYSTEM_CIRCUIT_MAX;
     if (len != SYSTEM_SAVE_LEN || in[0] != SYSTEM_SAVE_VERSION
-        || in[1] > (HOME_KNOWN | HOME_DOCUMENT | ZONES_KNOWN | HAS_SOURCE)
-        || in[7] > SYSTEM_CIRCUIT_MAX || (in[6] == 0) != (in[7] == 0)) {
+        || in[1] > (HOME_KNOWN | HOME_DOCUMENT | ZONES_KNOWN) || in[7] > SYSTEM_CIRCUIT_MAX
+        || (in[6] == 0 && in[7] != 0)) {
         return false;
     }
     for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {

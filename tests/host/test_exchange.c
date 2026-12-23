@@ -1627,22 +1627,6 @@ static void test_learn_hot_water(void) {
     CHECK_EQ(bridge_device_get(4)->zone, 3);
 }
 
-/* The heat source's hourly look at its document, then the zones' it heats. */
-static void heat_round(uint8_t slot, const char *serial, uint32_t t, const char *zones) {
-    struct msg m = {0};
-    char       p[40];
-    snprintf(p, sizeof p, "d/%s/config", serial);
-    opt(&m, 4, 1);
-    request(&m, 0x01, p, NULL, NULL, 0);
-    up(slot, &m, t);
-    for (; *zones; zones++) {
-        snprintf(p, sizeof p, "h/7/z/%c/config", *zones);
-        opt(&m, 4, 1);
-        request(&m, 0x01, p, NULL, NULL, 0);
-        up(slot, &m, t + 1u);
-    }
-}
-
 static void hot_water_report(uint8_t slot, uint32_t t) {
     struct msg m = {0};
     request(&m, 0x03, "h/7/z/0/act", NULL, NULL, 0);
@@ -1692,14 +1676,25 @@ static void test_hot_water_roles(void) {
           && bridge_device_get(5)->zone == 3);
 }
 
-/* Which zones a receiver heats: from two whole rounds that agree. */
+/* A document of the heat source: a record for each zone: its role, then its number. */
+static void source_document(uint8_t slot, const uint8_t *roles, size_t n) {
+    struct msg m = {0};
+    tlv(&m, 0x0143, 0, 1);
+    for (size_t i = 0; i + 1u < n; i += 2u) {
+        tlv(&m, 0x015E, (uint32_t)(roles[i] << 8 | roles[i + 1u]), 2);
+    }
+    request(&m, 0x03, "d/config", NULL, NULL, 0);
+    down(slot, &m);
+}
+#define SOURCE_DOCUMENT(slot, ...) \
+    source_document(slot, (const uint8_t[]){__VA_ARGS__}, sizeof(const uint8_t[]){__VA_ARGS__})
+
+/* Which zones a receiver heats: its document has a record for each. */
 static void test_learn_heated(void) {
-    static const char            bp[] = "BP1234567890";
     struct bridge_system_missing w;
     struct msg                   m = {0};
     bool                         heated;
     uint8_t                      s[SYSTEM_SAVE_LEN], s2[SYSTEM_SAVE_LEN];
-    uint32_t                     t = 100;
     fresh();
     request(&m, 0x03, "d/BP1234567890/sen", NULL, NULL, 0);
     up(4, &m, 1);
@@ -1710,48 +1705,29 @@ static void test_learn_heated(void) {
     request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
     up(4, &m, 1);
     CHECK(bridge_system_missing_get(&w) && !w.source);
-    /* A zone it reads is one at once; of the others nothing is known. */
-    heat_round(4, bp, t, "2");
+    CHECK(!bridge_system_zone_heated_get(2, &heated) && !heated);
+    SOURCE_DOCUMENT(4, 0x0D, 0, 0x02, 2);
     CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
-    CHECK(!bridge_system_zone_heated_get(3, &heated) && !heated);
-    CHECK_EQ(bridge_device_get(4)->zone, 0);
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "2");
-    CHECK(!bridge_system_zone_heated_get(3, &heated)); /* one round is over */
-    heat_round(4, bp, t + 10u, "");                    /* the same round still */
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "2");
     CHECK(bridge_system_zone_heated_get(3, &heated) && !heated);
+    CHECK_EQ(bridge_device_get(4)->zone, 0);
     system_save(s);
-    /* Rounds with the server away read none, and say nothing. */
-    for (unsigned i = 0; i < 3u; i++) {
-        heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
-    }
+    /* A valve's says nothing of it, nor one that heats none. */
+    SOURCE_DOCUMENT(2, 0x0D, 3);
+    SOURCE_DOCUMENT(4, 0x0D, 0);
     CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
     /* The server has it heat the other one instead. */
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "3");
+    SOURCE_DOCUMENT(4, 0x02, 3);
     CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
-    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "3");
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "3");
     CHECK(bridge_system_zone_heated_get(2, &heated) && !heated);
     /* A zone the model does not have: not all is known. */
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "39");
+    SOURCE_DOCUMENT(4, 0x02, 3, 0x02, 9);
     CHECK(!bridge_system_zone_heated_get(2, &heated));
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "39");
-    heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
-    CHECK(!bridge_system_zone_heated_get(2, &heated));
-    /* Rounds that stop at a room it holds no document of do not count. */
-    CHECK(system_load(s, sizeof s));
-    for (unsigned i = 0; i < 4u; i++) {
-        heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
-        request(&m, 0x01, "h/7/z/3/config", NULL, NULL, 0);
-        up(4, &m, t + 1u);
-    }
-    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
+    CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
     /* What it asks and tells of a room it heats puts it in none. */
     request(&m, 0x01, "h/7/z/2/s", NULL, NULL, 0);
-    up(4, &m, t);
+    up(4, &m, 2);
     request(&m, 0x03, "h/7/z/2/act", NULL, NULL, 0);
-    up(4, &m, t);
+    up(4, &m, 2);
     CHECK(bridge_device_get(4)->zone == 0 && bridge_zone_get(2)->measuring != 4);
     /* Kept over a restart, and gone with the device. */
     CHECK(system_load(s, sizeof s) && bridge_system_zone_heated_get(2, &heated) && heated
@@ -1761,8 +1737,39 @@ static void test_learn_heated(void) {
     memcpy(s2, s, sizeof s);
     s2[sizeof s2 - 3u] = BRIDGE_DEVICES_MAX; /* controls the hot water */
     CHECK(!system_load(s2, sizeof s2));
+    /* Another that speaks of the boiler does not take its place while it is there. */
+    request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
+    up(5, &m, 3);
+    request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0);
+    up(5, &m, 3);
+    CHECK_EQ(bridge_system_heat_source_get(), 4);
     system_device_clear(4);
     CHECK(!bridge_system_zone_heated_get(2, &heated) && !heated);
+    up(5, &m, 4);
+    request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0);
+    up(5, &m, 4);
+    CHECK(bridge_system_heat_source_get() == 5 && system_circuit_number_get() == 1);
+}
+
+/* The circuit's number, before its document was seen. */
+static void test_learn_circuit(void) {
+    const uint8_t *doc;
+    size_t         n;
+    uint8_t        s[SYSTEM_SAVE_LEN];
+    struct msg     m = {0};
+    fresh();
+    CHECK_EQ(system_circuit_number_get(), 1);
+    request(&m, 0x03, "h/7/c/3/act", NULL, NULL, 0);
+    up(4, &m, 1);
+    CHECK(system_circuit_number_get() == 3 && bridge_system_circuit_get(&doc, &n) == 0 && n == 0);
+    system_save(s);
+    CHECK(system_load(s, sizeof s) && system_circuit_number_get() == 3);
+    tlv(&m, 0x2040, 4800, 2);
+    device_document(4, "h/7/c/3/config", &m);
+    CHECK(bridge_system_circuit_get(&doc, &n) == 3 && n == 5u);
+    request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0); /* a lower one: the document is not its */
+    up(4, &m, 2);
+    CHECK(system_circuit_number_get() == 2 && bridge_system_circuit_get(&doc, &n) == 0);
 }
 
 /* When it is logged, and the lists in it. */
@@ -2085,6 +2092,7 @@ int main(void) {
     test_learn_hot_water();
     test_hot_water_roles();
     test_learn_heated();
+    test_learn_circuit();
     test_learn_log();
     test_config_blocks();
     test_config_doc();

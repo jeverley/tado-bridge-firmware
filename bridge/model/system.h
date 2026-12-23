@@ -25,9 +25,11 @@
  *     boiler (PROTOCOL.md:635-690), so 0, 112, 200 and 7fff, which name no
  *     boiler, are not learned (freedo refuses them too).
  *   The circuit's document, h/<home>/c/<N>/config, as it is, since not all
- *     its tags are known. The lowest numbered circuit only.
+ *     its tags are known, and the circuit's number, which its device asks with.
+ *     The lowest numbered circuit only.
  *   The heat source, which drives the boiler: the device that reads the
- *     circuit's document or reports h/<home>/c/<N>/act.
+ *     circuit's document or reports h/<home>/c/<N>/act. The first one
+ *     seen, until it leaves.
  *   The device that switches the hot water, zone 0: a document that names the
  *     zone, or the device's own requests for it. None, if the heat source's
  *     document does not name it, or the heat source has read its documents
@@ -36,12 +38,10 @@
  *     wireless sensor switches
  *     nothing, so it is only ever that one, and so is a wall thermostat
  *     beside a wireless receiver.
- *   The zones the heat source heats: it reads h/<home>/z/<N>/config of each,
- *     in the same hourly round. A zone it reads is one at once. That it does
- *     not heat the others is taken from two rounds in a row that read the
- *     same ones, as a round can stop halfway when the server is away, and
- *     never from a round that read none, or one of which it holds no document:
- *     such a round may stop there each time.
+ *   The zones the heat source heats: its own document has a record for each.
+ *
+ * With no server these are first values and no more: the owner's settings stand
+ * over them (bridge/coordinator/zone_config.h).
  *
  * Hardware independent; net task only; host test
  * tests/host/test_exchange.c. */
@@ -73,18 +73,16 @@ void system_offset_set(uint8_t dev, int16_t c100);
  * has read its own document with nothing else to tell. */
 #define SYSTEM_CYCLE_S 3000u
 void system_heat_source_set(uint8_t dev);
-/* The owner removed it: the home has none until a device says that it drives it. */
-void system_heat_source_none(void);
-/* The home has one, though its slot may be gone. */
-bool system_heat_source_is_expected(void);
 void system_hot_water_device_set(uint8_t dev);
-/* The device reads the zone's document; held: it has one already. */
-void system_zone_read(uint8_t dev, uint8_t zone, bool held);
 /* Its device was removed: known to have none, until one reports it. */
 void system_hot_water_none(void);
+/* Another device drives the boiler: whether it switches hot water is to be seen anew. */
+void system_hot_water_forget(void);
 void system_cycle_read(uint8_t dev, uint32_t now_s);
 /* The device's hvac/codes report. */
 void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n);
+/* The heat source asks for this circuit's document, or reports for it. */
+void system_circuit_seen(uint8_t circuit);
 /* The first block of a circuit's document; more: others follow it. */
 void system_circuit_read(uint8_t circuit, const uint8_t *tlv, size_t n, bool more);
 /* The slot now holds another device. */
@@ -93,6 +91,8 @@ void system_device_clear(uint8_t dev);
 /* False if not learned. */
 bool system_home_get(uint32_t *home); /* home may be NULL */
 bool system_is_blank(uint8_t dev);
+/* 1 if none was seen, which is the number of a home's only one. */
+uint8_t system_circuit_number_get(void);
 /* The others, and what is still missing: bridge/include/bridge.h. */
 
 /* Every pass of the net task's loop. True when *out should be logged: a
@@ -107,14 +107,14 @@ void system_slots_format(uint64_t bits, char *out, size_t n);
 
 /* --- Kept over a restart ----------------------------------------------------
  * version u8 | bit 0 home known, bit 1 from a document, bit 2 the zones the heat
- * source heats known, bit 3 the home has a heat source | home u32 | circuit
- * u8 (0 none) | its length u8 | its document | SYSTEM_WALLS_MAX times
+ * source heats known | home u32 | circuit
+ * u8 (0 none) | its length u8 (0 not seen) | its document | SYSTEM_WALLS_MAX times
  * slot u8 (ff unused) and interface u16 | offsets known, a bit per slot,
  * u64 | offset i16 per slot | the heat source's slot u8 (ff unknown) | the
  * hot water's (ff unknown, fe none) | the one to control the hot water from
  * (ff none) | the zones the heat source heats, a bit per zone slot, u16.
  * Little endian. */
-#define SYSTEM_SAVE_VERSION 2u
+#define SYSTEM_SAVE_VERSION 3u
 #define SYSTEM_SAVE_LEN \
     (8u + SYSTEM_CIRCUIT_MAX + 3u * SYSTEM_WALLS_MAX + 8u + 2u * BRIDGE_DEVICES_MAX + 5u)
 void system_save(uint8_t out[SYSTEM_SAVE_LEN]);

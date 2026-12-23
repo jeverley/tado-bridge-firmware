@@ -51,16 +51,12 @@ static void device_forget(uint8_t dev, bool by_owner) {
     zone_config_device_drop(dev, by_owner);
 #endif
     uint8_t    hot;
-    const bool drove  = by_owner && bridge_system_hot_water_device_get(&hot) && hot == dev;
-    const bool source = by_owner && bridge_system_heat_source_get() == dev;
+    const bool drove = by_owner && bridge_system_hot_water_device_get(&hot) && hot == dev;
     exchange_device_drop(dev);
     device_slot_clear(dev);
     if (drove) {
         exchange_hot_water_drop();
         system_hot_water_none();
-    }
-    if (source) {
-        system_heat_source_none();
     }
 }
 
