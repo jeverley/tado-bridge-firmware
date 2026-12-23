@@ -184,7 +184,7 @@ void HAPPlatformTCPStreamManagerOpenListener(HAPPlatformTCPStreamManagerRef     
      * anyone on the network can leave behind, cannot keep the bridge from
      * reconnecting. It is the one idle for longest that ends, which may be a
      * controller's own; the controller then connects again. */
-    tcp_setprio(pcb, TCP_PRIO_MIN);
+    tcp_setprio(pcb, LOCAL_TCP_PRIO); /* src/lwipopts.h */
     struct tcp_pcb *l = tcp_listen_with_backlog(pcb, HK_TCP_STREAMS);
     if (l == NULL) {
         HAPFatalError();

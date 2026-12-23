@@ -205,15 +205,15 @@ static void test_slow(void) {
     c_close(&a);
 }
 
-/* With every connection in use, a new one of the server's or a protocol's takes
- * the page's, and the page never takes one of theirs. */
-static void test_gives_way(void) {
+/* With every connection in use, a new one of the server's, a protocol's or the
+ * update's takes the page's, and the page never takes one of theirs. */
+static void test_gives_way(u8_t prio) {
     turn(150000); /* closed ones have gone */
     c_open(&a);
     CHECK(a.up && !a.lost);
     struct tcp_pcb *p[MEMP_NUM_TCP_PCB];
     for (unsigned i = 0; i + 1u < MEMP_NUM_TCP_PCB; i++) {
-        p[i] = tcp_new();
+        p[i] = tcp_alloc(prio);
         CHECK(p[i] != NULL);
     }
     turn(500);
@@ -248,6 +248,7 @@ int main(void) {
     test_page();
     test_refused();
     test_slow();
-    test_gives_way();
+    test_gives_way(TCP_PRIO_NORMAL);
+    test_gives_way(LOCAL_TCP_PRIO);
     return TEST_REPORT("test_status_tcp");
 }

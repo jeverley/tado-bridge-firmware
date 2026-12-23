@@ -327,7 +327,7 @@ static void test_half_open(void) {
     }
     unsigned n = 0;
     for (struct tcp_pcb *p = tcp_active_pcbs; p; p = p->next) {
-        CHECK(p->state == SYN_RCVD && p->prio < TCP_PRIO_NORMAL);
+        CHECK(p->state == SYN_RCVD && p->prio == LOCAL_TCP_PRIO);
         n++;
     }
     CHECK_EQ(n, MEMP_NUM_TCP_PCB);
