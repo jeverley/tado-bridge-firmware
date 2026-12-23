@@ -48,7 +48,7 @@ const uint8_t *link_own(void); /* NULL without identity */
 /* Radio task: the device with this interface identifier of fe80::/64 is
  * one of our network (the device list loaded at boot, #61,
  * src/devlist.h): a member of the radio task's set from now on, as after
- * an uplink (src/members.h). After link_init(). */
+ * an uplink (bridge/include/members.h). After link_init(). */
 void link_member_add(const uint8_t iid[8], uint32_t now_ms);
 
 /* Radio task: is there room to take one more uplink, whatever its size? An
@@ -218,7 +218,7 @@ void           link_beacon_done(bool sent, uint32_t now_ms);
 /* CoAP for a device, from the server or the bridge itself. udp_port 0: the
  * usual. False if the queue is full; the server repeats its commands
  * (docs/server-api.md "Who does what"). Wake the radio task afterwards
- * (src/board/devices.c does both). */
+ * (bridge/core/relay.c does both). */
 bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
 
 /* The oldest uplink (28-byte header and CoAP), 0 if none; it stays queued

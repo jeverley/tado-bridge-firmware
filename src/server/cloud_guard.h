@@ -4,7 +4,7 @@
 /* What the bridge refuses from tado's cloud in tado mode (SERVER_MODE=tado,
  * P8.1 stage 2, #46; docs/direct-cloud-plan.md "Stage 2"). Hardware
  * independent, tested on the host (tests/host/test_cloud_guard.c);
- * src/server/session.c, src/members.c and src/server/tls.c use it only under
+ * src/server/session.c, bridge/core/members.c and src/server/tls.c use it only under
  * `#if SERVER_MODE_TADO`, and the tanoclo build does not compile it
  * (cmake/CMakeLists.txt).
  *
@@ -24,7 +24,7 @@
  *      stage 0, docs/direct-cloud-plan.md) [V], and the bridge has never
  *      answered d/fw or fw/rq [V from code]; what a refusal code would make
  *      it do was never seen [I].
- *   2. Our network only (owner decision 2, 2026-12-10): in src/members.h
+ *   2. Our network only (owner decision 2, 2026-12-10): in bridge/include/members.h
  *      since it applies in both server modes (owner decision 2026-12-10,
  *      relay filter); in tado mode session.c applies rule 1
  *      first.

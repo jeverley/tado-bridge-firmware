@@ -3,7 +3,6 @@
 
 #include "board_interface.h"
 #include "bridge_internal.h"
-#include "bridge_server.h"
 
 #include "messaging/exchange.h"
 #include "model/system.h"
@@ -19,20 +18,9 @@
 #include "storage/schedule_store.h"
 #endif
 
-#include <stdarg.h>
-#include <stdio.h>
 #include <string.h>
 
 /* --- For its own files --------------------------------------------------------- */
-void bridge_log(const char *fmt, ...) {
-    char    line[BRIDGE_LOG_MAX];
-    va_list ap;
-    va_start(ap, fmt);
-    (void)vsnprintf(line, sizeof line, fmt, ap);
-    va_end(ap);
-    board_log_write(line);
-}
-
 static uint32_t at_ms, at_s, whole_ms; /* whole_ms: the ms that at_s stands for */
 
 static void clock_at(uint32_t now_ms) {
@@ -56,43 +44,10 @@ uint32_t bridge_seconds_get(void) {
 /* --- The framework's task ------------------------------------------------------ */
 static uint32_t own_answers; /* the last minute's */
 
-void bridge_boot(void) {
-    const unsigned kept = snapshot_load();
-#if BRIDGE_COORDINATOR
-    zone_config_boot();
-    schedule_boot();
-#endif
-    if (kept & SNAPSHOT_LOADED_LAYOUT) {
-        bridge_log("bridge: layout of the last run loaded");
-    }
-    if (kept & SNAPSHOT_LOADED_ZONES) {
-        bridge_log("bridge: zone kinds of the last run loaded");
-    }
-    if (kept & SNAPSHOT_LOADED_SYSTEM) {
-        bridge_log("bridge: system configuration of the last run loaded");
-    }
-}
-
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
     exchange_push_receive(ipv6, coap, len, bridge_seconds_get());
 }
-
-#if !BRIDGE_COORDINATOR
-static const struct bridge_server *server;
-
-void bridge_server_set(const struct bridge_server *s) {
-    server = s;
-}
-
-bool bridge_server_receive(const uint8_t  ipv6[16],
-                           uint16_t       udp_port,
-                           const uint8_t *coap,
-                           size_t         len) {
-    exchange_downlink_receive(ipv6, coap, len);
-    return board_message_send(ipv6 + 8, udp_port, coap, len);
-}
-#endif
 
 #if BRIDGE_COORDINATOR
 /* The last minute's, for the log. */
@@ -129,7 +84,7 @@ static void log_answer(enum request_kind k, const struct coap_msg *m) {
 
 /* The model reads what the framework tells a device as it would a server's. */
 static void reply(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
-    if (board_message_send(ipv6 + 8, 0, coap, len)) {
+    if (core_message_send(ipv6 + 8, 0, coap, len)) {
         exchange_downlink_receive(ipv6, coap, len);
     } else {
         not_queued++; /* the device repeats its request */
@@ -164,8 +119,8 @@ bool bridge_clock_get(uint32_t now_ms, uint32_t *unix_s) {
 }
 #endif
 
-bool bridge_uplink_receive(
-    const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms) {
+/* What the core gives it (core/core.h). With no server it also answers. */
+static bool uplink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
 #if BRIDGE_COORDINATOR
     struct coap_msg m;
@@ -173,7 +128,6 @@ bool bridge_uplink_receive(
         bridge_log("coord: a device's message is not CoAP (%u bytes)", (unsigned)len);
         return true;
     }
-    (void)udp_port; /* the answer goes back to it */
 #endif
     if (exchange_reply_receive(ipv6, coap, len, bridge_seconds_get())) {
         own_answers++;
@@ -184,8 +138,28 @@ bool bridge_uplink_receive(
     answer(ipv6, &m, now_ms);
     return true;
 #else
-    return server == NULL || server->send(ipv6, udp_port, coap, len);
+    return false;
 #endif
+}
+
+void bridge_boot(void) {
+    static const struct core_reader reader = {.uplink   = uplink_read,
+                                              .downlink = exchange_downlink_receive};
+    core_reader_set(&reader);
+    const unsigned kept = snapshot_load();
+#if BRIDGE_COORDINATOR
+    zone_config_boot();
+    schedule_boot();
+#endif
+    if (kept & SNAPSHOT_LOADED_LAYOUT) {
+        bridge_log("bridge: layout of the last run loaded");
+    }
+    if (kept & SNAPSHOT_LOADED_ZONES) {
+        bridge_log("bridge: zone kinds of the last run loaded");
+    }
+    if (kept & SNAPSHOT_LOADED_SYSTEM) {
+        bridge_log("bridge: system configuration of the last run loaded");
+    }
 }
 
 static void system_log(uint32_t now_ms) {

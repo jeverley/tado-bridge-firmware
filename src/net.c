@@ -488,6 +488,9 @@ static void minute_step(unsigned step) {
 #endif
     } else {
         session_log_minute();
+#if BRIDGE_FRAMEWORK
+        bridge_minute_log();
+#endif
     }
 }
 

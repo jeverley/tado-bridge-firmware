@@ -1,9 +1,9 @@
 #!/bin/sh
 # The layers of the bridge framework (docs/bridge-framework.md): the firmware
 # includes only what is in bridge/include, the status page only the
-# interface, and the model never uses the coordinator. That the
-# framework needs nothing of the firmware shows when it builds without src/
-# (Makefile, framework-neutral).
+# interface, the core never uses the parts above it, and the model never uses
+# the coordinator. That the framework needs nothing of the firmware shows when
+# it builds without src/ (Makefile, framework-neutral).
 #   ./check_layers.sh [repository]
 root="${1:-$(dirname "$0")/../..}"
 fail=0
@@ -20,11 +20,17 @@ refuse "the status page may use only bridge/include" "$root/bridge/status" "$ins
 for part in model messaging storage; do
     refuse "$part may not use the coordinator" "$root/bridge/$part" "$coordinator"
 done
-# The server's connection (src/server) reaches the bridge through
-# board_interface.h alone: not its radio, update task or board.
-board='(radio(_[a-z]+)?|link|csl(_[a-z]+)?|cc110l|mac|lowpan|txgate|network|pair|pair_found|devlist|identity|board|fault_led|fwupd_task|watchdog|build_id)\.h|board/'
+refuse "the core may not use the parts above it" "$root/bridge/core" \
+    '(model|messaging|coordinator|storage|status)/|(bridge|bridge_internal|bridge_crc32|status_page)\.h'
+# Every message to a device passes the core's check that it is one of the home's.
+found=$(grep -rn --include='*.[ch]' 'board_message_send(' "$root/bridge" "$root/src" \
+    | grep -vE '/bridge/(core/relay\.c|include/board_interface\.h):|/src/board/core\.c:')
+[ -z "$found" ] || { echo "check_layers: only bridge/core may send to a device:"; echo "$found"; fail=1; }
+# The server's connection (src/server) reaches the bridge through the
+# framework's interfaces alone: not its radio, update task or board.
+board='(board_interface|radio(_[a-z]+)?|link|csl(_[a-z]+)?|cc110l|mac|lowpan|txgate|network|pair|pair_found|devlist|identity|board|fault_led|fwupd_task|watchdog|build_id)\.h|board/'
 found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"($board)" "$root/src/server")
-[ -z "$found" ] || { echo "check_layers: src/server may use the bridge only through board_interface.h:"
+[ -z "$found" ] || { echo "check_layers: src/server may use the bridge only through the framework:"
     echo "$found"; fail=1; }
 [ "$fail" = 0 ] && echo "check_layers: the layers hold"
 exit "$fail"

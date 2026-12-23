@@ -40,10 +40,8 @@ enum ws_state ws_poll(bool *busy);
 
 /* Queue one binary message. False if not open or the send queue is full. */
 bool ws_send(const uint8_t *data, size_t len);
-#if BRIDGE_FRAMEWORK
 /* The same, for one message in two parts. */
 bool ws_send_parts(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen);
-#endif
 
 /* Start the close handshake with this status code (1000 normal), or close
  * at once if not open. ws_poll() then reaches WS_CLOSED. */

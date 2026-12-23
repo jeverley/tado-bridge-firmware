@@ -31,6 +31,7 @@ obj() {
     local c="$ROOT/src/$1.c"
     [[ -f $c ]] || c="$ROOT/src/server/$1.c"
     [[ $1 == coap ]] && c="$ROOT/bridge/messaging/coap.c"
+    [[ $1 == members ]] && c="$ROOT/bridge/core/members.c"
     "$CC" -std=c11 -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c -I"$ROOT/src" -I"$ROOT/bridge/include" -I"$ROOT/src/boot" \
         -I"$ROOT/tests/host" \
         -I"$ROOT/vendor/mbedtls/include" -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
@@ -77,12 +78,12 @@ if [[ $inc == "src/server/config_get.c src/server/report.h src/server/session.c 
 else
     bad "config_get.h is included by: $inc(want src/server/config_get.c src/server/report.h src/server/session.c)"
 fi
-# report.h is the way in: who includes it. image_report.c fills struct report_fw.
+# report.h is the way in: who includes it.
 inc=$(grep -rlE '#include "(server/)?report\.h"' "$ROOT"/src | sed "s|$ROOT/||" | sort | tr '\n' ' ')
-if [[ $inc == "src/board/image_report.c src/server/report.c src/server/session.c " ]]; then
+if [[ $inc == "src/server/report.c src/server/session.c " ]]; then
     ok
 else
-    bad "report.h is included by: $inc(want src/board/image_report.c src/server/report.c src/server/session.c)"
+    bad "report.h is included by: $inc(want src/server/report.c src/server/session.c)"
 fi
 
 # 3. session.c: rep.cfg only through config_get_tlv_line(), its lines only to LOG().

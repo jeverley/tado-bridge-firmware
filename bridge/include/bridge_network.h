@@ -26,13 +26,12 @@
 /* Once, when bridge_flash_boot() has run (bridge_kvs_is_ready()) and before
  * any message. */
 void bridge_boot(void);
-/* A device's message, and the UDP port it came from. The framework sees to it:
- * it answers one of the framework's own, or goes on to the server
- * (bridge_server.h), or with none is answered through board_message_send().
- * False if the server cannot take it now: give the same one again, before
- * any later one. */
-bool bridge_uplink_receive(
-    const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms);
+/* Takes the devices' messages from the board, oldest first. Each is read, if
+ * the model is built, and goes on to the server (bridge_server.h), or with none
+ * is answered. Once a pass. With a server its connection calls it, after its
+ * own report of a new device, and not while that report could not go: no
+ * message of a new device then reaches the server before the report. */
+void bridge_uplink_poll(uint32_t now_ms);
 /* What a device pushes to its zone and to the bridge. */
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
 /* At least every second, once the device list can be read: before that every

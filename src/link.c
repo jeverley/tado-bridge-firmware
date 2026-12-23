@@ -226,7 +226,7 @@ static uint32_t link_ms;
 static bool pair_jobs_left;
 
 /* The devices of our network, as the radio task knows them (#65): the same
- * evidence as the net task's set (src/members.h), fed here at the same
+ * evidence as the net task's set (bridge/include/members.h), fed here at the same
  * events: an uplink queued for the server, a joiner paired; and, since
  * #61, the device list loaded at boot (link_member_add()). A zone push is
  * answered only for a member. Each event also goes to the device list

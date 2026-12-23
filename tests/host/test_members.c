@@ -1,4 +1,4 @@
-/* Host tests for src/members.c: the devices of our network, which a message
+/* Host tests for bridge/core/members.c: the devices of our network, which a message
  * to a device is checked against, and which of them are neighbours. Addresses
  * are made up. */
 #include "members.h"

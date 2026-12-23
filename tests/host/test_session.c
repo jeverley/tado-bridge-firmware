@@ -6,11 +6,12 @@
  * Only what the session sits on is pretend: the WebSocket (ws.h), the radio
  * task's queues (link.h, radio.h), the update task (fwupd_task.h), the
  * records in flash, the lights and the clock. The interface between the two
- * (docs/bridge-interfaces.md) is the real one, src/board/core.c.
+ * (docs/bridge-interfaces.md) is the real one: the framework's core (bridge/core)
+ * on src/board/core.c.
  *
  * The session keeps its state in static variables, so every case runs in a
  * process of its own, as after a restart. Built for tanoclo and for tado's
- * cloud, each with and without the bridge framework. */
+ * cloud, each with and without a model that reads along. */
 #include "board.h"
 #include "build_id.h"
 #include "coap.h"
@@ -43,11 +44,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-#if BRIDGE_FRAMEWORK
-#include "bridge_network.h"
-#include "board_interface.h"
-#include "bridge_server.h"
-#endif
+#include "core/core.h"
 
 #define HDR    RELAY_HDR_LEN
 #define SERIAL "IB0000000001"
@@ -334,12 +331,13 @@ bool            devlist_ready(void) {
 unsigned devlist_count(void) {
     return list_ready ? list_n : 0u;
 }
-bool devlist_entry(unsigned i, uint8_t iid[8]) {
+bool devlist_slot(unsigned i, struct devlist_slot *out) {
     static unsigned busy;
     if (busy++ % 2u == 0) {
         return false; /* the radio task was changing the list: asked again */
     }
-    memcpy(iid, list[i], 8);
+    memset(out, 0, sizeof *out);
+    memcpy(out->iid, list[i], 8);
     return true;
 }
 
@@ -483,25 +481,27 @@ void            board_led(enum led l, bool on) {
     led[l] = on;
 }
 
-#if BRIDGE_FRAMEWORK
-/* The framework only passes on here: it has tests of its own (test_bridge.c).
- * A message to /own is an answer to a message of its own. */
-static const struct bridge_server *plugged;
-void                               bridge_server_set(const struct bridge_server *s) {
-    plugged = s;
+void log_line(const char *line) {
+    log_printf("%s\n", line);
 }
-bool bridge_uplink_receive(
-    const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms) {
+
+/* The model, as the framework plugs it into the core: it has tests of its own
+ * (test_bridge.c). A message to /own is an answer to a message of its own. */
+#if BRIDGE_FRAMEWORK
+static unsigned read_down;
+static bool read_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     struct coap_msg m;
     CHECK_EQ(now_ms, now);
+    CHECK_EQ(ipv6[0], 0xFE);
     CHECK(coap_parse(coap, len, &m));
-    return coap_path_is(&m, "own") || plugged->send(ipv6, udp_port, coap, len);
+    return coap_path_is(&m, "own");
 }
-bool bridge_server_receive(const uint8_t ipv6[16], uint16_t port, const uint8_t *coap, size_t len) {
-    return board_message_send(ipv6 + 8, port, coap, len);
+static void read_downlink(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
+    struct coap_msg m;
+    CHECK(ipv6[0] == 0xFE && coap_parse(coap, len, &m));
+    read_down++;
 }
-void bridge_minute_log(void) {
-}
+static const struct core_reader model = {.uplink = read_uplink, .downlink = read_downlink};
 #endif
 
 /* --- Running it ----------------------------------------------------------------------------- */
@@ -763,12 +763,19 @@ static void case_relay(void) {
     ws.full = false;
     pass();
     CHECK(place(A, 0x102) >= 0 && place(B, 0x103) == place(A, 0x102) + 1);
-#if BRIDGE_FRAMEWORK
     /* The framework's own messages go to the home's devices alone, too. */
-    CHECK(board_message_send(A + 8, 5683, c, n));
+    CHECK(core_message_send(A + 8, 5683, c, n));
     CHECK_EQ(n_down, 3);
-    CHECK(!board_message_send(C + 8, 5683, c, n));
+    CHECK(!core_message_send(C + 8, 5683, c, n));
     CHECK_EQ(n_down, 3);
+#if BRIDGE_FRAMEWORK
+    /* The model reads what the server sends to the home's devices alone. */
+    unsigned r = read_down;
+    server_frame(A, 5683, c, n);
+    server_frame(C, 5683, c, n);
+    pass();
+    CHECK_EQ(read_down, r + 1u);
+    CHECK_EQ(n_down, 4);
     device_sends(A, 0x104, "own"); /* the framework's own business */
     pass();
     CHECK_EQ(up.n, 0);
@@ -816,6 +823,31 @@ static void case_firmware_filter(void) {
     server_asks(COAP_GET, 0x20, "b/fw", NULL, 0);
     pass();
     CHECK_EQ(answers(0x20), SERVER_MODE_TADO ? 0 : 1);
+    /* Nor from a new device whose messages were held: B's report waits for the
+     * answer to A's, so B's messages go at the hold's limit. */
+    device_joins(A, 5);
+    device_joins(B, 6);
+    device_sends(B, 7, "d/fw");
+    device_sends(B, 8, "z/s");
+    run(9900);
+    CHECK_EQ(place(B, 6), -1);
+    run(200);
+    CHECK(place(B, 6) >= 0 && place(B, 8) > place(B, 6));
+    CHECK_EQ(place(B, 7) >= 0, !SERVER_MODE_TADO);
+    CHECK_EQ(lent, 0);
+}
+
+/* A message cut short in the radio's queue is dropped, and the next goes on. */
+static void case_cut_short(void) {
+    sign_in();
+    device_sends(A, 1, "z/s");
+    device_sends(A, 2, "z/s");
+    device_sends(A, 3, "z/s");
+    up.len[(up.first + 0u) % 64u] = HDR - 1u;
+    up.len[(up.first + 1u) % 64u] -= 1u;
+    pass();
+    CHECK_EQ(up.n, 0);
+    CHECK(place(A, 1) == -1 && place(A, 2) == -1 && place(A, 3) >= 0);
 }
 
 /* --- A device pairs ------------------------------------------------------------------------------ */
@@ -1371,6 +1403,7 @@ static const struct {
     {"relay", case_relay},
     {"devices of the list", case_listed_devices},
     {"firmware filter", case_firmware_filter},
+    {"a message cut short", case_cut_short},
     {"a device joins", case_join},
     {"two join beside a third", case_join_with_others},
     {"a joiner waits 10 s at most", case_join_hold_ends},
@@ -1395,6 +1428,9 @@ static const struct {
 /* With a number: that case alone, with the session's log. */
 int main(int argc, char **argv) {
     const unsigned n = sizeof cases / sizeof cases[0];
+#if BRIDGE_FRAMEWORK
+    core_reader_set(&model);
+#endif
     if (argc > 1) {
         unsigned i = (unsigned)atoi(argv[1]);
         if (i >= n) {

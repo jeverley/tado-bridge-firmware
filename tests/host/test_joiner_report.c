@@ -95,7 +95,7 @@ static bool all_zero(const uint8_t *b, size_t n) {
 }
 
 static void test_build(void) {
-    struct board_joiner r = {.has_key = true};
+    struct bridge_joiner r = {.has_key = true};
     memcpy(r.ipv6, ipv6, 16);
     memcpy(r.key, key, 16);
     uint8_t b[JOINER_REPORT_COAP_MAX + 8];
@@ -228,40 +228,40 @@ static void test_retransmit(void) {
 
 /* #62 review L1: several joiners a few seconds apart. Every report's first
  * copy goes before any second copy, and a device's uplinks are held while
- * its report's first copy has not gone (board_joiner_is_waiting()). The calls
+ * its report's first copy has not gone (bridge_server_joiner_is_waiting()). The calls
  * follow src/server/session.c found_poll(): one copy in flight at a time. */
 static void test_order(void) {
-    struct board_joiner got;
-    CHECK(!board_joiner_peek(&got) && !joiner_report_second_peek(&got));
+    struct bridge_joiner got;
+    CHECK(!bridge_server_joiner_peek(&got) && !joiner_report_second_peek(&got));
     CHECK_EQ(joiner_report_next(0), JOINER_REPORT_NEXT_NONE);
     joiner_report_first_done(true, 0); /* nothing queued: no effect */
     joiner_report_second_done();
     CHECK_EQ(joiner_report_next(0), JOINER_REPORT_NEXT_NONE);
-    CHECK(!board_joiner_is_waiting(ipv6, false));
+    CHECK(!bridge_server_joiner_is_waiting(ipv6, false));
 
     /* A pairs at 0: its first copy is next; its uplinks wait until sent. */
     CHECK_EQ(pair_found_post(ipv6, key), PAIR_FOUND_QUEUED);
     CHECK_EQ(joiner_report_next(0), JOINER_REPORT_NEXT_FIRST);
-    CHECK(board_joiner_is_waiting(ipv6, false));
-    CHECK(!board_joiner_is_waiting(ipv6_b, false));
-    CHECK(!board_joiner_is_waiting(ipv6, true)); /* A's first copy in flight */
+    CHECK(bridge_server_joiner_is_waiting(ipv6, false));
+    CHECK(!bridge_server_joiner_is_waiting(ipv6_b, false));
+    CHECK(!bridge_server_joiner_is_waiting(ipv6, true)); /* A's first copy in flight */
     /* Answered at 200: A waits for its second copy, due 10 s after the send. */
     joiner_report_first_done(true, 0u + JOINER_REPORT_AGAIN_MS);
-    CHECK(!board_joiner_peek(&got));
-    CHECK(!board_joiner_is_waiting(ipv6, false));
+    CHECK(!bridge_server_joiner_peek(&got));
+    CHECK(!bridge_server_joiner_is_waiting(ipv6, false));
     CHECK_EQ(joiner_report_next(200), JOINER_REPORT_NEXT_NONE);
     CHECK_EQ(joiner_report_next(JOINER_REPORT_AGAIN_MS - 1u), JOINER_REPORT_NEXT_NONE);
 
     /* B pairs at 9.5 s; at 10 s A's second copy is due, but B's first goes
      * first, and B's uplinks wait for it. */
     CHECK_EQ(pair_found_post(ipv6_b, key), PAIR_FOUND_QUEUED);
-    CHECK(board_joiner_is_waiting(ipv6_b, false));
-    CHECK(!board_joiner_is_waiting(ipv6, false));
+    CHECK(bridge_server_joiner_is_waiting(ipv6_b, false));
+    CHECK(!bridge_server_joiner_is_waiting(ipv6, false));
     CHECK_EQ(joiner_report_next(JOINER_REPORT_AGAIN_MS), JOINER_REPORT_NEXT_FIRST);
-    CHECK(board_joiner_peek(&got) && memcmp(got.ipv6, ipv6_b, 16) == 0);
-    CHECK(!board_joiner_is_waiting(ipv6_b, true)); /* sent at 10 s */
+    CHECK(bridge_server_joiner_peek(&got) && memcmp(got.ipv6, ipv6_b, 16) == 0);
+    CHECK(!bridge_server_joiner_is_waiting(ipv6_b, true)); /* sent at 10 s */
     joiner_report_first_done(true, JOINER_REPORT_AGAIN_MS + JOINER_REPORT_AGAIN_MS);
-    CHECK(!board_joiner_is_waiting(ipv6_b, false));
+    CHECK(!bridge_server_joiner_is_waiting(ipv6_b, false));
     /* Then A's second copy, with its key; then B's once due. */
     CHECK_EQ(joiner_report_next(JOINER_REPORT_AGAIN_MS + 300u), JOINER_REPORT_NEXT_SECOND);
     CHECK(joiner_report_second_peek(&got) && memcmp(got.ipv6, ipv6, 16) == 0 && got.has_key);
@@ -272,13 +272,13 @@ static void test_order(void) {
     memcpy(c, ipv6_b, 16);
     c[15] = 0x33;
     CHECK_EQ(pair_found_post(c, NULL), PAIR_FOUND_QUEUED);
-    CHECK(board_joiner_is_waiting(c, false));
+    CHECK(bridge_server_joiner_is_waiting(c, false));
     joiner_report_second_done(); /* A answered: A is done */
     CHECK_EQ(joiner_report_next(2u * JOINER_REPORT_AGAIN_MS), JOINER_REPORT_NEXT_FIRST);
-    CHECK(board_joiner_peek(&got) && got.ipv6[15] == 0x33 && !got.has_key);
+    CHECK(bridge_server_joiner_peek(&got) && got.ipv6[15] == 0x33 && !got.has_key);
     /* Refused: no second copy for it. */
     joiner_report_first_done(false, 0);
-    CHECK(!board_joiner_is_waiting(c, false));
+    CHECK(!bridge_server_joiner_is_waiting(c, false));
     CHECK_EQ(joiner_report_next(2u * JOINER_REPORT_AGAIN_MS - 1u), JOINER_REPORT_NEXT_NONE);
     CHECK_EQ(joiner_report_next(2u * JOINER_REPORT_AGAIN_MS), JOINER_REPORT_NEXT_SECOND);
     CHECK(joiner_report_second_peek(&got) && memcmp(got.ipv6, ipv6_b, 16) == 0);
@@ -298,7 +298,7 @@ static void test_order(void) {
     c[15] = 0x50;
     CHECK_EQ(pair_found_post(c, key), PAIR_FOUND_QUEUED);
     CHECK_EQ(joiner_report_next(t0), JOINER_REPORT_NEXT_NONE);
-    CHECK(board_joiner_is_waiting(c, false));
+    CHECK(bridge_server_joiner_is_waiting(c, false));
     CHECK_EQ(joiner_report_next(t0 + JOINER_REPORT_AGAIN_MS), JOINER_REPORT_NEXT_SECOND);
     CHECK(joiner_report_second_peek(&got) && got.ipv6[15] == 0x40);
     joiner_report_second_done();

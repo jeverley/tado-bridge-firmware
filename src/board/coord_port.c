@@ -1,6 +1,6 @@
 /* The bridge with no server (SERVER_MODE=none, docs/coordinator.md, stage
  * H6a): this file takes the place of src/server/session.c behind src/server/session.h.
- * Each device's request goes to the bridge framework, which answers it
+ * The bridge framework takes each device's request and answers it
  * (bridge/include/bridge_network.h) through the radio task's queue, as a server's
  * answer would go, and the time comes from a time server (coord_sntp.h).
  * Nothing is sent to a device that did not ask, except a local protocol's
@@ -15,15 +15,10 @@
 #include "update_direct/coord_update_port.h"
 
 #include "board.h"
-#include "board_interface.h"
 #include "bridge_network.h"
 #include "fault_led.h"
 #include "identity.h"
-#include "link.h"
 #include "log.h"
-#include "members.h"
-#include "pair_found.h"
-#include "relay.h"
 #include "rng.h"
 #include "server_mode.h"
 
@@ -35,21 +30,16 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#include "mbedtls/platform_util.h"
-
 #include <string.h>
 
 #if !SERVER_MODE_NONE || !BRIDGE_FRAMEWORK
 #error "only for SERVER_MODE=none, which needs BRIDGE_FRAMEWORK=1"
 #endif
 
-#define FRAME_HDR        RELAY_HDR_LEN
-#define LED_BLINK_MS     250u
-#define UPLINKS_PER_PASS 16u
-#define NTP_PORT         123u
+#define LED_BLINK_MS 250u
+#define NTP_PORT     123u
 
-static uint8_t up_msg[RELAY_MSG_MAX];
-static bool    ready; /* an identity, and the network is up */
+static bool ready; /* an identity, and the network is up */
 
 static uint32_t now_ms(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -61,34 +51,6 @@ bool session_ready(void) {
 
 bool session_unix_time(uint32_t *now) {
     return bridge_clock_get(now_ms(), now);
-}
-
-/* --- From the devices --------------------------------------------------------- */
-static void take(const uint8_t *msg, size_t n) {
-    if (n < FRAME_HDR) {
-        return;
-    }
-    size_t cl = (size_t)(msg[26] << 8 | msg[27]);
-    /* It opened under our network key: a device of our network. */
-    members_heard(board_devices_heard(), msg + 3, now_ms());
-    if (cl > n - FRAME_HDR) {
-        LOG("coord: a device's message is cut short (%u bytes)", (unsigned)cl);
-        return;
-    }
-    (void)bridge_uplink_receive(
-        msg + 3, (uint16_t)(msg[22] << 8 | msg[23]), msg + FRAME_HDR, cl, now_ms());
-}
-
-/* A device that has just paired is one of ours. Nobody is told: with a
- * server this is its joiner report. */
-static void joiners(void) {
-    struct pair_found_report r;
-    while (pair_found_peek(&r)) {
-        members_heard(board_devices_heard(), r.ipv6, now_ms());
-        mbedtls_platform_zeroize(&r, sizeof r); /* holds the network key */
-        pair_found_pop();
-        LOG("coord: a device has paired");
-    }
 }
 
 /* --- The time ----------------------------------------------------------------- */
@@ -218,15 +180,7 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
         board_led(LED_POWER, fault_led_on(FAULT_IDENTITY, now_ms())); /* as src/server/session.c */
         return;
     }
-    joiners();
-    for (unsigned i = 0; i < UPLINKS_PER_PASS; i++) {
-        size_t n = link_uplink_peek(up_msg, sizeof up_msg);
-        if (n == 0) {
-            break;
-        }
-        take(up_msg, n);
-        link_uplink_pop();
-    }
+    bridge_uplink_poll(now_ms());
     /* For the update task: an image is good that runs its network and that
      * the owner's tool has signed in to, so that it can be updated again.
      * Not the time: an outage of the internet never undoes an update. */
@@ -236,6 +190,5 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
     leds(net_up);
 }
 
-void session_log_minute(void) {
-    bridge_minute_log();
-}
+/* bridge_minute_log() has the minute's lines. */
+void session_log_minute(void) {}

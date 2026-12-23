@@ -1,20 +1,24 @@
-/* What this bridge gives a server's connection (bridge/include/board_interface.h):
- * the net task's side of the radio task's queues, the update task and the
- * board. Sending and the home's devices are in devices.c. */
+/* What this bridge gives the core of the bridge framework, which every image
+ * has (bridge/include/board_interface.h): the net task's side of the radio
+ * task's queues, the device list, the update task and the board itself. */
 #include "board_interface.h"
 
 #include "board.h"
 #include "build_id.h"
 #include "ccm.h"
+#include "devlist.h"
 #include "fault_led.h"
 #include "fwupd_task.h"
+#include "heap_borrow.h"
 #include "identity.h"
 #include "image_report.h"
 #include "link.h"
 #include "log.h"
+#include "members.h"
 #include "pair_found.h"
 #include "pair_remote.h"
 #include "radio.h"
+#include "relay.h"
 #include "watchdog.h"
 
 #include "FreeRTOS.h"
@@ -38,34 +42,82 @@ static uint32_t now_ms(void) {
  * is cut short. */
 _Static_assert(FAULT_IDENTITY <= FAULT_LED_CODE_MAX, "the flashes fit the cycle");
 
-enum board_identity_state board_identity_get(const struct store_id **out) {
+enum bridge_identity_state board_identity_get(const struct store_id **out) {
     *out = NULL;
     switch (identity_state()) {
         case IDENTITY_PENDING:
-            return BOARD_IDENTITY_PENDING;
+            return BRIDGE_IDENTITY_PENDING;
         case IDENTITY_NONE:
             board_led(LED_POWER, fault_led_on(FAULT_IDENTITY, now_ms()));
-            return BOARD_IDENTITY_NONE;
+            return BRIDGE_IDENTITY_NONE;
         default:
             *out = identity();
-            return BOARD_IDENTITY_READY;
+            return BRIDGE_IDENTITY_READY;
     }
 }
 
-/* --- Devices' messages --------------------------------------------------------- */
-size_t board_uplink_peek(uint8_t *out, size_t cap) {
-    return link_uplink_peek(out, cap);
+/* --- Devices and their messages ------------------------------------------------ */
+_Static_assert(MEMBERS_MAX == RELAY_PEERS, "as many members as the relay's devices");
+_Static_assert(BOARD_SEND_MAX == RELAY_COAP_MAX, "the longest message to a device");
+
+bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    uint8_t ipv6[16] = {0xFE, 0x80};
+    memcpy(ipv6 + 8, iid, 8);
+    bool queued = link_message_put(ipv6, udp_port, coap, len);
+    radio_notify_link();
+    return queued;
+}
+
+bool board_uplink_peek(struct board_uplink *out) {
+    static uint8_t     msg[RELAY_MSG_MAX];
+    struct relay_frame f;
+    size_t             n;
+    while ((n = link_uplink_peek(msg, sizeof msg)) != 0) {
+        if (relay_frame_parse(msg, n, &f)) {
+            memcpy(out->ipv6, f.ipv6, sizeof out->ipv6);
+            out->udp_port = f.port;
+            out->coap     = f.coap;
+            out->len      = f.coap_len;
+            return true;
+        }
+        LOG("relay: a device's message is cut short (%u bytes)", (unsigned)n);
+        link_uplink_pop(); /* never: src/link.c made the frame */
+    }
+    return false;
 }
 
 void board_uplink_pop(void) {
     link_uplink_pop();
 }
 
+bool board_devices_is_ready(void) {
+    return devlist_ready();
+}
+
+bool board_device_get(unsigned slot, struct board_device *out) {
+    struct devlist_slot s;
+    if (slot >= devlist_count()) {
+        return false;
+    }
+    /* The radio task may change the list meanwhile (higher priority): ask
+     * again, or a device would seem to have left its network. */
+    for (unsigned t = 0; t < 4u; t++) {
+        if (devlist_slot(slot, &s)) {
+            memcpy(out->iid, s.iid, 8);
+            memcpy(out->serial, s.serial, 8);
+            out->removed = s.removed;
+            out->gen     = s.gen;
+            return true;
+        }
+    }
+    return false;
+}
+
 /* --- New devices ---------------------------------------------------------------- */
-_Static_assert(BOARD_KEY_LEN == PAIR_FOUND_KEY_LEN && BOARD_KEY_LEN == CCM_KEY_LEN,
+_Static_assert(BRIDGE_KEY_LEN == PAIR_FOUND_KEY_LEN && BRIDGE_KEY_LEN == CCM_KEY_LEN,
                "the network key");
 
-bool board_joiner_peek(struct board_joiner *out) {
+bool board_joiner_peek(struct bridge_joiner *out) {
     static uint32_t full_seen;
     uint32_t        full = pair_found_full_count();
     if (full != full_seen) {
@@ -124,13 +176,13 @@ bool board_pairing_is_open(void) {
 }
 
 /* --- Network key -------------------------------------------------------------------- */
-bool board_network_key_get(uint8_t out[BOARD_KEY_LEN]) {
+bool board_network_key_get(uint8_t out[BRIDGE_KEY_LEN]) {
     return link_net_key(out);
 }
 
 /* --- Updates ------------------------------------------------------------------------- */
-bool board_update_block(uint32_t num, bool more, const uint8_t *data, size_t len, bool session_ok) {
-    return fwupd_task_submit(num, more, data, len, session_ok);
+bool board_update_block(uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in) {
+    return fwupd_task_submit(num, more, data, len, signed_in);
 }
 
 bool board_update_is_busy(void) {
@@ -167,7 +219,7 @@ size_t board_update_status_get(char *out, size_t cap) {
 
 /* fwupd_info() copies the update task's status in a short critical section
  * (src/fwupd_task.c). */
-void board_firmware_get(struct report_fw *out) {
+void board_images_get(struct bridge_images *out) {
     struct fwupd_info in;
     fwupd_info(&in);
     image_report_from(out, &in, build_id, watchdog_stock_reset_code(watchdog_reset_csr()));
@@ -180,4 +232,16 @@ void board_restart(void) {
 
 void board_light_set(bool on) {
     board_led(LED_CLOUD, on);
+}
+
+void board_log_write(const char *line) {
+    log_line(line);
+}
+
+void *board_memory_borrow(size_t n) {
+    return heap_borrow(n);
+}
+
+void board_memory_give_back(void *p) {
+    heap_give_back(p);
 }

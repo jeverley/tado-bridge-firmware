@@ -264,9 +264,9 @@ The rules are as before. They are now written down where the two sides meet.
 | :--- | :--- |
 | `src/pair_found.[ch]` holds the radio's queue of new devices, and the report's message, answer, repeats and second copies | The queue stayed. The rest is in `src/server/joiner_report.[ch]` |
 | `src/pair_remote.[ch]` holds the request to the radio, and the server's message, its checks and its copies | The request stayed. The rest is in `src/server/pair_request.[ch]` |
-| The table of the home's devices was in `session.c`, and again in `src/board/coord_port.c` for no server | Once, in `src/board/devices.c`, for both |
+| The table of the home's devices was in `session.c`, and again in `src/board/coord_port.c` for no server | Once, in `bridge/core/relay.c`, for both |
 | Sending to a device, and reading the device list at boot were written twice, in the same two files | Once, beside that table |
-| `src/members.c` also refused firmware for devices in tado mode | That rule is in the session, before the check for the home's devices. Only a server can send firmware |
+| `bridge/core/members.c` also refused firmware for devices in tado mode | That rule is in the session, before the check for the home's devices. Only a server can send firmware |
 | The power light's code for a missing identity, the log line for a full queue of new devices, and the channel in the pairing log line | The firmware does these itself |
 | `report.c` read the update task's state | `src/board/image_report.c` does, for `core.c` |
 

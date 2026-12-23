@@ -4,10 +4,7 @@
 /* What the parts of the framework ask of the whole. For its own files alone. */
 
 #include "bridge.h"
-
-/* A line for board_log_write(). Either task. */
-#define BRIDGE_LOG_MAX 192u
-void bridge_log(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+#include "core/core.h"
 
 /* The uptime at the last call of bridge_network.h with a time, in ms, and in
  * seconds, which do not start again when the ms do. A command comes with no

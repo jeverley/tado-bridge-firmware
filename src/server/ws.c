@@ -446,7 +446,6 @@ bool ws_send(const uint8_t *data, size_t len) {
     return true;
 }
 
-#if BRIDGE_FRAMEWORK
 bool ws_send_parts(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen) {
     if (state != WS_OPEN || !queue_parts(OP_BINARY, a, alen, b, blen)) {
         return false;
@@ -454,7 +453,6 @@ bool ws_send_parts(const uint8_t *a, size_t alen, const uint8_t *b, size_t blen)
     flush();
     return true;
 }
-#endif
 
 enum ws_state ws_poll(bool *busy) {
     *busy = false;

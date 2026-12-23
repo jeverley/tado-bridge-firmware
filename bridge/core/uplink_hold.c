@@ -1,6 +1,6 @@
-/* Uplinks of a joiner held until its joiner report has gone. See
+/* The messages of a new device, held until the server knows of it. See
  * uplink_hold.h. */
-#include "uplink_hold.h"
+#include "core/uplink_hold.h"
 
 #include <string.h>
 
@@ -13,9 +13,8 @@ static size_t len_at(const struct uplink_hold *h, size_t off) {
     return (size_t)(h->buf[off] | h->buf[off + 1u] << 8);
 }
 
-void uplink_hold_init(struct uplink_hold *h) {
-    memset(h, 0, sizeof *h);
-}
+/* The places in an entry (UPLINK_HOLD_ENTRY). */
+enum { AT_TIME = 2, AT_IPV6 = 6, AT_PORT = 22 };
 
 unsigned uplink_hold_count(const struct uplink_hold *h) {
     unsigned n = 0;
@@ -30,7 +29,7 @@ static bool has(const struct uplink_hold *h, const uint8_t *ipv6) {
     size_t off = 0;
     while (off < h->used) {
         size_t len = len_at(h, off);
-        if (memcmp(h->buf + off + UPLINK_HOLD_ENTRY + UPLINK_HOLD_SRC, ipv6, 16) == 0) {
+        if (memcmp(h->buf + off + AT_IPV6, ipv6, 16) == 0) {
             return true;
         }
         off += UPLINK_HOLD_ENTRY + len;
@@ -47,15 +46,21 @@ static bool release(struct uplink_hold *h, const struct uplink_hold_io *io, uint
     while (off < h->used) {
         size_t         len = len_at(h, off);
         size_t         sz  = UPLINK_HOLD_ENTRY + len;
-        const uint8_t *m   = h->buf + off + UPLINK_HOLD_ENTRY;
-        uint32_t       age = now_ms - rd32(h->buf + off + 2u);
+        const uint8_t *e   = h->buf + off;
+        uint32_t       age = now_ms - rd32(e + AT_TIME);
         bool           cap = age >= UPLINK_HOLD_MS;
-        if (!cap && io->held(io->ctx, m + UPLINK_HOLD_SRC)) {
+        if (!cap && io->held(io->ctx, e + AT_IPV6)) {
             off += sz;
             continue;
         }
         struct uplink_hold_rel rel = {.held_ms = age, .capped = cap};
-        if (!io->deliver(io->ctx, m, len, &rel)) {
+        struct board_uplink    u   = {
+            .udp_port = (uint16_t)(e[AT_PORT] | e[AT_PORT + 1] << 8),
+            .coap     = e + UPLINK_HOLD_ENTRY,
+            .len      = len,
+        };
+        memcpy(u.ipv6, e + AT_IPV6, sizeof u.ipv6);
+        if (!io->deliver(io->ctx, &u, &rel)) {
             return false;
         }
         h->released++;
@@ -71,18 +76,13 @@ static bool release(struct uplink_hold *h, const struct uplink_hold_io *io, uint
     return true;
 }
 
-void uplink_hold_run(struct uplink_hold          *h,
-                     const struct uplink_hold_io *io,
-                     uint8_t                     *buf,
-                     size_t                       cap,
-                     uint32_t                     now_ms) {
+void uplink_hold_run(struct uplink_hold *h, const struct uplink_hold_io *io, uint32_t now_ms) {
     if (!release(h, io, now_ms)) {
         return;
     }
-    size_t n;
-    while ((n = io->peek(io->ctx, buf, cap)) != 0) {
-        const uint8_t         *src  = buf + UPLINK_HOLD_SRC;
-        bool                   hold = n >= RELAY_HDR_LEN && (has(h, src) || io->held(io->ctx, src));
+    struct board_uplink u;
+    while (io->peek(io->ctx, &u)) {
+        bool                   hold   = has(h, u.ipv6) || io->held(io->ctx, u.ipv6);
         bool                   waited = h->head_waits;
         struct uplink_hold_rel rel    = {.held_ms = waited ? now_ms - h->head_t0 : 0u};
         if (hold) {
@@ -91,7 +91,7 @@ void uplink_hold_run(struct uplink_hold          *h,
                 if (h->buf == NULL) {
                     h->buf = io->borrow(io->ctx, UPLINK_HOLD_BYTES);
                 }
-                if (h->buf == NULL || h->used + UPLINK_HOLD_ENTRY + n > UPLINK_HOLD_BYTES) {
+                if (h->buf == NULL || h->used + UPLINK_HOLD_ENTRY + u.len > UPLINK_HOLD_BYTES) {
                     /* No room: it waits here, and the queue behind it. */
                     if (!waited) {
                         h->head_waits = true;
@@ -102,19 +102,22 @@ void uplink_hold_run(struct uplink_hold          *h,
                 /* Aside, with the time it first waited. */
                 uint32_t t0 = waited ? h->head_t0 : now_ms;
                 uint8_t *e  = h->buf + h->used;
-                e[0]        = (uint8_t)n;
-                e[1]        = (uint8_t)(n >> 8);
+                e[0]        = (uint8_t)u.len;
+                e[1]        = (uint8_t)(u.len >> 8);
                 e[2]        = (uint8_t)t0;
                 e[3]        = (uint8_t)(t0 >> 8);
                 e[4]        = (uint8_t)(t0 >> 16);
                 e[5]        = (uint8_t)(t0 >> 24);
-                memcpy(e + UPLINK_HOLD_ENTRY, buf, n);
-                h->used += UPLINK_HOLD_ENTRY + n;
+                memcpy(e + AT_IPV6, u.ipv6, sizeof u.ipv6);
+                e[AT_PORT]     = (uint8_t)u.udp_port;
+                e[AT_PORT + 1] = (uint8_t)(u.udp_port >> 8);
+                memcpy(e + UPLINK_HOLD_ENTRY, u.coap, u.len);
+                h->used += UPLINK_HOLD_ENTRY + u.len;
                 h->held++;
                 h->head_waits = false;
                 io->pop(io->ctx);
                 if (io->on_hold) {
-                    io->on_hold(io->ctx, buf, n);
+                    io->on_hold(io->ctx, &u);
                 }
                 continue;
             }
@@ -125,7 +128,7 @@ void uplink_hold_run(struct uplink_hold          *h,
         }
         /* Not held (any more): it goes, also after it waited at the head
          * (its device's report went meanwhile, or the session ended). */
-        if (!io->deliver(io->ctx, buf, n, hold || waited ? &rel : NULL)) {
+        if (!io->deliver(io->ctx, &u, hold || waited ? &rel : NULL)) {
             return; /* kept at the head; head_waits and head_t0 stay */
         }
         if (hold || waited) {

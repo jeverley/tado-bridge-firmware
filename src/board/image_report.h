@@ -5,9 +5,9 @@
 
 #include <stdint.h>
 
-struct report_fw; /* src/server/report.h */
+struct bridge_images; /* bridge/include/bridge_manage.h */
 /* The fw/state fields from the update task's status (src/fwupd.h), the
- * build id (REPORT_FW_BUILD_LEN characters) and the reset code
+ * build id (BRIDGE_BUILD_LEN characters) and the reset code
  * (watchdog_stock_reset_code()). Our status bits [I]:
  *   running (0x003b): image and active always; confirmed unless it is the
  *     candidate under test (boot state TESTING; no boot state, or any other,
@@ -20,7 +20,7 @@ struct report_fw; /* src/server/report.h */
  *     active: a slot holds a copy, the image runs from internal flash (stock
  *     reported 10 for both its slots, one of them its running image's
  *     source, capture A [V]). */
-void image_report_from(struct report_fw        *f,
+void image_report_from(struct bridge_images    *f,
                        const struct fwupd_info *in,
                        const char              *build,
                        uint8_t                  reset);

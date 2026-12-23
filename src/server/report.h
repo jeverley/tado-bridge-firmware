@@ -211,8 +211,7 @@ enum report_etag {
     REPORT_ETAG_CLEAR, /* the server refused with a 4.xx other than 4.01 */
 };
 
-/* The fields of fw/state but 0x01a0 and 0x014c (on this bridge image_report_from(),
- * src/board/image_report.h). */
+/* The fields of fw/state but 0x01a0 and 0x014c (report_fw_from()). */
 struct report_fw {
     bool     known; /* the update task has read the boot state and the slot headers */
     uint16_t run_ver, cand_ver, prev_ver;
@@ -222,7 +221,7 @@ struct report_fw {
 };
 
 struct report {
-    struct members *members; /* the neighbour table is part of it (src/members.h) */
+    struct members *members; /* the neighbour table is part of it (bridge/include/members.h) */
     uint32_t        empty_since_ms;
 
     bool     ready, had_session;
@@ -308,8 +307,7 @@ void report_heard(struct report *r, const uint8_t ipv6[16], uint32_t now_ms);
 void report_pairing(struct report *r, bool open);
 /* The session became ready (after the login), or ended. */
 void report_session(struct report *r, bool ready, uint32_t now_ms);
-/* The fw/state fields now (on this bridge image_report_from(), src/board/image_report.h); a change
- * of a known one makes fw/state due. */
+/* The fw/state fields now; a change of a known one makes fw/state due. */
 void report_fw(struct report *r, const struct report_fw *f);
 
 /* The bytes and context of the next request. */
@@ -373,6 +371,10 @@ size_t report_build(uint8_t       *out,
  * fw_version (256.0 for 0, 256.63 for 63, 257.0 for 64), 0x7fff
  * (511.63) above 16383, so the word stays positive as an int16. */
 uint16_t report_fw_version(uint32_t fw_version);
+
+/* The fields from what the bridge says of its images (bridge_images_get()). */
+struct bridge_images;
+void report_fw_from(struct report_fw *f, const struct bridge_images *in);
 
 /* The fw/state payload, in stock's order; 0x014c = 1 if first. Its length. */
 size_t report_fw_payload(const struct report_fw *f, bool first, uint8_t out[REPORT_FW_PAYLOAD_MAX]);

@@ -275,7 +275,7 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
  * 2026-12-10, docs/any-device-plan.md stage 1; docs/design.md
  * "Implementation: device list record (#61)"), at FLASH_DEVLIST_A /
  * FLASH_DEVLIST_B in its own writable area (src/flash_layout.h). A device
- * is its interface identifier of fe80::/64 (the address src/members.h
+ * is its interface identifier of fe80::/64 (the address bridge/include/members.h
  * keys on), which for a tado device starts 02 1b c5 (its EUI-64, OUI
  * 00 1b c5 first, with the universal/local bit flipped, RFC 4944 6,
  * src/lowpan.c lowpan_iid_from_wire()).

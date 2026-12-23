@@ -9,13 +9,13 @@
  * list loaded at boot to the net task.
  *
  * A device enters the list on the same evidence that makes it a member
- * (src/members.h): it paired with us, or it sent an uplink that opened
+ * (bridge/include/members.h): it paired with us, or it sent an uplink that opened
  * under our network key. Both are seen in the radio task (src/link.c),
  * which calls devlist_heard(). Since #62 (review L3) a joiner enters it
- * already when its d/pair is sent (devlist_take()). At the next boot, src/members.h's sets (the
- * net task's for downlinks, the radio task's for the zone plane) start
- * from the list, so a server command reaches a paired device at once
- * after a restart; the uplink rule stays as a second source.
+ * already when its d/pair is sent (devlist_take()). At the next boot, bridge/include/members.h's
+ * sets (the net task's for downlinks, the radio task's for the zone plane) start from the list, so
+ * a server command reaches a paired device at once after a restart; the uplink rule stays as a
+ * second source.
  *
  * The list belongs to one network: it is bound to a value derived from the
  * network's key (devlist_net_id()), and a record for another key is never

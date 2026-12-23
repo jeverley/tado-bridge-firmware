@@ -60,7 +60,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EXTUI_DEVICES         64u /* one per member (MEMBERS_MAX, src/members.h) */
+#define EXTUI_DEVICES         64u /* one per member (MEMBERS_MAX, bridge/include/members.h) */
 #define EXTUI_TRIES           3u
 #define EXTUI_READ_GAP_MS     30000u /* freedo extuiReadSpacing (tado/extui_read.go) */
 #define EXTUI_HEARD_DELAY_MS  5000u
@@ -122,7 +122,7 @@ void extui_init(const uint8_t own_wire[8]);
 void extui_heard(const uint8_t wire[8], bool paired, uint32_t now_ms);
 
 /* The device at wire is no longer a member (it left the member set,
- * src/members.h members_heard_left()): its entry is freed, also during an
+ * bridge/include/members.h members_heard_left()): its entry is freed, also during an
  * exchange (its reports and answers are not taken any more), so the table
  * never holds more devices than the member set. Heard again as a member,
  * it is read again. */

@@ -6,8 +6,8 @@
  * none (owner decision 2, 2026-12-10, for tado mode, P8.1 stage 2, #46; owner
  * decision 2026-12-10 "relay filter" for tanoclo mode too; docs/design.md
  * "Downlinks to our own network only"). Hardware independent, tested on the
- * host (tests/host/test_members.c). src/board/devices.c has the net task's
- * table and the check.
+ * host (tests/host/test_members.c). bridge/core/relay.c has the
+ * framework's table and the check, src/link.c the radio task's.
  *
  * A downlink for a device is relayed only if that device is one of our
  * network, which the bridge knows only by evidence of this boot: it sent
@@ -26,7 +26,7 @@
 #include <stdint.h>
 
 /* As many as the relay keeps (RELAY_PEERS, the owner's 64 devices,
- * docs/any-device-plan.md); src/board/devices.c checks they agree. */
+ * docs/any-device-plan.md); src/board/core.c checks they agree. */
 #define MEMBERS_MAX 64u
 
 /* used[]: 0 for a free entry, else MEMBER_USED, with MEMBER_NEIGHBOUR while

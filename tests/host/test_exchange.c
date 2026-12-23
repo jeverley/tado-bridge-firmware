@@ -5,6 +5,7 @@
 #include "coap.h"
 #include "bridge_internal.h"
 #include "board_interface.h"
+#include "core/core.h"
 #include "model/device_slot.h"
 #include "storage/snapshot.h"
 #include "storage/kvs.h"
@@ -160,7 +161,7 @@ static struct {
     size_t   len;
 } sent;
 
-bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
+bool core_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
     CHECK_EQ(udp_port, 0); /* the framework's own go to the usual port */
     if (sent.refuse) {
         return false;

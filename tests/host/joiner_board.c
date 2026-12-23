@@ -1,12 +1,12 @@
-/* The new devices as src/board/core.c gives them to the server's
- * connection: the real queue (src/pair_found.c) behind board_interface.h, for the
- * tests of what uses it. */
+/* The new devices as the framework gives them to the server's connection: the
+ * real queue (src/pair_found.c) behind bridge_server.h, for the tests of what
+ * uses it. */
+#include "bridge_server.h"
 #include "pair_found.h"
-#include "board_interface.h"
 
 #include <string.h>
 
-bool board_joiner_peek(struct board_joiner *out) {
+bool bridge_server_joiner_peek(struct bridge_joiner *out) {
     struct pair_found_report r;
     if (!out || !pair_found_peek(&r)) {
         return !out && pair_found_peek(NULL);
@@ -17,10 +17,10 @@ bool board_joiner_peek(struct board_joiner *out) {
     return true;
 }
 
-void board_joiner_pop(void) {
+void bridge_server_joiner_pop(void) {
     pair_found_pop();
 }
 
-bool board_joiner_is_waiting(const uint8_t ipv6[16], bool but_oldest) {
+bool bridge_server_joiner_is_waiting(const uint8_t ipv6[16], bool but_oldest) {
     return pair_found_unsent(ipv6, but_oldest);
 }

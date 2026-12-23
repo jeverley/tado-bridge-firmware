@@ -103,6 +103,26 @@ uint16_t report_fw_version(uint32_t fw_version) {
     return fw_version <= 0x7fffu - base ? (uint16_t)(base + fw_version) : 0x7fffu;
 }
 
+_Static_assert(REPORT_FW_BUILD_LEN == BRIDGE_BUILD_LEN, "the build id");
+_Static_assert(REPORT_FW_ST_PENDING == BRIDGE_IMAGE_PENDING
+                   && REPORT_FW_ST_IMAGE == BRIDGE_IMAGE_PRESENT
+                   && REPORT_FW_ST_ACTIVE == BRIDGE_IMAGE_ACTIVE
+                   && REPORT_FW_ST_CONFIRMED == BRIDGE_IMAGE_CONFIRMED,
+               "the states are sent as they are");
+
+void report_fw_from(struct report_fw *f, const struct bridge_images *in) {
+    memset(f, 0, sizeof *f);
+    f->known    = in->known;
+    f->run_ver  = report_fw_version(in->run_ver);
+    f->cand_ver = in->cand_st ? report_fw_version(in->cand_ver) : 0u;
+    f->prev_ver = in->prev_st ? report_fw_version(in->prev_ver) : 0u;
+    f->run_st   = in->run_st;
+    f->cand_st  = in->cand_st;
+    f->prev_st  = in->prev_st;
+    memcpy(f->build, in->build, REPORT_FW_BUILD_LEN);
+    f->reset = in->reset;
+}
+
 static bool fw_same(const struct report_fw *a, const struct report_fw *b) {
     return a->run_ver == b->run_ver && a->cand_ver == b->cand_ver && a->prev_ver == b->prev_ver
            && a->run_st == b->run_st && a->cand_st == b->cand_st && a->prev_st == b->prev_st

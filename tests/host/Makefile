@@ -52,7 +52,7 @@ test_lowpan_SRCS := lowpan.c mac.c ccm.c
 test_txgate_SRCS := txgate.c mac.c ccm.c
 test_csl_SRCS := csl.c txgate.c mac.c ccm.c cca.c
 test_relay_SRCS := relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
-test_link_SRCS := link.c icmp6.c txkind.c zone.c extui.c members.c pair.c pair_found.c pair_remote.c ../bridge/messaging/coap.c relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
+test_link_SRCS := link.c icmp6.c txkind.c zone.c extui.c ../bridge/core/members.c pair.c pair_found.c pair_remote.c ../bridge/messaging/coap.c relay.c msgq.c lowpan.c csl.c txgate.c mac.c ccm.c
 # The zone plane (#65): the decision whether a device's context-0 push gets
 # the bridge's empty 2.04, the answer's bytes against freedo's
 # BuildContextAck, and the log line.
@@ -81,7 +81,7 @@ JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_remote.c pair_f
 test_joiner_report_SRCS := $(JOINER_SRCS)
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
-test_uplink_hold_SRCS := server/uplink_hold.c $(JOINER_SRCS)
+test_uplink_hold_SRCS := ../bridge/core/uplink_hold.c $(JOINER_SRCS)
 # The bridge's own requests (#15, #59): the stock login's auth/token with
 # the credential, the login without one, GET time, byte for byte.
 test_session_req_SRCS := server/session_req.c ../bridge/messaging/coap.c store.c
@@ -89,17 +89,17 @@ test_session_req_SRCS := server/session_req.c ../bridge/messaging/coap.c store.c
 test_ws_ping_SRCS := server/ws_ping.c
 # The bridge's own reports (#59): neighbors, act, err, fw/state, sen; bytes against
 # tanoclo's codec, their schedule, Block1, retransmission.
-test_report_SRCS := server/report.c board/image_report.c members.c server/config_get.c $(JOINER_SRCS)
+test_report_SRCS := server/report.c board/image_report.c ../bridge/core/members.c server/config_get.c $(JOINER_SRCS)
 # GET d/<IB>/config (#59): request bytes and Block2 answers against tanoclo's
 # codec, the edge cases of the transfer, the TLV text (log only), and its
 # schedule among the own reports (ETag per answer code, the hourly timer).
-test_config_get_SRCS := server/report.c members.c server/config_get.c $(JOINER_SRCS)
+test_config_get_SRCS := server/report.c ../bridge/core/members.c server/config_get.c $(JOINER_SRCS)
 # What tado mode refuses from the cloud (#46): firmware paths as tanoclo's
 # proxy filters them, certificate expiry.
 test_cloud_guard_SRCS := server/cloud_guard.c ../bridge/messaging/coap.c
 # The devices of our network (owner decision 2026-12-10, relay filter).
 # test_session checks what is refused, in both server modes.
-test_members_SRCS := members.c
+test_members_SRCS := ../bridge/core/members.c
 # Network record and counter log against a flash model with power cuts (#37).
 test_store_SRCS := store.c
 # Identity record (#21), as the provisioning tool writes it and the boot loads it.
@@ -317,6 +317,7 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # src/, with a server and with none. The bridge's side of it is in src/board.
 # check_layers.sh then checks who includes whom.
 FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
+    $(addprefix core/,relay.c manage.c members.c uplink_hold.c) \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     $(addprefix messaging/,coap.c exchange.c) $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
@@ -420,15 +421,15 @@ $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h
 # scripted server and a pretend radio: for tanoclo and tado's cloud, each with
 # the framework (_1) and without it (_0).
 SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server/report.c \
-    server/config_get.c server/bridge_cmd.c server/cloud_guard.c server/uplink_hold.c \
-    server/joiner_report.c server/pair_request.c board/core.c board/devices.c board/image_report.c \
-    pair_found.c pair_remote.c members.c relay.c lowpan.c mac.c store.c) \
-    $(FW)/messaging/coap.c
+    server/config_get.c server/bridge_cmd.c server/cloud_guard.c \
+    server/joiner_report.c server/pair_request.c board/core.c board/image_report.c \
+    pair_found.c pair_remote.c relay.c lowpan.c mac.c store.c) \
+    $(FW)/messaging/coap.c $(addprefix $(FW)/core/,relay.c manage.c members.c uplink_hold.c)
 $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/board/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
 	$(CC) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
 	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
 	    -DRADIO_ALLOW_CH26=0 -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
-	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_FRAMEWORK=$(lastword $(subst _, ,$*)) \
+	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_COORDINATOR=0 -DBRIDGE_FRAMEWORK=$(lastword $(subst _, ,$*)) \
 	    -ffunction-sections -Wl,--gc-sections $< $(SESSION_SRCS) $(OUT)/platform_util.o -o $@
 
 # The bridge framework's tests (docs/bridge.md) that link more than
@@ -458,7 +459,8 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
 # and nothing else. Built as test_command is.
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
-FRAMEWORK_SRCS := $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL))
+# Managing the bridge is only passed on (core/manage.c): test_session has it.
+FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)))
 $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< \

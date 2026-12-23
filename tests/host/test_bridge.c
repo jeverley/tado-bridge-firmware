@@ -7,6 +7,7 @@
 #include "board_interface.h"
 #include "bridge_server.h"
 #include "bridge.h"
+#include "core/core.h"
 #include "status_page.h"
 #if BRIDGE_COORDINATOR
 #include "messaging/exchange.h"
@@ -105,6 +106,40 @@ bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *
     sent.udp_port = udp_port;
     return true;
 }
+/* The devices' messages, as they wait at the board: one at most. */
+static struct board_uplink waiting;
+static bool                has_waiting;
+bool board_uplink_peek(struct board_uplink *out) {
+    *out = waiting;
+    return has_waiting;
+}
+void board_uplink_pop(void) {
+    CHECK(has_waiting);
+    has_waiting = false;
+}
+static bool list_ready;
+bool        board_devices_is_ready(void) {
+    return list_ready;
+}
+static struct bridge_joiner joiner;
+static bool                 has_joiner;
+bool                        board_joiner_peek(struct bridge_joiner *out) {
+    *out = joiner;
+    return has_joiner;
+}
+void board_joiner_pop(void) {
+    CHECK(has_joiner);
+    has_joiner = false;
+}
+static int lent;
+void      *board_memory_borrow(size_t n) {
+    lent++;
+    return malloc(n);
+}
+void board_memory_give_back(void *p) {
+    lent--;
+    free(p);
+}
 #if !BRIDGE_COORDINATOR
 /* The server's connection. */
 static struct {
@@ -126,7 +161,12 @@ static bool serve(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap
     served.udp_port = udp_port;
     return true;
 }
-static const struct bridge_server connection = {.send = serve};
+static bool told_to_wait;
+static bool wait_for(const uint8_t ipv6[16]) {
+    CHECK_EQ(ipv6[0], 0xFE);
+    return told_to_wait;
+}
+static const struct bridge_server connection = {.send = serve, .must_wait = wait_for};
 #endif
 void board_random_get(uint8_t *out, size_t n) {
     static uint8_t next;
@@ -195,16 +235,26 @@ static void address(uint8_t a[16], uint8_t slot) {
     memcpy(a + 8, list[slot].d.iid, 8);
 }
 #define UDP_PORT 40001u
+/* One pass with this message. False if it still waits. */
+static bool take(const uint8_t a[16], uint16_t port, const uint8_t *coap, size_t len, uint32_t ms) {
+    waiting = (struct board_uplink){.udp_port = port, .coap = coap, .len = len};
+    memcpy(waiting.ipv6, a, 16);
+    has_waiting = true;
+    bridge_uplink_poll(ms);
+    const bool taken = !has_waiting;
+    has_waiting      = false;
+    return taken;
+}
 /* A device's message. With a server, true if it was kept from it. */
 static bool up(uint8_t slot, uint32_t ms) {
     uint8_t a[16];
     address(a, slot);
 #if BRIDGE_COORDINATOR
-    CHECK(bridge_uplink_receive(a, UDP_PORT, msg, msg_len, ms));
+    CHECK(take(a, UDP_PORT, msg, msg_len, ms));
     return false;
 #else
     const unsigned n = served.n;
-    CHECK(bridge_uplink_receive(a, UDP_PORT, msg, msg_len, ms));
+    CHECK(take(a, UDP_PORT, msg, msg_len, ms));
     if (served.n == n) {
         return true;
     }
@@ -305,7 +355,7 @@ static void test_relay(void) {
 
     /* Full either way: the caller is told, and nothing is lost by it. */
     served.full = sent.full = true;
-    CHECK(!bridge_uplink_receive(a, UDP_PORT, msg, msg_len, ms));
+    CHECK(!take(a, UDP_PORT, msg, msg_len, ms));
     CHECK(!bridge_server_receive(a, 0, msg, msg_len));
     served.full = sent.full = false;
     CHECK(!up(5, ms));
@@ -324,12 +374,61 @@ static void test_relay(void) {
             any[0] = (uint8_t)(0x40u | (any[0] & 0x32u)); /* mostly CoAP */
         }
         memcpy(was, any, n);
-        CHECK(bridge_uplink_receive(a, port, any, n, ms));
+        CHECK(take(a, port, any, n, ms));
         CHECK(served.len == n && served.udp_port == port && memcmp(served.b, was, n) == 0);
         CHECK(bridge_server_receive(a, port, any, n));
         CHECK(sent.len == n && sent.udp_port == port && memcmp(sent.b, was, n) == 0);
         CHECK(memcmp(any, was, n) == 0);
     }
+    list[5].used = false;
+}
+#endif
+
+#if !BRIDGE_COORDINATOR
+/* Devices of the list are the home's once it can be read, others once heard. */
+static void test_home(void) {
+    uint8_t a[16], b[16];
+    device(10, 3, false);
+    device(11, 3, false);
+    address(a, 10);
+    address(b, 11);
+    list[11].used = false;
+    make(COAP_GET, "z", NULL, 0);
+    const unsigned n = sent.n;
+    CHECK(!bridge_server_receive(a, 0, msg, msg_len));
+    list_ready = true;
+    CHECK(bridge_server_receive(a, 0, msg, msg_len) && sent.n == n + 1u);
+    CHECK(!bridge_server_receive(b, 0, msg, msg_len) && sent.n == n + 1u);
+    CHECK(take(b, UDP_PORT, msg, msg_len, ms));
+    CHECK(bridge_server_receive(b, 0, msg, msg_len) && sent.n == n + 2u);
+    b[0] = 0x20; /* not a device's address */
+    CHECK(!bridge_server_receive(b, 0, msg, msg_len) && sent.n == n + 2u);
+    list[10].used = false;
+}
+
+/* The server's rule holds a device's messages, 10 s at most. */
+static void test_wait(void) {
+    uint8_t a[16];
+    device(5, 0, false);
+    address(a, 5);
+    make(COAP_GET, "z", NULL, 0);
+    unsigned n   = served.n;
+    told_to_wait = true;
+    CHECK(take(a, UDP_PORT, msg, msg_len, ms) && served.n == n && lent == 1);
+    told_to_wait = false;
+    bridge_uplink_poll(ms + 100u);
+    CHECK(served.n == n + 1u && lent == 0 && served.len == msg_len);
+    CHECK_EQ(served.udp_port, UDP_PORT);
+    CHECK_MEM(served.b, msg, msg_len);
+    CHECK_MEM(served.ipv6, a, 16);
+    CHECK_EQ(lines("held 100 ms: goes on"), 1);
+    told_to_wait = true;
+    CHECK(take(a, UDP_PORT, msg, msg_len, ms));
+    bridge_uplink_poll(ms + 9999u);
+    CHECK_EQ(served.n, n + 1u);
+    bridge_uplink_poll(ms + 10000u);
+    CHECK(served.n == n + 2u && lent == 0);
+    told_to_wait = false;
     list[5].used = false;
 }
 #endif
@@ -408,6 +507,21 @@ static void test_command(void) {
 }
 
 #if BRIDGE_COORDINATOR
+/* Nothing goes to a device that is not the home's: it is once it is heard or
+ * has paired. */
+static void test_new_device(void) {
+    device(9, 2, false);
+    memset(&joiner, 0x5A, sizeof joiner);
+    address(joiner.ipv6, 9);
+    sent.n = 0;
+    CHECK(!core_message_send(list[9].d.iid, 0, (const uint8_t *)"abcd", 4) && sent.n == 0);
+    has_joiner = true;
+    bridge_uplink_poll(ms);
+    CHECK(!has_joiner && lines("a device has paired") == 1);
+    CHECK(core_message_send(list[9].d.iid, 0, (const uint8_t *)"abcd", 4) && sent.n == 1);
+    list[9].used = false;
+}
+
 /* With no server every request is answered here. */
 static void test_answers(void) {
     struct coap_msg m;
@@ -530,10 +644,13 @@ int main(void) {
     test_boot();
 #if !BRIDGE_COORDINATOR
     test_relay();
+    test_home();
+    test_wait();
 #endif
     test_devices();
     test_command();
 #if BRIDGE_COORDINATOR
+    test_new_device();
     test_answers();
     test_schedule();
 #endif

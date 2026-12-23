@@ -7,7 +7,7 @@ Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TA
 1. **Any device may pair, with no limit, as on the stock network.** The named-device rule goes.
 2. **The network stays on channel 16** (test channel). That shows our firmware works, and the owner moves devices off the stock network (channel 26) one by one: factory reset, then pair with our bridge.
 3. **The owner moves the devices later**, by hand.
-4. **A device list in flash** fixes the gap after a restart: today a device counts as ours only after its first uplink in this boot (about 12 min for the spare), so server commands sent in that gap are refused (`docs/design.md`, "Downlinks to our own network only"; `src/members.c`, RAM only, `MEMBERS_MAX` 16).
+4. **A device list in flash** fixes the gap after a restart: today a device counts as ours only after its first uplink in this boot (about 12 min for the spare), so server commands sent in that gap are refused (`docs/design.md`, "Downlinks to our own network only"; `bridge/core/members.c`, RAM only, `MEMBERS_MAX` 16).
 5. **Later, not in this plan:** the longer unsupervised run of the tado image, and an over-the-air update test.
 
 ## Rules that do not change
@@ -53,7 +53,7 @@ Each stage is a GitHub issue under a new milestone "P10 Any-device pairing and d
 
 - New slotted storage record in external flash, like the config ETag record (`docs/design.md`, "Implementation: config ETag record (#59)"): a list of devices of our network (EUI-64 or fe80 interface identifier), written when a device pairs (PAIRED) and, at most rarely, when a device not yet listed is heard under our key. Power-cut safe (old or new list always loads), wear-limited, its own write-guard area in free sectors after `0x109FFF`, ignored by older images, erased by the factory reset (it belongs to the network, like the network record).
 - Bound to the network: a list stored for one network key is not used with another (store a network id or the record sequence with it).
-- At boot, `members` (`src/members.c`) starts from the list, so server commands reach paired devices right after a restart. The uplink rule stays as a second source.
+- At boot, `members` (`bridge/core/members.c`) starts from the list, so server commands reach paired devices right after a restart. The uplink rule stays as a second source.
 - Removal: a device leaves the list on a factory reset of the bridge. Whether the server can remove one device (a stock "unpair" command) is unknown; record it as an open question, not built.
 - Capacity: **64 devices** (owner, 2026-12-10). The record and the tables (`RELAY_PEERS`, `REPORT_NBR_MAX`, `MEMBERS_MAX`, CSL anchors) hold 64.
   - RAM estimate [I]: about 180 B per device (relay peer ~128 B incl. the last frame, `src/relay.h:77-90`; neighbour 24 B, `src/server/report.h:222`; member 13 B; CSL state), so 16 -> 64 adds about 9 KB; the image uses about 88.5 KB of 128 KB today. Measure in the build and record it.

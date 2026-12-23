@@ -35,17 +35,18 @@
  * credential. The texts that name tanoclo say what the cloud's answer
  * means instead.
  *
- * Both modes: downlinks go only to devices of our network (src/members.h;
+ * Both modes: downlinks go only to devices of our network (bridge/include/members.h;
  * owner decision 2, 2026-12-10, for tado mode, and owner decision
  * 2026-12-10 "relay filter" for tanoclo mode). */
 #include "session.h"
 
-#include "board_interface.h"
 #include "bridge_cmd.h"
+#include "bridge_manage.h"
+#include "bridge_network.h"
+#include "bridge_server.h"
 #include "coap.h"
 #include "config_get.h"
 #include "etag.h"
-#include "heap_borrow.h"
 #include "joiner_report.h"
 #include "log.h"
 #include "members.h"
@@ -57,15 +58,9 @@
 #include "server_mode.h"
 #include "session_req.h"
 #include "tls.h"
-#include "uplink_hold.h"
 #include "ws.h"
 #if SERVER_MODE_TADO
 #include "cloud_guard.h"
-#endif
-
-#if BRIDGE_FRAMEWORK
-#include "bridge_network.h"
-#include "bridge_server.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -142,13 +137,11 @@ static bool     pending;
 static uint8_t session_token[SESSION_REQ_SESSION_LEN];
 static bool    have_token;
 
-/* Relay counters, and the buffer for one uplink from the radio task
- * (src/link.h). Net task only. */
+/* Relay counters. Net task only. */
 static uint32_t up_relayed, up_dropped, down_relayed, down_dropped;
-static uint8_t  up_msg[RELAY_MSG_MAX];
 
 /* The downlinks refused in the last minute for a device not of our network
- * (board_devices_heard()). Net task only. */
+ * (bridge_server_devices()). Net task only. */
 static uint32_t down_not_ours;
 
 #if SERVER_MODE_TADO
@@ -240,7 +233,7 @@ static struct report rep;
 /* The identity record (#21), NULL if there is none. */
 static const struct store_id *identity(void) {
     const struct store_id *id;
-    (void)board_identity_get(&id);
+    (void)bridge_server_identity_get(&id);
     return id;
 }
 
@@ -265,7 +258,7 @@ static void set_phase(enum phase p) {
          * marked; the uploader starts again at block 0), and a block in
          * work gets no answer. The own report in flight is dropped; what
          * was due stays due. */
-        board_update_cancel();
+        bridge_update_cancel();
 #if !SERVER_MODE_TADO
         fw.pending = false;
 #endif
@@ -599,7 +592,7 @@ static const uint8_t fw_code[] = {
 static void fw_poll(void) {
     enum bridge_update_result rc;
     char                      why[96];
-    if (!board_update_result_take(&rc, why, sizeof why)) {
+    if (!bridge_update_result_take(&rc, why, sizeof why)) {
         return;
     }
     if (fw.pending && phase == P_READY) {
@@ -623,7 +616,7 @@ static void fw_poll(void) {
 static void on_fw(const struct coap_msg *m) {
     if (m->code == COAP_GET) {
         char text[200];
-        (void)board_update_status_get(text, sizeof text);
+        (void)bridge_update_status_get(text, sizeof text);
         if (!fw_answer(m->mid, m->token, m->tkl, COAP_CONTENT, false, text)) {
             LOG("update: status not sent (send queue full)");
         }
@@ -648,7 +641,7 @@ static void on_fw(const struct coap_msg *m) {
         (void)fw_answer(m->mid, m->token, m->tkl, COAP_TOO_LARGE, false, "block over 1024 bytes");
         return;
     }
-    if (board_update_is_busy()) {
+    if (bridge_update_is_busy()) {
         (void)fw_answer(
             m->mid, m->token, m->tkl, COAP_UNAVAILABLE, false, "busy with the block before");
         return;
@@ -659,7 +652,7 @@ static void on_fw(const struct coap_msg *m) {
     fw.more = more;
     fw.szx  = szx;
     memcpy(fw.token, m->token, m->tkl);
-    fw.pending = board_update_block(num, more, m->payload, m->payload_len, phase == P_READY);
+    fw.pending = bridge_update_block(num, more, m->payload, m->payload_len, phase == P_READY);
     if (!fw.pending) {
         (void)fw_answer(m->mid, m->token, m->tkl, COAP_UNAVAILABLE, false, "update task busy");
     }
@@ -753,7 +746,7 @@ static void on_pair(const struct coap_msg *m) {
                      pair_answer(m->mid, m->token, m->tkl, was));
             return;
         }
-        if (how == PAIR_REQUEST_NEW && board_pairing_request(open, dur)) {
+        if (how == PAIR_REQUEST_NEW && bridge_pairing_request(open, dur)) {
             pr.pending = true;
             pr.key     = k;
             pr.t0      = xTaskGetTickCount();
@@ -791,9 +784,9 @@ static void pair_poll(void) {
     if (!pr.pending) {
         return;
     }
-    if (board_pairing_result_take(&rc, &secs)) {
+    if (bridge_pairing_result_take(&rc, &secs)) {
         pair_request_seen_add(&pr_seen, &pr.key, rc, secs, now_ms());
-    } else if (elapsed(pr.t0, PAIR_WAIT_MS) && board_pairing_withdraw()) {
+    } else if (elapsed(pr.t0, PAIR_WAIT_MS) && bridge_pairing_withdraw()) {
         rc = BRIDGE_PAIRING_NO_RADIO; /* never acted on: not remembered */
     } else {
         return; /* in work (once taken it always ends, within about a second) */
@@ -863,8 +856,8 @@ static void on_found_answer(const struct coap_msg *m) {
  * send (the send queue was full, so no uplink would go either):
  * session_poll() then holds the uplinks back, so that the joiner's first
  * auth request never reaches the server before its report (#41 review
- * L1); relay_uplinks() holds a joiner's own uplinks while its report's
- * first copy has not gone yet (board_joiner_is_waiting(), src/server/uplink_hold.h). */
+ * L1); the framework holds a joiner's own uplinks while its report's
+ * first copy has not gone yet (up_must_wait()). */
 static bool found_poll(void) {
     if (phase != P_READY) {
         if (found_tx.active) {
@@ -885,7 +878,7 @@ static bool found_poll(void) {
     /* A newer report's first copy goes ahead of an older second copy
      * built or in flight (#62 review L-a): that one waits up to 93 s for
      * an answer, and the newer joiner's uplinks wait for its first copy
-     * (relay_uplinks()). A second copy in flight has been sent: over the
+     * (up_must_wait()). A second copy in flight has been sent: over the
      * WebSocket's TCP stream it reached the server unless the session
      * ended (then it goes again in the next one, above). It is done, its
      * answer no longer awaited (one would no longer match and is
@@ -917,10 +910,10 @@ static bool found_poll(void) {
     }
     if (!found_tx.active) {
         if (!found_held) {
-            struct board_joiner     r;
+            struct bridge_joiner    r;
             enum joiner_report_next nx = joiner_report_next(now_ms());
             if (nx == JOINER_REPORT_NEXT_NONE
-                || !(nx == JOINER_REPORT_NEXT_FIRST ? board_joiner_peek(&r)
+                || !(nx == JOINER_REPORT_NEXT_FIRST ? bridge_server_joiner_peek(&r)
                                                     : joiner_report_second_peek(&r))) {
                 return false;
             }
@@ -937,7 +930,7 @@ static bool found_poll(void) {
             found_key = r.has_key;
             if (found_copy == 1u) {
                 /* It paired with us: a device of our network
-                 * (src/members.h), and a neighbour from now on (#59). */
+                 * (bridge/include/members.h), and a neighbour from now on (#59). */
                 report_heard(&rep, r.ipv6, now_ms());
             }
             mbedtls_platform_zeroize(&r, sizeof r);
@@ -1011,8 +1004,8 @@ static bool found_poll(void) {
 static void on_rfkey(const struct coap_msg *m) {
     uint8_t key[BRIDGE_CMD_KEY_LEN];
     uint8_t ack[BRIDGE_CMD_RFKEY_REPLY_MAX];
-    _Static_assert(BRIDGE_CMD_KEY_LEN == BOARD_KEY_LEN, "the link's key is the one handed out");
-    bool   have = board_network_key_get(key);
+    _Static_assert(BRIDGE_CMD_KEY_LEN == BRIDGE_KEY_LEN, "the link's key is the one handed out");
+    bool   have = bridge_server_network_key_get(key);
     size_t n    = bridge_cmd_rfkey_reply(m, have ? key : NULL, ack, sizeof ack);
     bool   sent = n != 0u && send_coap(ack, n);
     mbedtls_platform_zeroize(key, sizeof key);
@@ -1087,7 +1080,7 @@ static void reboot_poll(void) {
     }
     reboot.asked = true;
     LOG("session: d/reboot: restarting now");
-    board_restart();
+    bridge_restart();
 }
 
 /* --- Own reports, PUT act, neighbors, err, fw/state, sen, GET config (#59) --- */
@@ -1171,10 +1164,12 @@ static void report_poll_tx(void) {
     static bool     fw_once;
     uint32_t        t = now_ms();
     if (!fw_once || t - fw_at >= REPORT_FW_EVERY_MS) {
-        struct report_fw f;
+        struct bridge_images im;
+        struct report_fw     f;
         fw_once = true;
         fw_at   = t;
-        board_firmware_get(&f);
+        bridge_images_get(&im);
+        report_fw_from(&f, &im);
         report_fw(&rep, &f);
     }
     struct report_ctx c = {
@@ -1337,7 +1332,7 @@ static void on_message(const uint8_t *d, size_t n) {
 #endif
         /* Only devices of our network. Refused here, before the radio task's
          * queue: nothing is sent, no wake-up train. */
-        if (!members_has(board_devices_heard(), d + 3)) {
+        if (!members_has(bridge_server_devices(now_ms()), d + 3)) {
             char path[40];
             coap_path(&m, path, sizeof path);
             down_not_ours++;
@@ -1348,13 +1343,8 @@ static void on_message(const uint8_t *d, size_t n) {
                 path);
             return;
         }
-        uint16_t port = (uint16_t)(d[22] << 8 | d[23]);
-#if BRIDGE_FRAMEWORK
-        /* The framework relays it, through the board (board_interface.h). */
-        bool queued = bridge_server_receive(d + 3, port, d + FRAME_HDR, clen);
-#else
-        bool queued = board_message_send(d + 3 + 8, port, d + FRAME_HDR, clen);
-#endif
+        uint16_t port   = (uint16_t)(d[22] << 8 | d[23]);
+        bool     queued = bridge_server_receive(d + 3, port, d + FRAME_HDR, clen);
         down_relayed += queued;
         down_dropped += !queued;
         if (!queued) {
@@ -1446,60 +1436,36 @@ static void leds(void) {
         identifying = false;
     }
     bool on = identifying ? led_blink : phase == P_READY || (phase >= P_CONNECT && led_blink);
-    board_light_set(on);
+    bridge_server_light_set(on);
 }
 
-/* Uplinks from devices, queued by the radio task: to the server while the
- * session is ready. Without a session they are dropped: the device's
- * Enhanced ACK has gone out, and it is CoAP that repeats a confirmable
- * message [I] (what stock does without its cloud is not known).
- *
- * A joiner's uplinks wait while its joiner report's first copy has not
- * gone (#41 review L1, #62 review L1 and L-a, src/server/uplink_hold.h): only
- * that device's, at most UPLINK_HOLD_MS each, while the other devices'
- * uplinks go on. found_poll() sends a report's first copy ahead of any
- * second copy, also one in flight, so this normally takes one pass. */
-static struct uplink_hold up_hold;
-
-static size_t up_peek(void *ctx, uint8_t *out, size_t cap) {
-    (void)ctx;
-    return board_uplink_peek(out, cap);
-}
-
-static void up_pop(void *ctx) {
-    (void)ctx;
-    board_uplink_pop();
-}
-
-/* From a device whose joiner report's first copy has not gone yet: in
- * the queue, the one in flight excepted (src/server/joiner_report.h). Its source,
- * the frame header's link-local address, is the address the report
- * carries. Only with a session: without one every uplink is dropped. */
-static bool up_held(void *ctx, const uint8_t ipv6[16]) {
-    (void)ctx;
-    return phase == P_READY && board_joiner_is_waiting(ipv6, found_copy == 1u && found_tx.active);
-}
-
-/* The CoAP Message ID of a relayed uplink, for the log (0 if none). */
-static unsigned up_mid(const uint8_t *msg, size_t n) {
-    return n >= FRAME_HDR + 4u ? (unsigned)(msg[FRAME_HDR + 2] << 8 | msg[FRAME_HDR + 3]) : 0u;
-}
-
-static void up_on_hold(void *ctx, const uint8_t *msg, size_t n) {
-    (void)ctx;
-    LOG("session: uplink from a joiner (mid %04x) held until its POST found is sent (at most "
-        "%u s; %u held)",
-        up_mid(msg, n),
-        UPLINK_HOLD_MS / 1000u,
-        uplink_hold_count(&up_hold));
-}
-
-#if BRIDGE_FRAMEWORK
-/* The framework's messages for the server (bridge/include/bridge_server.h),
- * in the frame they had from the radio task (src/link.c). */
+/* The devices' messages, from the framework (bridge/include/bridge_server.h):
+ * to the server while the session is ready, in the frame that it reads
+ * (src/relay.h). Without a session they are dropped: the device's Enhanced ACK
+ * has gone out, and it is CoAP that repeats a confirmable message [I] (what
+ * stock does without its cloud is not known). */
 static bool
 up_to_server(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len) {
     uint8_t hdr[FRAME_HDR];
+    /* A device of our network, and its source, link-local, is a neighbour
+     * (#59, src/server/report.h). */
+    report_heard(&rep, ipv6, now_ms());
+#if SERVER_MODE_TADO
+    /* A firmware request from it does not go to the cloud
+     * (src/server/cloud_guard.h rule 1), as the proxy did not let it through.
+     * Here, as every message for the server comes this way. */
+    struct coap_msg um;
+    if (coap_parse(coap, len, &um) && cloud_guard_fw_path(&um)) {
+        char path[40];
+        coap_path(&um, path, sizeof path);
+        up_fw++;
+        LOG("session: uplink from a device (mid %04x, /%s): firmware, not sent to the cloud "
+            "in tado mode",
+            (unsigned)um.mid,
+            path);
+        return true;
+    }
+#endif
     if (phase != P_READY) {
         up_dropped++;
         return true;
@@ -1511,98 +1477,15 @@ up_to_server(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, siz
     up_relayed++;
     return true;
 }
-#endif
 
-static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct uplink_hold_rel *rel) {
-    (void)ctx;
-    /* It opened under our network key: a device of our network
-     * (src/members.h), and its source, link-local, is a neighbour (#59,
-     * src/server/report.h). */
-    report_heard(&rep, msg + 3, now_ms());
-#if SERVER_MODE_TADO
-    /* A firmware request from it does not go to the cloud
-     * (src/server/cloud_guard.h rule 1), as the proxy did not let it through. */
-    struct coap_msg um;
-    size_t          ul = n >= FRAME_HDR ? (size_t)(msg[26] << 8 | msg[27]) : 0u;
-    if (n >= FRAME_HDR && ul <= n - FRAME_HDR && coap_parse(msg + FRAME_HDR, ul, &um)
-        && cloud_guard_fw_path(&um)) {
-        char path[40];
-        coap_path(&um, path, sizeof path);
-        up_fw++;
-        LOG("session: uplink from a device (mid %04x, /%s): firmware, not sent to the cloud "
-            "in tado mode",
-            (unsigned)um.mid,
-            path);
-        return true;
-    }
-#endif
-    bool sent = false;
-#if BRIDGE_FRAMEWORK
-    /* The framework reads it and passes it on to up_to_server(), with or
-     * without a session. */
-    struct relay_frame f;
-    const uint32_t     relayed = up_relayed, dropped = up_dropped;
-    if (!relay_frame_parse(msg, n, &f)) {
-        up_dropped++; /* never: src/link.c made the frame */
-        return true;
-    }
-    if (!bridge_uplink_receive(f.ipv6, f.port, f.coap, f.coap_len, now_ms())) {
-        return false;
-    }
-    sent = up_relayed != relayed;
-    if (!sent && up_dropped == dropped) {
-        return true; /* it answers a message of the framework's own */
-    }
-#else
-    if (phase == P_READY) {
-        if (!ws_send(msg, n)) {
-            return false; /* send queue full: kept for the next pass */
-        }
-        sent = true;
-        up_relayed++;
-    } else {
-        up_dropped++;
-    }
-#endif
-    if (rel) {
-        LOG("session: uplink from a joiner (mid %04x) held %lu ms: %s",
-            up_mid(msg, n),
-            (unsigned long)rel->held_ms,
-            !sent         ? "dropped, no session"
-            : rel->capped ? "sent, the hold's limit reached before its POST found was sent"
-                          : "sent, after its POST found");
-    }
-    return true;
-}
-
-static void *up_borrow(void *ctx, size_t n) {
-    (void)ctx;
-    static bool refused; /* asked again on every pass: one line is enough */
-    void       *p = heap_borrow(n);
-    if (p == NULL && !refused) {
-        LOG("session: no memory to hold a joiner's uplinks aside: they wait in the queue");
-    }
-    refused = p == NULL;
-    return p;
-}
-
-static void up_give_back(void *ctx, void *p) {
-    (void)ctx;
-    heap_give_back(p);
-}
-
-static void relay_uplinks(void) {
-    static const struct uplink_hold_io io = {
-        .ctx       = NULL,
-        .peek      = up_peek,
-        .pop       = up_pop,
-        .held      = up_held,
-        .deliver   = up_deliver,
-        .on_hold   = up_on_hold,
-        .borrow    = up_borrow,
-        .give_back = up_give_back,
-    };
-    uplink_hold_run(&up_hold, &io, up_msg, sizeof up_msg, now_ms());
+/* A joiner's uplinks wait while its joiner report's first copy has not gone
+ * (#41 review L1, #62 review L1 and L-a): in the queue of reports, the one in
+ * flight excepted (src/server/joiner_report.h). found_poll() sends a report's
+ * first copy ahead of any second copy, also one in flight, so this normally
+ * takes one pass. Only with a session: without one every uplink is dropped. */
+static bool up_must_wait(const uint8_t ipv6[16]) {
+    return phase == P_READY
+           && bridge_server_joiner_is_waiting(ipv6, found_copy == 1u && found_tx.active);
 }
 
 void session_log_minute(void) {
@@ -1622,9 +1505,6 @@ void session_log_minute(void) {
         (unsigned long)own_fw);
     down_fw = up_fw = own_fw = 0;
 #endif
-#if BRIDGE_FRAMEWORK
-    bridge_minute_log();
-#endif
 }
 
 void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
@@ -1635,17 +1515,16 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
      * comes before the report (#41 review L1). */
     if (!rep_init) {
         rep_init = true;
-        report_init(&rep, board_devices_heard(), now_ms());
-#if BRIDGE_FRAMEWORK
-        static const struct bridge_server to_server = {.send = up_to_server};
+        report_init(&rep, bridge_server_devices(now_ms()), now_ms());
+        static const struct bridge_server to_server = {.send      = up_to_server,
+                                                       .must_wait = up_must_wait};
         bridge_server_set(&to_server);
-#endif
     }
-    (void)board_devices_heard(); /* it takes in the device list once that is read */
+    (void)bridge_server_devices(now_ms()); /* it takes in the device list once that is read */
     if (!found_poll()) {
-        relay_uplinks();
+        bridge_uplink_poll(now_ms());
     }
-    report_pairing(&rep, board_pairing_is_open());
+    report_pairing(&rep, bridge_pairing_is_open());
     report_poll_tx();
 #if !SERVER_MODE_TADO
     fw_poll();
@@ -1657,7 +1536,7 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
          * record at boot (it owns SPI1): wait for both verdicts, then
          * decide once. */
         const struct store_id *id;
-        if (board_identity_get(&id) == BOARD_IDENTITY_PENDING
+        if (bridge_server_identity_get(&id) == BRIDGE_IDENTITY_PENDING
             || server_cfg_src() == SERVER_CFG_PENDING) {
             return;
         }
