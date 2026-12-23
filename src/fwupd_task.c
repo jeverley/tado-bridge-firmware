@@ -26,8 +26,8 @@
  * slot_valid 112 (header copy, hash) + slot_hash 56 + mbedtls_sha256_update
  * and the block function about 400, or LOG() about 1 KB with newlib's
  * formatter (as in every task here, src/app.c). Measured on the bench by
- * the "alive:" line. Static, so the FreeRTOS heap margin at the TLS
- * handshake (docs/design.md "RAM measured") stays as it was. */
+ * the "alive:" line. Static, so it takes nothing from the FreeRTOS heap;
+ * an update borrows its read buffer there (src/heap_borrow.h). */
 #define STACK_WORDS 512
 #define TICK_MS     1000u
 /* The net task's wake-up after a block (any bit: src/net.c only wakes). */

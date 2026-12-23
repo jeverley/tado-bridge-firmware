@@ -182,7 +182,8 @@ void HAPPlatformTCPStreamManagerOpenListener(HAPPlatformTCPStreamManagerRef     
      * lwIP ends one of lower priority for it. A connection takes the
      * listener's priority from its first SYN, so half-open ones, which
      * anyone on the network can leave behind, cannot keep the bridge from
-     * reconnecting. */
+     * reconnecting. It is the one idle for longest that ends, which may be a
+     * controller's own; the controller then connects again. */
     tcp_setprio(pcb, TCP_PRIO_MIN);
     struct tcp_pcb *l = tcp_listen_with_backlog(pcb, HK_TCP_STREAMS);
     if (l == NULL) {

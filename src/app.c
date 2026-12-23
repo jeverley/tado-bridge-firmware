@@ -170,5 +170,5 @@ void app_create_tasks(void) {
     ok &= xTaskCreate(net_task, "net", NET_STACK_WORDS, NULL, PRIO_NET, &h_net);
     ok &= xTaskCreate(housekeeping_task, "housekeep", STACK_WORDS, NULL, PRIO_HOUSEKEEPING, &h_hk);
     configASSERT(ok == pdPASS);
-    fwupd_task_create(); /* static stack: the heap margin stays as measured */
+    fwupd_task_create(); /* static stack: none of the heap goes to it */
 }

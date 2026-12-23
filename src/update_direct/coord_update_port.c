@@ -182,6 +182,9 @@ static void open_port(void) {
         LOG("update: port %u not opened: no update possible", (unsigned)COORD_UPDATE_TCP_PORT);
         return;
     }
+    /* No higher than HomeKit's connections (src/homekit/hk_tcp.c), which
+     * half-open ones here would end otherwise. */
+    tcp_setprio(pcb, TCP_PRIO_MIN);
     struct tcp_pcb *l = tcp_listen_with_backlog(pcb, 1);
     if (l == NULL) {
         LOG("update: port %u not opened: no update possible", (unsigned)COORD_UPDATE_TCP_PORT);

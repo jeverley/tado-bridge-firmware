@@ -1094,6 +1094,7 @@ static void test_pending_readback(void) {
     fwupd_info(&in);
     CHECK(in.done && !in.active);
     CHECK_EQ(in.boot.state, FWIMG_BOOT_PENDING);
+    CHECK(mem.p == NULL); /* this end too gives the read buffer back */
     CHECK_EQ(send(img_b, SZ_B, nblocks(SZ_B), t), FWUPD_DONE); /* its answer again */
     CHECK_EQ(ticks(&t, 4000, true), FWUPD_EV_RESTART);
     CHECK_EQ(boot(), BOOTCTL_JUMP);

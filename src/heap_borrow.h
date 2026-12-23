@@ -16,7 +16,8 @@
  * (docs/homekit.md "Why this fits the IB01") and about 1 KB. With the
  * server connected about 11.8 KB are free (the lowest measured, 8568 in the
  * handshake, and the 3256 bytes a handshake needs beyond a connection), so
- * both buffers are normally lent. [I]: to be measured on the bench. */
+ * one buffer is lent with 1 KB or more to spare, and both at once only just. [I]: to be measured on
+ * the bench. */
 #define HEAP_BORROW_KEEP 9216u
 
 /* n bytes, not cleared, or NULL. Any task. */

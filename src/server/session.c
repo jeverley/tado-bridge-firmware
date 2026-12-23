@@ -1622,7 +1622,13 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
 
 static void *up_borrow(void *ctx, size_t n) {
     (void)ctx;
-    return heap_borrow(n);
+    static bool refused; /* asked again on every pass: one line is enough */
+    void       *p = heap_borrow(n);
+    if (p == NULL && !refused) {
+        LOG("session: no memory to hold a joiner's uplinks aside: they wait in the queue");
+    }
+    refused = p == NULL;
+    return p;
 }
 
 static void up_give_back(void *ctx, void *p) {
