@@ -350,13 +350,13 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
  * refuses the removal. */
 /* It drives the boiler, or may, as that is not known: every zone goes on by itself, its valves
  * opening and closing, and calls no boiler for heat. */
-#define BRIDGE_REMOVE_BOILER     0x01u
-#define BRIDGE_REMOVE_HOT_WATER  0x02u /* the home's hot water goes with it */
-#define BRIDGE_REMOVE_ZONE_EMPTY 0x04u /* its zone's last: bridge_zone_delete() can follow */
+#define BRIDGE_REMOVAL_BOILER     0x01u
+#define BRIDGE_REMOVAL_HOT_WATER  0x02u /* the home's hot water goes with it */
+#define BRIDGE_REMOVAL_ZONE_EMPTY 0x04u /* its zone's last: bridge_zone_delete() can follow */
 /* The others cannot be told yet (bridge_zones_check(), or an offset not known), so until then they
  * go on as if it were there. */
-#define BRIDGE_REMOVE_TOLD_LATER 0x08u
-enum bridge_rc bridge_device_remove_effects_get(uint8_t dev, uint8_t *effects);
+#define BRIDGE_REMOVAL_TOLD_LATER 0x08u
+enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
  * turns false. It still holds the network key until it is reset by its own button, which nothing
  * sent to it can do. Pairing brings it back, in no zone. BRIDGE_BUSY: ask again. */

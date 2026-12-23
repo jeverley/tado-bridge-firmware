@@ -694,7 +694,7 @@ static void test_remove(void) {
 #if !BRIDGE_COORDINATOR
     uint8_t e;
     CHECK_EQ(bridge_device_remove(3), BRIDGE_NOT_HERE);
-    CHECK(bridge_device_remove_effects_get(3, &e) == BRIDGE_NOT_HERE && e == 0);
+    CHECK(bridge_device_removal_effects_get(3, &e) == BRIDGE_NOT_HERE && e == 0);
 #else
     /* Three valves with a server's documents, not this bridge's. The offsets of
      * two are not known yet, so no document can be made for them. */
@@ -714,7 +714,7 @@ static void test_remove(void) {
     CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
     CHECK_EQ(zone_config_due_get(), 0);
     uint8_t e;
-    CHECK(bridge_device_remove_effects_get(22, &e) == BRIDGE_OK && e == BRIDGE_REMOVE_TOLD_LATER);
+    CHECK(bridge_device_removal_effects_get(22, &e) == BRIDGE_OK && e == BRIDGE_REMOVAL_TOLD_LATER);
     CHECK_EQ(bridge_device_remove(22), BRIDGE_OK);
     list[22].d.removed = true;
     polls(250);
@@ -766,13 +766,27 @@ static void test_remove(void) {
     bridge_schedule_block_put(week + 2, 0, 500);
     CHECK_EQ(bridge_schedule_set(0, week, sizeof week), BRIDGE_OK);
     polls(120000);
-    CHECK(bridge_device_remove_effects_get(7, &e) == BRIDGE_OK
-          && e == (BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_HOT_WATER));
+    CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
+          && e == (BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER));
     CHECK_EQ(zone_config_due_get(), 0);
     CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
     list[7].d.removed = true;
+    /* The power goes before the framework has seen it. */
+    CHECK(bridge_is_saved());
+    list_ready = false;
+    bridge_flash_boot(true);
+    bridge_boot();
+    list_ready = true;
     polls(250);
     CHECK_EQ(zone_config_due_get(), 3u << 30);
+    polls(5000);
+    /* A start tells nobody again of a removal that was done. */
+    list_ready = false;
+    bridge_flash_boot(true);
+    bridge_boot();
+    list_ready = true;
+    polls(1000);
+    CHECK_EQ(zone_config_due_get(), 0);
     list[30].d.removed = list[31].d.removed = true;
     polls(120000);
     uint8_t held_week[BRIDGE_SCHEDULE_MAX];

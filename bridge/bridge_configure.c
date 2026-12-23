@@ -121,15 +121,15 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
 }
 
-enum bridge_rc bridge_device_remove_effects_get(uint8_t dev, uint8_t *effects) {
-    return zones_rc(zone_config_remove_effects_get(dev, effects));
+enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
+    return zones_rc(zone_config_removal_effects_get(dev, effects));
 }
 
 /* What follows from it: bridge/bridge_network.c, once the slot reads as
  * removed, so that a power cut on the way leaves nothing half done. */
 enum bridge_rc bridge_device_remove(uint8_t dev) {
     uint8_t              iid[8], effects;
-    const enum bridge_rc rc = bridge_device_remove_effects_get(dev, &effects);
+    const enum bridge_rc rc = bridge_device_removal_effects_get(dev, &effects);
     if (rc != BRIDGE_OK) {
         return rc;
     }
@@ -223,7 +223,7 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)c100;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_device_remove_effects_get(uint8_t dev, uint8_t *effects) {
+enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
     (void)dev;
     *effects = 0;
     return BRIDGE_NOT_HERE;

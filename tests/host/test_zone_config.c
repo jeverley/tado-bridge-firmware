@@ -454,7 +454,7 @@ static void start_heated(void) {
 
 static uint8_t effects_of(uint8_t dev) {
     uint8_t e = 0xFF;
-    CHECK_EQ(bridge_device_remove_effects_get(dev, &e), BRIDGE_OK);
+    CHECK_EQ(bridge_device_removal_effects_get(dev, &e), BRIDGE_OK);
     return e;
 }
 
@@ -464,7 +464,7 @@ static void test_boiler_removed(void) {
     start_heated();
     cloud_room_write(2, 3, 0);
     CHECK_EQ(effects_of(4),
-             BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_HOT_WATER | BRIDGE_REMOVE_ZONE_EMPTY);
+             BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER | BRIDGE_REMOVAL_ZONE_EMPTY);
     CHECK_EQ(zone_config_due_get(), 0);
     zone_config_device_drop(4, true);
     LIVE(1, 2, 3);
@@ -474,6 +474,22 @@ static void test_boiler_removed(void) {
     w_zone(L(1), L(1));
     CHECK(read_doc(1, "h/7654321/z/2/config", NULL));
     DOC_IS_WANT();
+    /* Another room was edited, so its documents were this bridge's, but the
+     * valve beside it has none yet, and an offset that is not known. */
+    start_heated();
+    LIVE(1, 2, 3, 4, 5);
+    is_a(5, "VA1234567895");
+    cloud_room_write(5, 1, 0);
+    system_device_clear(5);
+    CHECK_EQ(zone_config_device_set(2, 2), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 0x16u);
+    zone_config_device_drop(4, true);
+    LIVE(1, 2, 3, 5);
+    zone_config_poll(1000);
+    CHECK_EQ(zone_config_due_get(), 0x06u);
+    system_offset_set(5, 30);
+    zone_config_poll(2000);
+    CHECK_EQ(zone_config_due_get(), 0x26u);
     /* With another wall thermostat nothing can be told, until that has left. */
     start_heated();
     LIVE(1, 2, 3, 4, 5);
@@ -490,11 +506,11 @@ static void test_boiler_removed(void) {
     LIVE(1, 2, 3, 4, 5);
     is_new(4, "RU1234567894");
     acts(1, "h/7/z/5/act", 1);
-    CHECK_EQ(effects_of(4), BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_TOLD_LATER);
-    CHECK_EQ(effects_of(5), BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_TOLD_LATER);
-    CHECK_EQ(effects_of(1), BRIDGE_REMOVE_ZONE_EMPTY);
+    CHECK_EQ(effects_of(4), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_TOLD_LATER);
+    CHECK_EQ(effects_of(5), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_TOLD_LATER);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_ZONE_EMPTY);
     uint8_t e = 1;
-    CHECK(bridge_device_remove_effects_get(9, &e) == BRIDGE_NO_DEVICE && e == 0);
+    CHECK(bridge_device_removal_effects_get(9, &e) == BRIDGE_NO_DEVICE && e == 0);
 }
 
 static void test_wall(void) {
@@ -570,9 +586,9 @@ static void test_wall(void) {
     CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
     DOC_IS_WANT();
     /* What the owner hears before removing one. */
-    CHECK_EQ(effects_of(4), BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_HOT_WATER);
+    CHECK_EQ(effects_of(4), BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER);
     CHECK_EQ(effects_of(1), 0);
-    CHECK_EQ(effects_of(2), BRIDGE_REMOVE_ZONE_EMPTY);
+    CHECK_EQ(effects_of(2), BRIDGE_REMOVAL_ZONE_EMPTY);
     /* It leaves: the zones no longer name it. */
     zone_config_poll(500000);
     LIVE(1, 2, 3);
@@ -619,7 +635,7 @@ static void test_wall_refused(void) {
     CHECK_EQ(zone_config_measuring_set(5, 2), ZONE_CONFIG_WALL);
     uint8_t y = 0;
     CHECK_EQ(zone_config_create("x", &y), ZONE_CONFIG_WALL);
-    CHECK_EQ(effects_of(1), BRIDGE_REMOVE_TOLD_LATER);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVAL_TOLD_LATER);
     CHECK_EQ(effects_of(5), 0);
     /* And nobody is told until it is gone. */
     zone_config_poll(1000);

@@ -45,8 +45,7 @@ _Static_assert(1184u + 420u + 60u + 748u + 51u + 4u + ZONE_CONFIG_SAVE_MAX <= KV
 _Static_assert(BRIDGE_DEVICES_MAX == 64u && BRIDGE_ZONES_MAX <= 16u, "a bit per slot");
 
 static uint64_t ours;   /* devices whose documents are this file's */
-static uint32_t lost;   /* zone slots of which a device was dropped, a bit each */
-static uint16_t untold; /* ... of which the owner removed one, and the others cannot be told yet */
+static uint16_t untold; /* zone slots whose devices are to be told, once they can be */
 static uint64_t due;    /* ... that have not read the newest yet */
 static uint64_t served; /* devices reading ours: a later block is ours too */
 static uint64_t fresh;  /* told their zone, and it has not run yet: they need its state */
@@ -62,7 +61,7 @@ static uint64_t bit(uint8_t dev) {
 }
 
 /* --- What the devices reported ----------------------------------------------------- */
-static uint8_t leaving = BRIDGE_DEVICE_NONE; /* zone_config_remove_effects_get(): as if it had */
+static uint8_t leaving = BRIDGE_DEVICE_NONE; /* zone_config_removal_effects_get(): as if it had */
 
 static bool live(uint8_t dev, uint8_t iid[8]) {
     return dev < BRIDGE_DEVICES_MAX && dev != leaving && device_slot_iid_get(dev, iid);
@@ -817,7 +816,7 @@ void zone_config_boot(void) {
     size_t len   = 0;
     bool   found = false;
     ours = due = served = fresh = 0;
-    lost = untold = 0;
+    untold                      = 0;
     memset(told, 0, sizeof told);
     tell_timed = dirty = false;
     tell_next          = 0;
@@ -906,16 +905,10 @@ static void look_for_gone(void) {
         for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) { /* its slot may be another's already */
             const struct bridge_zone *r = bridge_zone_slot_get(k);
             if (r->used && (r->zone == zone || r->measuring == i)) {
-                edited(r->zone);
+                untold |= (uint16_t)(1u << k);
             }
         }
     }
-    for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
-        if ((lost >> k & 1u) && bridge_zone_slot_get(k)->used) {
-            edited(bridge_zone_slot_get(k)->zone);
-        }
-    }
-    lost = 0;
     /* Not made this bridge's before, as an offset is learned only from a device
      * that is not (messaging/exchange.c). */
     const bool can = untold != 0 && network() == ZONE_CONFIG_OK;
@@ -942,7 +935,7 @@ static bool may_drive_boiler(uint8_t dev) {
                && (kind == BRIDGE_KIND_WALL || kind == BRIDGE_KIND_NONE));
 }
 
-enum zone_config_rc zone_config_remove_effects_get(uint8_t dev, uint8_t *effects) {
+enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effects) {
     uint8_t iid[8];
     *effects = 0;
     if (!snapshot_is_checked()) {
@@ -953,15 +946,15 @@ enum zone_config_rc zone_config_remove_effects_get(uint8_t dev, uint8_t *effects
     }
     const uint8_t zone   = bridge_device_get(dev)->zone;
     const bool    boiler = may_drive_boiler(dev);
-    *effects             = (uint8_t)((boiler ? BRIDGE_REMOVE_BOILER : 0u)
-                                     | (drives_hot_water(dev) ? BRIDGE_REMOVE_HOT_WATER : 0u)
-                                     | (members(zone) == 1u ? BRIDGE_REMOVE_ZONE_EMPTY : 0u));
+    *effects             = (uint8_t)((boiler ? BRIDGE_REMOVAL_BOILER : 0u)
+                                     | (drives_hot_water(dev) ? BRIDGE_REMOVAL_HOT_WATER : 0u)
+                                     | (members(zone) == 1u ? BRIDGE_REMOVAL_ZONE_EMPTY : 0u));
     leaving              = dev;
     for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
         const struct bridge_zone *r = bridge_zone_slot_get(k);
         if (r->used && members(r->zone) != 0 && (boiler || r->zone == zone)
             && editable(r->zone, r->zone, BRIDGE_DEVICE_NONE) != ZONE_CONFIG_OK) {
-            *effects |= BRIDGE_REMOVE_TOLD_LATER;
+            *effects |= BRIDGE_REMOVAL_TOLD_LATER;
         }
     }
     leaving = BRIDGE_DEVICE_NONE;
@@ -979,9 +972,9 @@ void zone_config_device_drop(uint8_t dev, bool by_owner) {
         if (by_owner && r->measuring == dev) {
             (void)zone_measuring_set(r->zone, elect(r->zone));
         }
-        if (r->zone == zone && (ours & bit(dev))) {
-            lost |= 1u << k;
-        } else if (by_owner) {
+        /* Not at once, though its own documents may be this bridge's: those of
+         * the thermostat that drives the boiler can be so alone in its zone. */
+        if (by_owner || (ours & bit(dev))) {
             untold |= (uint16_t)(1u << k);
             dirty = true;
         }
@@ -1000,7 +993,8 @@ static void look_for_source(void) {
                 any = any || ((ours & bit(i)) && in_zone(i, r->zone));
             }
             if (any) {
-                edited(r->zone);
+                untold |= (uint16_t)(1u << k);
+                dirty = true;
             }
         }
     }
@@ -1010,8 +1004,8 @@ static void look_for_source(void) {
 
 void zone_config_poll(uint32_t now_ms) {
     if (snapshot_is_checked()) { /* with no network nobody is there, but nobody left */
-        look_for_gone();
         look_for_source();
+        look_for_gone();
     }
     if (dirty) {
         dirty = false;

@@ -55,23 +55,32 @@ static void device_forget(uint8_t dev, bool by_owner) {
     exchange_device_drop(dev);
     device_slot_clear(dev);
     if (drove) {
-#if BRIDGE_COORDINATOR
-        (void)schedule_clear(0);
-#endif
         exchange_hot_water_drop();
         system_hot_water_none();
     }
 }
 
+/* Nothing is held of the device: at a start, one whose removal was done. */
+static bool is_forgotten(uint8_t dev) {
+    const struct bridge_device *d = bridge_device_get(dev);
+    uint8_t                     hot;
+    return d->kind == BRIDGE_KIND_NONE && d->zone == 0 && bridge_system_heat_source_get() != dev
+           && !(bridge_system_hot_water_device_get(&hot) && hot == dev);
+}
+
 /* What is held is about the devices that the board has now. Before every
  * message, so that none is read as another device's. */
 static void devices_check(void) {
+    const bool     was     = snapshot_is_checked();
     const uint64_t other   = snapshot_devices_check();
+    const bool     start   = !was && snapshot_is_checked();
     unsigned       dropped = 0;
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         if (other >> i & 1u) {
             dropped += bridge_device_get(i)->zone != 0 ? 1u : 0u;
             device_forget(i, false);
+        } else if (start && device_slot_is_gone(i) && is_forgotten(i)) {
+            device_slot_clear(i);
         } else if (device_slot_is_gone(i)) {
             if (bridge_device_get(i)->kind != BRIDGE_KIND_NONE) {
                 bridge_log("bridge: device %u left the home", (unsigned)i);
@@ -243,6 +252,9 @@ void bridge_poll(uint32_t now_ms) {
     const bool timed = utc_clock_get(now_ms, &t);
     zone_config_poll(now_ms);
     schedule_poll(now_ms, timed ? &t : NULL);
+    if (snapshot_is_checked() && bridge_hot_water_get() == NULL) {
+        (void)schedule_clear(0); /* it went with its device, maybe before the last start */
+    }
 #endif
     exchange_poll(bridge_seconds_get(), BRIDGE_COORDINATOR);
     snapshot_poll(now_ms);

@@ -197,7 +197,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
 | `zone_config_measuring_set` | Chooses the measuring device |
 | `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
-| `bridge_device_remove_effects_get` | What removing a device does beside it |
+| `bridge_device_removal_effects_get` | What removing a device does beside it |
 | `bridge_device_remove` | Takes a device out of the home ("Removing a device") |
 
 - **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
@@ -219,18 +219,18 @@ The documents follow freedo's builders, and the host test compares them with its
 
 ### Removing a device
 
-Built and host-tested 2026-12-23 **[V host]**. Any device can be removed, also one that is broken or never said what it is. As in the tado app **[D]**, the owner hears what follows and decides. `bridge_device_remove_effects_get()` says it:
+Built and host-tested 2026-12-23 **[V host]**. Any device can be removed, also one that is broken or never said what it is. As in the tado app **[D]**, the owner hears what follows and decides. `bridge_device_removal_effects_get()` says it:
 
 | Effect | When | The tado app |
 | :--- | :--- | :--- |
-| `BRIDGE_REMOVE_BOILER` | It drives the boiler, or may, while that is not known | Says that the linked rooms become independent |
-| `BRIDGE_REMOVE_HOT_WATER` | It drives the hot water, which goes with it | The same |
-| `BRIDGE_REMOVE_ZONE_EMPTY` | It is the last of its zone | Deletes the room. Here the zone stays, with its name and schedule, for the device that replaces it, until `bridge_zone_delete()` |
-| `BRIDGE_REMOVE_TOLD_LATER` | The devices that stay cannot be told yet ("Refused until known") | None. In a home with a wireless receiver it is always so |
+| `BRIDGE_REMOVAL_BOILER` | It drives the boiler, or may, while that is not known | Says that the linked rooms become independent |
+| `BRIDGE_REMOVAL_HOT_WATER` | It drives the hot water, which goes with it | The same |
+| `BRIDGE_REMOVAL_ZONE_EMPTY` | It is the last of its zone | Deletes the room. Here the zone stays, with its name and schedule, for the device that replaces it, until `bridge_zone_delete()` |
+| `BRIDGE_REMOVAL_TOLD_LATER` | The devices that stay cannot be told yet ("Refused until known") | None. In a home with a wireless receiver it is always so. If the device measured for the room, the others go on listening to it for good: each then falls back on its own sensor, as read in the firmware and not seen **[D]** |
 
 **Independent rooms.** A room with nothing that drives the boiler is usual in the tado app too: its valves open and close by themselves, and it calls no boiler for heat. So when the thermostat that drives the boiler is removed, every zone gets documents that no longer name it, not only the zone it was in. The boiler then needs something else to run it.
 
-**A wall thermostat that pairs again** can be given neither job here, to drive the boiler or only to measure, as no document for that is known. Until it is removed again, no zone can be changed.
+**A wall thermostat that pairs again after its reset** can be given neither job here, to drive the boiler or only to measure, as no document for that is known. Until it is removed again, no zone can be changed.
 
 What a removal does:
 

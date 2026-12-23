@@ -89,9 +89,9 @@ bool zone_config_document_answer(uint8_t                dev,
                                  uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
                                  size_t                *len);
 
-/* What follows if the owner removes the device, BRIDGE_REMOVE_* bits
+/* What follows if the owner removes the device, BRIDGE_REMOVAL_* bits
  * (bridge/include/bridge.h). ZONE_CONFIG_NO_DEVICE or _NO_NETWORK: it cannot. */
-enum zone_config_rc zone_config_remove_effects_get(uint8_t dev, uint8_t *effects);
+enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effects);
 
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
