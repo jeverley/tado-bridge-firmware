@@ -194,6 +194,8 @@ static struct block *block_of(uint8_t z, bool make) {
     return NULL;
 }
 
+static bool heating_zone(uint8_t z);
+
 /* The zone's owner is also its measuring device (freedo
  * docs/PROTOCOL.md:1405-1411), which the model takes the zone's
  * temperature, humidity and demand from. */
@@ -202,10 +204,17 @@ static void owner_is(uint8_t z, uint8_t dev) {
     if (z != EXCHANGE_HOT_WATER && (placed >> dev & 1u) && (r == NULL || r->measuring != dev)) {
         return;
     }
-    struct block *k = block_of(z, true);
-    if (z == EXCHANGE_HOT_WATER) {
+    uint8_t hot;
+    if (z == EXCHANGE_HOT_WATER || (z == hot_water_zone && z != 0)) {
+        /* What is sent to the hot water goes to the device that switches it. */
         system_hot_water_device_set(dev);
+        if (!bridge_system_hot_water_device_get(&hot) || hot != dev) {
+            return;
+        }
+    } else if (bridge_device_get(dev)->kind == BRIDGE_KIND_RECEIVER && heating_zone(z)) {
+        return; /* it is in none, though it heats it */
     }
+    struct block *k = block_of(z, true);
     if (k) {
         k->owner = dev;
     }
@@ -299,7 +308,7 @@ static uint8_t zone_num(const char *s) {
     return (uint8_t)(z == 0 ? EXCHANGE_HOT_WATER : z); /* two digits at most: up to 99 */
 }
 
-/* The kind a serial names (freedo tado/serial_learn.go:30-42: VA, RU, SU
+/* The kind a serial names (BP: device.h; freedo tado/serial_learn.go:30-42: VA, RU, SU
  * and 9 to 11 of 0-9 A-Z after them, tado/tlv.go:60). */
 static enum bridge_device_kind kind_of(const char *s) {
     size_t n = strlen(s);
@@ -314,6 +323,7 @@ static enum bridge_device_kind kind_of(const char *s) {
     return strncmp(s, "VA", 2) == 0   ? BRIDGE_KIND_VALVE
            : strncmp(s, "RU", 2) == 0 ? BRIDGE_KIND_WALL
            : strncmp(s, "SU", 2) == 0 ? BRIDGE_KIND_SENSOR
+           : strncmp(s, "BP", 2) == 0 ? BRIDGE_KIND_RECEIVER
                                       : BRIDGE_KIND_NONE;
 }
 
@@ -344,7 +354,7 @@ static bool tag_c100(const struct coap_msg *m, uint16_t tag, int16_t *v) {
 /* The device is in zone z: its zone is made if it is new. */
 static void member(uint8_t dev, uint8_t z) {
     const struct bridge_device *d = bridge_device_get(dev);
-    if (placed >> dev & 1u) {
+    if ((placed >> dev & 1u) || d->kind == BRIDGE_KIND_RECEIVER) {
         return;
     }
     if (zone_ensure(z) == NULL) {
@@ -670,6 +680,10 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
     uint8_t kind = bridge_device_get(dev)->kind;
     if (z == EXCHANGE_HOT_WATER) {
         system_hot_water_device_set(dev);
+    }
+    if (z != EXCHANGE_HOT_WATER && z != hot_water_zone && m.code == CODE_GET
+        && strcmp(p.seg[4], "config") == 0) {
+        system_zone_read(dev, z);
     }
     /* Every device of a zone reads its document, and so does the heat
      * source of each zone it heats, in which it need not be. */

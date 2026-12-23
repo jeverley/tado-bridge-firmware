@@ -19,6 +19,7 @@ enum {
     L_CIRCUIT,
     L_SOURCE,
     L_HOT,
+    L_HOT_CONTROL,
     L_DEVICES,
     L_DEVICE
 };
@@ -31,8 +32,10 @@ static const char *kind_name(uint8_t kind) {
             return "wall thermostat";
         case BRIDGE_KIND_SENSOR:
             return "wireless sensor";
+        case BRIDGE_KIND_RECEIVER:
+            return "wireless receiver";
         default:
-            return "kind not known (a wireless receiver, or it has not reported yet)";
+            return "kind not known (it has not reported yet)";
     }
 }
 
@@ -79,7 +82,8 @@ static const char *configure(void) {
         case BRIDGE_NOT_HERE:
             return "done through the server";
         case BRIDGE_OK:
-            return "possible, for zones whose devices' offsets are known";
+            return "possible, for zones whose devices' offsets are known and that no wireless "
+                   "receiver heats";
         case BRIDGE_NO_NETWORK:
             return "refused, the bridge has no network";
         case BRIDGE_UNKNOWN_KIND:
@@ -166,6 +170,11 @@ static int line(unsigned at, char *out, size_t max) {
                              bridge_system_hot_water_device_get(&hot) ? "none"
                              : m.hot_water                            ? "missing"
                                                                       : "none heard of");
+        case L_HOT_CONTROL:
+            hot = bridge_system_hot_water_control_get();
+            return hot == BRIDGE_DEVICE_NONE
+                       ? 0
+                       : device_or(out, max, "Controls the hot water", hot, "none");
         default:
             return snprintf(out, max, "\nDevices:\n");
     }

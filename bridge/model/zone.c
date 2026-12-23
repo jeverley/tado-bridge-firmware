@@ -406,7 +406,7 @@ bool zone_layout_load(const uint8_t *in, size_t len) {
     }
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         if (in[LAYOUT_DEVS + 2u * i] > BRIDGE_ZONE_NUMBER_MAX
-            || in[LAYOUT_DEVS + 1u + 2u * i] > BRIDGE_KIND_SENSOR) {
+            || in[LAYOUT_DEVS + 1u + 2u * i] > BRIDGE_KIND_RECEIVER) {
             return false;
         }
     }

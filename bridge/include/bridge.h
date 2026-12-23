@@ -94,6 +94,7 @@ enum bridge_device_kind {
     BRIDGE_KIND_VALVE,
     BRIDGE_KIND_WALL,
     BRIDGE_KIND_SENSOR,
+    BRIDGE_KIND_RECEIVER, /* a wireless receiver: in no zone, and not shown */
 };
 
 struct bridge_device {
@@ -198,8 +199,15 @@ bool bridge_device_offset_get(uint8_t dev, int16_t *c100);
 bool bridge_device_interface_get(uint8_t dev, uint16_t *id);
 /* A slot, or BRIDGE_DEVICE_NONE: not learned. */
 uint8_t bridge_system_heat_source_get(void);
-/* False if not learned; *dev is BRIDGE_DEVICE_NONE if nothing drives it. */
+/* The device that switches the hot water. False if not learned; *dev is
+ * BRIDGE_DEVICE_NONE if there is no hot water. */
 bool bridge_system_hot_water_device_get(uint8_t *dev);
+/* The device in the home to control the hot water from, a sensor or a wall
+ * thermostat, beside the one that switches it, or BRIDGE_DEVICE_NONE: a home need
+ * have none, and it can be removed without the hot water. */
+uint8_t bridge_system_hot_water_control_get(void);
+/* Whether the heat source heats the zone. False if not learned. */
+bool bridge_system_zone_heated_get(uint8_t zone, bool *heated);
 /* The circuit's number, or 0, and its document. */
 uint8_t bridge_system_circuit_get(const uint8_t **doc, size_t *n);
 
@@ -211,6 +219,7 @@ struct bridge_system_missing {
     bool     circuit_long; /* seen, but too long to keep */
     bool     source;       /* only with a wall thermostat */
     bool     hot_water;    /* the same */
+    bool     heated;       /* which zones the heat source heats, once that is known */
     uint64_t zone;         /* valves and sensors in no zone, but blank ones */
     uint64_t offset;
     uint64_t interface; /* wall thermostats */
@@ -261,15 +270,17 @@ enum bridge_rc {
     BRIDGE_NO_SCHEDULE,
     BRIDGE_NO_DEVICE,    /* not in the network, or not of a known kind */
     BRIDGE_NO_TIME_ZONE, /* set it first: a home must not heat hours out */
-    BRIDGE_INVALID,      /* not a schedule, a rule, a name or an offset that can be taken */
-    BRIDGE_NOT_KEPT,     /* the flash refused it, or cannot be read */
+    BRIDGE_INVALID,  /* not a schedule, a rule, a name, an offset or a controller that can be taken
+                      */
+    BRIDGE_NOT_KEPT, /* the flash refused it, or cannot be read */
     BRIDGE_NOT_IN_ZONE,  /* the measuring device must be of the zone */
     BRIDGE_FULL,         /* no room for another zone, or another device in it */
     BRIDGE_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
     BRIDGE_WALL,         /* a wall thermostat that does not drive the boiler */
-    BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
+    BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
     BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
+    BRIDGE_RECEIVER, /* it would change what a wireless receiver does, which cannot be told yet */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -342,16 +353,23 @@ enum bridge_rc bridge_zone_delete(uint8_t zone);
 enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone);
 /* The device that measures for the zone. */
 enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
+/* The zone's controller: the device that calls the boiler when the zone wants
+ * heat, or BRIDGE_DEVICE_NONE. With none the zone's valves still open and
+ * close by its target and schedule. It becomes none when that device is removed.
+ * A zone in which a wall thermostat drives the boiler has that one for good.
+ * _get(): BRIDGE_NOT_LEARNED if not known yet. */
+enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
+enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
 /* The device's temperature offset, 0.01 C, at most 10 C either way. */
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
 
 /* --- Configure: devices ---------------------------------------------------- */
 /* What a removal does beside it, for the owner to know before. None of it
  * refuses the removal. */
-/* It drives the boiler, or may, as that is not known: every zone goes on by itself, its valves
- * opening and closing, and calls no boiler for heat. */
+/* It drives the boiler, or may, as that is not known: every zone it was the controller of has none
+ * from then on (bridge_zone_controller_set()), and calls no boiler for heat. */
 #define BRIDGE_REMOVAL_BOILER     0x01u
-#define BRIDGE_REMOVAL_HOT_WATER  0x02u /* the home's hot water goes with it */
+#define BRIDGE_REMOVAL_HOT_WATER  0x02u /* it switches the hot water, which goes with it */
 #define BRIDGE_REMOVAL_ZONE_EMPTY 0x04u /* its zone's last: bridge_zone_delete() can follow */
 /* The others cannot be told yet (bridge_zones_check(), or an offset not known), so until then they
  * go on as if it were there. */

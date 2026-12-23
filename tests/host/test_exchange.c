@@ -679,7 +679,7 @@ static void test_layout(void) {
     c[devs + 2 * 5] = BRIDGE_ZONE_NUMBER_MAX + 1u;
     CHECK(!zone_layout_load(c, sizeof c));
     memcpy(c, b, sizeof c);
-    c[devs + 1 + 2 * 5] = BRIDGE_KIND_SENSOR + 1u;
+    c[devs + 1 + 2 * 5] = BRIDGE_KIND_RECEIVER + 1u;
     CHECK(!zone_layout_load(c, sizeof c));
     /* ... a room's zone out of range, a flag unknown, a used slot of zone
      * 0, a zone in two slots. */
@@ -1113,7 +1113,7 @@ static void test_receiver_hot_water(void) {
     tlv(&m, 0x0162, 3000, 2);
     request(&m, 0x03, "d/BP0123456789/sen", NULL, NULL, 0);
     up(42, &m, 1);
-    CHECK(bridge_device_get(42)->kind == BRIDGE_KIND_NONE);
+    CHECK(bridge_device_get(42)->kind == BRIDGE_KIND_RECEIVER && !bridge_device_is_shown(42));
     tlv(&m, 0x40A0, 70, 1);
     request(&m, 0x03, "h/1/z/4/act", NULL, NULL, 0);
     up(42, &m, 2);
@@ -1371,10 +1371,12 @@ static void test_status(void) {
     (void)zone_measuring_set(5, 3);
     system_offset_set(3, -50);
     system_heat_source_set(7);
+    request(&m, 0x03, "d/RU1234567890/sen", NULL, NULL, 0);
+    up(7, &m, 2);
     system_hot_water_device_set(7);
     (void)page_text(text, sizeof text);
     CHECK(strstr(text, "  3: valve, zone 5 (measures it), offset -0.50 C\n"));
-    CHECK(strstr(text, "  7: kind not known"));
+    CHECK(strstr(text, "  7: wall thermostat, no zone"));
     CHECK(strstr(text, "Drives the boiler: device 7\n"));
     CHECK(strstr(text, "Drives the hot water: device 7\n"));
     CHECK(strstr(text, "Home number: known\n"));
@@ -1623,6 +1625,136 @@ static void test_learn_hot_water(void) {
     request(&m, 0x03, "d/config", NULL, NULL, 0);
     down(4, &m);
     CHECK_EQ(bridge_device_get(4)->zone, 3);
+}
+
+/* The heat source's hourly look at its document, then the zones' it heats. */
+static void heat_round(uint8_t slot, const char *serial, uint32_t t, const char *zones) {
+    struct msg m = {0};
+    char       p[40];
+    snprintf(p, sizeof p, "d/%s/config", serial);
+    opt(&m, 4, 1);
+    request(&m, 0x01, p, NULL, NULL, 0);
+    up(slot, &m, t);
+    for (; *zones; zones++) {
+        snprintf(p, sizeof p, "h/7/z/%c/config", *zones);
+        opt(&m, 4, 1);
+        request(&m, 0x01, p, NULL, NULL, 0);
+        up(slot, &m, t + 1u);
+    }
+}
+
+static void hot_water_report(uint8_t slot, uint32_t t) {
+    struct msg m = {0};
+    request(&m, 0x03, "h/7/z/0/act", NULL, NULL, 0);
+    up(slot, &m, t);
+}
+
+/* One device switches the hot water, and another may be there to control it
+ * from, in whichever order they are heard. */
+static void test_hot_water_roles(void) {
+    static const char *const other[] = {"d/SU1234567891/sen", "d/RU1234567891/sen"};
+    struct msg               m       = {0};
+    uint8_t                  hot;
+    for (unsigned i = 0; i < 4u; i++) {
+        const uint8_t first = i & 1u ? 4 : 5;
+        fresh();
+        request(&m, 0x03, "d/BP1234567890/sen", NULL, NULL, 0);
+        up(4, &m, 1);
+        request(&m, 0x03, other[i / 2u], NULL, NULL, 0);
+        up(5, &m, 1);
+        hot_water_report(first, 1);
+        hot_water_report((uint8_t)(9u - first), 1);
+        CHECK(bridge_system_hot_water_device_get(&hot) && hot == 4);
+        CHECK_EQ(bridge_system_hot_water_control_get(), 5);
+        hot_water_report(5, 2);
+        CHECK(bridge_system_hot_water_device_get(&hot) && hot == 4);
+        /* A command goes to the one that switches it. */
+        cloud_hot_water_write(4, 0);
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 3) && sent.iid[7] == 4);
+        /* The one to control it from leaves: the hot water stays. */
+        system_device_clear(5);
+        CHECK_EQ(bridge_system_hot_water_control_get(), BRIDGE_DEVICE_NONE);
+        CHECK(bridge_system_hot_water_device_get(&hot) && hot == 4);
+    }
+    /* A sensor alone switches nothing: what does is not known. */
+    fresh();
+    request(&m, 0x03, other[0], NULL, NULL, 0);
+    up(5, &m, 1);
+    hot_water_report(5, 1);
+    CHECK(!bridge_system_hot_water_device_get(&hot));
+    CHECK_EQ(bridge_system_hot_water_control_get(), 5);
+    /* Its document puts it in a room: it is no longer that one. */
+    tlv(&m, 0x0143, 0, 1);
+    tlv(&m, 0x015E, 0x0503, 2);
+    request(&m, 0x03, "d/config", NULL, NULL, 0);
+    down(5, &m);
+    CHECK(bridge_system_hot_water_control_get() == BRIDGE_DEVICE_NONE
+          && bridge_device_get(5)->zone == 3);
+}
+
+/* Which zones a receiver heats: from two whole rounds that agree. */
+static void test_learn_heated(void) {
+    static const char            bp[] = "BP1234567890";
+    struct bridge_system_missing w;
+    struct msg                   m = {0};
+    bool                         heated;
+    uint8_t                      s[SYSTEM_SAVE_LEN], s2[SYSTEM_SAVE_LEN];
+    uint32_t                     t = 100;
+    fresh();
+    request(&m, 0x03, "d/BP1234567890/sen", NULL, NULL, 0);
+    up(4, &m, 1);
+    CHECK(bridge_system_missing_get(&w) && w.source && !w.zone && !w.offset && !w.circuit);
+    cloud_room_write(1, 2, 0);
+    cloud_room_write(2, 3, 0);
+    request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
+    up(4, &m, 1);
+    CHECK(bridge_system_missing_get(&w) && w.heated && !w.source);
+    /* A zone it reads is one at once; of the others nothing is known. */
+    heat_round(4, bp, t, "2");
+    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
+    CHECK(!bridge_system_zone_heated_get(3, &heated) && !heated);
+    CHECK_EQ(bridge_device_get(4)->zone, 0);
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "2");
+    CHECK(!bridge_system_zone_heated_get(3, &heated)); /* one round is over */
+    heat_round(4, bp, t + 10u, "");                    /* the same round still */
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "2");
+    CHECK(bridge_system_zone_heated_get(3, &heated) && !heated);
+    CHECK(!bridge_system_missing_get(&w) && !w.heated);
+    system_save(s);
+    /* Rounds with the server away read none, and say nothing. */
+    for (unsigned i = 0; i < 3u; i++) {
+        heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
+    }
+    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
+    /* The server has it heat the other one instead. */
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "3");
+    CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
+    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "3");
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "3");
+    CHECK(bridge_system_zone_heated_get(2, &heated) && !heated);
+    /* A zone the model does not have: not all is known. */
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "39");
+    CHECK(!bridge_system_zone_heated_get(2, &heated));
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "39");
+    heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
+    CHECK(!bridge_system_zone_heated_get(2, &heated));
+    /* What it asks and tells of a room it heats puts it in none. */
+    request(&m, 0x01, "h/7/z/2/s", NULL, NULL, 0);
+    up(4, &m, t);
+    request(&m, 0x03, "h/7/z/2/act", NULL, NULL, 0);
+    up(4, &m, t);
+    CHECK(bridge_device_get(4)->zone == 0 && bridge_zone_get(2)->measuring != 4);
+    /* Kept over a restart, and gone with the device. */
+    CHECK(system_load(s, sizeof s) && bridge_system_zone_heated_get(2, &heated) && heated
+          && bridge_system_zone_heated_get(3, &heated) && !heated);
+    system_save(s2);
+    CHECK(memcmp(s, s2, sizeof s) == 0);
+    memcpy(s2, s, sizeof s);
+    s2[sizeof s2 - 3u] = BRIDGE_DEVICES_MAX; /* controls the hot water */
+    CHECK(!system_load(s2, sizeof s2));
+    system_device_clear(4);
+    CHECK(!bridge_system_zone_heated_get(2, &heated) && !heated);
 }
 
 /* When it is logged, and the lists in it. */
@@ -1943,6 +2075,8 @@ int main(void) {
     test_learn();
     test_learn_offset();
     test_learn_hot_water();
+    test_hot_water_roles();
+    test_learn_heated();
     test_learn_log();
     test_config_blocks();
     test_config_doc();

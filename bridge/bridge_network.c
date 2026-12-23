@@ -228,14 +228,16 @@ static void system_log(uint32_t now_ms) {
         return;
     }
     /* The home's number itself is not logged: it names the owner's home. */
-    bridge_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s",
+    bridge_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s, "
+               "zones it heats %s",
                m.devices,
                m.home ? "yes" : "no",
                m.circuit_long ? "yes (longer than can be kept)"
                : m.circuit    ? "yes"
                               : "no",
                m.source ? "yes" : "no",
-               m.hot_water ? "yes" : "no");
+               m.hot_water ? "yes" : "no",
+               m.heated ? "yes" : "no");
     system_slots_format(m.zone, a, sizeof a);
     system_slots_format(m.measuring, b, sizeof b);
     bridge_log("system: missing: zone of devices %s; measuring device of zone slots %s", a, b);

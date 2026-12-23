@@ -30,9 +30,15 @@
  * read. Without its interface it would drive no boiler, and with a wrong
  * one it stops (PROTOCOL.md:626-645).
  *
+ * A zone's controller is what calls the boiler for it: the device that
+ * drives the boiler, or none, and then no document of the zone names one.
+ * What the server set is learned (bridge/model/system.h), and goes on until
+ * the owner sets another.
+ *
  * Not possible here, as no document of theirs is known: a wall thermostat
- * that only measures, and a wireless receiver, which is of an unknown kind.
- * With one in the network every edit is refused.
+ * that only measures, with which every edit is refused, and a wireless
+ * receiver, with which the edits of the zones it is the controller of are.
+ * Such a zone would go on in the receiver as it last was.
  *
  * Net task only. Hardware independent; host test
  * tests/host/test_zone_config.c. */
@@ -53,10 +59,12 @@ enum zone_config_rc {
     ZONE_CONFIG_NAME,         /* empty, too long, or with control characters */
     ZONE_CONFIG_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
     ZONE_CONFIG_WALL,         /* a wall thermostat that does not drive the boiler */
-    ZONE_CONFIG_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
+    ZONE_CONFIG_UNKNOWN_KIND, /* a device has not said yet what it is */
     ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
-    ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
+    ZONE_CONFIG_CONTROLLER, /* the device cannot be the zone's, or the zone keeps the one it has */
+    ZONE_CONFIG_RECEIVER,   /* it would change what a wireless receiver is to do */
+    ZONE_CONFIG_NO_NETWORK, /* no network since the start: which devices are left is not known */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
 
@@ -70,6 +78,9 @@ enum zone_config_rc zone_config_delete(uint8_t zone);
  * and its readings do nothing for the zone until it is chosen. */
 enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone);
 enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev);
+/* bridge/include/bridge.h, bridge_zone_controller_set(). */
+enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev);
+enum zone_config_rc zone_config_controller_get(uint8_t zone, uint8_t *dev);
 /* The device's temperature offset, 0.01 C, where it cannot be learned: a
  * wireless sensor's readings do not tell it. A device that has its documents
  * from here gets it; any other keeps what it has. */
@@ -96,8 +107,8 @@ enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effect
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
  * bridge's documents. by_owner: the owner removed it, so they get them as
- * soon as those can be made, also after a restart, and so does every zone if
- * it may have driven the boiler. */
+ * soon as those can be made, also after a restart. If it drove the boiler, the
+ * zones it was the controller of have none, and hear of it too. */
 void zone_config_device_drop(uint8_t dev, bool by_owner);
 
 /* After snapshot_load(). */
@@ -116,10 +127,11 @@ uint64_t zone_config_due_get(void);
  * In the bridge framework's domain, beside the layout and written with it:
  * version u8 | the devices whose documents are this file's, a bit per slot,
  * u64 little endian | the zones whose devices are still to hear that the owner
- * removed one, a bit per zone slot, u16 | then for each zone with something to keep: number u8
+ * removed one, a bit per zone slot, u16 | the zones whose controller was set here, u16 | those of
+ * them set to none, u16 | then for each zone with something to keep: number u8
  * | measuring device's slot u8 | the name's length u8 | the name. */
 #define ZONE_CONFIG_KEY          0x03u
-#define ZONE_CONFIG_SAVE_VERSION 2u
-#define ZONE_CONFIG_SAVE_MAX     (11u + BRIDGE_ZONES_MAX * (3u + BRIDGE_ZONE_NAME_MAX - 1u))
+#define ZONE_CONFIG_SAVE_VERSION 3u
+#define ZONE_CONFIG_SAVE_MAX     (15u + BRIDGE_ZONES_MAX * (3u + BRIDGE_ZONE_NAME_MAX - 1u))
 
 #endif

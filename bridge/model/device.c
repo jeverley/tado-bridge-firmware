@@ -314,6 +314,8 @@ static const char *label(uint8_t kind) {
             return "wall thermostat";
         case BRIDGE_KIND_SENSOR:
             return "sensor";
+        case BRIDGE_KIND_RECEIVER:
+            return "wireless receiver";
         default:
             return "";
     }
@@ -327,6 +329,8 @@ const char *bridge_device_model_get(uint8_t dev) {
             return "Smart Thermostat";
         case BRIDGE_KIND_SENSOR:
             return "Wireless Temperature Sensor";
+        case BRIDGE_KIND_RECEIVER:
+            return "Wireless Receiver";
         default:
             return "Device";
     }

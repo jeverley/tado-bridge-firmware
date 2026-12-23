@@ -28,6 +28,8 @@ The blue boxes are the interfaces. HomeKit uses the manage interface for its ser
 | A first run on a bridge | Next |
 | An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the status page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi and the wires to a real CC1101 are built and not tried ([`esp32-radio.md`](esp32-radio.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
 | Removing a device, and its slot for the next one | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
+| Each room's controller, or none, and changes in the rooms a wireless receiver does not heat | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
+| Changes in the rooms a wireless receiver heats | Later: what tado sends the receiver must be recorded first |
 | Matter | Later |
 
 ### The parts

@@ -28,10 +28,19 @@
  *     its tags are known. The lowest numbered circuit only.
  *   The heat source, which drives the boiler: the device that reads the
  *     circuit's document or reports h/<home>/c/<N>/act.
- *   The device that drives the hot water, zone 0: a document that names the
+ *   The device that switches the hot water, zone 0: a document that names the
  *     zone, or the device's own requests for it. None, if the heat source's
  *     document does not name it, or the heat source has read its documents
  *     again, as it does each hour (:2004), and never the hot water's.
+ *     A home can have a second device in that zone, to control it from. A
+ *     wireless sensor switches
+ *     nothing, so it is only ever that one, and so is a wall thermostat
+ *     beside a wireless receiver.
+ *   The zones the heat source heats: it reads h/<home>/z/<N>/config of each,
+ *     in the same hourly round. A zone it reads is one at once. That it does
+ *     not heat the others is taken from two rounds in a row that read the
+ *     same ones, as a round can stop halfway when the server is away, and
+ *     never from a round that read none.
  *
  * Hardware independent; net task only; host test
  * tests/host/test_exchange.c. */
@@ -64,6 +73,8 @@ void system_offset_set(uint8_t dev, int16_t c100);
 #define SYSTEM_CYCLE_S 3000u
 void system_heat_source_set(uint8_t dev);
 void system_hot_water_device_set(uint8_t dev);
+/* The device reads the zone's document. */
+void system_zone_read(uint8_t dev, uint8_t zone);
 /* Its device was removed: known to have none, until one reports it. */
 void system_hot_water_none(void);
 void system_cycle_read(uint8_t dev, uint32_t now_s);
@@ -90,14 +101,17 @@ bool system_missing_is_due(uint32_t now_ms, struct bridge_system_missing *out);
 void system_slots_format(uint64_t bits, char *out, size_t n);
 
 /* --- Kept over a restart ----------------------------------------------------
- * version u8 | bit 0 home known, bit 1 from a document | home u32 | circuit
+ * version u8 | bit 0 home known, bit 1 from a document, bit 2 the zones the heat
+ * source heats known | home u32 | circuit
  * u8 (0 none) | its length u8 | its document | SYSTEM_WALLS_MAX times
  * slot u8 (ff unused) and interface u16 | offsets known, a bit per slot,
  * u64 | offset i16 per slot | the heat source's slot u8 (ff unknown) | the
- * hot water's (ff unknown, fe none). Little endian. */
-#define SYSTEM_SAVE_VERSION 1u
+ * hot water's (ff unknown, fe none) | the one to control the hot water from
+ * (ff none) | the zones the heat source heats, a bit per zone slot, u16.
+ * Little endian. */
+#define SYSTEM_SAVE_VERSION 2u
 #define SYSTEM_SAVE_LEN \
-    (8u + SYSTEM_CIRCUIT_MAX + 3u * SYSTEM_WALLS_MAX + 8u + 2u * BRIDGE_DEVICES_MAX + 2u)
+    (8u + SYSTEM_CIRCUIT_MAX + 3u * SYSTEM_WALLS_MAX + 8u + 2u * BRIDGE_DEVICES_MAX + 5u)
 void system_save(uint8_t out[SYSTEM_SAVE_LEN]);
 /* False, changing nothing, if it is not a record of this version or does
  * not hold together. */

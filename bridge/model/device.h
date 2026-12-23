@@ -81,7 +81,7 @@ bool device_demand_set(uint8_t dev, uint8_t pct);
 /* tado's serial, as the device names itself in its own d/<serial>/...
  * requests: VA, RU or SU and 9 to 11 of 0-9 A-Z (freedo tado/tlv.go:60),
  * or BP, the wireless receiver's, as the tado app lists it (fork owner's
- * home, 2026-12-21); whether it names itself so on the air is not known.
+ * home, 2026-12-23); whether it names itself so on the air is not known.
  * Packed into 8 bytes and handed to the board's device list
  * (model/device_slot.h), which keeps it over a restart (src/store.h, device list version 3). False
  * for one of another form, which is not kept, or one already

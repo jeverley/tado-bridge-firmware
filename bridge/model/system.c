@@ -19,6 +19,7 @@
 
 #define HOME_KNOWN    0x01u
 #define HOME_DOCUMENT 0x02u
+#define ZONES_KNOWN   0x04u /* in the same byte: heated tells what is not heated too */
 
 static struct {
     uint32_t home;
@@ -31,7 +32,8 @@ static struct {
     } wall[SYSTEM_WALLS_MAX];
     uint64_t offset_known;
     int16_t  offset[BRIDGE_DEVICES_MAX];
-    uint8_t  source, hot; /* slots */
+    uint8_t  source, hot, control; /* slots */
+    uint16_t heated;               /* zone slots */
 } got;
 static uint64_t blank;
 /* The last offset a device's readings gave, 0.1 C, and how often in a row. */
@@ -43,6 +45,10 @@ static struct {
 #define RESIDUAL    4    /* 0.01 C; 1 to 3 on the air (PROTOCOL.md:2507) */
 static uint32_t cycle_s; /* the heat source's first read of its document */
 static bool     cycle_timed;
+/* The heat source's round of reads: the zones of this one and the last. */
+static uint32_t round_s;
+static uint16_t round_now, round_was;
+static bool     round_timed, round_odd; /* odd: it read a zone the model has not */
 
 static bool circuit_long;
 
@@ -51,14 +57,22 @@ static uint32_t                     look_due;
 static unsigned                     looks; /* since the last log; 0: none yet */
 static bool                         look_timed;
 
+static void rounds_reset(void) {
+    got.heated = 0;
+    got.home_flags &= (uint8_t)~ZONES_KNOWN;
+    round_now = round_was = 0;
+    round_timed = round_odd = false;
+}
+
 void system_reset(void) {
     memset(&got, 0, sizeof got);
     for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         got.wall[i].slot = SLOT_NONE;
     }
-    got.source = got.hot = SLOT_NONE;
-    blank                = 0;
+    got.source = got.hot = got.control = SLOT_NONE;
+    blank                              = 0;
     memset(seen, 0, sizeof seen);
+    rounds_reset();
     cycle_timed  = false;
     circuit_long = false;
     look_timed   = false;
@@ -80,7 +94,7 @@ static bool find_uint(const uint8_t *tlv, size_t n, uint16_t tag, uint32_t *v) {
 
 void system_home_read(const char *path) {
     uint32_t v = 0;
-    if (got.home_flags != 0 || *path == 0) {
+    if ((got.home_flags & HOME_KNOWN) || *path == 0) {
         return;
     }
     for (; *path; path++) {
@@ -91,8 +105,8 @@ void system_home_read(const char *path) {
         v = v * 10u + d;
     }
     if (v != 0) {
-        got.home       = v;
-        got.home_flags = HOME_KNOWN;
+        got.home = v;
+        got.home_flags |= HOME_KNOWN;
     }
 }
 
@@ -130,8 +144,8 @@ void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
         return;
     }
     if (find_uint(tlv, n, TAG_HOME_ID, &v) && v != 0) {
-        got.home       = v;
-        got.home_flags = HOME_KNOWN | HOME_DOCUMENT;
+        got.home = v;
+        got.home_flags |= HOME_KNOWN | HOME_DOCUMENT;
     }
     int16_t c100 = 0;
     bool    good = true;
@@ -156,8 +170,13 @@ void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
         }
     }
     if (hot) {
-        got.hot = dev;
-    } else if (zones && (got.hot == dev || (got.hot == SLOT_NONE && got.source == dev))) {
+        system_hot_water_device_set(dev);
+        return;
+    }
+    if (zones && got.control == dev) {
+        got.control = SLOT_NONE;
+    }
+    if (zones && (got.hot == dev || (got.hot == SLOT_NONE && got.source == dev))) {
         got.hot = NOTHING;
     }
 }
@@ -208,21 +227,87 @@ void system_heat_source_set(uint8_t dev) {
     if (dev < BRIDGE_DEVICES_MAX && got.source != dev) {
         got.source  = dev;
         cycle_timed = false;
+        rounds_reset();
     }
+}
+
+static uint8_t kind(uint8_t dev) {
+    return dev < BRIDGE_DEVICES_MAX ? bridge_device_get(dev)->kind : (uint8_t)BRIDGE_KIND_NONE;
 }
 
 void system_hot_water_device_set(uint8_t dev) {
-    if (dev < BRIDGE_DEVICES_MAX) {
-        got.hot = dev;
-    }
+    const uint8_t k = kind(dev);
+    if (k == BRIDGE_KIND_SENSOR
+        || (k == BRIDGE_KIND_WALL && kind(got.hot) == BRIDGE_KIND_RECEIVER)) {
+        got.control = dev;
+        got.hot     = got.hot == dev ? SLOT_NONE : got.hot;
+    } else if (k == BRIDGE_KIND_WALL || k == BRIDGE_KIND_RECEIVER) {
+        if (k == BRIDGE_KIND_RECEIVER && kind(got.hot) == BRIDGE_KIND_WALL) {
+            got.control = got.hot;
+        }
+        got.hot     = dev;
+        got.control = got.control == dev ? SLOT_NONE : got.control;
+    } /* any other: its kind is not known yet, and it asks again */
 }
 
 void system_hot_water_none(void) {
-    got.hot = NOTHING;
+    got.hot     = NOTHING;
+    got.control = SLOT_NONE;
+}
+
+static unsigned zone_slot(uint8_t zone) {
+    unsigned i = 0;
+    while (i < BRIDGE_ZONES_MAX
+           && !(bridge_zone_slot_get(i)->used && bridge_zone_slot_get(i)->zone == zone)) {
+        i++;
+    }
+    return i;
+}
+
+void system_zone_read(uint8_t dev, uint8_t zone) {
+    const unsigned i = zone_slot(zone);
+    if (dev != got.source || dev == SLOT_NONE) {
+        return;
+    }
+    if (i == BRIDGE_ZONES_MAX) {
+        /* Its slot would read as not heated once the zone is there. */
+        round_odd = true;
+        got.home_flags &= (uint8_t)~ZONES_KNOWN;
+        return;
+    }
+    round_now |= (uint16_t)(1u << i);
+    got.heated |= (uint16_t)(1u << i);
+}
+
+static void round_starts(uint32_t now_s) {
+    if (round_timed && now_s - round_s < SYSTEM_CYCLE_S) {
+        return;
+    }
+    if (round_timed && !round_odd && round_now != 0) {
+        if (round_now == round_was) {
+            got.heated = round_now;
+            got.home_flags |= ZONES_KNOWN;
+        }
+        round_was = round_now;
+    }
+    round_timed = true;
+    round_s     = now_s;
+    round_now   = 0;
+    round_odd   = false;
+}
+
+bool bridge_system_zone_heated_get(uint8_t zone, bool *heated) {
+    const unsigned i = zone_slot(zone);
+    *heated          = i < BRIDGE_ZONES_MAX && (got.heated >> i & 1u);
+    return *heated || (got.home_flags & ZONES_KNOWN);
 }
 
 void system_cycle_read(uint8_t dev, uint32_t now_s) {
-    if (dev != got.source || got.hot != SLOT_NONE) {
+    if (dev != got.source) {
+        return;
+    }
+    round_starts(now_s);
+    if (got.hot != SLOT_NONE) {
         return;
     }
     if (!cycle_timed) {
@@ -262,8 +347,10 @@ void system_device_clear(uint8_t dev) {
     if (got.source == dev) {
         got.source  = SLOT_NONE;
         cycle_timed = false;
+        rounds_reset();
     }
-    got.hot = got.hot == dev ? SLOT_NONE : got.hot;
+    got.hot     = got.hot == dev ? SLOT_NONE : got.hot;
+    got.control = got.control == dev ? SLOT_NONE : got.control;
     for (unsigned i = 0; i < SYSTEM_WALLS_MAX; i++) {
         if (got.wall[i].slot == dev) {
             got.wall[i].slot = SLOT_NONE;
@@ -276,7 +363,7 @@ bool system_home_get(uint32_t *home) {
     if (home) {
         *home = got.home;
     }
-    return got.home_flags != 0;
+    return got.home_flags & HOME_KNOWN;
 }
 
 bool bridge_device_offset_get(uint8_t dev, int16_t *c100) {
@@ -296,6 +383,10 @@ bool bridge_system_hot_water_device_get(uint8_t *dev) {
     return got.hot != SLOT_NONE;
 }
 
+uint8_t bridge_system_hot_water_control_get(void) {
+    return got.control;
+}
+
 uint8_t bridge_system_circuit_get(const uint8_t **doc, size_t *n) {
     *doc = got.circuit_doc;
     *n   = got.circuit_len;
@@ -313,7 +404,7 @@ bool bridge_device_interface_get(uint8_t dev, uint16_t *id) {
 }
 
 bool bridge_system_missing_get(struct bridge_system_missing *out) {
-    bool wall = false;
+    bool wall = false, receiver = false;
     memset(out, 0, sizeof *out);
     uint32_t zones = 0; /* with a device in them */
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
@@ -326,7 +417,12 @@ bool bridge_system_missing_get(struct bridge_system_missing *out) {
             continue;
         }
         out->devices++;
-        if (d->zone == 0 && d->kind != BRIDGE_KIND_WALL && !system_is_blank(i)) {
+        if (d->kind == BRIDGE_KIND_RECEIVER) {
+            receiver = true; /* it measures nothing, and is in no zone */
+            continue;
+        }
+        if (d->zone == 0 && d->kind != BRIDGE_KIND_WALL && !system_is_blank(i)
+            && got.control != i) {
             out->zone |= bit;
         }
         if (!bridge_device_offset_get(i, &c100)) {
@@ -350,19 +446,22 @@ bool bridge_system_missing_get(struct bridge_system_missing *out) {
             out->measuring |= (uint32_t)1 << r;
         }
     }
-    out->home         = got.home_flags == 0;
-    out->circuit      = wall && got.circuit == 0;
+    out->home = !(got.home_flags & HOME_KNOWN);
+    /* A receiver's circuit is no use while its documents cannot be made. */
+    out->circuit      = wall && kind(got.source) != BRIDGE_KIND_RECEIVER && got.circuit == 0;
     out->circuit_long = out->circuit && circuit_long;
-    out->source       = wall && got.source == SLOT_NONE;
-    out->hot_water    = wall && got.hot == SLOT_NONE;
-    return out->source || out->hot_water || out->devices == 0 || out->home || out->circuit
-           || out->zone || out->offset || out->interface || out->measuring;
+    out->source       = (wall || receiver) && got.source == SLOT_NONE;
+    out->hot_water    = (wall || receiver) && got.hot == SLOT_NONE;
+    out->heated       = kind(got.source) == BRIDGE_KIND_RECEIVER && !(got.home_flags & ZONES_KNOWN);
+    return out->source || out->hot_water || out->heated || out->devices == 0 || out->home
+           || out->circuit || out->zone || out->offset || out->interface || out->measuring;
 }
 
 static bool same(const struct bridge_system_missing *a, const struct bridge_system_missing *b) {
     return a->devices == b->devices && a->home == b->home && a->circuit == b->circuit
            && a->circuit_long == b->circuit_long && a->source == b->source
-           && a->hot_water == b->hot_water && a->zone == b->zone && a->offset == b->offset
+           && a->hot_water == b->hot_water && a->heated == b->heated && a->zone == b->zone
+           && a->offset == b->offset
            && a->interface == b->interface && a->measuring == b->measuring;
 }
 
@@ -436,13 +535,16 @@ void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
         *p++       = (uint8_t)(v >> 8);
     }
     *p++ = got.source;
-    *p   = got.hot;
+    *p++ = got.hot;
+    *p++ = got.control;
+    *p++ = (uint8_t)got.heated;
+    *p   = (uint8_t)(got.heated >> 8);
 }
 
 bool system_load(const uint8_t *in, size_t len) {
     const uint8_t *w = in + 8u + SYSTEM_CIRCUIT_MAX;
     if (len != SYSTEM_SAVE_LEN || in[0] != SYSTEM_SAVE_VERSION
-        || in[1] > (HOME_KNOWN | HOME_DOCUMENT) || in[7] > SYSTEM_CIRCUIT_MAX
+        || in[1] > (HOME_KNOWN | HOME_DOCUMENT | ZONES_KNOWN) || in[7] > SYSTEM_CIRCUIT_MAX
         || (in[6] == 0) != (in[7] == 0)) {
         return false;
     }
@@ -452,14 +554,17 @@ bool system_load(const uint8_t *in, size_t len) {
             return false;
         }
     }
-    const uint8_t source = in[len - 2u], hot = in[len - 1u];
+    const uint8_t source = in[len - 5u], hot = in[len - 4u], control = in[len - 3u];
     if ((source != SLOT_NONE && source >= BRIDGE_DEVICES_MAX)
-        || (hot < NOTHING && hot >= BRIDGE_DEVICES_MAX)) {
+        || (hot < NOTHING && hot >= BRIDGE_DEVICES_MAX)
+        || (control != SLOT_NONE && control >= BRIDGE_DEVICES_MAX)) {
         return false;
     }
     system_reset();
     got.source     = source;
     got.hot        = hot;
+    got.control    = control;
+    got.heated     = (uint16_t)(in[len - 2u] | in[len - 1u] << 8);
     got.home_flags = in[1];
     for (unsigned i = 0; i < 4u; i++) {
         got.home |= (uint32_t)in[2u + i] << (8u * i);
