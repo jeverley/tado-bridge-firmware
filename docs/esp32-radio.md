@@ -9,6 +9,7 @@ Plan, 2026-12-23. Nothing here is built. It adds a CC1101 radio to [`boards/esp3
 - **Most of the radio code carries over.** The protocol and the chip's driver build for the ESP32-S3 with no change **[V]**. New are the wiring underneath and one repair for two cores.
 - **The radio has a core to itself.** The network and the framework stay on the other.
 - **The hard part is answering in time.** A device wants its answer within about 1 ms, whatever Wi-Fi and the flash are doing.
+- **The chip's wires can spoil reception.** freedo measured it and found the cure, which we take over.
 - **It listens first.** The first image cannot transmit, and measures whether the timing would hold.
 
 ## The target
@@ -39,6 +40,21 @@ flowchart TB
 | Radio task, interrupt, driver | This plan |
 | Radio's partition | This plan |
 
+## What freedo shows
+
+[freedo](https://github.com/CappyT/freedo) runs an ESP32 with a CC1101 against real tado devices. Read at `793a845` (2026-12-22); the paths below are in that repository. It is the nearest thing to this plan, with two differences: its ESP32 is an ordinary one, not an S3, and it only does the radio's timed work, with the protocol on another computer.
+
+| freedo found | For us |
+| :--- | :--- |
+| Radio on core 1 and everything else on core 0 works (`firmware/cc1101_bridge/README.md`) | The same split |
+| **Reading the chip while a frame arrives damages weak frames.** The ESP32's fast SPI clock disturbs the receiver. At -72 dBm, half of the long frames were lost (`docs/PROTOCOL.md`, "Weak frames and the RX FIFO read") | This matters more to us, as we read during **every** frame, to prepare the answer. See "Quiet wires" |
+| Over Wi-Fi, frames below -80 dBm failed in about a quarter of cases, against 4% with Wi-Fi idle. Strong ones were not affected. One board, with another radio chip (SX1276) | Step 2 measures it. The bridge should be near its devices |
+| It answers about 0.4 ms after the frame, calculated. It prepares the answer after the frame has ended, without listening first | A way out if reading during the frame still does harm |
+| Its CC1101 needs a frequency correction, found by listening to devices (`cc1101/cc1101.go`, `Autotune`) | The same, in step 2 |
+| Full power is `0xC0`, about 11 dBm | Not among the values our driver allows, and not needed to begin with |
+| An address made up under tado's prefix is accepted by devices (`internal/install/install.go`) | Settles question 3 below for a test network |
+| A design for a board with an ESP32-S3, a CC1101 and Ethernet (`hardware/radio/`). By its own words untested, with no firmware for it | Nothing to build on yet. Its pins differ from ours |
+
 ## Parts and wiring
 
 | Part | Choice | Why |
@@ -61,12 +77,21 @@ flowchart TB
 
 To leave free **[D]**: GPIO26 to 37 (flash and PSRAM), 0, 3, 45 and 46 (read at the start), 19 and 20 (USB). Wires of a few centimetres.
 
+### Quiet wires
+
+From freedo's measurements, for this board only:
+
+- **SCLK, MOSI and CSN at the weakest drive strength.** This let it receive frames about 7 dB weaker.
+- **Read the chip's buffer in one go,** not byte by byte as our driver does now. Also about 7 dB. This needs a small change in `cc110l.c`: a block read that the IB01 can go on doing byte by byte.
+- **Keep to about 6 MHz.** Both 2 and 8 MHz were worse.
+- **Two receiver settings** (`AGCCTRL2=47`, `AGCCTRL1=49`, tado has `43` and `40`). With all of these, 84 of 86 long frames from weak devices arrived intact, against 57 of 91. They also move the level at which the chip calls the channel busy, so they are tried in step 2 and not assumed.
+
 ## What carries over
 
 | Files | Lines | On the ESP32-S3 |
 | :--- | ---: | :--- |
 | Protocol: `mac`, `ccm`, `lowpan`, `csl`, `link`, `relay`, `pair`, `txgate`, `devlist`, `store` and 14 more in `src/` | 9,737 | As they are. All 24 build **[V]** |
-| `cc110l.c`, the chip's driver with the transmit guard | 1,514 | As it is. It builds **[V]**, and needs only an SPI and a clock underneath |
+| `cc110l.c`, the chip's driver with the transmit guard | 1,514 | Builds as it is **[V]**, and needs only an SPI and a clock underneath. One small change: read in one go, see "Quiet wires" |
 | `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c`, `radio_bringup.c` | 2,957 | Shared, once about 30 places that name the STM32's pins, interrupts and critical sections go through a small header |
 | `radio_flash.c` | 370 | Mostly not needed: it serves the radio during flash work, as both share one SPI bus on the IB01 |
 | `spi1.c`, `timebase.c` | | New for this board, about 200 lines **[I]** |
@@ -75,7 +100,7 @@ To leave free **[D]**: GPIO26 to 37 (flash and PSRAM), 0, 3, 45 and 46 (read at 
 
 **The CC1101 is the CC110L's larger relative.** The registers and commands we use are the same (`datasheets/cc110l-vs-cc1101.md`), and freedo talks to tado devices with one. Three things need checking against the CC1101's datasheet:
 
-- the output power values that the driver allows, which come from the CC110L's tables;
+- the output power values that the driver allows, which come from the CC110L's tables (freedo uses only full power);
 - the registers that the CC110L calls "not used" and our table writes, which are for sleeping on a CC1101;
 - the frequency error, which the CC110L gives only while a frame arrives. Our way of reading it should work on both.
 
@@ -104,10 +129,10 @@ sequenceDiagram
 | :--- | :--- |
 | Our limit | 1 ms |
 | IB01, answering at once | 0.23 ms, measured |
-| IB01, listening first (the default) | 0.72 to 0.83 ms, calculated |
+| IB01, listening first (the default) | 0.72 ms, at most 0.73 ms in 71 answers, measured |
 | tado's own bridge | 1.5 to 2.0 ms, measured, and devices accept it |
 
-So the ESP32-S3 has about 0.17 ms to spare at worst, and probably more in practice. What could use it up:
+So the ESP32-S3 has a little over 0.25 ms to spare. What could use it up:
 
 | Risk | What we do |
 | :--- | :--- |
@@ -157,11 +182,11 @@ It listens on a channel with tado traffic, such as the one a home's own bridge u
 
 | Measure | Good enough | Why |
 | :--- | :--- | :--- |
-| Frames without errors | 99% | The IB01 had 99.6% |
+| Frames without errors, by signal strength | 99% above -70 dBm | The IB01 had 99.8% at -41 to -72 dBm. Weaker frames are compared between the settings of "Quiet wires" |
 | Frames lost to a full chip | 0 | |
-| From the end of a frame to the interrupt, the longest | Below 0.1 ms | Leaves most of the spare time |
+| From the end of a frame to the interrupt, the longest | Below 0.1 ms | Leaves more than half of the spare time |
 | From there to "the answer could go now", the longest | Below 0.65 ms, with the listening | Keeps the total under 1 ms |
-| Frequency error | Logged | Cheap modules can be far enough off to need a correction, as freedo's did |
+| Frequency error | Centred on the devices heard, after a correction | freedo's module needed one. It is found by listening, and kept for the board |
 
 Each is taken three times: at rest, with the status page loading all the time over Wi-Fi, and with a flash unit erased every second. **If the last two are as good as the first, the design holds.** If not, we know before anything was sent.
 
@@ -173,7 +198,7 @@ The time to answer is measured without answering: everything runs up to the comm
 | :--- | :--- | :--- |
 | 1 | PSRAM required? | Yes. It costs little and removes the hardest part |
 | 2 | One copy of the radio code? | Yes, shared from `src/` |
-| 3 | **Which address does the bridge use?** The radio's addresses assume tado's own prefix, so the board cannot simply use its Wi-Fi address | For a test network, one made up under that prefix. To take over from an IB01, that bridge's own, with the IB01 switched off for good. Before step 4 |
+| 3 | **Which address does the bridge use?** The radio's addresses assume tado's own prefix, so the board cannot simply use its Wi-Fi address | For a test network, one made up under that prefix, as freedo does. To take over from an IB01, that bridge's own, with the IB01 switched off for good. Before step 4 |
 | 4 | How to see what we send, with no bench | A second CC1101 as receiver for step 3. It cannot show weak signals on other channels, which an SDR can |
 
 Unchanged: never on channel 26, never answer a frame that is not for us, the limits on time on air and power, and a safety review before anything that transmits. These rules are in the shared files, so the ESP32-S3 has them too.
