@@ -4,7 +4,7 @@
 /* The update task (#24): runs the update logic of src/fwupd.h at low
  * priority, hands each flash operation to the radio task
  * (radio_update_op(), src/radio.h) and waits for it, and takes the blocks
- * of POST b/fw from the net task (src/session.c), one at a time.
+ * of POST b/fw from the net task (src/server/session.c), one at a time.
  *
  * Hand-over with the net task, one block at a time:
  *   net:    fwupd_task_submit()  (only while !fwupd_task_busy())
@@ -39,7 +39,7 @@ void fwupd_task_abort(void);
 /* Any task: restart the MCU by the update's own restart path (the radio
  * task restarts at its next quiet moment, so no flash write is cut; this
  * task itself if the radio task does not take it in 10 s). For the
- * server's POST d/reboot (#59, src/session.c). Returns at once; the
+ * server's POST d/reboot (#59, src/server/session.c). Returns at once; the
  * restart follows within a pass of this task's loop. A transfer in work is
  * dropped with it, as at any restart. */
 void fwupd_task_restart(void);

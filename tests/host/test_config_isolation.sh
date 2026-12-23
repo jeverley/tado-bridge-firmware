@@ -3,15 +3,15 @@
 # (#59, owner decision 2026-12-09). In particular 0x016a, the stock
 # bridge's RF channel, must never reach the radio or its channel (CLAUDE.md
 # channel rules, docs/test-bench.md). The code is built so that this is
-# structural (src/config_get.h "LOG ONLY"); this test pins that structure:
-#   1. src/config_get.c and src/report.c, compiled alone, call nothing but
+# structural (src/server/config_get.h "LOG ONLY"); this test pins that structure:
+#   1. src/server/config_get.c and src/server/report.c, compiled alone, call nothing but
 #      the functions listed below (the CoAP codec, the retransmission
 #      schedule, the neighbour table, the C library): no radio, channel,
 #      network, storage or task code. Nor do the modules they call (coap.c,
 #      pair_found.c, pair_remote.c, members.c) call any radio, channel or network function.
-#   2. Only src/report.h, src/report.c, src/config_get.c and src/session.c
-#      include src/config_get.h.
-#   3. In src/session.c the config's bytes (rep.cfg) are read only by
+#   2. Only src/server/report.h, src/server/report.c, src/server/config_get.c and src/server/session.c
+#      include src/server/config_get.h.
+#   3. In src/server/session.c the config's bytes (rep.cfg) are read only by
 #      config_get_tlv_line(), and each line it gives goes to LOG() and
 #      nowhere else.
 # Usage: test_config_isolation.sh <scratch dir>
@@ -29,6 +29,7 @@ bad() { checks=$((checks + 1)); fails=$((fails + 1)); echo "FAIL test_config_iso
 
 obj() {
     local c="$ROOT/src/$1.c"
+    [[ -f $c ]] || c="$ROOT/src/server/$1.c"
     [[ $1 == coap ]] && c="$ROOT/bridge/messaging/coap.c"
     "$CC" -std=c11 -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c -I"$ROOT/src" -I"$ROOT/bridge/include" -I"$ROOT/src/boot" \
         -I"$ROOT/tests/host" \
@@ -53,7 +54,7 @@ for m in config_get report; do
         if [[ $s =~ $LIBC ]] || [[ $s =~ ${ALLOW[$m]} ]]; then
             ok
         else
-            bad "src/$m.c calls $s, which is not on its list"
+            bad "src/server/$m.c calls $s, which is not on its list"
         fi
     done <"$T/$m.u"
 done
@@ -69,40 +70,40 @@ for m in coap pair_found pair_remote members; do
 done
 
 # 2. Who includes config_get.h.
-inc=$(grep -l '#include "config_get.h"' "$ROOT"/src/*.c "$ROOT"/src/*.h "$ROOT"/src/boot/* 2>/dev/null \
+inc=$(grep -rlE '#include "(server/)?config_get\.h"' "$ROOT"/src 2>/dev/null \
     | sed "s|$ROOT/||" | sort | tr '\n' ' ')
-if [[ $inc == "src/config_get.c src/report.h src/session.c " ]]; then
+if [[ $inc == "src/server/config_get.c src/server/report.h src/server/session.c " ]]; then
     ok
 else
-    bad "config_get.h is included by: $inc(want src/config_get.c src/report.h src/session.c)"
+    bad "config_get.h is included by: $inc(want src/server/config_get.c src/server/report.h src/server/session.c)"
 fi
 # report.h is the way in: who includes it.
-inc=$(grep -l '#include "report.h"' "$ROOT"/src/*.c "$ROOT"/src/*.h | sed "s|$ROOT/||" | sort | tr '\n' ' ')
-if [[ $inc == "src/report.c src/session.c " ]]; then
+inc=$(grep -rlE '#include "(server/)?report\.h"' "$ROOT"/src | sed "s|$ROOT/||" | sort | tr '\n' ' ')
+if [[ $inc == "src/server/report.c src/server/session.c " ]]; then
     ok
 else
-    bad "report.h is included by: $inc(want src/report.c src/session.c)"
+    bad "report.h is included by: $inc(want src/server/report.c src/server/session.c)"
 fi
 
 # 3. session.c: rep.cfg only through config_get_tlv_line(), its lines only to LOG().
-uses=$(grep -n 'rep\.cfg\|\.body\b\|config_get_tlv_line' "$ROOT/src/session.c" || true)
+uses=$(grep -n 'rep\.cfg\|\.body\b\|config_get_tlv_line' "$ROOT/src/server/session.c" || true)
 if [[ $(printf '%s\n' "$uses" | grep -c .) == 1 ]] \
     && printf '%s\n' "$uses" | grep -q 'while (config_get_tlv_line(&rep.cfg, &pos, tlv_text, sizeof tlv_text)) {'; then
     ok
 else
-    bad "src/session.c reads the config other than by one config_get_tlv_line() loop: $uses"
+    bad "src/server/session.c reads the config other than by one config_get_tlv_line() loop: $uses"
 fi
-n=$(grep -n 'while (config_get_tlv_line(&rep.cfg' "$ROOT/src/session.c" | cut -d: -f1)
-body=$(sed -n "$((n + 1)),$((n + 2))p" "$ROOT/src/session.c" | tr -s ' ')
+n=$(grep -n 'while (config_get_tlv_line(&rep.cfg' "$ROOT/src/server/session.c" | cut -d: -f1)
+body=$(sed -n "$((n + 1)),$((n + 2))p" "$ROOT/src/server/session.c" | tr -s ' ')
 if [[ $body == ' LOG("session: config TLV %s", tlv_text);'$'\n'' }' ]]; then
     ok
 else
-    bad "the config_get_tlv_line() loop in src/session.c does more than LOG(): $body"
+    bad "the config_get_tlv_line() loop in src/server/session.c does more than LOG(): $body"
 fi
-if [[ $(grep -o '\btlv_text\b' "$ROOT/src/session.c" | wc -l) == 4 ]]; then
+if [[ $(grep -o '\btlv_text\b' "$ROOT/src/server/session.c" | wc -l) == 4 ]]; then
     ok # declared, filled (twice on the loop's line), logged: nothing else reads it
 else
-    bad "src/session.c uses tlv_text elsewhere: $(grep -n '\btlv_text\b' "$ROOT/src/session.c" | tr '\n' ' ')"
+    bad "src/server/session.c uses tlv_text elsewhere: $(grep -n '\btlv_text\b' "$ROOT/src/server/session.c" | tr '\n' ' ')"
 fi
 
 echo "test_config_isolation: $checks checks, $fails failed"

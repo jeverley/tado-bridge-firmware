@@ -73,11 +73,11 @@ endif()
 
 # Server host name or address the firmware resolves and connects to
 # (docs/server-api.md "Transport") when the external flash holds no server
-# record (#93, src/server_cfg.h; tools/server/provision.sh writes one): a
+# record (#93, src/server/server_cfg.h; tools/server/provision.sh writes one): a
 # fallback for bench builds, as is SERVER_CA_PEM below. A valid record
 # replaces host, port and CA. The bench server is 10.42.0.1
 # (docs/test-bench.md "Bench network"). The server certificate must carry
-# this name or address in its subjectAltName (src/tls.c). Fixed in tado
+# this name or address in its subjectAltName (src/server/tls.c). Fixed in tado
 # mode (below), which never reads the record.
 set(NET_SERVER_HOST "10.42.0.1" CACHE STRING "tanoclo server host name or IPv4 address")
 # tanoclo's TLS WebSocket port (tanoclo/ws-server/lib/config.js:47)
@@ -582,8 +582,8 @@ add_executable(${BINARY}
     ../src/store.c
     ../src/store_port.c
     ../src/identity.c
-    ../src/server_cfg.c
-    ../src/etag.c
+    ../src/server/server_cfg.c
+    ../src/server/etag.c
     ../src/devlist.c
     ../src/network.c
     ../src/radio.c
@@ -600,9 +600,9 @@ add_executable(${BINARY}
     ../src/rng.c
     ../src/mbed_heap.c
     ../bridge/messaging/coap.c
-    ../src/bridge_cmd.c
+    ../src/server/bridge_cmd.c
     ../src/members.c
-    ../src/session_req.c
+    ../src/server/session_req.c
     ../src/ccm.c
     ../src/mac.c
     ../src/lowpan.c
@@ -619,9 +619,9 @@ add_executable(${BINARY}
     ../src/pair.c
     ../src/pair_remote.c
     ../src/pair_found.c
-    ../src/uplink_hold.c
-    ../src/report.c
-    ../src/config_get.c
+    ../src/server/uplink_hold.c
+    ../src/server/report.c
+    ../src/server/config_get.c
     ../src/image_desc.c
     ../src/build_id.c
     ../src/fwimg.c
@@ -657,16 +657,16 @@ if(SERVER_MODE_NONE_DEF)
         NTP_SERVER="${NTP_SERVER}" UPDATE_KEY="${UPDATE_KEY_LC}")
 else()
     target_sources(${BINARY} PRIVATE
-        ../src/tls.c
-        ../src/ws.c
-        ../src/ws_ping.c
-        ../src/session.c
+        ../src/server/tls.c
+        ../src/server/ws.c
+        ../src/server/ws_ping.c
+        ../src/server/session.c
     )
 endif()
-# Tado mode only (#46, src/cloud_guard.h): what the bridge refuses from the
+# Tado mode only (#46, src/server/cloud_guard.h): what the bridge refuses from the
 # cloud. The tanoclo image does not compile it.
 if(SERVER_MODE_TADO_DEF)
-    target_sources(${BINARY} PRIVATE ../src/cloud_guard.c)
+    target_sources(${BINARY} PRIVATE ../src/server/cloud_guard.c)
 endif()
 
 # The bridge framework (bridge/, docs/bridge-framework.md), this board's

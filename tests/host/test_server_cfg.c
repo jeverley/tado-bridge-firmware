@@ -1,7 +1,7 @@
-/* Host tests for src/server_cfg.c in a tanoclo image: the server record's
+/* Host tests for src/server/server_cfg.c in a tanoclo image: the server record's
  * block on the heap lives from the boot to server_cfg_ca_done(), and no
  * path keeps it longer. The record itself is tested in test_server_rec.c. */
-#include "server_cfg.h"
+#include "server/server_cfg.h"
 
 #include "FreeRTOS.h"
 #include "log.h"

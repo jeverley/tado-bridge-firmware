@@ -7,8 +7,8 @@
 #include "image_desc.h"
 #include "log.h"
 #include "radio.h"
+#include "server/session.h"
 #include "server_mode.h"
-#include "session.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -55,7 +55,7 @@ static enum fwupd_rc res;
 static char          res_why[96];
 static volatile bool abort_req, restart_req;
 
-/* What session_ready() stands for (src/session.h). */
+/* What session_ready() stands for (src/server/session.h). */
 #if SERVER_MODE_NONE
 #define HEALTHY "the network up, upload.py signed in"
 #else
@@ -207,7 +207,7 @@ static void restart(void) {
     scb_reset_system(); /* SYSRESETREQ, rm0383.txt:4551-4559; does not return */
 }
 
-/* The slot headers for the fw/state report (#59, src/report.h), read
+/* The slot headers for the fw/state report (#59, src/server/report.h), read
  * again when they may have changed; one line when they were. */
 static void log_slots(void) {
     if (!fwupd_slots_refresh()) {

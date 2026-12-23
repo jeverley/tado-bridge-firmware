@@ -5,7 +5,7 @@
  * entries of lib/commands/device.js:801-822 and a VA serial). */
 #include "coap.h"
 
-#include "bridge_cmd.h"
+#include "server/bridge_cmd.h"
 
 #include "test.h"
 
@@ -89,7 +89,7 @@ static void test_stock_answer(void) {
     CHECK_MEM(out, stock_identify_ack, sizeof stock_identify_ack);
 }
 
-/* The control requests (#59, src/bridge_cmd.h), as tanoclo sent them to
+/* The control requests (#59, src/server/bridge_cmd.h), as tanoclo sent them to
  * the stock bridge in P8.2 capture A (#54 section 7, steps (b2), (b3), (c),
  * (d); CoAP only, the frame header left out), and the stock bridge's
  * answers byte for byte. (a), d/identify, is test_stock_answer() above. */

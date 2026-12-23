@@ -102,7 +102,6 @@
 #include "cc110l.h"
 #include "csl.h"
 #include "devlist.h"
-#include "etag.h"
 #include "extui.h"
 #include "freqoff.h"
 #include "handoff.h"
@@ -117,7 +116,8 @@
 #include "pair_led.h"
 #include "pair_remote.h"
 #include "rng.h"
-#include "server_cfg.h"
+#include "server/etag.h"
+#include "server/server_cfg.h"
 #include "spi1.h"
 #include "timebase.h"
 #include "txkind.h"
@@ -646,7 +646,7 @@ void radio_task_run(void) {
     flash_ready   = flash_ok;
     /* The server record (#93): before identity_boot() publishes its
      * verdict, which the net task and the session wait for, so both see
-     * this one too (server_cfg.h). Reads only. */
+     * this one too (server/server_cfg.h). Reads only. */
     server_cfg_boot(flash_ok);
     /* Before the link, before the session may authenticate (#21) and before
      * the net task sets the Ethernet MAC (#39, src/net.c mac_choose()). */

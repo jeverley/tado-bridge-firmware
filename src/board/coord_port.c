@@ -1,5 +1,5 @@
 /* The bridge with no server (SERVER_MODE=none, docs/coordinator.md, stage
- * H6a): this file takes the place of src/session.c behind src/session.h.
+ * H6a): this file takes the place of src/server/session.c behind src/server/session.h.
  * Each device's request goes to the bridge framework, which answers it
  * (bridge/include/bridge_network.h) through the radio task's queue, as a server's
  * answer would go, and the time comes from a time server (coord_sntp.h).
@@ -8,7 +8,7 @@
  *
  * The bridge itself is updated over the home network by the owner's tool
  * (coord_update.h). */
-#include "session.h"
+#include "server/session.h"
 
 #include "coord_sntp.h"
 #include "update_direct/coord_update.h"
@@ -228,7 +228,7 @@ static void ntp_poll(bool net_up) {
     }
 }
 
-/* --- src/session.h ------------------------------------------------------------ */
+/* --- src/server/session.h ------------------------------------------------------------ */
 /* The cloud LED: on with the network and the time, blinking without the
  * time, off without the network. */
 static void leds(bool net_up) {
@@ -251,7 +251,7 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
             id ? "" : ". No bridge identity, so there is no radio network");
     }
     if (id == NULL) {
-        board_led(LED_POWER, fault_led_on(FAULT_IDENTITY, now_ms())); /* as src/session.c */
+        board_led(LED_POWER, fault_led_on(FAULT_IDENTITY, now_ms())); /* as src/server/session.c */
         return;
     }
     members_from_list();

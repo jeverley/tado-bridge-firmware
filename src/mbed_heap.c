@@ -1,5 +1,5 @@
 /* mbedTLS's allocator: the FreeRTOS heap (src/tado_mbedtls_config.h). In
- * every image, also one without src/tls.c (SERVER_MODE=none). */
+ * every image, also one without src/server/tls.c (SERVER_MODE=none). */
 #include "mbedtls/build_info.h"
 
 #include "FreeRTOS.h"

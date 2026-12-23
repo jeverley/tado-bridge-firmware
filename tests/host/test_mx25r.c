@@ -26,7 +26,7 @@
 #include "../../src/mx25r.c"
 
 #include "devlist.h"
-#include "etag.h"
+#include "server/etag.h"
 #include "fwupd.h"
 #include "mac.h"
 #include "store.h"

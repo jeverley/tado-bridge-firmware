@@ -93,7 +93,7 @@ const char *tls_error(int *code) {
  * (vendor/mbedtls/library/ssl_msg.c:2165-2167 from :5122), -0x7200 if its
  * plaintext is over the limit (:4309-4311). Both also mean other faults
  * (a malformed record), so the line says either. The connection then fails,
- * and the session reconnects after its backoff (src/session.c
+ * and the session reconnects after its backoff (src/server/session.c
  * schedule_retry()). */
 static void log_record_refused(const char *where, int ret) {
     if (ret == MBEDTLS_ERR_SSL_BAD_INPUT_DATA || ret == MBEDTLS_ERR_SSL_INVALID_RECORD) {
@@ -111,7 +111,7 @@ static void log_record_refused(const char *where, int ret) {
  * the cloud's GET time after the handshake. So from the second connection of
  * a boot on, each certificate of the chain, the pinned root included, must
  * not have expired at the time the cloud gave in an earlier session
- * (src/session.h session_unix_time()); the first connection after a restart
+ * (src/server/session.h session_unix_time()); the first connection after a restart
  * is not checked. Expiry only, why: cloud_guard_expired(). Called by mbedTLS
  * for each certificate of the verified chain (mbedtls_ssl_conf_verify());
  * an expired one fails the handshake with flag MBEDTLS_X509_BADCERT_EXPIRED
@@ -229,7 +229,7 @@ static int bio_recv(void *ctx, unsigned char *buf, size_t len) {
 }
 
 /* --- API ------------------------------------------------------------------- */
-/* The trust anchor (#93, src/server_cfg.h): the server record's CA (one
+/* The trust anchor (#93, src/server/server_cfg.h): the server record's CA (one
  * certificate in DER) if there is a valid record, else the PEM built in
  * (SERVER_CA_PEM; in tado mode tado's pinned root), else none. Never both:
  * with a record a CA built in is not used. */

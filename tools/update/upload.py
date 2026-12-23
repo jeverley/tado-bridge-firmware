@@ -5,7 +5,7 @@ Sends an application image (build/tado-bridge.bin) to a bridge as CoAP
 Block1 blocks of 1024 bytes, POST b/fw, through tanoclo's command API,
 POST /api/send-raw (tanoclo/ws-server/lib/command-api.js:517-537), which
 puts a raw WebSocket bridge frame on the bridge's connection. The firmware
-side: src/fwupd.h, src/session.c; the format: docs/design.md
+side: src/fwupd.h, src/server/session.c; the format: docs/design.md
 "Implementation: self-update, application side (#24)".
 
   block 0       the 64-byte slot header (src/fwimg.h: magic TFW1, version,

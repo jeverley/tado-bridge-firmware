@@ -8,8 +8,8 @@
 /* Random numbers (#14): mbedTLS CTR_DRBG (AES-256, NIST SP 800-90A) seeded
  * from the PA3 entropy source (src/entropy.h), docs/design.md "Entropy".
  * Used for lwIP's LWIP_RAND, TLS (mbedtls_ssl_conf_rng with rng_random,
- * src/tls.c), the WebSocket masks and key (src/ws.c), CoAP tokens and the
- * reconnect back-off (src/session.c), and the network key and pairing random
+ * src/server/tls.c), the WebSocket masks and key (src/server/ws.c), CoAP tokens and the
+ * reconnect back-off (src/server/session.c), and the network key and pairing random
  * (src/network.c, src/radio.c).
  *
  * Any task, after the scheduler has started: one mutex serialises the DRBG

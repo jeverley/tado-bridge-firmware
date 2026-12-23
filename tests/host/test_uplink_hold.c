@@ -1,13 +1,13 @@
-/* Host tests for src/uplink_hold.c (#62 review L-a, L-b): a joiner's
+/* Host tests for src/server/uplink_hold.c (#62 review L-a, L-b): a joiner's
  * uplinks held until its joiner report's first copy has gone, with the
  * real report queue and copy order (src/pair_found.c) and a model of the
- * net task's found_poll() (src/session.c): one copy at a time, a first
+ * net task's found_poll() (src/server/session.c): one copy at a time, a first
  * copy ahead of a second copy in flight (that one done, never a third
  * copy) or not sent yet (set aside, sent later), the server answering
  * after a set time or not at all, RFC 7252 giving up after 93 s. A pass is
  * found_poll() then relay_uplinks(), as session_poll() runs them. The
  * addresses are made up. */
-#include "uplink_hold.h"
+#include "server/uplink_hold.h"
 
 #include "pair_found.h"
 #include "test.h"
@@ -160,7 +160,7 @@ static void found_poll(void) {
     ev_add(f.copy == 1u ? EV_FIRST : EV_SECOND, f.ip);
 }
 
-/* --- relay_uplinks(), as src/session.c ------------------------------------- */
+/* --- relay_uplinks(), as src/server/session.c ------------------------------------- */
 static bool deliver(void *ctx, const uint8_t *msg, size_t n, const struct uplink_hold_rel *rel) {
     (void)ctx;
     if (ready && send_full) {

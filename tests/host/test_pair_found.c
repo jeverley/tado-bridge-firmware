@@ -290,7 +290,7 @@ static void test_queue(void) {
 /* #62 review L1: several joiners a few seconds apart. Every report's first
  * copy goes before any second copy, and a device's uplinks are held while
  * its report's first copy has not gone (pair_found_unsent()). The calls
- * follow src/session.c found_poll(): one copy in flight at a time. */
+ * follow src/server/session.c found_poll(): one copy in flight at a time. */
 static void test_order(void) {
     struct pair_found_report got;
     CHECK(!pair_found_peek(&got) && !pair_found_second_peek(&got));

@@ -1,4 +1,4 @@
-/* Host tests for src/report.c: the bridge's own reports PUT neighbors,
+/* Host tests for src/server/report.c: the bridge's own reports PUT neighbors,
  * act and err (#59, owner decision 4), as the stock bridge sends them
  * (P8.2 capture A sections 2, 3, 8; capture B, B1). The request bytes come
  * from tanoclo's own codec (ws-server/lib/coap.js buildRequest with
@@ -8,7 +8,7 @@
  * fe80::21b:c500:102:304; tanoclo's lib/tlv.js decode() reads them back as
  * 0x01d0 / 0x01d1, 0x01fc = 01 and 0x01a3 = 00200002. The answers are
  * buildAckWithOptions() with Block1 echoed, as sendCoAPAck() sends them. */
-#include "report.h"
+#include "server/report.h"
 
 #include "fwupd.h"
 #include "test.h"

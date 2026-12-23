@@ -10,7 +10,7 @@
  * The whole store lives in RAM, as one packed arena, so a protocol's
  * calls never wait for the flash. The radio task, which
  * owns SPI1 and so the flash, writes the arena out at a quiet moment, as it
- * writes the config ETag (src/etag.h):
+ * writes the config ETag (src/server/etag.h):
  *
  *   radio task: kvs_boot() once after flash_boot(), then kvs_is_due()
  *               and kvs_run() at a quiet moment of its loop;

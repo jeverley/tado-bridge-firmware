@@ -36,7 +36,7 @@
  *   <hex>. With a credential the record is version 3 (with or without a
  *   MAC), else with a MAC version 2, else version 1 (the firmware then uses
  *   its placeholder MAC and, without a credential, the auth/key login,
- *   src/session.c).
+ *   src/server/session.c).
  *
  *   The MAC from the backup: 6 bytes at the configuration page + 0x3a,
  *   taken only if not all 0x00 or 0xFF and unicast and globally

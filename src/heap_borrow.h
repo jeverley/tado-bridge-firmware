@@ -3,7 +3,7 @@
 
 /* Memory from the FreeRTOS heap for a buffer that is needed only now and
  * then: a new device's messages while its joiner report goes out
- * (src/uplink_hold.h), and the read buffer of an update (src/fwupd.c).
+ * (src/server/uplink_hold.h), and the read buffer of an update (src/fwupd.c).
  *
  * pvPortMalloc() panics when the heap is short (src/hooks.c), and the TLS
  * handshake and HomeKit's pair setup need most of it, so a buffer is lent

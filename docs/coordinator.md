@@ -76,7 +76,7 @@ In `bridge/coordinator/`, beside the model and portable like it, reached by a pr
 | `utc_clock` | The time |
 | `schedule`, `time_zone` | The weekly schedules and the time zone's rule (`schedules.md`) |
 | `coord_sntp` | A time server's packets; the bridge's own |
-| `coord_port` | The bridge's side of it all, which stands in for `src/session.c` behind `src/session.h`: it hands each message to `bridge/include/bridge_network.h`, which has it answered, and asks for the time |
+| `coord_port` | The bridge's side of it all, which stands in for `src/server/session.c` behind `src/server/session.h`: it hands each message to `bridge/include/bridge_network.h`, which has it answered, and asks for the time |
 
 The commands exist; nothing configures zones yet (see "Zones and devices").
 
@@ -323,7 +323,7 @@ This changes the earlier decision that update images are not signed for this pat
 
 ## Safety
 
-- **A new image counts as good** once `upload.py` has signed in to it with the owner's key and it has had an identity, the network and the radio for a minute since (`src/session.h`). So an image that could not be updated again is not kept. The time is not asked for, so that an outage of the internet never undoes an update.
+- **A new image counts as good** once `upload.py` has signed in to it with the owner's key and it has had an identity, the network and the radio for a minute since (`src/server/session.h`). So an image that could not be updated again is not kept. The time is not asked for, so that an outage of the internet never undoes an update.
 - **Never two coordinators on one network.** Going to no server means the other server is off for this bridge. A stock bridge on the same network key must be off.
 - **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a room.
 - **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.

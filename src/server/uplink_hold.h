@@ -3,7 +3,7 @@
 
 /* Uplinks of a joiner held back until its joiner report has gone (#41
  * review L1, #62 review L-a). Hardware independent, net task only
- * (src/session.c relay_uplinks(); tests/host/test_uplink_hold.c).
+ * (src/server/session.c relay_uplinks(); tests/host/test_uplink_hold.c).
  *
  * Why: tanoclo refuses a device's auth request that comes before the
  * device's joiner report (POST found, src/pair_found.h; docs/server-api.md
@@ -26,7 +26,7 @@
  *
  * Without a session the caller's held() says false: whatever the hold
  * has goes to deliver() at once, which drops it as any uplink without a
- * session (src/session.c). */
+ * session (src/server/session.c). */
 
 #include "relay.h"
 
@@ -68,7 +68,7 @@ struct uplink_hold_rel {
     bool     capped;  /* UPLINK_HOLD_MS reached while its device was still held */
 };
 
-/* The caller's side (src/session.c). */
+/* The caller's side (src/server/session.c). */
 struct uplink_hold_io {
     void *ctx;
     /* The queue's oldest uplink copied to out (cap bytes), 0 if none; it

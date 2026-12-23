@@ -55,7 +55,7 @@ bool relay_frame_parse(const uint8_t *msg, size_t len, struct relay_frame *f);
 /* Writes the uplink header for a CoAP message of coap_len bytes: direction
  * 1, the address, field_a/b/c 3 / 2 / 5 as stock sends them (above), the
  * port and the length. For the devices' relayed messages (src/link.c) and
- * the bridge's own (src/session.c) alike. */
+ * the bridge's own (src/server/session.c) alike. */
 void relay_frame_header(uint8_t       hdr[RELAY_HDR_LEN],
                         const uint8_t ipv6[16],
                         uint16_t      port,

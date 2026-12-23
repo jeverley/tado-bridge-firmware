@@ -7,7 +7,7 @@
  * boot state, the update slots, the config ETag record (#59) and the
  * device list record (#61). src/mx25r.c panics on any erase or program
  * outside the area its caller selected (mx25r_area()); the store runs in
- * the records area (the ETag write alone in the ETag area, src/etag.c, the
+ * the records area (the ETag write alone in the ETag area, src/server/etag.c, the
  * device list's writes and erase alone in the device list area,
  * src/devlist.c), the update in the slots or the boot state, so none can
  * reach another's sectors. The identity sectors, the server record

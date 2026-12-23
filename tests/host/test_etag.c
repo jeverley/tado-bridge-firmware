@@ -1,12 +1,12 @@
 /* Host tests for the config ETag record (#59): src/store.c store_etag_*()
  * against a NOR flash model with power cuts, failing programs and erases,
- * and src/etag.c, the hand-over between the net task and the radio task
+ * and src/server/etag.c, the hand-over between the net task and the radio task
  * with its write gap. Checked: the record's bytes; nothing is written when
  * the flash already holds the value; after a cut at any step a boot loads
  * the old ETag or the new one, never anything else; nothing outside the
  * two ETag sectors is ever erased or programmed, and only while the ETag
  * area is selected; no byte is programmed twice without an erase. */
-#include "etag.h"
+#include "server/etag.h"
 #include "store.h"
 
 #include "flash_layout.h"
@@ -197,7 +197,7 @@ static struct store_etag mk(uint8_t len, uint8_t tag) {
 
 static const struct store_etag NONE = {0};
 
-/* store_etag_save() as src/etag.c runs it: in the ETag area. */
+/* store_etag_save() as src/server/etag.c runs it: in the ETag area. */
 static bool save(const struct store_etag *e, bool *wrote, uint32_t *seq) {
     etag_port_area(true);
     bool ok = store_etag_save(e, wrote, seq);

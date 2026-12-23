@@ -21,7 +21,7 @@
  *
  * A sign-in names the image the tool expects to run, by its header. That
  * it can be reached this way is what makes a new image good
- * (coord_update_signed_in(), src/session.h session_ready()): one that could
+ * (coord_update_signed_in(), src/server/session.h session_ready()): one that could
  * not be updated any more is not kept.
  *
  * Hardware independent: the connection, the signature check and the update
