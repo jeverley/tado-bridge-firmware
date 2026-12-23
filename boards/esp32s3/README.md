@@ -7,7 +7,7 @@ A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only 
 | Zones, devices, schedules | The same files as on the IB01, unchanged |
 | Storage | Works: a partition of its own, 144 KB, not encrypted (`partitions.csv`) |
 | Log, random numbers, locks, memory, restart | Written. Random numbers and locks are not proven by an emulator |
-| Radio and devices | None. `main/no_radio.c` is what a driver replaces |
+| Radio and devices | None. `main/no_radio.c` is what a driver replaces. The plan: [`docs/esp32-radio.md`](../../docs/esp32-radio.md) |
 | Pairing | Ends with "no radio" (`main/no_pairing.c`) |
 | Network | Wi-Fi by default (`main/network_wifi.c`). It is only built so far, as the emulator has no Wi-Fi: there an Ethernet of its own takes the place (`main/network_emulator.c`) |
 | The time | Works: from the time server the router names, or a public one. The IB01's own checks of each answer (`src/board/coord_sntp.c`) |
@@ -18,7 +18,7 @@ A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only 
 
 `main/` provides `bridge/include/board_interface.h`, and one task calls all of the framework (`main/main.c`). `BRIDGE_SEND` is 0, as on the IB01.
 
-The likely hardware is an ESP32-S3 with 8 MB of flash and a CC1101 module for 868 MHz, not one tuned for 433 MHz. Wi-Fi is on 2.4 GHz and the CC1101 is a chip of its own, so they do not share a radio. What Wi-Fi does to the timing of the answers to devices has to be measured. The network therefore keeps to the first core, and the second is for the radio. None of it is tried.
+The likely hardware is an ESP32-S3 with 8 MB of flash and PSRAM, and a CC1101 module for 868 MHz, not one tuned for 433 MHz. Wi-Fi is on 2.4 GHz and the CC1101 is a chip of its own, so they do not share a radio. What Wi-Fi does to the timing of the answers to devices has to be measured. The network therefore keeps to the first core, and the second is for the radio. None of it is tried.
 
 Without a network the bridge goes on running its devices, and it keeps the time once it has it.
 
