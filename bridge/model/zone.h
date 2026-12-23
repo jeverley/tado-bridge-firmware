@@ -55,6 +55,7 @@ bool zone_temp_set(uint8_t zone, int16_t c100);
 void zone_climate_update(uint8_t zone);
 
 void zone_hot_water_add(void);
+void zone_hot_water_remove(void);
 /* False with no hot water. */
 bool zone_hot_water_set(bool on);
 

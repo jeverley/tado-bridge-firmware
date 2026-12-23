@@ -270,6 +270,7 @@ enum bridge_rc {
     BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is, or is a receiver */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
     BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
+    BRIDGE_HEAT_SOURCE,  /* it drives the boiler: the home would not heat without it */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -346,10 +347,11 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
 
 /* --- Configure: devices ---------------------------------------------------- */
-/* The device leaves the home, whatever is known of it: its zone goes on with
- * the others, and bridge_device_is_present() soon turns false. It still holds
- * the network key until it is reset by its own button, which nothing sent to
- * it can do. Pairing brings it back, in no zone. BRIDGE_BUSY: ask again. */
+/* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
+ * turns false. It still holds the network key until it is reset by its own button, which nothing
+ * sent to it can do. Pairing brings it back, in no zone. BRIDGE_BUSY: ask again. Refused for the
+ * thermostat that drives the boiler, and for the device that measures for others of its zone while
+ * they cannot be told of another. */
 enum bridge_rc bridge_device_remove(uint8_t dev);
 
 /* --- Keep: a protocol's own state ------------------------------------------ */

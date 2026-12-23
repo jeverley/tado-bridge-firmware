@@ -244,6 +244,18 @@ void exchange_device_drop(uint8_t dev) {
     }
 }
 
+void exchange_hot_water_drop(void) {
+    for (unsigned i = 0; i < BLOCKS_MAX; i++) {
+        if (blocks[i].zone == EXCHANGE_HOT_WATER
+            || (hot_water_zone != 0 && blocks[i].zone == hot_water_zone)) {
+            memset(&blocks[i], 0, sizeof blocks[i]);
+            blocks[i].owner = OWNER_NONE;
+        }
+    }
+    hot_water_zone = 0;
+    zone_hot_water_remove();
+}
+
 struct path {
     unsigned n;
     char     seg[SEGS_MAX][SEG_MAX];

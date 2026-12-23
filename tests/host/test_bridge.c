@@ -9,6 +9,7 @@
 #include "bridge.h"
 #include "core/core.h"
 #include "model/device_slot.h"
+#include "model/zone.h"
 #if BRIDGE_COORDINATOR
 #include "coordinator/zone_config.h"
 #endif
@@ -668,31 +669,99 @@ static void test_reused_slot(void) {
     CHECK_EQ(sent.n, 0);
 }
 
+#if BRIDGE_COORDINATOR
+/* A device's look at its document, with the tag of the one it has: it gets a
+ * new one, as it is this bridge's to say from now on. */
+static void look_at_document(uint8_t slot, const uint8_t tag[8]) {
+    struct coap_msg    m;
+    struct coap_writer w;
+    uint8_t            a[16];
+    address(a, slot);
+    coap_begin(&w, msg, sizeof msg, COAP_CON, COAP_GET, 0x4242, (const uint8_t *)"\x01", 1);
+    coap_option(&w, 4, tag, 8);
+    coap_option(&w, COAP_OPT_URI_PATH, "d", 1);
+    coap_option(&w, COAP_OPT_URI_PATH, "VA1234567890", 12);
+    coap_option(&w, COAP_OPT_URI_PATH, "config", 6);
+    msg_len = w.len;
+    CHECK(take(a, UDP_PORT, msg, msg_len, ms));
+    CHECK(coap_parse(sent.b, sent.len, &m) && m.code == COAP_CONTENT && m.payload_len != 0);
+}
+#endif
+
 /* The owner removes a device: its zone goes on with the others, and a slot is
  * as good as new for whoever gets it. */
 static void test_remove(void) {
 #if !BRIDGE_COORDINATOR
     CHECK_EQ(bridge_device_remove(3), BRIDGE_NOT_HERE);
 #else
-    /* Two valves with a server's documents, not this bridge's. */
+    /* Three valves with a server's documents, not this bridge's. The offsets of
+     * two are not known yet, so no document can be made for them. */
     memset(list, 0, sizeof list);
     polls(1000);
-    for (uint8_t d = 20; d < 22u; d++) {
+    for (uint8_t d = 20; d < 23u; d++) {
         device(d, 0, false);
-        for (unsigned i = 0; i < 3u; i++) { /* so often until the offset is known */
+        for (unsigned i = 0; i < (d == 20 ? 3u : 1u); i++) { /* so often until it is known */
             make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
             (void)up(d, ms);
         }
         make(COAP_PUT, "h/424242/z/5/act", NULL, 0x40A0, 10, 0);
         (void)up(d, ms);
     }
+    CHECK_EQ(bridge_zone_measuring_set(5, 20), BRIDGE_NOT_LEARNED);
+    (void)zone_measuring_set(5, 20);
     CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
-    CHECK(zone_config_due_get() == 0 && bridge_device_remove(20) == BRIDGE_OK);
+    CHECK_EQ(zone_config_due_get(), 0);
+    /* They would go on listening to the one that measures; any other can go. */
+    CHECK_EQ(bridge_device_remove(20), BRIDGE_NOT_LEARNED);
+    CHECK_EQ(bridge_device_remove(22), BRIDGE_OK);
+    list[22].d.removed = true;
+    polls(250);
+    polls(5000);
+    list_ready = false;
+    CHECK(bridge_is_saved());
+    bridge_flash_boot(true);
+    bridge_boot(); /* what is to be told is not lost by a start */
+    list_ready = true;
+    polls(250);
+    CHECK(bridge_zone_get(5)->measuring == 20 && bridge_device_get(22)->zone == 0);
+    for (unsigned i = 0; i < 3u; i++) {
+        make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
+        (void)up(21, ms);
+    }
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    CHECK_EQ(zone_config_due_get(), 0);
+    polls(250);
+    CHECK_EQ(zone_config_due_get(), 3u << 20); /* now they can be told */
+    look_at_document(21, held);
+    CHECK_EQ(bridge_device_remove(20), BRIDGE_OK);
     list[20].d.removed = true;
     polls(250);
     CHECK(bridge_zone_get(5)->measuring == 21 && zone_config_due_get() == 1u << 21);
     list[21].d.removed = true;
     polls(250);
+
+    /* The hot water goes with its device. */
+    device(7, 0, false);
+    make(COAP_PUT, "d/RU1234567890/sen", NULL, 0x012D, 2100, 0);
+    (void)up(7, ms);
+    make(COAP_PUT, "h/424242/z/0/act", NULL, 0x61E0, 1, 0);
+    (void)up(7, ms);
+    make(COAP_PUT, "z/s", "id=0", 0x6160, 1, 0x6180, 0, 0x6020, 2, 0x61E0, 1, 0x62E0, 0, 0);
+    down(7);
+    uint8_t hot;
+    CHECK(bridge_hot_water_get() != NULL && bridge_system_hot_water_device_get(&hot) && hot == 7);
+    polls(120000);
+    CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
+    list[7].d.removed = true;
+    polls(120000);
+    CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);
+    CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1));
+    list_ready = false;
+    bridge_flash_boot(true);
+    bridge_boot();
+    list_ready = true;
+    polls(1000);
+    CHECK(bridge_hot_water_get() == NULL);
 
     device(3, 0, false);
     device(6, 0, false);

@@ -524,6 +524,9 @@ static void test_wall(void) {
     w_heated(L(1, 4), L(1), 4);
     CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
     DOC_IS_WANT();
+    /* The owner cannot remove it, but the valve that measures for it. */
+    CHECK_EQ(bridge_device_remove(4), BRIDGE_HEAT_SOURCE);
+    CHECK_EQ(bridge_device_remove(1), BRIDGE_OK);
     /* It leaves: the zones no longer name it. */
     zone_config_poll(500000);
     LIVE(1, 2, 3);

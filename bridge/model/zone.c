@@ -286,6 +286,10 @@ void zone_hot_water_add(void) {
     hot_water.used = true;
 }
 
+void zone_hot_water_remove(void) {
+    memset(&hot_water, 0, sizeof hot_water);
+}
+
 const struct bridge_hot_water *bridge_hot_water_get(void) {
     return hot_water.used ? &hot_water : NULL;
 }

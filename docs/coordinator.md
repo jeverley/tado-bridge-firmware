@@ -218,15 +218,21 @@ The documents follow freedo's builders, and the host test compares them with its
 
 ### Removing a device
 
-Built and host-tested 2026-12-23 **[V host]**. `bridge_device_remove()` works for any device in the list, also one that is broken or never said what it is.
+Built and host-tested 2026-12-23 **[V host]**. `bridge_device_remove()` also works for a device that is broken or never said what it is. Two are refused:
+
+- **The wall thermostat that drives the boiler.** The bridge learns which one that is from the documents of the server before it, so it could not put another in its place, nor the same one again. A broken one can be removed only once there is a way to replace it.
+- **A device that measures for others of its zone, while they cannot be told** ("Refused until known"). They would go on listening to it. In a home with a wireless receiver, or a second wall thermostat, that is always so.
+
+What a removal does:
 
 1. The device list marks its slot as removed, and that is written to flash at once.
-2. The framework sees the mark, forgets the device's zone, readings and offset, and chooses the zone's measuring device again if it was that one. After a power cut in between it does this at the next start.
-3. The others of the zone get new documents, under the same rules as after an edit. If those cannot be made ("Refused until known"), the others keep what they have.
+2. The framework sees the mark, forgets the device's zone, readings and offset, and chooses the zone's measuring device again if it was that one. After a power cut in between it does this at the next start. If it drove the hot water, the home has none until a device reports it again.
+3. The others of the zone get new documents. If those cannot be made yet, the bridge keeps a note of the zone, also over a restart, and tells them once they can. Until then they keep what they have.
 
-- **Its slot** stays its own. If it pairs again it gets that back, in no zone. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory, never the old one under a new name.
+- **Its slot** stays its own. If it pairs again it gets that back, in no zone. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory. The accessory numbers of a slot are two, taken in turn, so a slot's third device has the number of its first.
 - **Reset the device too, with its button.** Until then it holds the network key and goes on with its last settings, and the bridge still answers it but shows nothing of it.
-- **With 64 devices and one of the removed ones not reset,** 65 devices speak and the tables of who was heard have 64 places. The device silent for longest then drops out until it is heard again, and a message sent to it meanwhile is refused.
+- **With 64 devices and one of the removed ones not reset,** 65 devices speak and the tables of who was heard have 64 places. The device silent for longest then drops out until it is heard again. A message sent to it meanwhile is refused, the next one needs the long wake-up, and its zone record is read again. In a simulation with a report every 5 to 30 minutes each device was out about 1.5% of the time.
+- **A power cut** within the moment in which a removed device's slot has already gone to a new one, but the framework has not saved the removal, leaves the others of its zone untold. It takes 64 slots in use and a device that pairs right after the removal.
 - **Beside a server** it answers "not here": the server decides who is in the home, and what the bridge sees of that is not known (`open-questions.md` row 39).
 
 ## The clock
@@ -243,7 +249,7 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 | :--- | :--- | --: |
 | Each device's zone and kind, each room's slot | The framework's store, `snapshot` | 2 B a device or room |
 | Which device each slot is about, checked after a start | The framework's store, `snapshot` | 5 B a device |
-| Each zone's name and measuring device, and which devices have this bridge's documents | The framework's store, `zone_config` | 9 B, and 27 B a zone at most |
+| Each zone's name and measuring device, and which devices have this bridge's documents | The framework's store, `zone_config` | 11 B, and 27 B a zone at most |
 | Offsets, the interface, the circuit, the home number | The framework's store, `system` | |
 | Each zone's kind | The framework's store, `exchange` | |
 | Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |

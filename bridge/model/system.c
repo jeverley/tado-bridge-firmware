@@ -217,6 +217,10 @@ void system_hot_water_device_set(uint8_t dev) {
     }
 }
 
+void system_hot_water_none(void) {
+    got.hot = NOTHING;
+}
+
 void system_cycle_read(uint8_t dev, uint32_t now_s) {
     if (dev != got.source || got.hot != SLOT_NONE) {
         return;

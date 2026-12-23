@@ -42,10 +42,11 @@
 _Static_assert(ZONE_CONFIG_SAVE_MAX <= KVS_VALUE_MAX, "the store takes it");
 _Static_assert(1184u + 420u + 60u + 748u + 51u + 4u + ZONE_CONFIG_SAVE_MAX <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
-_Static_assert(BRIDGE_DEVICES_MAX == 64u && BRIDGE_ZONES_MAX <= 32u, "a bit per slot");
+_Static_assert(BRIDGE_DEVICES_MAX == 64u && BRIDGE_ZONES_MAX <= 16u, "a bit per slot");
 
 static uint64_t ours;   /* devices whose documents are this file's */
 static uint32_t lost;   /* zone slots of which a device was dropped, a bit each */
+static uint16_t untold; /* ... of which the owner removed one, and the others cannot be told yet */
 static uint64_t due;    /* ... that have not read the newest yet */
 static uint64_t served; /* devices reading ours: a later block is ours too */
 static uint64_t fresh;  /* told their zone, and it has not run yet: they need its state */
@@ -61,8 +62,10 @@ static uint64_t bit(uint8_t dev) {
 }
 
 /* --- What the devices reported ----------------------------------------------------- */
+static uint8_t leaving = BRIDGE_DEVICE_NONE; /* zone_config_device_leave_check(): as if it had */
+
 static bool live(uint8_t dev, uint8_t iid[8]) {
-    return dev < BRIDGE_DEVICES_MAX && device_slot_iid_get(dev, iid);
+    return dev < BRIDGE_DEVICES_MAX && dev != leaving && device_slot_iid_get(dev, iid);
 }
 
 static bool in_zone(uint8_t dev, uint8_t zone) {
@@ -110,7 +113,8 @@ static bool source_known(uint8_t dev) {
     }
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r = bridge_zone_slot_get(i);
-        if (r->used && members(r->zone) != 0 && !in_zone(r->measuring, r->zone)) {
+        if (r->used && members(r->zone) != 0 && !in_zone(r->measuring, r->zone)
+            && (leaving == BRIDGE_DEVICE_NONE || r->measuring != leaving)) {
             return false;
         }
     }
@@ -742,7 +746,8 @@ enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev) {
     if (rc != ZONE_CONFIG_OK) {
         return rc;
     }
-    if (r->measuring != dev) {
+    /* Also if it does already, but by a server's documents: they may not say so. */
+    if (r->measuring != dev || !(ours & bit(dev))) {
         (void)zone_measuring_set(zone, dev);
         edited(zone);
     }
@@ -777,12 +782,17 @@ uint64_t zone_config_due_get(void) {
 /* --- Kept over a restart ---------------------------------------------------------- */
 static uint8_t record[ZONE_CONFIG_SAVE_MAX];
 
+/* The version, ours and untold. */
+#define SAVE_HEAD 11u
+
 static void save(uint32_t now_ms) {
     size_t n    = 0;
     record[n++] = ZONE_CONFIG_SAVE_VERSION;
     for (unsigned i = 0; i < 8u; i++) {
         record[n++] = (uint8_t)(ours >> (8u * i));
     }
+    record[n++] = (uint8_t)untold;
+    record[n++] = (uint8_t)(untold >> 8);
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r = bridge_zone_slot_get(i);
         if (!r->used) {
@@ -803,17 +813,19 @@ void zone_config_boot(void) {
     size_t len   = 0;
     bool   found = false;
     ours = due = served = fresh = 0;
-    lost                        = 0;
+    lost = untold = 0;
     memset(told, 0, sizeof told);
     tell_timed = dirty = false;
     tell_next          = 0;
     source_seen        = false;
     if (!bridge_kvs_get(
             BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY, record, sizeof record, &len, &found)
-        || !found || len < 9u || len > sizeof record || record[0] != ZONE_CONFIG_SAVE_VERSION) {
+        || !found || len < SAVE_HEAD || len > sizeof record
+        || record[0] != ZONE_CONFIG_SAVE_VERSION) {
         return;
     }
-    for (size_t at = 9u; at < len; at += 3u + record[at + 2u]) { /* whole, or nothing of it */
+    for (size_t at = SAVE_HEAD; at < len;
+         at += 3u + record[at + 2u]) { /* whole, or nothing of it */
         if (len - at < 3u || record[at] == 0 || record[at] > BRIDGE_ZONE_NUMBER_MAX
             || record[at + 2u] == 0 || record[at + 2u] >= BRIDGE_ZONE_NAME_MAX
             || record[at + 2u] > len - at - 3u) {
@@ -823,7 +835,8 @@ void zone_config_boot(void) {
     for (unsigned i = 0; i < 8u; i++) {
         ours |= (uint64_t)record[1u + i] << (8u * i);
     }
-    for (size_t at = 9u; at < len; at += 3u + record[at + 2u]) {
+    untold = (uint16_t)(record[9] | record[10] << 8);
+    for (size_t at = SAVE_HEAD; at < len; at += 3u + record[at + 2u]) {
         char    name[BRIDGE_ZONE_NAME_MAX] = {0};
         uint8_t dev                        = record[at + 1u];
         memcpy(name, record + at + 3u, record[at + 2u]);
@@ -899,6 +912,42 @@ static void look_for_gone(void) {
         }
     }
     lost = 0;
+    /* Not made this bridge's before, as an offset is learned only from a device
+     * that is not (messaging/exchange.c). */
+    for (size_t k = 0; untold != 0 && k < BRIDGE_ZONES_MAX; k++) {
+        const struct bridge_zone *r = bridge_zone_slot_get(k);
+        if (!(untold >> k & 1u)
+            || (r->used && editable(r->zone, r->zone, BRIDGE_DEVICE_NONE) != ZONE_CONFIG_OK)) {
+            continue;
+        }
+        untold &= (uint16_t)~(1u << k);
+        dirty = true;
+        if (r->used) {
+            edited(r->zone);
+        }
+    }
+}
+
+enum zone_config_rc zone_config_device_leave_check(uint8_t dev) {
+    uint8_t iid[8];
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
+    if (!live(dev, iid)) {
+        return ZONE_CONFIG_NO_DEVICE;
+    }
+    if (dev == bridge_system_heat_source_get()) {
+        return ZONE_CONFIG_HEAT_SOURCE;
+    }
+    const uint8_t             zone = bridge_device_get(dev)->zone;
+    const struct bridge_zone *r    = bridge_zone_get(zone);
+    if (r == NULL || r->measuring != dev || members(zone) < 2u) {
+        return ZONE_CONFIG_OK;
+    }
+    leaving                      = dev;
+    const enum zone_config_rc rc = editable(zone, zone, BRIDGE_DEVICE_NONE);
+    leaving                      = BRIDGE_DEVICE_NONE;
+    return rc;
 }
 
 void zone_config_device_drop(uint8_t dev, bool by_owner) {
@@ -911,9 +960,11 @@ void zone_config_device_drop(uint8_t dev, bool by_owner) {
         if (by_owner && r->measuring == dev) {
             (void)zone_measuring_set(zone, elect(zone));
         }
-        if ((ours & bit(dev))
-            || (by_owner && editable(zone, zone, BRIDGE_DEVICE_NONE) == ZONE_CONFIG_OK)) {
+        if (ours & bit(dev)) {
             lost |= 1u << k;
+        } else if (by_owner) {
+            untold |= (uint16_t)(1u << k);
+            dirty = true;
         }
     }
 }

@@ -57,6 +57,7 @@ enum zone_config_rc {
     ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
     ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
+    ZONE_CONFIG_HEAT_SOURCE,  /* the thermostat that drives the boiler: it cannot leave */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
 
@@ -89,10 +90,16 @@ bool zone_config_document_answer(uint8_t                dev,
                                  uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
                                  size_t                *len);
 
+/* Whether the owner can remove the device. Not the thermostat that drives the
+ * boiler: nothing here can put another in its place, nor itself again. Nor the
+ * device that measures for others while they cannot be told of another: they
+ * would go on listening to it. */
+enum zone_config_rc zone_config_device_leave_check(uint8_t dev);
+
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
- * bridge's documents. by_owner: the owner removed it, so they get them now, if
- * they can be made. */
+ * bridge's documents. by_owner: the owner removed it, so they get them as
+ * soon as those can be made, also after a restart. */
 void zone_config_device_drop(uint8_t dev, bool by_owner);
 
 /* After snapshot_load(). */
@@ -110,10 +117,11 @@ uint64_t zone_config_due_get(void);
 /* --- Kept over a restart -----------------------------------------------------------
  * In the bridge framework's domain, beside the layout and written with it:
  * version u8 | the devices whose documents are this file's, a bit per slot,
- * u64 little endian | then for each zone with something to keep: number u8
+ * u64 little endian | the zones whose devices are still to hear that the owner
+ * removed one, a bit per zone slot, u16 | then for each zone with something to keep: number u8
  * | measuring device's slot u8 | the name's length u8 | the name. */
 #define ZONE_CONFIG_KEY          0x03u
-#define ZONE_CONFIG_SAVE_VERSION 1u
-#define ZONE_CONFIG_SAVE_MAX     (9u + BRIDGE_ZONES_MAX * (3u + BRIDGE_ZONE_NAME_MAX - 1u))
+#define ZONE_CONFIG_SAVE_VERSION 2u
+#define ZONE_CONFIG_SAVE_MAX     (11u + BRIDGE_ZONES_MAX * (3u + BRIDGE_ZONE_NAME_MAX - 1u))
 
 #endif

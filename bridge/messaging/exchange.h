@@ -172,6 +172,8 @@ void exchange_poll(uint32_t now_s, bool ask);
 /* The device has left its slot: it owns no zone any more, and nothing waits for
  * its answer. Before its zone goes from the model. */
 void exchange_device_drop(uint8_t dev);
+/* The home has no hot water any more, until a device reports it. */
+void exchange_hot_water_drop(void);
 
 /* --- Zones set up here (bridge/coordinator/zone_config.h) --------------------------
  * The devices, a bit per slot, whose zone and role the bridge decides: until

@@ -64,6 +64,8 @@ void system_offset_set(uint8_t dev, int16_t c100);
 #define SYSTEM_CYCLE_S 3000u
 void system_heat_source_set(uint8_t dev);
 void system_hot_water_device_set(uint8_t dev);
+/* Its device was removed: known to have none, until one reports it. */
+void system_hot_water_none(void);
 void system_cycle_read(uint8_t dev, uint32_t now_s);
 /* The device's hvac/codes report. */
 void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n);
