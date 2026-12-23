@@ -73,7 +73,7 @@ Ported from freedo (Go and Arduino sources) to C. Apache-2.0, with changes noted
 
 ## HomeKit ADK
 
-Copyright (c) 2015-2019 The HomeKit ADK Contributors. Apache-2.0; the submodule has no NOTICE file. Used only by images built with `HOMEKIT=1` (`docs/homekit.md`). `src/homekit/hap_crypto_mbedtls3.c` is derived from the ADK's `PAL/Crypto/MbedTLS/HAPMbedTLS.c`, changed for the mbedTLS 3.6 API as its header notes. `src/homekit/hk_db.c` is derived from its Lightbulb sample's `DB.c`, with a copy of its Accessory Information service for the device accessories. `patches/HomeKitADK/0001-events.patch` changes `HAP/HAP.h`, `HAP/HAPIPAccessoryServer.h` and `HAP/HAPIPAccessoryServer.c` in a copy made at build time; each change is marked `tado-bridge-firmware:` in the patched files.
+Copyright (c) 2015-2019 The HomeKit ADK Contributors. Apache-2.0; the submodule has no NOTICE file. Used only by images built with `HOMEKIT=1` (`docs/homekit.md`). `src/homekit/hap_crypto_mbedtls3.c` is derived from the ADK's `PAL/Crypto/MbedTLS/HAPMbedTLS.c`, changed for the mbedTLS 3.6 API as its header notes. `src/homekit/hk_db.c` is derived from its Lightbulb sample's `DB.c`, with a copy of its Accessory Information service for the device accessories. `patches/HomeKitADK/0001-events.patch` changes `HAP/HAP.h`, `HAP/HAPIPAccessoryServer.h` and `HAP/HAPIPAccessoryServer.c`, and `patches/HomeKitADK/0002-folded-header.patch` the last of them, in a copy made at build time; each change is marked `tado-bridge-firmware:` in the patched files.
 
 The ADK carries Ed25519 by Mehdi Sotoodeh under the MIT License (`PAL/Crypto/MbedTLS/Ed25519/LICENSE`), verbatim:
 

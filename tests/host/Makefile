@@ -572,7 +572,7 @@ $(OUT)/test_hk_mfi: test_hk_mfi.c test.h $(SRC)/homekit/hk_mfi.c $(SRC)/homekit/
 	$(CC) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
 	    -Wno-unused-parameter $< $(SRC)/homekit/hk_mfi.c -o $@
 
-# patches/HomeKitADK/0001-events.patch: the patched HAPIPAccessoryServer.c
+# patches/HomeKitADK: the patched HAPIPAccessoryServer.c
 # built into the test (test_hk_events.c), on the device accessories. The
 # ADK is copied and patched as cmake/CMakeLists.txt does it; the test
 # stands in for what a session needs beyond the subscription bits. The
@@ -593,7 +593,7 @@ $(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/
 	$(CC) -I$(HK_PATCHED)/HAP -I$(HK_PATCHED)/PAL $(HK_CFLAGS) -I$(FW) -Wno-unused-function \
 	    -ffunction-sections -fdata-sections -Wl,--gc-sections \
 	    -Wl,--unresolved-symbols=ignore-in-object-files $< $(HK_ACC_SRCS) \
-	    $(addprefix $(HK_PATCHED)/,$(HK_EVENTS_ADK)) -o $@
+	    $(addprefix $(HK_PATCHED)/,$(HK_EVENTS_ADK)) $(HK_ADK)/External/HTTP/util_http_reader.c -o $@
 
 .SECONDEXPANSION:
 $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/boot/*.h) $(AES_OBJS) | $(OUT)

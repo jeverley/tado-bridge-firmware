@@ -178,6 +178,12 @@ void HAPPlatformTCPStreamManagerOpenListener(HAPPlatformTCPStreamManagerRef     
     if (tcp_bind(pcb, IP_ANY_TYPE, m->port) != ERR_OK) {
         HAPFatalError();
     }
+    /* The server's connection goes first: when every control block is taken,
+     * lwIP ends one of lower priority for it. A connection takes the
+     * listener's priority from its first SYN, so half-open ones, which
+     * anyone on the network can leave behind, cannot keep the bridge from
+     * reconnecting. */
+    tcp_setprio(pcb, TCP_PRIO_MIN);
     struct tcp_pcb *l = tcp_listen_with_backlog(pcb, HK_TCP_STREAMS);
     if (l == NULL) {
         HAPFatalError();

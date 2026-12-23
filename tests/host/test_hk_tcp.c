@@ -10,6 +10,7 @@
 
 #include "test.h"
 
+#include "lwip/inet_chksum.h"
 #include "lwip/init.h"
 #include "lwip/ip4.h"
 #include "lwip/netif.h"
@@ -284,6 +285,59 @@ static void test_reopen(void) {
     turn(1000);
 }
 
+/* A connection's first packet alone, from 10.0.0.x. The answer is thrown
+ * away, so the connection stays half open. */
+static void syn_only(uint8_t x) {
+    struct pbuf *p = pbuf_alloc(PBUF_RAW, IP_HLEN + TCP_HLEN, PBUF_POOL);
+    CHECK(p != NULL);
+    memset(p->payload, 0, p->len);
+    struct ip_hdr *i = p->payload;
+    ip4_addr_t     src, dst;
+    IP4_ADDR(&src, 10, 0, 0, x);
+    IP4_ADDR(&dst, 10, 0, 0, 1);
+    IPH_VHL_SET(i, 4, 5);
+    IPH_LEN_SET(i, lwip_htons(IP_HLEN + TCP_HLEN));
+    IPH_TTL_SET(i, 64);
+    IPH_PROTO_SET(i, IP_PROTO_TCP);
+    ip4_addr_copy(i->src, src);
+    ip4_addr_copy(i->dest, dst);
+    IPH_CHKSUM_SET(i, inet_chksum(i, IP_HLEN));
+    struct tcp_hdr *t = (struct tcp_hdr *)((uint8_t *)p->payload + IP_HLEN);
+    t->src            = lwip_htons((u16_t)(4000u + x));
+    t->dest           = lwip_htons(PORT);
+    t->seqno          = lwip_htonl(1);
+    t->wnd            = lwip_htons(1000);
+    TCPH_HDRLEN_FLAGS_SET(t, 5, TCP_SYN);
+    pbuf_remove_header(p, IP_HLEN);
+    t->chksum = ip_chksum_pseudo(p, IP_PROTO_TCP, TCP_HLEN, &src, &dst);
+    pbuf_add_header(p, IP_HLEN);
+    CHECK(nif.input(p, &nif) == ERR_OK);
+    while (wire_n) {
+        pbuf_free(wire[--wire_n]);
+    }
+}
+
+/* Half-open connections take every control block; the server's connection
+ * (src/tls.c, tcp_new) still gets one. */
+static void test_half_open(void) {
+    turn(150000);
+    CHECK(tcp_active_pcbs == NULL && tcp_tw_pcbs == NULL);
+    for (uint8_t x = 50; x < 50u + MEMP_NUM_TCP_PCB; x++) {
+        syn_only(x);
+    }
+    unsigned n = 0;
+    for (struct tcp_pcb *p = tcp_active_pcbs; p; p = p->next) {
+        CHECK(p->state == SYN_RCVD && p->prio < TCP_PRIO_NORMAL);
+        n++;
+    }
+    CHECK_EQ(n, MEMP_NUM_TCP_PCB);
+    struct tcp_pcb *server = tcp_new();
+    CHECK(server != NULL);
+    if (server) {
+        tcp_abort(server);
+    }
+}
+
 int main(void) {
     ip4_addr_t ip, mask, gw;
     IP4_ADDR(&ip, 10, 0, 0, 1);
@@ -301,5 +355,6 @@ int main(void) {
     test_leaves();
     test_idle();
     test_reopen();
+    test_half_open();
     return TEST_REPORT("test_hk_tcp");
 }

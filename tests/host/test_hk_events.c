@@ -1,4 +1,4 @@
-/* Host tests for patches/HomeKitADK/0001-events.patch: a session's
+/* Host tests for patches/HomeKitADK, 0002 at the end and first 0001: a session's
  * subscriptions kept as bits. The patched HAPIPAccessoryServer.c is built
  * into this file, so its static functions can be called on the bridge's
  * real attribute database (src/homekit/hk_device_db.h), all 16 zone and
@@ -380,11 +380,42 @@ static void test_capacity(void) {
     CHECK_EQ(session(0)->numEventNotificationFlags, 1);
 }
 
+/* patches/HomeKitADK/0002-folded-header.patch: a header value continued on
+ * the next line is a bad request, in one piece or byte by byte. Before the
+ * patch it stopped the bridge. */
+static bool http_error(const char *text, size_t step) {
+    static char             in[256];
+    HAPIPSessionDescriptor *d = session(0);
+    const size_t            n = strlen(text);
+    CHECK(n <= sizeof in);
+    memcpy(in, text, n);
+    d->inboundBuffer = (HAPIPByteBuffer){.data = in, .capacity = sizeof in, .limit = sizeof in};
+    prepare_reading_request(d);
+    while (d->inboundBuffer.position < n && !d->httpParserError) {
+        size_t left = n - d->inboundBuffer.position;
+        d->inboundBuffer.position += left < step ? left : step;
+        read_http(d);
+    }
+    return d->httpParserError || d->httpReader.state == util_HTTP_READER_STATE_ERROR;
+}
+
+static void test_folded_header(void) {
+    setup_all(REFS);
+    for (size_t step = 1; step < 64u; step++) {
+        CHECK(http_error("GET / HTTP/1.1\r\nA: b\r\n c\r\n\r\n", step));
+        CHECK(http_error("GET / HTTP/1.1\r\nA: b\r\n\tc\r\nD: e\r\n\r\n", step));
+        CHECK(http_error("GET / HTTP/1.1\r\nContent-Length: 1\r\n 2\r\n\r\n", step));
+        CHECK(!http_error("GET / HTTP/1.1\r\nA: b\r\nContent-Length: 0\r\n\r\n", step));
+        CHECK(session(0)->httpReader.state == util_HTTP_READER_STATE_DONE);
+    }
+}
+
 int main(void) {
     zone_reset();
     device_reset();
     test_indexes();
     test_subscriptions();
     test_capacity();
+    test_folded_header();
     return TEST_REPORT("test_hk_events");
 }

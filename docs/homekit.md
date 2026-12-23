@@ -78,6 +78,7 @@ Prototype (fork owner, 2026-12-21): `bridge/include/bridge.h`, `src/homekit/hk_d
   - Those bench figures predate the radio work and HomeKit, and `design.md` says not to shrink lwIP's buffers before they are measured again. So either change needs a bench check first: lwIP's `MEM_STATS` and `MEMP_STATS` with two controllers connected and the radio busy.
 - **RAM (2026-12-21) [V build]:** `HOMEKIT=1` uses 127412 B, 3660 B spare (4612 B before the per-zone layout: rooms, their accessory list and the serials). The default image uses 111204 B, 584 B more than before, for the serials in the device list and their handover.
 - **Now (2026-12-22) [V build]:** `HOMEKIT=1` takes 401632 B of flash (402272 B with `BRIDGE_SEND=1`) and 126104 B of static RAM, 872 B below the limit that `build.md`, "RAM check", sets. With `SERVER_MODE=none` it takes 357432 B and 119972 B.
+- **What anyone on the network can send (2026-12-23) [V host]:** a request with a header value continued on the next line restarted the bridge, paired or not; now it ends the connection (`patches/HomeKitADK/0002-folded-header.patch`). Half-open connections to HomeKit's port could take every TCP control block and keep the bridge from reconnecting to its server; now HomeKit's connections have the lowest priority, so lwIP ends one of them for the server's (`src/homekit/hk_tcp.c`).
 
 Still open: whether 16 read contexts are enough for the Home app and Home Assistant (question Q1), and which values each device type reports (stage H3).
 

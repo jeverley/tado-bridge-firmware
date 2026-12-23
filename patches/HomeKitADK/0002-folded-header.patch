@@ -1,0 +1,29 @@
+tado-bridge-firmware: a folded header value is a bad request
+
+Applied after 0001 by cmake/CMakeLists.txt to a copy of vendor/HomeKitADK in
+the build directory. Apache-2.0 like the ADK (THIRD_PARTY_NOTICES.md).
+
+- A request whose header value goes on in the next line ("A: b", then a line
+  that starts with a space) completes that value twice, the second time with
+  no header name, and read_http() asserted that there is one. The assertion
+  restarts the bridge, so anyone on the network could restart it without
+  being paired. It is now a parser error like the others there: the
+  connection is closed.
+
+--- a/HAP/HAPIPAccessoryServer.c
++++ b/HAP/HAPIPAccessoryServer.c
+@@ -3184,7 +3184,13 @@
+             } break;
+             case util_HTTP_READER_STATE_COMPLETED_HEADER_VALUE: {
+                 update_token(r, &session->httpHeaderFieldValue.bytes, &session->httpHeaderFieldValue.numBytes);
+-                HAPAssert(session->httpHeaderFieldName.bytes);
++                /* tado-bridge-firmware: a value continued on the next line (RFC 7230, section 3.2.4) completes twice, the
++                 * second time without a name. That is a bad request, not a reason to restart. */
++                if (!session->httpHeaderFieldName.bytes) {
++                    HAPLog(&logObject, "Request has a header value continued on another line.");
++                    session->httpParserError = true;
++                    break;
++                }
+                 if ((session->httpHeaderFieldName.numBytes == 14) &&
+                     (session->httpHeaderFieldName.bytes[0] == 'C' || session->httpHeaderFieldName.bytes[0] == 'c') &&
+                     (session->httpHeaderFieldName.bytes[1] == 'O' || session->httpHeaderFieldName.bytes[1] == 'o') &&
