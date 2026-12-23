@@ -33,7 +33,7 @@ found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*(el)?if.*(BRIDGE
 [ -z "$found" ] || { echo "check_layers: a part may not ask which others are built:"; echo "$found"; fail=1; }
 # Every message to a device passes the core's check that it is one of the home's.
 found=$(grep -rn --include='*.[ch]' 'board_message_send(' "$root/bridge" "$root/src" \
-    | grep -vE '/bridge/(core/relay\.c|include/board_interface\.h):|/src/board/core\.c:')
+    | grep -vE '/bridge/(core/relay\.c|include/board_interface\.h):|/src/board/devices\.c:')
 [ -z "$found" ] || { echo "check_layers: only bridge/core may send to a device:"; echo "$found"; fail=1; }
 # The server's connection (src/server) reaches the bridge through the
 # framework's interfaces alone: not its radio, update task or board.

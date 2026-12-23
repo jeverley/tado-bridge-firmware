@@ -1,5 +1,4 @@
-# For test_emulator.sh alone. 10.0.2.2 is the computer it runs on.
-CONFIG_BRIDGE_PRETEND_DEVICES=y
+# For test_emulator.sh alone, which also chooses the devices. 10.0.2.2 is the computer it runs on.
 CONFIG_BRIDGE_NETWORK_EMULATOR=y
 CONFIG_BRIDGE_TIME_SERVER="10.0.2.2"
 CONFIG_BRIDGE_TIME_PORT=12123

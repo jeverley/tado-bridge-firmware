@@ -4,6 +4,7 @@
 #include "board_interface.h"
 #include "devices.h"
 
+void devices_start(void) {}
 void devices_poll(uint32_t now_ms) {
     (void)now_ms;
 }

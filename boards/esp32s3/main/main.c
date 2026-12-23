@@ -1,6 +1,8 @@
 /* The bridge on an ESP32-S3: one task calls all of the framework
  * (bridge/include/bridge_network.h), its flash part included. An erase then holds
- * up that task alone. A radio will need a task of its own, on the other core. */
+ * up that task alone. The radio has a task of its own, on the other core
+ * (devices/). */
+#include "board_interface.h"
 #include "bridge_network.h"
 #include "devices.h"
 #include "network.h"
@@ -28,6 +30,7 @@ void app_main(void) {
 
     bridge_flash_boot(true);
     bridge_boot();
+    devices_start();
     network_start();
     ESP_LOGI("bridge", "started");
 
@@ -37,7 +40,9 @@ void app_main(void) {
         devices_poll(now);
         network_poll(now);
         bridge_uplink_poll(now);
-        bridge_poll(now);
+        if (board_devices_is_ready()) {
+            bridge_poll(now);
+        }
         if (bridge_flash_is_due(now)) {
             bridge_flash_run(now);
         }

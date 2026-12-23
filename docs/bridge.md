@@ -72,7 +72,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `core/` | In every image: the relay, the home's devices, a new device's held messages, managing the bridge (`bridge-interfaces.md`) | `board_interface.h` |
 | `core/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
 | `command.c` | What becomes of a command and of the schedules' writes, by `BRIDGE_SEND` and the server mode | The model; with no server the coordinator |
-| Bridge: `board/core.c`, `board/model.c`, `board/storage.c` | This board's side of `board_interface.h`: what the core needs; the lock, serials and random bytes; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN` | FreeRTOS, `src/link.h`, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
+| Bridge: `board/core.c`, `board/devices.c`, `board/model.c`, `board/storage.c` | This board's side of `board_interface.h`: what the core needs; the lock, serials and random bytes; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN` | FreeRTOS, `src/link.h`, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
 | `model/device.h`, `.c` | The devices: readings, battery, serial and name, with a change bit per value ("Zones and devices") | The C library, `device_slot` |
 | `model/zone.h`, `.c` | The zones and the hot water: target, mode, what a zone shows of its devices, the layout and its hash | `device` |
 | `messaging/exchange.h`, `.c` | Reads the relayed messages into the model, and sends commands as `z/s?lid=N` pushes until they are answered ("Beside a server") | The model, `coap` |

@@ -21,16 +21,11 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#include <libopencm3/cm3/nvic.h>
-#include <libopencm3/stm32/exti.h>
-#include <libopencm3/stm32/gpio.h>
-#include <libopencm3/stm32/rcc.h>
-
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 
-#include "board.h"
+#include "radio_pins.h"
 
 /* RSSI_dBm = RSSI_dec(signed) / 2 - RSSI_offset, offset 74 dB at 868 MHz
  * (cc110l.txt:2130-2144). Kept in half dB. */
@@ -42,11 +37,6 @@
 /* --- Interrupts -------------------------------------------------------------- */
 /* Notification bits: src/radio_internal.h. */
 
-/* FreeRTOS FromISR calls need a numeric priority >= 5 (FreeRTOSConfig.h,
- * configMAX_SYSCALL_INTERRUPT_PRIORITY = 0x50). */
-#define GDO_IRQ_PRIO (5u << 4)
-_Static_assert(GDO_IRQ_PRIO >= configMAX_SYSCALL_INTERRUPT_PRIORITY, "FromISR needs prio >= 5");
-
 static void notify_from_isr(uint32_t bits) {
     BaseType_t woken = pdFALSE;
     if (radio_self) {
@@ -57,7 +47,7 @@ static void notify_from_isr(uint32_t bits) {
 
 /* Interrupt storm guard. If the radio browns out or resets, IOCFG0 returns to
  * its reset value 0x3F, CLK_XOSC/192 = 135 kHz on GDO0 (cc110l.txt:2894-2896,
- * 3522-3528), and EXTI0 would fire every 3.7 us (both edges) and starve every
+ * 3522-3528), and its interrupt would fire every 3.7 us (both edges) and starve every
  * lower task. Real edges are far rarer: GDO0 rises and falls once per packet,
  * and the shortest packet (4 preamble + 2 sync + length + 1 + 2 CRC bytes at
  * 160 us per byte) takes 1.6 ms; GDO2 rises at most once per packet. So
@@ -77,7 +67,7 @@ static void gdo_edge_from_isr(uint32_t note) {
         storm_edges     = 0;
     }
     if (++storm_edges > STORM_MAX_EDGES) {
-        exti_disable_request(EXTI0 | EXTI1);
+        radio_gdo_irqs_off();
         gdo_irq_on = false;
         note |= NOTE_STORM;
     }
@@ -103,10 +93,10 @@ static volatile uint32_t acks_fired;
 volatile uint32_t        acks_failed;
 volatile uint32_t        acks_cca_busy, acks_cca_late; /* PSA builds (#83) */
 
-void exti0_isr(void) {
-    exti_reset_request(EXTI0);
+void RADIO_GDO0_ISR(void) {
+    radio_gdo0_irq_clear();
     gdo0_edges++;
-    if (gpio_get(GPIOA, BOARD_GDO0_PIN)) {
+    if (radio_gdo0_is_high()) {
         /* A new packet: an ACK still prepared answers an earlier one, which
          * ended without a good CRC. It must not go out after this one. */
         cc110l_ack_cancel();
@@ -123,8 +113,8 @@ void exti0_isr(void) {
 /* A packet has arrived with a good CRC. If the task prepared the Enhanced
  * ACK for it, send it now: this is the ACK path, so no logging and nothing
  * that can block here. */
-void exti1_isr(void) {
-    exti_reset_request(EXTI1);
+void RADIO_GDO2_ISR(void) {
+    radio_gdo2_irq_clear();
     uint32_t note = NOTE_CRCOK;
     switch (cc110l_ack_fire_from_isr()) {
         case CC_ACK_SENT:
@@ -154,35 +144,24 @@ void exti1_isr(void) {
 }
 
 void gdo_irq_enable(bool on) {
-    /* EXTI_IMR is read-modify-written here and by the storm guard in the ISR:
-     * mask the GDO interrupts (priority 5 = configMAX_SYSCALL) meanwhile. */
-    taskENTER_CRITICAL();
+    /* The storm guard in the interrupt switches them too: hold it off. */
+    radio_critical_enter();
     if (on) {
-        exti_reset_request(EXTI0 | EXTI1);
-        nvic_clear_pending_irq(NVIC_EXTI0_IRQ);
-        nvic_clear_pending_irq(NVIC_EXTI1_IRQ);
+        radio_gdo_irqs_forget();
         storm_edges = 0;
         gdo_irq_on  = true;
-        exti_enable_request(EXTI0 | EXTI1);
+        radio_gdo_irqs_on();
     } else {
         /* After SRES GDO0 outputs a 135 kHz clock (cc110l.txt:2894-2896,
          * freedo .ino:143-146): keep the interrupt off until configured. */
-        exti_disable_request(EXTI0 | EXTI1);
+        radio_gdo_irqs_off();
         gdo_irq_on = false;
     }
-    taskEXIT_CRITICAL();
+    radio_critical_exit();
 }
 
 void gdo_irq_setup(void) {
-    rcc_periph_clock_enable(RCC_SYSCFG); /* rm0383.txt:6122 */
-    exti_disable_request(EXTI0 | EXTI1);
-    exti_select_source(EXTI0 | EXTI1, GPIOA);   /* SYSCFG_EXTICR1, rm0383.txt:11032-11050 */
-    exti_set_trigger(EXTI0, EXTI_TRIGGER_BOTH); /* RTSR + FTSR both set, rm0383.txt:11173-11174 */
-    exti_set_trigger(EXTI1, EXTI_TRIGGER_RISING);
-    nvic_set_priority(NVIC_EXTI0_IRQ, GDO_IRQ_PRIO);
-    nvic_set_priority(NVIC_EXTI1_IRQ, GDO_IRQ_PRIO);
-    nvic_enable_irq(NVIC_EXTI0_IRQ);
-    nvic_enable_irq(NVIC_EXTI1_IRQ);
+    radio_gdo_irqs_setup();
 }
 
 /* A recent 32-bit timestamp on that clock. */
@@ -300,7 +279,7 @@ static void wake_add(uint8_t seq, bool crc_ok, int rssi, int fe) {
 struct radio_rx radio_rx; /* struct radio_rx: src/radio_internal.h */
 
 bool packet_arriving(void) {
-    return radio_rx.assembling || radio_rx.in_packet || gpio_get(GPIOA, BOARD_GDO0_PIN);
+    return radio_rx.assembling || radio_rx.in_packet || radio_gdo0_is_high();
 }
 
 /* FREQEST and RSSI sampled while a packet is on the air (#11).
@@ -361,7 +340,7 @@ static void sample_in_packet(void) {
         return; /* no edge accounting without the interrupt */
     }
     uint32_t edges = gdo0_edges;
-    if (!gpio_get(GPIOA, BOARD_GDO0_PIN)) {
+    if (!radio_gdo0_is_high()) {
         return; /* packet already over: the pump will report it without a sample */
     }
     uint8_t fe, rssi;
@@ -369,7 +348,7 @@ static void sample_in_packet(void) {
         COUNT(spi_err);
         return;
     }
-    if (!gpio_get(GPIOA, BOARD_GDO0_PIN) || gdo0_edges != edges) {
+    if (!radio_gdo0_is_high() || gdo0_edges != edges) {
         return;
     }
     fe_sample.fe    = fe;
@@ -419,7 +398,7 @@ bool rx_flush_and_arm(void) {
  *     has come since and GDO0 is still high. Then the frame has not ended,
  *     and the only edges that can follow are its own end, with the CRC-OK
  *     edge that sends the ACK, or without one; in that case the next sync
- *     edge (exti0_isr) or frame_done() drops the ACK.
+ *     edge (RADIO_GDO0_ISR) or frame_done() drops the ACK.
  * A frame that ends inside the critical section (about 10 us [I]) is
  * answered that much later. One that ended before it gets no ACK; the
  * device sends it again.
@@ -453,10 +432,10 @@ static void ack_consider(const uint8_t *hdr, uint32_t edges, bool arriving) {
         COUNT(ack_toff);
     }
 #endif
-    taskENTER_CRITICAL();
-    bool                  same = gdo0_edges == edges && gpio_get(GPIOA, BOARD_GDO0_PIN);
+    radio_critical_enter();
+    bool                  same = gdo0_edges == edges && radio_gdo0_is_high();
     enum cc110l_tx_result r    = same ? cc110l_ack_prepare(ack, hdr) : CC_TX_REFUSED;
-    taskEXIT_CRITICAL();
+    radio_critical_exit();
     if (r == CC_TX_OK) {
         COUNT(ack_prepared);
     } else if (!same) {
@@ -511,10 +490,10 @@ struct freqoff radio_fo;
 static void frame_done(void) {
     static uint32_t acks_seen;
     /* The frame's end edge, taken together with the edge count (#19). */
-    taskENTER_CRITICAL();
+    radio_critical_enter();
     uint32_t fall_us = gdo0_fall_us;
     bool     own_end = (uint32_t)(gdo0_edges - radio_rx.edges_at_len) == 1u;
-    taskEXIT_CRITICAL();
+    radio_critical_exit();
     unsigned       len      = radio_rx.buf[0];
     const uint8_t *mac      = &radio_rx.buf[1];
     uint8_t        rssi_raw = radio_rx.buf[1 + len];

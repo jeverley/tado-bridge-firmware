@@ -1,12 +1,12 @@
 # The radio on an ESP32-S3
 
-Plan, 2026-12-23. Nothing here is built. It adds a CC1101 radio to [`boards/esp32s3/`](../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens.
+Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a CC1101 radio to [`boards/esp32s3/`](../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens.
 
 **[D]** is from a datasheet, documentation or our code, **[V]** was checked, **[I]** is our own reasoning.
 
 ## In short
 
-- **Most of the radio code carries over.** The protocol and the chip's driver build for the ESP32-S3 with no change **[V]**. New are the wiring underneath and one repair for two cores.
+- **Most of the radio code carries over.** The protocol and the chip's driver build for the ESP32-S3 with no change **[V]**. New are the wiring underneath and one repair for two cores, both built.
 - **The radio has a core to itself.** The network and the framework stay on the other.
 - **The hard part is answering in time.** A device wants its answer within about 1 ms, whatever Wi-Fi and the flash are doing.
 - **The chip's wires can spoil reception.** freedo measured it and found the cure, which we take over.
@@ -37,8 +37,11 @@ flowchart TB
 | :--- | :--- |
 | Framework, storage, time, status page | Run in the emulator |
 | Wi-Fi | Built, not tried |
-| Radio task, interrupt, driver | This plan |
-| Radio's partition | This plan |
+| Radio task, protocol, driver | Run in the emulator, on a pretend chip that receives made-up frames |
+| SPI, pins and the real interrupt | Built, not tried |
+| Radio's partition | Runs in the emulator |
+| Program in PSRAM | Built, not tried |
+| Sending | Switched off in the build, until a safety review |
 
 ## What freedo shows
 
@@ -82,7 +85,7 @@ To leave free **[D]**: GPIO26 to 37 (flash and PSRAM), 0, 3, 45 and 46 (read at 
 From freedo's measurements, for this board only:
 
 - **SCLK, MOSI and CSN at the weakest drive strength.** This let it receive frames about 7 dB weaker.
-- **Read the chip's buffer in one go,** not byte by byte as our driver does now. Also about 7 dB. This needs a small change in `cc110l.c`: a block read that the IB01 can go on doing byte by byte.
+- **Read the chip's buffer in one go,** not byte by byte. Also about 7 dB. Built: `cc110l.c` asks for a block (`spi1_read()`), which the IB01 goes on reading byte by byte.
 - **Keep to about 6 MHz.** Both 2 and 8 MHz were worse.
 - **Two receiver settings** (`AGCCTRL2=47`, `AGCCTRL1=49`, tado has `43` and `40`). With all of these, 84 of 86 long frames from weak devices arrived intact, against 57 of 91. They also move the level at which the chip calls the channel busy, so they are tried in step 2 and not assumed.
 
@@ -90,13 +93,13 @@ From freedo's measurements, for this board only:
 
 | Files | Lines | On the ESP32-S3 |
 | :--- | ---: | :--- |
-| Protocol: `mac`, `ccm`, `lowpan`, `csl`, `link`, `relay`, `pair`, `txgate`, `devlist`, `store` and 14 more in `src/` | 9,737 | As they are. All 24 build **[V]** |
-| `cc110l.c`, the chip's driver with the transmit guard | 1,514 | Builds as it is **[V]**, and needs only an SPI and a clock underneath. One small change: read in one go, see "Quiet wires" |
-| `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c`, `radio_bringup.c` | 2,957 | Shared, once about 30 places that name the STM32's pins, interrupts and critical sections go through a small header |
-| `radio_flash.c` | 370 | Mostly not needed: it serves the radio during flash work, as both share one SPI bus on the IB01 |
-| `spi1.c`, `timebase.c` | | New for this board, about 200 lines **[I]** |
+| Protocol: `mac`, `ccm`, `lowpan`, `csl`, `link`, `relay`, `pair`, `txgate`, `devlist`, `store` and 14 more in `src/` | 9,737 | As they are. All 24 build and run in the emulator **[V]** |
+| `cc110l.c`, the chip's driver with the transmit guard | 1,514 | Builds as it is **[V]**, and needs only an SPI and a clock underneath |
+| `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c`, `radio_bringup.c` | 2,957 | Shared. The pins, interrupts and critical sections are behind a small header that each board has, `radio_pins.h` |
+| `board/devices.c` | 146 | Shared: what the radio gives the framework |
+| `radio_flash.c`, `spi1.c`, `timebase.c` | | The IB01's alone. This board has its own in `boards/esp32s3/devices/radio/`: `cc1101.c` (SPI and pins), `storage.c`, `support.c` (clock, log, watchdog) and `start.c`, about 500 lines |
 
-**One copy, used where it is.** The ESP32-S3 build names the files in `src/`, as it already does for the time (`coord_sntp.c`). A copy would mean fixing every fault twice. They can move to a folder of their own when the framework gets its own repository.
+**One copy, used where it is.** The ESP32-S3 build names the files in `src/`. A copy would mean fixing every fault twice. They can move to a folder of their own when the framework gets its own repository.
 
 **The CC1101 is the CC110L's larger relative.** The registers and commands we use are the same (`datasheets/cc110l-vs-cc1101.md`), and freedo talks to tado devices with one. Three things need checking against the CC1101's datasheet:
 
@@ -137,10 +140,10 @@ So the ESP32-S3 has a little over 0.25 ms to spare. What could use it up:
 | Risk | What we do |
 | :--- | :--- |
 | Wi-Fi's work | It stays on core 0. Core 1 has only the radio's interrupts |
-| ESP-IDF's SPI driver, which waits for locks and is not made for use in an interrupt | Our own few lines on the SPI hardware, polled, as on the IB01 |
-| Code fetched from flash while Wi-Fi uses the same memory | The interrupt, the driver's sending part and their data are in internal RAM |
+| ESP-IDF's SPI driver, which waits for locks and is not made for use in an interrupt | Our own few lines on the SPI hardware, polled, as on the IB01. Built |
+| Code fetched from flash while Wi-Fi uses the same memory | The interrupt, the driver's sending part and their data are in internal RAM. Built (`linker.lf`), to be checked again when it may send |
 | Flash being erased | See "Flash" |
-| A log line | None between a frame and its answer, as now |
+| A log line | None between a frame and its answer, as now. The others wait in memory for a task on core 0 to write them |
 
 If it is late once, no harm is done: the device sends again.
 
@@ -152,7 +155,7 @@ Normally the ESP32-S3 stops **both** cores from running code out of flash while 
 
 Without PSRAM, flash work would have to wait for quiet moments and pause for frames, as on the IB01. That is known to work, but it is the most delicate part of the radio code.
 
-**The radio's own records** need a partition beside the framework's: the bridge's identity, the network's key, the message counter and the device list, 8 units of 4 KB. The counter matters most: a number used twice with the same key breaks the encryption. So the records keep their format and their tested code (`store.c`), with three new functions underneath. As on the IB01, the network key is readable by whoever holds the board.
+**The radio's own records** have a partition beside the framework's: the bridge's identity, the network's key, the message counter and the device list, 8 units of 4 KB. The counter matters most: a number used twice with the same key breaks the encryption. So the records keep their format and their tested code (`store.c`), with three new functions underneath. As on the IB01, the firmware refuses to write the identity. As on the IB01, the network key is readable by whoever holds the board.
 
 ## Two cores
 
@@ -161,16 +164,16 @@ The IB01 has one core, and its radio task always runs before the others. Some co
 | Shared between the tasks | On two cores |
 | :--- | :--- |
 | Pairing requests, new devices, device list, network key | Ready: they use ordered (atomic) accesses |
-| Message queues (`msgq.c`) | **To fix.** The writer marks a message as there without making sure that its bytes are visible first. Harmless on the IB01. The same ordered accesses as the others solve it |
+| Message queues (`msgq.c`) | Fixed. The writer marked a message as there without making sure that its bytes were visible first, harmless on the IB01. They now have the same ordered accesses as the others, and a test with two threads (`test_msgq.c`) that fails on the old code |
 | The radio's critical sections | Both sides are on core 1, so holding back that core's interrupts is enough |
 
-The fix changes the IB01's code too, so it gets tests, and a review before it is flashed.
+The fix changes the IB01's code too, so that needs a review before it is flashed.
 
 ## Steps
 
 | | What | Needs | Done when |
 | :--- | :--- | :--- | :--- |
-| 1 | **Share the code.** The small header, the queue fix, the ESP32-S3's SPI, clock and pins, and the radio's partition | Nothing | The host tests pass, the IB01's answer path is the same instructions (`tools/ack-path-diff.sh`), and in the emulator the radio code receives frames from the tests' simulated chip |
+| 1 | **Share the code. Built 2026-12-23.** The small header, the queue fix, the ESP32-S3's SPI, clock and pins, and the radio's partition | Nothing | Done: the host tests pass, the IB01's answer path is the same instructions (`tools/ack-path-diff.sh`), and in the emulator the radio code receives frames from the tests' simulated chip and sends nothing |
 | 2 | **Listen only.** A build that cannot transmit (`RADIO_TX_ALLOWED=0`) | Board and CC1101 | The numbers below |
 | 3 | **Send test frames**, at low power on the test channel, 16 | A second receiver, and a safety review first | The other receiver reads them, and nothing is on another channel |
 | 4 | **Pair one spare device** | The review, and the bridge's address settled | It reports its temperature, and gets answers |

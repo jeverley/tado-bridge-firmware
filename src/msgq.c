@@ -10,6 +10,15 @@ void msgq_init(struct msgq *q, uint8_t *buf, size_t cap) {
     q->tail = 0;
 }
 
+/* An index that the other side writes, and the publishing of one's own: what
+ * the other side did before it moved its index is visible after index_of(). */
+static uint32_t index_of(const uint32_t *theirs) {
+    return __atomic_load_n(theirs, __ATOMIC_ACQUIRE);
+}
+static void publish(uint32_t *own, uint32_t v) {
+    __atomic_store_n(own, v, __ATOMIC_RELEASE);
+}
+
 /* Bytes stored; one byte of the buffer always stays free so that a full
  * queue differs from an empty one. */
 static uint32_t used(const struct msgq *q, uint32_t head, uint32_t tail) {
@@ -17,7 +26,7 @@ static uint32_t used(const struct msgq *q, uint32_t head, uint32_t tail) {
 }
 
 size_t msgq_room(const struct msgq *q) {
-    uint32_t space = q->cap - 1u - used(q, q->head, q->tail);
+    uint32_t space = q->cap - 1u - used(q, index_of(&q->head), q->tail);
     return space > LEN_BYTES ? space - LEN_BYTES : 0u;
 }
 
@@ -32,7 +41,7 @@ static uint32_t put_bytes(struct msgq *q, uint32_t at, const uint8_t *p, size_t 
 bool msgq_put(struct msgq *q, const void *a, size_t alen, const void *b, size_t blen) {
     size_t   len   = alen + blen;
     uint32_t tail  = q->tail;
-    uint32_t space = q->cap - 1u - used(q, q->head, tail);
+    uint32_t space = q->cap - 1u - used(q, index_of(&q->head), tail);
     if (len > 0xFFFFu || len + LEN_BYTES > space) {
         return false;
     }
@@ -40,7 +49,7 @@ bool msgq_put(struct msgq *q, const void *a, size_t alen, const void *b, size_t 
     tail                   = put_bytes(q, tail, hdr, LEN_BYTES);
     tail                   = put_bytes(q, tail, a, alen);
     tail                   = put_bytes(q, tail, b, blen);
-    q->tail                = tail; /* the message becomes visible here, complete */
+    publish(&q->tail, tail); /* the message becomes visible here, complete */
     return true;
 }
 
@@ -51,7 +60,7 @@ static uint8_t at(const struct msgq *q, uint32_t head, uint32_t off) {
 
 size_t msgq_peek(struct msgq *q, uint8_t *out, size_t cap) {
     uint32_t head = q->head;
-    if (head == q->tail) {
+    if (head == index_of(&q->tail)) {
         return 0;
     }
     size_t len = (size_t)at(q, head, 0) << 8 | at(q, head, 1);
@@ -67,10 +76,10 @@ size_t msgq_peek(struct msgq *q, uint8_t *out, size_t cap) {
 
 void msgq_pop(struct msgq *q) {
     uint32_t head = q->head;
-    if (head == q->tail) {
+    if (head == index_of(&q->tail)) {
         return;
     }
     uint32_t len = (uint32_t)at(q, head, 0) << 8 | at(q, head, 1);
     uint32_t nxt = head + LEN_BYTES + len;
-    q->head      = nxt >= q->cap ? nxt - q->cap : nxt;
+    publish(&q->head, nxt >= q->cap ? nxt - q->cap : nxt);
 }

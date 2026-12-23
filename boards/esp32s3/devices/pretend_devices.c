@@ -38,6 +38,7 @@ static void ask(uint8_t code, const char *const *path, const uint8_t *body, size
     msg_len = w.overflow ? 0 : w.len;
 }
 
+void devices_start(void) {}
 void devices_poll(uint32_t now_ms) {
     static const char *const time[]   = {"time", NULL};
     static const char *const zone[]   = {"h", "424242", "z", "1", "act", NULL};

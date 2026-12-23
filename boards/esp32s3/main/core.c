@@ -1,7 +1,8 @@
-/* What the framework's core needs of the board, but for the devices
- * (no_radio.c). There is no identity yet, no light and no update: each says so,
- * as board_interface.h has it. */
+/* What the framework's core needs of the board, but for the devices and the
+ * identity (devices/). There is no light yet and no update: each says so, as
+ * board_interface.h has it. */
 #include "board_interface.h"
+#include "devices.h"
 
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
@@ -56,6 +57,7 @@ void board_info_get(struct bridge_info *out) {
     out->run_st = BRIDGE_IMAGE_PRESENT | BRIDGE_IMAGE_ACTIVE;
     memcpy(out->run_id, app->app_elf_sha256, sizeof out->run_id);
     memcpy(out->build, app->version, sizeof out->build);
+    devices_serial_get(out->serial, sizeof out->serial);
 }
 /* The framework's task writes the flash itself, so nothing is cut short. */
 void board_restart(void) {
@@ -74,14 +76,4 @@ void *board_memory_borrow(size_t n) {
 }
 void board_memory_give_back(void *p) {
     free(p);
-}
-
-/* --- Identity -------------------------------------------------------------------------- */
-enum bridge_identity_state board_identity_get(const struct store_id **out) {
-    *out = NULL;
-    return BRIDGE_IDENTITY_NONE;
-}
-bool board_network_key_get(uint8_t out[BRIDGE_KEY_LEN]) {
-    (void)out;
-    return false;
 }

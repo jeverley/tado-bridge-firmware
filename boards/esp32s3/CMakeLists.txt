@@ -1,7 +1,7 @@
 # The bridge on an ESP32-S3 (README.md here): an ESP-IDF project.
 cmake_minimum_required(VERSION 3.16)
-set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_LIST_DIR}/../../bridge)
-# Only what main needs, so no Wi-Fi or Bluetooth yet.
+set(EXTRA_COMPONENT_DIRS ${CMAKE_CURRENT_LIST_DIR}/../../bridge ${CMAKE_CURRENT_LIST_DIR}/devices)
+# Only what main needs.
 set(COMPONENTS main)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(BRIDGE_COORDINATOR 1)

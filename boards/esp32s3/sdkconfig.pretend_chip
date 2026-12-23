@@ -1,0 +1,2 @@
+# After sdkconfig.emulator: the radio code, on the chip of the host tests.
+CONFIG_BRIDGE_DEVICES_PRETEND_CHIP=y

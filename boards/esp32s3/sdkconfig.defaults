@@ -9,7 +9,7 @@ CONFIG_COMPILER_OPTIMIZATION_SIZE=y
 CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
 # The framework runs in the main task.
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
-# The network stays on the first core: the second is the radio's to be.
+# The network stays on the first core: the second is the radio's.
 CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
 # The router may name a time server.

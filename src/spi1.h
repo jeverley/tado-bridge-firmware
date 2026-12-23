@@ -2,6 +2,7 @@
 #define SPI1_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* SPI1 bus shared by the CC110L radio (CS PA4) and the MX25R1635F flash
@@ -37,6 +38,11 @@ void spi1_deselect_from_isr(enum spi1_dev dev);
 
 /* One full-duplex byte. Panics if SPI1 stops responding (bounded wait). */
 uint8_t spi1_xfer(uint8_t out);
+
+/* n bytes in, zeros out, in a selected device's burst read. Byte by byte here;
+ * a board whose bus can do it reads them in one go (docs/esp32-radio.md,
+ * "Quiet wires"). */
+void spi1_read(uint8_t *dst, size_t n);
 
 /* Current level of the MISO pin (PA6), read through GPIOA_IDR, which samples
  * the pin also in alternate-function mode (rm0383.txt:7857-7866). The CC110L

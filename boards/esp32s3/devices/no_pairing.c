@@ -1,6 +1,8 @@
-/* Pairing, which needs a radio: no device joins, and every request for the
- * pairing window ends with "no radio" (bridge/include/board_interface.h). */
+/* What needs the radio's code, without it: no device joins, every request for
+ * the pairing window ends with "no radio", and the bridge has neither an
+ * identity nor a network (bridge/include/board_interface.h). */
 #include "board_interface.h"
+#include "devices.h"
 
 static bool asked; /* a request has its outcome */
 
@@ -35,5 +37,18 @@ bool board_pairing_result_take(enum bridge_pairing_result *rc, uint32_t *secs) {
     return true;
 }
 bool board_pairing_is_open(void) {
+    return false;
+}
+
+enum bridge_identity_state board_identity_get(const struct store_id **out) {
+    *out = NULL;
+    return BRIDGE_IDENTITY_NONE;
+}
+void devices_serial_get(char *out, size_t cap) {
+    (void)cap;
+    out[0] = 0;
+}
+bool board_network_key_get(uint8_t out[BRIDGE_KEY_LEN]) {
+    (void)out;
     return false;
 }

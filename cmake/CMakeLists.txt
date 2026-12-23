@@ -601,6 +601,7 @@ add_executable(${BINARY}
     ../src/radio.c
     ../src/radio_bringup.c
     ../src/radio_csl.c
+    ../src/radio_devlist.c
     ../src/radio_flash.c
     ../src/radio_pair.c
     ../src/radio_rx.c
@@ -616,6 +617,7 @@ add_executable(${BINARY}
     ../bridge/core/relay.c
     ../bridge/core/manage.c
     ../src/board/core.c
+    ../src/board/devices.c
     ../src/board/image_report.c
     ../src/ccm.c
     ../src/mac.c
@@ -800,6 +802,7 @@ set_source_files_properties(${FRAMEWORK_SRCS} PROPERTIES
 target_include_directories(${BINARY} PRIVATE
     ${OPENCM3_DIR}/include
     ../src
+    ../src/board
     ../bridge/include # all that the firmware sees of it
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F

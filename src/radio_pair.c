@@ -27,13 +27,12 @@
 
 #include "mbedtls/platform_util.h"
 
-#include <libopencm3/stm32/gpio.h>
-
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
 
 #include "board.h"
+#include "radio_pins.h"
 
 /* --- Pairing: the beacon answer (#19) -------------------------------------------
  * A joiner's Beacon Request has just been taken (frame_done()) and its
@@ -115,7 +114,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
             break;
         }
 #endif
-        if (gdo0_edges != edges || gpio_get(GPIOA, BOARD_GDO0_PIN) || cc110l_tx_expected()
+        if (gdo0_edges != edges || radio_gdo0_is_high() || cc110l_tx_expected()
             || !csl_quiet_for(PAIR_BEACON_QUIET_US)) {
             busy = true;
             break;
@@ -148,13 +147,12 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         if (cca_on) {
             cca_sample(&cca, timebase_us(), ok, cca_rssi_x2(raw));
         }
-        busy = gdo0_edges != edges || gpio_get(GPIOA, BOARD_GDO0_PIN)
-               || !csl_quiet_for(PAIR_BEACON_QUIET_US) || !ok
-               || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM || !cca_on
+        busy = gdo0_edges != edges || radio_gdo0_is_high() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
+               || !ok || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM || !cca_on
                || cca_verdict(&cca, timebase_us()) != CCA_CLEAR;
 #else
-        busy = gdo0_edges != edges || gpio_get(GPIOA, BOARD_GDO0_PIN)
-               || !csl_quiet_for(PAIR_BEACON_QUIET_US) || !cc110l_read_status_stable(CC_RSSI, &raw)
+        busy = gdo0_edges != edges || radio_gdo0_is_high() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
+               || !cc110l_read_status_stable(CC_RSSI, &raw)
                || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM;
 #endif
         el = timebase_us() - fall_us;

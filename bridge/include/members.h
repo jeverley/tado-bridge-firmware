@@ -26,7 +26,7 @@
 #include <stdint.h>
 
 /* As many as the relay keeps (RELAY_PEERS, the owner's 64 devices,
- * docs/any-device-plan.md); src/board/core.c checks they agree. */
+ * docs/any-device-plan.md); src/board/devices.c checks they agree. */
 #define MEMBERS_MAX 64u
 
 /* used[]: 0 for a free entry, else MEMBER_USED, with MEMBER_NEIGHBOUR while

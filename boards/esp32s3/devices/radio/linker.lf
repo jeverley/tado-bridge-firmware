@@ -1,0 +1,15 @@
+# In internal RAM: the radio's interrupt and what it calls, up to the answer to a
+# device, so that no fetch from the flash or PSRAM delays it (docs/esp32-radio.md,
+# "Answering in time").
+[mapping:devices]
+archive: libdevices.a
+entries:
+    if BRIDGE_DEVICES_CC1101 = y:
+        cc1101 (noflash)
+        cc110l (noflash)
+        radio_rx (noflash)
+        airtime (noflash)
+        cca (noflash)
+        txgate (noflash)
+    else:
+        * (default)

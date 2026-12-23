@@ -81,7 +81,7 @@ In short: back up the stock firmware, set up tanoclo and its certificates, build
 - [`docs/design.md`](docs/design.md): the design (stack, storage, self-update, server mode).
 - [`docs/hardware.md`](docs/hardware.md): IB01 hardware, pin map, SWD test points, backup.
 - [`docs/build.md`](docs/build.md): build and options.
-- [`boards/esp32s3/`](boards/esp32s3/README.md): a first step to an ESP32-S3, with no radio yet.
+- [`boards/esp32s3/`](boards/esp32s3/README.md): a first step to an ESP32-S3, run in an emulator only.
 
 ## Development
 

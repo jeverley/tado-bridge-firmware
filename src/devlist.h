@@ -51,7 +51,7 @@
  *
  * Hardware independent (tests/host/test_devlist.c): the flash through
  * src/store.h, the device list area through devlist_port_area(), no
- * logging (the radio task logs, src/radio_flash.c). */
+ * logging (the radio task logs, src/radio_devlist.c). */
 
 #include "store.h"
 

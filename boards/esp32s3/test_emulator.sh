@@ -1,8 +1,9 @@
 #!/bin/bash
 # Builds and runs this board in Espressif's emulator (QEMU): the framework's own
-# test on the ESP32-S3's processor, with a server and without, then the board
-# itself with pretend devices, started twice on the same flash. Needs ESP-IDF's
-# environment, with its qemu-xtensa tool.
+# test on the ESP32-S3's processor, with a server and without; the board itself
+# with pretend devices, started twice on the same flash; and the radio's code on a
+# pretend chip, with made-up frames on its air. Needs ESP-IDF's environment, with
+# its qemu-xtensa tool, and a C compiler for the computer.
 #   ./test_emulator.sh [build folder]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,6 +26,7 @@ build() { # <name> <project> [options]
 }
 # The computer's ports: the bridge's page, and the time server.
 page_port=12180
+radio_page_port=12181
 time_port=12123 # as in sdkconfig.emulator
 started=()
 trap 'kill "${started[@]}" 2> /dev/null' EXIT
@@ -55,14 +57,33 @@ run() { # <name> <log> <last line>
     until_line "$2" "$3"
     stop
 }
-get() { # <path> <file>: the answer with its header
-    curl --noproxy '*' -s -i --max-time 40 "http://127.0.0.1:$page_port$1" > "$out/$2"
+get() { # <path> <file> [port]: the answer with its header
+    curl --noproxy '*' -s -i --max-time 40 "http://127.0.0.1:${3:-$page_port}$1" > "$out/$2"
 }
 want() { # <log> <text>
     grep -qF -- "$2" "$out/$1" || { echo "test_emulator: $1 has no \"$2\""; fail=1; }
 }
 
-build board "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator"
+src=$here/../../src
+crypto=$here/../../vendor/mbedtls
+# The radio's partition with the records of a made-up home.
+records() { # <name>
+    local offset
+    offset=$(sed -n 's/^radio,.* \(0x[0-9a-f]*\), *0x8000$/\1/p' "$here/partitions.csv")
+    cc -std=gnu11 -Wall -Wextra -Werror -DRADIO_TX_ALLOWED=0 -DRADIO_NET_CHANNEL=16 \
+        -DRADIO_ALLOW_CH26=0 -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
+        -I"$src" -I"$crypto/include" -I"$here/../../tests/host" \
+        "$here/devices/radio/pretend_records.c" "$src/store.c" "$crypto/library/platform_util.c" \
+        -o "$out/pretend_records" \
+        && "$out/pretend_records" "$out/records.bin" \
+        && dd if="$out/records.bin" of="$out/$1.flash.bin" bs=4096 seek=$((offset / 4096)) \
+            conv=notrunc status=none \
+        || { echo "test_emulator: no records for $1"; exit 1; }
+}
+
+build board "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_devices"
+build radio "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_chip"
+records radio
 for c in 0 1; do
     build "framework_$c" "$here/framework_test" -DCOORDINATOR=$c
 done
@@ -70,7 +91,13 @@ done
 for c in 0 1; do
     run "framework_$c" "framework_$c.log" 'framework_test: ' &
 done
-framework_runs=$(jobs -p)
+{
+    start radio radio.log -nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$radio_page_port-:80"
+    until_line radio.log 'air: all is received'
+    get / radio_page.txt $radio_page_port
+    stop
+} &
+side_runs=$(jobs -p)
 python3 "$here/emulator_time.py" $time_port > "$out/time.log" 2>&1 &
 started+=("$!")
 net=(-nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$page_port-:80")
@@ -90,7 +117,7 @@ start board second.log "${net[@]}"
 until_line second.log 'all is set'
 stop
 # shellcheck disable=SC2086
-wait $framework_runs
+wait $side_runs
 for c in 0 1; do
     want "framework_$c.log" "framework_test: passed"
 done
@@ -107,9 +134,19 @@ want page.txt "Schedules: running"
 want page.txt "3: valve, zone 1"
 want after.txt "3: valve, zone 1"
 want other.txt "HTTP/1.1 404"
+# Three frames of ours, of them one twice, one spoilt, one for another bridge, one
+# with another key. Nothing may be sent.
+want radio.log "link: identity set"
+want radio.log "radio: RX on channel 16 (866324156 Hz), PATABLE"
+want radio.log "switched off (receive-only image)"
+want radio.log "air: taken 2, again 1, bad crc 1, not for us 1, wrong key 1, bytes lost 0"
+want radio.log "wake train seq 04: 10 frames (10 crc ok)"
+want radio.log "air: pairing refused 1"
+want radio.log "air: transmit commands 0, bytes to send 0, misuse 0"
+want radio_page.txt "0: valve, zone 1"
 want second.log "kept from the last run: value yes, schedule yes, zone yes"
-for log in first.log second.log; do
-    want $log "all is set"
+for log in first.log second.log radio.log; do
+    [ $log = radio.log ] || want $log "all is set"
     if grep -E 'Guru Meditation|abort\(\)|task_wdt|no usable partition' "$out/$log"; then
         fail=1
     fi

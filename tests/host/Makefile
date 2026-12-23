@@ -163,13 +163,13 @@ test_freqoff_SRCS := freqoff.c
 # The rolling one-hour airtime budget (src/airtime.h).
 test_airtime_SRCS := airtime.c
 # The radio driver's transmit functions against a simulated chip
-# (cc110l_model.h). Both programs include src/cc110l.c themselves:
+# (cc110l_model.h cc110l_chip.h). Both programs include src/cc110l.c themselves:
 # test_cc110l as the default firmware builds it, transmitter on;
 # test_cc110l_off as a receive-only build (RADIO_TX_ALLOWED=0) does.
 test_cc110l_SRCS := txgate.c mac.c ccm.c airtime.c cca.c
-test_cc110l_DEPS := $(SRC)/cc110l.c cc110l_model.h
+test_cc110l_DEPS := $(SRC)/cc110l.c cc110l_model.h cc110l_chip.h
 test_cc110l_off_SRCS := txgate.c mac.c ccm.c airtime.c cca.c
-test_cc110l_off_DEPS := $(SRC)/cc110l.c cc110l_model.h
+test_cc110l_off_DEPS := $(SRC)/cc110l.c cc110l_model.h cc110l_chip.h
 
 # The firmware's transmitter switch (cmake option RADIO_TX_ALLOWED, default
 # ON): every program and the sources it links are compiled with the value
@@ -226,11 +226,11 @@ test_link_psa_SRCS := $(test_link_SRCS)
 test_link_psa_PSA := 1
 # The coordinator's port as the firmware builds it (#90): src/radio_csl.c
 # with the coordinator, against a model of the driver (drv_model.h) and the
-# stand-ins of shim/ for the kernel and libopencm3 headers it includes.
+# stand-ins of shim/ for the kernel and the pins.
 # Its C is built for the target without -Wconversion (cmake/CMakeLists.txt
 # adds it for C++ only), so not here either: test_<name>_CFLAGS.
 test_radio_csl_SRCS := radio_csl.c csl.c cca.c anchor_err.c txgate.c mac.c ccm.c
-test_radio_csl_DEPS := shim/FreeRTOS.h shim/task.h shim/libopencm3/stm32/gpio.h
+test_radio_csl_DEPS := shim/FreeRTOS.h shim/task.h shim/radio_pins.h
 test_radio_csl_CFLAGS := -Ishim -Wno-conversion
 test_radio_csl_psa_MAIN := test_radio_csl.c
 test_radio_csl_psa_SRCS := $(test_radio_csl_SRCS)
@@ -343,10 +343,11 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
+	$(OUT)/test_msgq || fail=1; \
 	for t in $(SESSION_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_model || fail=1; \
 	$(OUT)/test_exchange || fail=1; \
@@ -430,7 +431,7 @@ $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h
 # the framework (_1) and without it (_0).
 SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server/report.c \
     server/config_get.c server/bridge_cmd.c server/cloud_guard.c \
-    server/joiner_report.c server/pair_request.c board/core.c board/image_report.c \
+    server/joiner_report.c server/pair_request.c board/core.c board/devices.c board/image_report.c \
     pair_found.c pair_remote.c relay.c lowpan.c mac.c store.c) \
     $(addprefix $(FW)/core/,coap.c relay.c manage.c members.c uplink_hold.c)
 $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/board/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
@@ -625,6 +626,11 @@ $(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/
 	    -ffunction-sections -fdata-sections -Wl,--gc-sections \
 	    -Wl,--unresolved-symbols=ignore-in-object-files $< $(HK_ACC_SRCS) \
 	    $(addprefix $(HK_PATCHED)/,$(HK_EVENTS_ADK)) $(HK_ADK)/External/HTTP/util_http_reader.c -o $@
+
+# The queue between two tasks that run at once: the thread sanitizer, which
+# excludes the address one.
+$(OUT)/test_msgq: test_msgq.c test.h $(SRC)/msgq.c $(SRC)/msgq.h | $(OUT)
+	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=thread -pthread -I. -I$(SRC) $< $(SRC)/msgq.c -o $@
 
 .SECONDEXPANSION:
 $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h) $(FRAMEWORK_HDRS) $(AES_OBJS) | $(OUT)

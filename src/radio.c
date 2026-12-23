@@ -79,9 +79,11 @@
  *     health check and the TX-state watch.
  *   - src/radio_csl.c: the coordinator's radio (src/csl.h "Port"):
  *     sending, listen before transmit, transaction reports.
+ *   - src/radio_devlist.c: the device list record (#61).
  *   - src/radio_flash.c: flash work and update operations: the flash check,
  *     the factory reset, the update's operations (#24), the config ETag
  *     record (#59), and the receiver served from inside flash work (#22).
+ *     The IB01's: another board has its own.
  *   - src/radio_pair.c: pairing: the beacon answer and the pairing window.
  *   - src/radio_rx.c: receive: the GDO interrupts, the RX FIFO pump, the
  *     Enhanced ACK's task side, complete frames, the in-packet FREQEST
@@ -90,13 +92,6 @@
 
 #include "radio_internal.h"
 
-#if BRIDGE_MODEL
-#include "bridge_network.h"
-#define BRIDGE_DUE(now) bridge_flash_is_due((uint32_t)(now))
-#else
-#define BRIDGE_DUE(now) false
-#endif
-
 #include "airtime.h"
 #include "anchor_err.h"
 #include "cc110l.h"
@@ -104,20 +99,16 @@
 #include "devlist.h"
 #include "extui.h"
 #include "freqoff.h"
-#include "handoff.h"
 #include "identity.h"
 #include "link.h"
 #include "log.h"
 #include "mac.h"
 #include "minute_slots.h"
-#include "mx25r.h"
 #include "network.h"
 #include "pair.h"
 #include "pair_led.h"
 #include "pair_remote.h"
 #include "rng.h"
-#include "server/etag.h"
-#include "server/server_cfg.h"
 #include "spi1.h"
 #include "timebase.h"
 #include "txkind.h"
@@ -133,6 +124,12 @@
 #include "board.h"
 
 TaskHandle_t radio_self;
+bool         flash_ready;   /* flash_boot() succeeded: the records may be read and written */
+bool         radio_running; /* bring-up done, the task loop runs */
+
+bool radio_up(void) {
+    return radio_running && gdo_irq_on && cc110l_cal_ok();
+}
 
 void radio_request_flash_check(void) {
     if (radio_self) {
@@ -267,26 +264,11 @@ static void minute_step(unsigned step) {
             (unsigned long)snap.spi_err,
             (unsigned long)snap.status_glitch,
             (unsigned long)snap.storm);
-        LOG("flash: 60 s: JEDEC ID ok %lu, mismatch %lu (%lu during a frame); total frames %lu, "
-            "flash mismatches %lu",
-            (unsigned long)snap.flash_ok,
-            (unsigned long)snap.flash_bad,
-            (unsigned long)snap.flash_in_frame,
-            (unsigned long)radio_total.frames,
-            (unsigned long)radio_total.flash_bad);
+    }
+    if (step <= 1) {
+        flash_minute_log(&snap, step);
     }
     if (step == 1) {
-        const struct mx25r_stats *fs = mx25r_stats();
-        LOG("flash: 60 s: radio served %lu times during flash work, frames %lu, acks %lu",
-            (unsigned long)snap.flash_serve,
-            (unsigned long)snap.flash_frames,
-            (unsigned long)snap.flash_acks);
-        LOG("flash: totals: cycles %lu (longest %lu us), held %lu (longest %lu us, gave up %lu)",
-            (unsigned long)fs->cycles,
-            (unsigned long)fs->cycle_max,
-            (unsigned long)fs->held,
-            (unsigned long)fs->held_max,
-            (unsigned long)fs->gave_up);
         LOG("radio: 60 s: freqest in packet %lu, none %lu (stale sample dropped %lu), sync rssi "
             "differs %lu; our network %lu frames, mean %+ld Hz (%d..%d)",
             (unsigned long)snap.fe_pkt,
@@ -585,7 +567,7 @@ static bool quiet(void) {
  * sector erase (up to 240 ms) then pushed a short train's start 72 ms late
  * on the bench. Nothing but csl_step() sets a transaction up, so the
  * coordinator stays idle for the whole of the work. */
-static bool flash_quiet(void) {
+bool flash_quiet(void) {
     return !packet_arriving() && csl_idle();
 }
 
@@ -644,20 +626,12 @@ void radio_task_run(void) {
     watchdog_checkin(WDG_RADIO);
     bool flash_ok = flash_boot();
     flash_ready   = flash_ok;
-    /* The server record (#93): before identity_boot() publishes its
-     * verdict, which the net task and the session wait for, so both see
-     * this one too (server/server_cfg.h). Reads only. */
-    server_cfg_boot(flash_ok);
+    /* Before identity_boot() publishes its verdict, which the net task waits
+     * for. Reads only. */
+    flash_records_boot(flash_ok);
     /* Before the link, before the session may authenticate (#21) and before
      * the net task sets the Ethernet MAC (#39, src/net.c mac_choose()). */
     identity_boot(flash_ok);
-    /* Before the session's first GET d/<IB>/config (#59), which waits for
-     * etag_ready(). Reads only. */
-    etag_flash_boot(flash_ok);
-#if BRIDGE_MODEL
-    /* The net task waits for it (bridge_kvs_is_ready()). Reads only. */
-    bridge_flash_boot(flash_ok);
-#endif
     /* Before network_boot(), which binds it to the network (#61). Reads
      * only. */
     devlist_flash_boot(flash_ok, (uint32_t)xTaskGetTickCount());
@@ -804,9 +778,8 @@ void radio_task_run(void) {
          * write is due (src/devlist.h, fw-reviewer L1 of #61). */
         bool pairing = link_pair_engaged((uint32_t)now);
         csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
-                 || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
-                 || BRIDGE_DUE(now));
+                 || network_service_due((uint32_t)now) || flash_records_due((uint32_t)now)
+                 || devlist_due((uint32_t)now, pairing));
         if (flash_due && flash_quiet()) {
             flash_due = false;
             flash_check();
@@ -832,24 +805,13 @@ void radio_task_run(void) {
         if (flash_quiet()) {
             network_service((uint32_t)now); /* writes only if network_service_due() */
         }
-        if (handoff_pending() && flash_quiet()) {
-            update_op_run();
-        }
-        if (etag_due((uint32_t)now) && flash_quiet()) {
-            etag_flash_run((uint32_t)now);
-        }
+        flash_records_run((uint32_t)now);
         if (devlist_due((uint32_t)now, pairing) && flash_quiet()) {
             devlist_flash_run((uint32_t)now, pairing);
         }
-#if BRIDGE_MODEL
-        if (bridge_flash_is_due((uint32_t)now) && flash_quiet()) {
-            bridge_flash_run((uint32_t)now);
-        }
-#endif
         csl_hold(reset_due || LOCAL_RESET_DUE || pair_due || pair_remote_pending()
-                 || network_service_due((uint32_t)now) || handoff_pending()
-                 || etag_due((uint32_t)now) || devlist_due((uint32_t)now, pairing)
-                 || BRIDGE_DUE(now));
+                 || network_service_due((uint32_t)now) || flash_records_due((uint32_t)now)
+                 || devlist_due((uint32_t)now, pairing));
         if (quiet()) {
             if ((int32_t)(now - next_health) >= 0) {
                 next_health = now + pdMS_TO_TICKS(HEALTH_PERIOD_MS);

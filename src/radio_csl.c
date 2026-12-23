@@ -17,13 +17,12 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#include <libopencm3/stm32/gpio.h>
-
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
 #include "board.h"
+#include "radio_pins.h"
 
 /* --- The coordinator's radio (src/csl.h "Port") ------------------------------- */
 uint64_t csl_port_now(void) {
@@ -204,7 +203,7 @@ bool send_frame(const uint8_t *frame,
      * its rendezvous count would be 2 ms old when it goes out. */
     cc110l_tx_done();
     COUNT(tx_frames);
-    if (gpio_get(GPIOA, BOARD_GDO0_PIN)) {
+    if (radio_gdo0_is_high()) {
         /* A sync word already: its edge went to tx_wait_tick(), which
          * drops the edges of our own frame. Pump every tick as for any
          * other packet. */

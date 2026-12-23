@@ -1,5 +1,5 @@
 /* What the framework's model of the home needs of the board, but for the storage
- * (storage.c) and the devices (no_radio.c). */
+ * (storage.c) and the devices (devices/). */
 #include "board_interface.h"
 
 #include "esp_random.h"
