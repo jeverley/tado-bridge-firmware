@@ -197,13 +197,14 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
 | `zone_config_measuring_set` | Chooses the measuring device |
 | `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
+| `bridge_device_remove_effects_get` | What removing a device does beside it |
 | `bridge_device_remove` | Takes a device out of the home ("Removing a device") |
 
 - **Refused until known.** An edit is refused, and all devices keep what they have, while the offset of a device it reaches is not known, or anything in the thermostat's document ("Adopting a network").
 - **The wall thermostat that drives the boiler** has a record for every zone, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit reaches it, and the boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
 - **Not with a wireless receiver, nor with a second wall thermostat that only measures.** No repo has a capture of their documents, so every edit is refused. **The live home has a receiver.** What it is sent must be heard first ("The wireless receiver").
 - **Each zone needs exactly one measuring device** (role bit 3). With none, the valves fall back to their own sensors, and no device moves the role by itself (`:1680-1685`, `:1819-1832`) **[D]**. The bridge chooses again when that device leaves.
-- **The device that measures stays the one that does** until it leaves or the owner chooses another, and then the first device takes over. The cloud does the same (`:1695`) **[D]**. A wireless sensor that joins is only a member, and its readings do nothing for the zone until it is chosen.
+- **The device that measures stays the one that does** until it leaves or the owner chooses another. The cloud keeps it too when another device joins (`:1692-1695`) **[D]**. When it leaves, the first device takes over here. What the cloud does then was never captured (`:1709-1710`); the app says nothing of it, and lets the owner choose another. A wireless sensor that joins is only a member, and its readings do nothing for the zone until it is chosen.
 - **Who gets a document:** every device of an edited zone from then on, the thermostat that drives the boiler, and a device with none that is in a zone. All others keep hearing "unchanged".
 - **Telling them:** a valve gets a `PUT d/config` with its whole document and its tag (`015a`), as the cloud writes it (`:1700-1706`). The others take a document only as the answer to their own read, so they get an empty one, which makes them read (`:1748-1760`) **[D]**. One device a minute, as each valve homes its motor, and 5 times at most. After that its own hourly look finds the change. So an edit of a zone with four valves takes about four minutes.
 - **In between** a moved device still reports as its old zone's. Those reports do not move it back in the model.
@@ -218,16 +219,24 @@ The documents follow freedo's builders, and the host test compares them with its
 
 ### Removing a device
 
-Built and host-tested 2026-12-23 **[V host]**. `bridge_device_remove()` also works for a device that is broken or never said what it is. Two are refused:
+Built and host-tested 2026-12-23 **[V host]**. Any device can be removed, also one that is broken or never said what it is. As in the tado app **[D]**, the owner hears what follows and decides. `bridge_device_remove_effects_get()` says it:
 
-- **The wall thermostat that drives the boiler.** The bridge learns which one that is from the documents of the server before it, so it could not put another in its place, nor the same one again. A broken one can be removed only once there is a way to replace it.
-- **A device that measures for others of its zone, while they cannot be told** ("Refused until known"). They would go on listening to it. In a home with a wireless receiver, or a second wall thermostat, that is always so.
+| Effect | When | The tado app |
+| :--- | :--- | :--- |
+| `BRIDGE_REMOVE_BOILER` | It drives the boiler, or may, while that is not known | Says that the linked rooms become independent |
+| `BRIDGE_REMOVE_HOT_WATER` | It drives the hot water, which goes with it | The same |
+| `BRIDGE_REMOVE_ZONE_EMPTY` | It is the last of its zone | Deletes the room. Here the zone stays, with its name and schedule, for the device that replaces it, until `bridge_zone_delete()` |
+| `BRIDGE_REMOVE_TOLD_LATER` | The devices that stay cannot be told yet ("Refused until known") | None. In a home with a wireless receiver it is always so |
+
+**Independent rooms.** A room with nothing that drives the boiler is usual in the tado app too: its valves open and close by themselves, and it calls no boiler for heat. So when the thermostat that drives the boiler is removed, every zone gets documents that no longer name it, not only the zone it was in. The boiler then needs something else to run it.
+
+**A wall thermostat that pairs again** can be given neither job here, to drive the boiler or only to measure, as no document for that is known. Until it is removed again, no zone can be changed.
 
 What a removal does:
 
 1. The device list marks its slot as removed, and that is written to flash at once.
 2. The framework sees the mark, forgets the device's zone, readings and offset, and chooses the zone's measuring device again if it was that one. After a power cut in between it does this at the next start. If it drove the hot water, the home has none until a device reports it again.
-3. The others of the zone get new documents. If those cannot be made yet, the bridge keeps a note of the zone, also over a restart, and tells them once they can. Until then they keep what they have.
+3. The others of the zone get new documents, or every zone if it may have driven the boiler. If those cannot be made yet, the bridge keeps a note of the zone, also over a restart, and tells them once they can. Until then they keep what they have.
 
 - **Its slot** stays its own. If it pairs again it gets that back, in no zone. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory. The accessory numbers of a slot are two, taken in turn, so a slot's third device has the number of its first.
 - **Reset the device too, with its button.** Until then it holds the network key and goes on with its last settings, and the bridge still answers it but shows nothing of it.

@@ -57,7 +57,6 @@ enum zone_config_rc {
     ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
     ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
-    ZONE_CONFIG_HEAT_SOURCE,  /* the thermostat that drives the boiler: it cannot leave */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
 
@@ -90,16 +89,15 @@ bool zone_config_document_answer(uint8_t                dev,
                                  uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
                                  size_t                *len);
 
-/* Whether the owner can remove the device. Not the thermostat that drives the
- * boiler: nothing here can put another in its place, nor itself again. Nor the
- * device that measures for others while they cannot be told of another: they
- * would go on listening to it. */
-enum zone_config_rc zone_config_device_leave_check(uint8_t dev);
+/* What follows if the owner removes the device, BRIDGE_REMOVE_* bits
+ * (bridge/include/bridge.h). ZONE_CONFIG_NO_DEVICE or _NO_NETWORK: it cannot. */
+enum zone_config_rc zone_config_remove_effects_get(uint8_t dev, uint8_t *effects);
 
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
  * bridge's documents. by_owner: the owner removed it, so they get them as
- * soon as those can be made, also after a restart. */
+ * soon as those can be made, also after a restart, and so does every zone if
+ * it may have driven the boiler. */
 void zone_config_device_drop(uint8_t dev, bool by_owner);
 
 /* After snapshot_load(). */

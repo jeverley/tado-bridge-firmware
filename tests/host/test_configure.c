@@ -31,8 +31,7 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_UNKNOWN_KIND] = BRIDGE_UNKNOWN_KIND,
                                       [ZONE_CONFIG_NOT_LEARNED]  = BRIDGE_NOT_LEARNED,
                                       [ZONE_CONFIG_OFFSET]       = BRIDGE_INVALID,
-                                      [ZONE_CONFIG_NO_NETWORK]   = BRIDGE_NO_NETWORK,
-                                      [ZONE_CONFIG_HEAT_SOURCE]  = BRIDGE_HEAT_SOURCE};
+                                      [ZONE_CONFIG_NO_NETWORK]   = BRIDGE_NO_NETWORK};
     for (unsigned i = 0; i < sizeof W / sizeof W[0]; i++) {
         CHECK_EQ(schedule_rc((enum schedule_rc)i), W[i]);
     }

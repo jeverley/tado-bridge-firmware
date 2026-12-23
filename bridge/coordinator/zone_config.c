@@ -62,7 +62,7 @@ static uint64_t bit(uint8_t dev) {
 }
 
 /* --- What the devices reported ----------------------------------------------------- */
-static uint8_t leaving = BRIDGE_DEVICE_NONE; /* zone_config_device_leave_check(): as if it had */
+static uint8_t leaving = BRIDGE_DEVICE_NONE; /* zone_config_remove_effects_get(): as if it had */
 
 static bool live(uint8_t dev, uint8_t iid[8]) {
     return dev < BRIDGE_DEVICES_MAX && dev != leaving && device_slot_iid_get(dev, iid);
@@ -154,14 +154,18 @@ enum zone_config_rc zone_config_check(void) {
 
 /* The same, and that no device of the zones an edit touches would lose its
  * offset. */
-static enum zone_config_rc editable(uint8_t zone, uint8_t other, uint8_t dev) {
-    enum zone_config_rc rc = network();
-    for (uint8_t i = 0; rc == ZONE_CONFIG_OK && i < BRIDGE_DEVICES_MAX; i++) {
+static bool offsets_known(uint8_t zone, uint8_t other, uint8_t dev) {
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         if ((i == dev || in_zone(i, zone) || in_zone(i, other)) && !offset_known(i)) {
-            rc = ZONE_CONFIG_NOT_LEARNED;
+            return false;
         }
     }
-    return rc;
+    return true;
+}
+
+static enum zone_config_rc editable(uint8_t zone, uint8_t other, uint8_t dev) {
+    const enum zone_config_rc rc = network();
+    return rc == ZONE_CONFIG_OK && !offsets_known(zone, other, dev) ? ZONE_CONFIG_NOT_LEARNED : rc;
 }
 
 /* The device that measures the zone: the one that does now, else the first.
@@ -914,10 +918,11 @@ static void look_for_gone(void) {
     lost = 0;
     /* Not made this bridge's before, as an offset is learned only from a device
      * that is not (messaging/exchange.c). */
+    const bool can = untold != 0 && network() == ZONE_CONFIG_OK;
     for (size_t k = 0; untold != 0 && k < BRIDGE_ZONES_MAX; k++) {
         const struct bridge_zone *r = bridge_zone_slot_get(k);
         if (!(untold >> k & 1u)
-            || (r->used && editable(r->zone, r->zone, BRIDGE_DEVICE_NONE) != ZONE_CONFIG_OK)) {
+            || (r->used && !(can && offsets_known(r->zone, r->zone, BRIDGE_DEVICE_NONE)))) {
             continue;
         }
         untold &= (uint16_t)~(1u << k);
@@ -928,39 +933,53 @@ static void look_for_gone(void) {
     }
 }
 
-enum zone_config_rc zone_config_device_leave_check(uint8_t dev) {
+/* Whether rooms may have it as what drives the boiler. While that is not known,
+ * a wall thermostat may be it, and so may a device that has not said its kind. */
+static bool may_drive_boiler(uint8_t dev) {
+    const uint8_t source = source_dev(), kind = bridge_device_get(dev)->kind;
+    return source == dev
+           || (source == BRIDGE_DEVICE_NONE
+               && (kind == BRIDGE_KIND_WALL || kind == BRIDGE_KIND_NONE));
+}
+
+enum zone_config_rc zone_config_remove_effects_get(uint8_t dev, uint8_t *effects) {
     uint8_t iid[8];
+    *effects = 0;
     if (!snapshot_is_checked()) {
         return ZONE_CONFIG_NO_NETWORK;
     }
     if (!live(dev, iid)) {
         return ZONE_CONFIG_NO_DEVICE;
     }
-    if (dev == bridge_system_heat_source_get()) {
-        return ZONE_CONFIG_HEAT_SOURCE;
+    const uint8_t zone   = bridge_device_get(dev)->zone;
+    const bool    boiler = may_drive_boiler(dev);
+    *effects             = (uint8_t)((boiler ? BRIDGE_REMOVE_BOILER : 0u)
+                                     | (drives_hot_water(dev) ? BRIDGE_REMOVE_HOT_WATER : 0u)
+                                     | (members(zone) == 1u ? BRIDGE_REMOVE_ZONE_EMPTY : 0u));
+    leaving              = dev;
+    for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
+        const struct bridge_zone *r = bridge_zone_slot_get(k);
+        if (r->used && members(r->zone) != 0 && (boiler || r->zone == zone)
+            && editable(r->zone, r->zone, BRIDGE_DEVICE_NONE) != ZONE_CONFIG_OK) {
+            *effects |= BRIDGE_REMOVE_TOLD_LATER;
+        }
     }
-    const uint8_t             zone = bridge_device_get(dev)->zone;
-    const struct bridge_zone *r    = bridge_zone_get(zone);
-    if (r == NULL || r->measuring != dev || members(zone) < 2u) {
-        return ZONE_CONFIG_OK;
-    }
-    leaving                      = dev;
-    const enum zone_config_rc rc = editable(zone, zone, BRIDGE_DEVICE_NONE);
-    leaving                      = BRIDGE_DEVICE_NONE;
-    return rc;
+    leaving = BRIDGE_DEVICE_NONE;
+    return ZONE_CONFIG_OK;
 }
 
 void zone_config_device_drop(uint8_t dev, bool by_owner) {
-    const uint8_t zone = bridge_device_get(dev)->zone;
+    const uint8_t zone   = bridge_device_get(dev)->zone;
+    const bool    boiler = by_owner && may_drive_boiler(dev);
     for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
         const struct bridge_zone *r = bridge_zone_slot_get(k);
-        if (!r->used || r->zone != zone) {
+        if (!r->used || (r->zone != zone && !boiler)) {
             continue;
         }
         if (by_owner && r->measuring == dev) {
-            (void)zone_measuring_set(zone, elect(zone));
+            (void)zone_measuring_set(r->zone, elect(r->zone));
         }
-        if (ours & bit(dev)) {
+        if (r->zone == zone && (ours & bit(dev))) {
             lost |= 1u << k;
         } else if (by_owner) {
             untold |= (uint16_t)(1u << k);

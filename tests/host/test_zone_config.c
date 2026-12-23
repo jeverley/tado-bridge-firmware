@@ -452,6 +452,51 @@ static void start_heated(void) {
     cloud_room_write(1, 2, 0);
 }
 
+static uint8_t effects_of(uint8_t dev) {
+    uint8_t e = 0xFF;
+    CHECK_EQ(bridge_device_remove_effects_get(dev, &e), BRIDGE_OK);
+    return e;
+}
+
+/* The owner removes the thermostat that drives the boiler, with a server's
+ * documents still: each zone goes on by itself, not only the one it was in. */
+static void test_boiler_removed(void) {
+    start_heated();
+    cloud_room_write(2, 3, 0);
+    CHECK_EQ(effects_of(4),
+             BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_HOT_WATER | BRIDGE_REMOVE_ZONE_EMPTY);
+    CHECK_EQ(zone_config_due_get(), 0);
+    zone_config_device_drop(4, true);
+    LIVE(1, 2, 3);
+    zone_config_poll(1000);
+    CHECK_EQ(zone_config_due_get(), 0x06u);
+    CHECK(role(1) == 0x0D02 && role(2) == 0x0D03);
+    w_zone(L(1), L(1));
+    CHECK(read_doc(1, "h/7654321/z/2/config", NULL));
+    DOC_IS_WANT();
+    /* With another wall thermostat nothing can be told, until that has left. */
+    start_heated();
+    LIVE(1, 2, 3, 4, 5);
+    is_new(5, "RU1234567895");
+    zone_config_device_drop(4, true);
+    LIVE(1, 2, 3, 5);
+    zone_config_poll(1000);
+    CHECK_EQ(zone_config_due_get(), 0);
+    LIVE(1, 2, 3);
+    zone_config_poll(2000);
+    CHECK_EQ(zone_config_due_get(), 0x02u);
+    /* Not known which one drives it, or what a device is: it may be that one. */
+    start();
+    LIVE(1, 2, 3, 4, 5);
+    is_new(4, "RU1234567894");
+    acts(1, "h/7/z/5/act", 1);
+    CHECK_EQ(effects_of(4), BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_TOLD_LATER);
+    CHECK_EQ(effects_of(5), BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_TOLD_LATER);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVE_ZONE_EMPTY);
+    uint8_t e = 1;
+    CHECK(bridge_device_remove_effects_get(9, &e) == BRIDGE_NO_DEVICE && e == 0);
+}
+
 static void test_wall(void) {
     static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
     start_heated();
@@ -524,9 +569,10 @@ static void test_wall(void) {
     w_heated(L(1, 4), L(1), 4);
     CHECK(read_doc(4, "h/7654321/z/1/config", NULL));
     DOC_IS_WANT();
-    /* The owner cannot remove it, but the valve that measures for it. */
-    CHECK_EQ(bridge_device_remove(4), BRIDGE_HEAT_SOURCE);
-    CHECK_EQ(bridge_device_remove(1), BRIDGE_OK);
+    /* What the owner hears before removing one. */
+    CHECK_EQ(effects_of(4), BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_HOT_WATER);
+    CHECK_EQ(effects_of(1), 0);
+    CHECK_EQ(effects_of(2), BRIDGE_REMOVE_ZONE_EMPTY);
     /* It leaves: the zones no longer name it. */
     zone_config_poll(500000);
     LIVE(1, 2, 3);
@@ -573,6 +619,8 @@ static void test_wall_refused(void) {
     CHECK_EQ(zone_config_measuring_set(5, 2), ZONE_CONFIG_WALL);
     uint8_t y = 0;
     CHECK_EQ(zone_config_create("x", &y), ZONE_CONFIG_WALL);
+    CHECK_EQ(effects_of(1), BRIDGE_REMOVE_TOLD_LATER);
+    CHECK_EQ(effects_of(5), 0);
     /* And nobody is told until it is gone. */
     zone_config_poll(1000);
     CHECK_EQ(sent.n, 0);
@@ -710,6 +758,7 @@ int main(void) {
     test_offsets_first();
     test_refused();
     test_wall();
+    test_boiler_removed();
     test_wall_refused();
     test_old_reports();
     test_tell();

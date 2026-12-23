@@ -55,6 +55,9 @@ static void device_forget(uint8_t dev, bool by_owner) {
     exchange_device_drop(dev);
     device_slot_clear(dev);
     if (drove) {
+#if BRIDGE_COORDINATOR
+        (void)schedule_clear(0);
+#endif
         exchange_hot_water_drop();
         system_hot_water_none();
     }

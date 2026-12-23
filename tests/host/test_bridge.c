@@ -692,7 +692,9 @@ static void look_at_document(uint8_t slot, const uint8_t tag[8]) {
  * as good as new for whoever gets it. */
 static void test_remove(void) {
 #if !BRIDGE_COORDINATOR
+    uint8_t e;
     CHECK_EQ(bridge_device_remove(3), BRIDGE_NOT_HERE);
+    CHECK(bridge_device_remove_effects_get(3, &e) == BRIDGE_NOT_HERE && e == 0);
 #else
     /* Three valves with a server's documents, not this bridge's. The offsets of
      * two are not known yet, so no document can be made for them. */
@@ -711,8 +713,8 @@ static void test_remove(void) {
     (void)zone_measuring_set(5, 20);
     CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
     CHECK_EQ(zone_config_due_get(), 0);
-    /* They would go on listening to the one that measures; any other can go. */
-    CHECK_EQ(bridge_device_remove(20), BRIDGE_NOT_LEARNED);
+    uint8_t e;
+    CHECK(bridge_device_remove_effects_get(22, &e) == BRIDGE_OK && e == BRIDGE_REMOVE_TOLD_LATER);
     CHECK_EQ(bridge_device_remove(22), BRIDGE_OK);
     list[22].d.removed = true;
     polls(250);
@@ -740,7 +742,17 @@ static void test_remove(void) {
     list[21].d.removed = true;
     polls(250);
 
-    /* The hot water goes with its device. */
+    /* The hot water goes with its device, and as it may drive the boiler, each
+     * zone hears that it is gone. */
+    for (uint8_t d = 30; d < 32u; d++) {
+        device(d, 0, false);
+        for (unsigned i = 0; i < 3u; i++) {
+            make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
+            (void)up(d, ms);
+        }
+        make(COAP_PUT, d == 30 ? "h/424242/z/8/act" : "h/424242/z/9/act", NULL, 0x40A0, 10, 0);
+        (void)up(d, ms);
+    }
     device(7, 0, false);
     make(COAP_PUT, "d/RU1234567890/sen", NULL, 0x012D, 2100, 0);
     (void)up(7, ms);
@@ -750,10 +762,23 @@ static void test_remove(void) {
     down(7);
     uint8_t hot;
     CHECK(bridge_hot_water_get() != NULL && bridge_system_hot_water_device_get(&hot) && hot == 7);
+    uint8_t week[5] = {0x7F, 1};
+    bridge_schedule_block_put(week + 2, 0, 500);
+    CHECK_EQ(bridge_schedule_set(0, week, sizeof week), BRIDGE_OK);
     polls(120000);
+    CHECK(bridge_device_remove_effects_get(7, &e) == BRIDGE_OK
+          && e == (BRIDGE_REMOVE_BOILER | BRIDGE_REMOVE_HOT_WATER));
+    CHECK_EQ(zone_config_due_get(), 0);
     CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
     list[7].d.removed = true;
+    polls(250);
+    CHECK_EQ(zone_config_due_get(), 3u << 30);
+    list[30].d.removed = list[31].d.removed = true;
     polls(120000);
+    uint8_t held_week[BRIDGE_SCHEDULE_MAX];
+    size_t  held_n;
+    CHECK(bridge_schedule_get(0, held_week, &held_n) != BRIDGE_OK);
+    CHECK(bridge_zone_delete(8) == BRIDGE_OK && bridge_zone_delete(9) == BRIDGE_OK);
     CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1));
     list_ready = false;
