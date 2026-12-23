@@ -112,7 +112,7 @@ void bridge_restart(void);
 
 - **Two callers at once** is what the ticket is for: only the one who asked can collect the outcome or take the request back. The first to ask is served, and the pair button keeps working as it did.
 - **A caller that goes away holds nobody up.** The core collects the outcome in its place. A pairing outcome is kept for it until two more requests have been made. `bridge_pairing_is_known()` then says that there is nothing to wait for.
-- **An update belongs to one sender** until the image is whole, the sender leaves, or it has been silent for 120 s and another one asks. What it had sent is then dropped, unless its last block is already being stored: the image is then whole and checked, and the bridge restarts into it. The firmware dropped a silent transfer after the same time already.
+- **An update belongs to one sender** until the image is whole, the sender leaves, or it has been silent for 120 s and another one asks. What it had sent is then dropped, unless its last block is already being stored. The image is checked as part of that, and the bridge restarts into it only if it passes. The firmware dropped a silent transfer after the same time already.
 - **The board still does one thing at a time.** The tickets are the core's alone, so an ESP32 provides nothing for them.
 - **The framework does not know who is asking.** Each protocol lets only signed-in users through, and each decides what it shows. HomeKit gets nothing new by this.
 - **No keys here.** Nothing in this header returns the network key or a sign-in.
@@ -185,14 +185,16 @@ With the debug probe attached, for every image, as none has run on a bridge.
 
 **Built 2026-12-23, and not run on a bridge.** The files that connect to a server are in `src/server/`. They use the framework, and never the bridge's radio, update or board code, so that the same files can serve an ESP32.
 
-**Reviewed up to `47f9fc7`**, steps 1 to 4 included. Its four low findings are fixed since: a sender that never collected its last result kept others from updating until a restart, a pairing outcome lost to later requests left the server's request open for ever, a cancelled block 0 could still start a transfer, and a comment promised too much about the last block. Nothing could cause the first two yet, as each image has one caller.
+**Reviewed up to `bb0e332`**, steps 1 to 4 and the fixes for the review's four low findings included: a sender that never collected its last result kept others from updating until a restart, a pairing outcome lost to later requests left the server's request open for ever, a cancelled block 0 could still start a transfer, and a comment promised too much about the last block. Nothing could cause the first two yet, as each image has one caller.
+
+**One low finding is open.** The 120 s of silence count from when a block was sent, not from when it was stored. A block that takes longer than that would cost its sender the turn, and the transfer would start again. It needs a second sender, which no image has, and the slowest block seen took about 11 s.
 
 | Image | Verdict |
 | :--- | :--- |
 | Default, and `BRIDGE_MODEL=1` | Safe to flash |
 | `SERVER_MODE=none` | Safe to flash, by who holds the private half of its `UPDATE_KEY`. Without it only the debug probe can update the bridge |
 | `HOMEKIT=1`, with or without a server | Safe for a supervised bench test: its heap and stacks were never measured |
-| `SERVER_MODE=tado` | Nothing found by reading. It was not built, and there is no update over the network, so for a bench test alone |
+| `SERVER_MODE=tado` | Nothing found by reading. For a bench test alone, and only once it builds and its tests pass where the certificate is. There is no update over the network |
 
 ## In short
 
