@@ -2,8 +2,8 @@
  * two storage slots (bridge/storage/kvs.h). */
 #include "storage/kvs.h"
 
+#include "board_interface.h"
 #include "bridge_internal.h"
-#include "bridge_port.h"
 
 #include <string.h>
 
@@ -75,7 +75,7 @@ static bool arena_well_formed(const uint8_t *a, size_t n) {
  * into arena only when into_arena is set. */
 static bool slot_check(unsigned s, uint32_t *seq, uint16_t *len, bool into_arena) {
     uint8_t hdr[KVS_HDR];
-    if (!port_flash_read(PORT_AREA_RECORD, s * PORT_FLASH_UNIT, hdr, sizeof hdr)) {
+    if (!board_flash_read(BOARD_AREA_RECORD, s * BOARD_FLASH_UNIT, hdr, sizeof hdr)) {
         return false;
     }
     uint16_t n = get16(hdr + 6);
@@ -83,10 +83,10 @@ static bool slot_check(unsigned s, uint32_t *seq, uint16_t *len, bool into_arena
         return false;
     }
     uint32_t c = crc_update(0xFFFFFFFFu, hdr, sizeof hdr);
-    uint8_t  buf[PORT_FLASH_XFER];
+    uint8_t  buf[BOARD_FLASH_XFER];
     for (uint32_t at = 0; at < n;) {
         size_t k = n - at < sizeof buf ? n - at : sizeof buf;
-        if (!port_flash_read(PORT_AREA_RECORD, s * PORT_FLASH_UNIT + KVS_HDR + at, buf, k)) {
+        if (!board_flash_read(BOARD_AREA_RECORD, s * BOARD_FLASH_UNIT + KVS_HDR + at, buf, k)) {
             return false;
         }
         c = crc_update(c, buf, k);
@@ -96,7 +96,7 @@ static bool slot_check(unsigned s, uint32_t *seq, uint16_t *len, bool into_arena
         at += (uint32_t)k;
     }
     uint8_t tail[4];
-    if (!port_flash_read(PORT_AREA_RECORD, s * PORT_FLASH_UNIT + KVS_HDR + n, tail, sizeof tail)
+    if (!board_flash_read(BOARD_AREA_RECORD, s * BOARD_FLASH_UNIT + KVS_HDR + n, tail, sizeof tail)
         || get32(tail) != ~c) {
         return false;
     }
@@ -159,18 +159,18 @@ bool kvs_is_due(uint32_t now_ms) {
         || (retry_ms != 0 && !passed(now_ms, failed_at, retry_ms))) {
         return false;
     }
-    port_lock();
+    board_lock();
     bool due = gen != written_gen && passed(now_ms, changed_at, KVS_SETTLE_MS);
-    port_unlock();
+    board_unlock();
     return due;
 }
 
 /* Chunked programming that never crosses a page: the record starts on a
- * sector boundary and chunks are PORT_FLASH_XFER-aligned within it. */
+ * sector boundary and chunks are BOARD_FLASH_XFER-aligned within it. */
 struct writer {
     unsigned slot;
     uint32_t at;
-    uint8_t  buf[PORT_FLASH_XFER];
+    uint8_t  buf[BOARD_FLASH_XFER];
     size_t   fill;
     uint32_t crc;
     bool     ok;
@@ -178,8 +178,8 @@ struct writer {
 
 static void w_flush(struct writer *w) {
     if (w->ok && w->fill) {
-        w->ok = port_flash_program(
-            PORT_AREA_RECORD, w->slot * PORT_FLASH_UNIT + w->at, w->buf, w->fill);
+        w->ok = board_flash_program(
+            BOARD_AREA_RECORD, w->slot * BOARD_FLASH_UNIT + w->at, w->buf, w->fill);
         w->at += (uint32_t)w->fill;
         w->fill = 0;
     }
@@ -209,22 +209,23 @@ static bool stored(uint32_t g, uint16_t n) {
     uint16_t len;
     bool     same = have_newest && slot_check(newest, &seq, &len, false) && len == n;
     for (uint32_t at = 0; at < n && same;) {
-        uint8_t buf[PORT_FLASH_XFER];
+        uint8_t buf[BOARD_FLASH_XFER];
         size_t  k = n - at < sizeof buf ? n - at : sizeof buf;
-        same = port_flash_read(PORT_AREA_RECORD, newest * PORT_FLASH_UNIT + KVS_HDR + at, buf, k);
-        port_lock();
+        same =
+            board_flash_read(BOARD_AREA_RECORD, newest * BOARD_FLASH_UNIT + KVS_HDR + at, buf, k);
+        board_lock();
         same = same && gen == g && memcmp(buf, arena + at, k) == 0;
-        port_unlock();
+        board_unlock();
         at += (uint32_t)k;
     }
     return same;
 }
 
 enum kvs_run_rc kvs_run(uint32_t now_ms, uint32_t *seq) {
-    port_lock();
+    board_lock();
     uint32_t g = gen;
     uint16_t n = used;
-    port_unlock();
+    board_unlock();
 
     unsigned target = have_newest ? 1u - newest : 0u;
     uint32_t s      = have_newest ? newest_seq + 1u : 1u;
@@ -232,22 +233,22 @@ enum kvs_run_rc kvs_run(uint32_t now_ms, uint32_t *seq) {
 
     if (stored(g, n)) { /* a change that was undone: no erase (wear) */
         *seq = newest_seq;
-        port_lock();
+        board_lock();
         written_gen = g;
-        port_unlock();
+        board_unlock();
         retry_ms = 0;
         return KVS_SAME;
     }
-    port_lock();
+    board_lock();
     const bool moved = gen != g;
-    port_unlock();
+    board_unlock();
     if (moved) {
         return KVS_CHANGED; /* before the erase, so it costs none */
     }
 
-    port_flash_open(PORT_AREA_RECORD);
+    board_flash_open(BOARD_AREA_RECORD);
     enum kvs_run_rc rc = KVS_FLASH_FAIL;
-    if (port_flash_erase(PORT_AREA_RECORD, target)) {
+    if (board_flash_erase(BOARD_AREA_RECORD, target)) {
         struct writer w = {.slot = target, .crc = 0xFFFFFFFFu, .ok = true};
         uint8_t       hdr[KVS_HDR];
         put32(hdr, KVS_MAGIC);
@@ -257,20 +258,20 @@ enum kvs_run_rc kvs_run(uint32_t now_ms, uint32_t *seq) {
         w_put(&w, hdr, sizeof hdr, true);
         bool same = true;
         for (uint32_t at = 0; at < n && w.ok && same;) {
-            uint8_t chunk[PORT_FLASH_XFER];
+            uint8_t chunk[BOARD_FLASH_XFER];
             size_t  k = n - at < sizeof chunk ? n - at : sizeof chunk;
-            port_lock();
+            board_lock();
             same = gen == g;
             memcpy(chunk, arena + at, k);
-            port_unlock();
+            board_unlock();
             if (same) {
                 w_put(&w, chunk, k, true);
                 at += (uint32_t)k;
             }
         }
-        port_lock();
+        board_lock();
         same = same && gen == g;
-        port_unlock();
+        board_unlock();
         if (!same) {
             rc = KVS_CHANGED; /* the CRC is never written: the slot stays invalid */
         } else if (w.ok) {
@@ -285,14 +286,14 @@ enum kvs_run_rc kvs_run(uint32_t now_ms, uint32_t *seq) {
                 have_newest = true;
                 newest      = target;
                 newest_seq  = s;
-                port_lock();
+                board_lock();
                 written_gen = g;
-                port_unlock();
+                board_unlock();
                 rc = KVS_WROTE;
             }
         }
     }
-    port_flash_close(PORT_AREA_RECORD);
+    board_flash_close(BOARD_AREA_RECORD);
     if (rc == KVS_FLASH_FAIL) {
         /* Each try erases a sector, so a flash that keeps failing is tried
          * ever less often. */
@@ -333,9 +334,9 @@ bool kvs_reset_finish(uint32_t now_ms) {
     if (rc != KVS_WROTE && rc != KVS_SAME) {
         return false; /* the old record stands: the reset did not happen */
     }
-    port_flash_open(PORT_AREA_RECORD);
-    bool ok = port_flash_erase(PORT_AREA_RECORD, 1u - newest);
-    port_flash_close(PORT_AREA_RECORD);
+    board_flash_open(BOARD_AREA_RECORD);
+    bool ok = board_flash_erase(BOARD_AREA_RECORD, 1u - newest);
+    board_flash_close(BOARD_AREA_RECORD);
     return ok;
 }
 
@@ -346,9 +347,9 @@ bool bridge_kvs_is_ready(void) {
 }
 
 bool kvs_is_saved(void) {
-    port_lock();
+    board_lock();
     const bool saved = flash_ok && gen == written_gen;
-    port_unlock();
+    board_unlock();
     return saved;
 }
 
@@ -379,12 +380,12 @@ static void changed(uint32_t now_ms) {
 
 static void cut(size_t at, uint32_t now_ms) {
     size_t len = ENTRY_HDR + get16(arena + at + 2);
-    port_lock();
+    board_lock();
     memmove(arena + at, arena + at + len, used - at - len);
     used = (uint16_t)(used - len);
     memset(arena + used, 0, len);
     changed(now_ms);
-    port_unlock();
+    board_unlock();
 }
 
 bool bridge_kvs_reset_is_pending(void) {
@@ -445,10 +446,10 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, ui
         if (memcmp(arena + at + ENTRY_HDR, val, len) == 0) {
             return true; /* unchanged: nothing to write */
         }
-        port_lock();
+        board_lock();
         memcpy(arena + at + ENTRY_HDR, val, len);
         changed(now_ms);
-        port_unlock();
+        board_unlock();
         return true;
     }
     size_t free_bytes = KVS_ARENA - used + (at >= 0 ? ENTRY_HDR + get16(arena + at + 2) : 0u);
@@ -458,7 +459,7 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, ui
     if (at >= 0) {
         cut((size_t)at, now_ms);
     }
-    port_lock();
+    board_lock();
     uint8_t *e = arena + used;
     e[0]       = domain;
     e[1]       = key;
@@ -468,7 +469,7 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, ui
     }
     used = (uint16_t)(used + ENTRY_HDR + len);
     changed(now_ms);
-    port_unlock();
+    board_unlock();
     return true;
 }
 

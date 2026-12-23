@@ -1,14 +1,14 @@
 /* The zones' schedules in the external flash (bridge/storage/schedule_store.h). */
 #include "storage/schedule_store.h"
 
-#include "bridge_port.h"
+#include "board_interface.h"
 
 #include "bridge_crc32.h"
 
 #include <string.h>
 
-_Static_assert(2u * SCHEDULE_STORE_SLOTS == PORT_SCHEDULES_UNITS, "two units a slot");
-_Static_assert(SCHEDULE_STORE_HDR + SCHEDULE_STORE_MAX + 4u <= PORT_FLASH_UNIT,
+_Static_assert(2u * SCHEDULE_STORE_SLOTS == BOARD_SCHEDULES_UNITS, "two units a slot");
+_Static_assert(SCHEDULE_STORE_HDR + SCHEDULE_STORE_MAX + 4u <= BOARD_FLASH_UNIT,
                "a record fits one");
 
 static struct slot {
@@ -45,16 +45,16 @@ static uint32_t get(const uint8_t *p, unsigned n) {
 /* --- Radio task ------------------------------------------------------------------- */
 /* A sector's record into rec, if it is whole; its payload's length in *n. */
 static bool load(unsigned sector, size_t *n) {
-    if (!port_flash_read(PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT, rec, SCHEDULE_STORE_HDR)
+    if (!board_flash_read(BOARD_AREA_SCHEDULES, sector * BOARD_FLASH_UNIT, rec, SCHEDULE_STORE_HDR)
         || get(rec, 4) != SCHEDULE_STORE_MAGIC || get(rec + 4, 2) != SCHEDULE_STORE_VERSION
         || get(rec + 6, 2) > SCHEDULE_STORE_MAX) {
         return false;
     }
     *n = get(rec + 6, 2);
-    return port_flash_read(PORT_AREA_SCHEDULES,
-                           sector * PORT_FLASH_UNIT + SCHEDULE_STORE_HDR,
-                           rec + SCHEDULE_STORE_HDR,
-                           *n + 4u)
+    return board_flash_read(BOARD_AREA_SCHEDULES,
+                            sector * BOARD_FLASH_UNIT + SCHEDULE_STORE_HDR,
+                            rec + SCHEDULE_STORE_HDR,
+                            *n + 4u)
            && get(rec + SCHEDULE_STORE_HDR + *n, 4) == bridge_crc32(rec, SCHEDULE_STORE_HDR + *n);
 }
 
@@ -79,10 +79,10 @@ void schedule_store_boot(bool flash_ok) {
 
 /* The sector holds rec, len bytes of it. */
 static bool same(unsigned sector, size_t len) {
-    uint8_t b[PORT_FLASH_XFER];
+    uint8_t b[BOARD_FLASH_XFER];
     for (size_t at = 0; at < len; at += sizeof b) {
         const size_t k = len - at < sizeof b ? len - at : sizeof b;
-        if (!port_flash_read(PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT + (uint32_t)at, b, k)
+        if (!board_flash_read(BOARD_AREA_SCHEDULES, sector * BOARD_FLASH_UNIT + (uint32_t)at, b, k)
             || memcmp(b, rec + at, k) != 0) {
             return false;
         }
@@ -111,15 +111,15 @@ static bool save(bool *erased) {
         return true;
     }
     seal(s->found ? s->seq + 1u : 1u);
-    port_flash_open(PORT_AREA_SCHEDULES);
+    board_flash_open(BOARD_AREA_SCHEDULES);
     *erased = true;
-    bool ok = port_flash_erase(PORT_AREA_SCHEDULES, sector);
-    for (size_t at = 0; at < len && ok; at += PORT_FLASH_XFER) {
-        const size_t k = len - at < PORT_FLASH_XFER ? len - at : PORT_FLASH_XFER;
-        ok             = port_flash_program(
-            PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT + (uint32_t)at, rec + at, k);
+    bool ok = board_flash_erase(BOARD_AREA_SCHEDULES, sector);
+    for (size_t at = 0; at < len && ok; at += BOARD_FLASH_XFER) {
+        const size_t k = len - at < BOARD_FLASH_XFER ? len - at : BOARD_FLASH_XFER;
+        ok             = board_flash_program(
+            BOARD_AREA_SCHEDULES, sector * BOARD_FLASH_UNIT + (uint32_t)at, rec + at, k);
     }
-    port_flash_close(PORT_AREA_SCHEDULES);
+    board_flash_close(BOARD_AREA_SCHEDULES);
     if (!ok || !same(sector, len)) {
         return false;
     }
@@ -147,9 +147,9 @@ bool schedule_store_run(void) {
 }
 
 static bool blank(unsigned sector) {
-    uint8_t b[PORT_FLASH_XFER];
-    for (uint32_t at = 0; at < PORT_FLASH_UNIT; at += sizeof b) {
-        if (!port_flash_read(PORT_AREA_SCHEDULES, sector * PORT_FLASH_UNIT + at, b, sizeof b)) {
+    uint8_t b[BOARD_FLASH_XFER];
+    for (uint32_t at = 0; at < BOARD_FLASH_UNIT; at += sizeof b) {
+        if (!board_flash_read(BOARD_AREA_SCHEDULES, sector * BOARD_FLASH_UNIT + at, b, sizeof b)) {
             return false;
         }
         for (size_t i = 0; i < sizeof b; i++) {
@@ -163,14 +163,14 @@ static bool blank(unsigned sector) {
 
 bool schedule_store_erase(void) {
     bool ok = flash;
-    port_flash_open(PORT_AREA_SCHEDULES);
+    board_flash_open(BOARD_AREA_SCHEDULES);
     for (unsigned i = 0; i < 2u * SCHEDULE_STORE_SLOTS && flash; i++) {
         const unsigned sector = (i & ~1u) + ((i & 1u) ^ (slots[i / 2u].newest ^ 1u));
         if (!blank(sector)) {
-            ok = port_flash_erase(PORT_AREA_SCHEDULES, sector) && blank(sector) && ok;
+            ok = board_flash_erase(BOARD_AREA_SCHEDULES, sector) && blank(sector) && ok;
         }
     }
-    port_flash_close(PORT_AREA_SCHEDULES);
+    board_flash_close(BOARD_AREA_SCHEDULES);
     return ok;
 }
 

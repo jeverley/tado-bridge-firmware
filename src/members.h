@@ -6,7 +6,7 @@
  * none (owner decision 2, 2026-12-10, for tado mode, P8.1 stage 2, #46; owner
  * decision 2026-12-10 "relay filter" for tanoclo mode too; docs/design.md
  * "Downlinks to our own network only"). Hardware independent, tested on the
- * host (tests/host/test_members.c). src/board/devices.h has the net task's
+ * host (tests/host/test_members.c). src/board/devices.c has the net task's
  * table and the check.
  *
  * A downlink for a device is relayed only if that device is one of our

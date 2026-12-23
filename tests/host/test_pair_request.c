@@ -6,6 +6,7 @@
 #include "server/pair_request.h"
 
 #include "pair.h"
+#include "pair_remote.h"
 
 #include "test.h"
 
@@ -27,11 +28,11 @@ static const uint8_t req_65535[] = {REQ_HEAD, 0x01, 0x04, 0x00, 0x00, 0xff, 0xff
  * 12 = 42 and no payload (P8.2 capture B, #55). */
 static const uint8_t ack_205[] = {0x63, 0x45, 0x7a, 0xbc, 0xa1, 0xb2, 0xc3, 0xc1, 0x2a};
 
-static enum pair_remote_rc
+static unsigned
 check_bytes(const uint8_t *b, size_t n, const char *serial, bool tx, bool *open, uint32_t *dur) {
     struct coap_msg m;
     if (!coap_parse(b, n, &m) || !pair_request_path(&m)) {
-        return PAIR_REMOTE_RC_COUNT;
+        return PAIR_REQUEST_RC_COUNT;
     }
     return pair_request_check(&m, serial, tx, open, dur);
 }
@@ -57,18 +58,18 @@ build(uint8_t *b, size_t cap, uint8_t code, const char *path, const uint8_t *p, 
 static void test_tanoclo_bytes(void) {
     bool     open = true;
     uint32_t dur  = 1;
-    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(open);
     CHECK_EQ(dur, 300);
     CHECK_EQ(pair_remote_window_ms(dur), PAIR_WINDOW_MS); /* tanoclo's 300 s: 120 s (#62) */
 
-    CHECK_EQ(check_bytes(req_0, sizeof req_0, SERIAL, true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_bytes(req_0, sizeof req_0, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(!open);
     CHECK_EQ(dur, 0);
 
     /* 65535 s: capped at the button's 120 s (#62; 10 minutes before). */
     CHECK_EQ(check_bytes(req_65535, sizeof req_65535, SERIAL, true, &open, &dur),
-             PAIR_REMOTE_FORWARD);
+             PAIR_REQUEST_FORWARD);
     CHECK(open);
     CHECK_EQ(dur, 65535);
     CHECK_EQ(pair_remote_window_ms(dur), PAIR_WINDOW_MS);
@@ -85,8 +86,8 @@ static void test_tanoclo_bytes(void) {
     struct coap_msg m;
     uint8_t         out[16];
     CHECK(coap_parse(req_300, sizeof req_300, &m));
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_OPENED), COAP_CONTENT);
-    size_t n = coap_reply(&m, pair_request_code(PAIR_REMOTE_OPENED), out, sizeof out);
+    CHECK_EQ(pair_request_code(BRIDGE_PAIRING_OPENED), COAP_CONTENT);
+    size_t n = coap_reply(&m, pair_request_code(BRIDGE_PAIRING_OPENED), out, sizeof out);
     CHECK_EQ(n, sizeof ack_205);
     CHECK_MEM(out, ack_205, sizeof ack_205);
 }
@@ -101,7 +102,7 @@ static void test_paths(void) {
 
     n = build(b, sizeof b, COAP_POST, "d/I/IB0000FT01001234567890/pair", pl, sizeof pl);
     CHECK(n && coap_parse(b, n, &m) && pair_request_path(&m));
-    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
 
     /* Not the pair path at all. */
     static const char *const not_path[] = {
@@ -135,43 +136,43 @@ static void test_paths(void) {
         n = build(b, sizeof b, COAP_POST, other[i], pl, sizeof pl);
         CHECK(n && coap_parse(b, n, &m) && pair_request_path(&m));
         open = true;
-        CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REMOTE_NOT_OURS);
+        CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_NOT_OURS);
         CHECK(!open);
     }
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_NOT_OURS), COAP_NOT_FOUND);
+    CHECK_EQ(pair_request_code(PAIR_REQUEST_NOT_OURS), COAP_NOT_FOUND);
 
     /* Our path against another identity, and without one. */
     n = build(b, sizeof b, COAP_POST, "d/I/IB0000FT01001234567890/pair", pl, sizeof pl);
     CHECK(n && coap_parse(b, n, &m));
-    CHECK_EQ(pair_request_check(&m, "IB1234567891", true, &open, &dur), PAIR_REMOTE_NOT_OURS);
-    CHECK_EQ(pair_request_check(&m, "", true, &open, &dur), PAIR_REMOTE_NOT_OURS);
-    CHECK_EQ(pair_request_check(&m, NULL, true, &open, &dur), PAIR_REMOTE_NOT_OURS);
+    CHECK_EQ(pair_request_check(&m, "IB1234567891", true, &open, &dur), PAIR_REQUEST_NOT_OURS);
+    CHECK_EQ(pair_request_check(&m, "", true, &open, &dur), PAIR_REQUEST_NOT_OURS);
+    CHECK_EQ(pair_request_check(&m, NULL, true, &open, &dur), PAIR_REQUEST_NOT_OURS);
     /* A serial without "IB" goes in whole, as tanoclo's replace(/^IB/, '') does. */
     n = build(b, sizeof b, COAP_POST, "d/I/IB0000FT0100XY12/pair", pl, sizeof pl);
     CHECK(n && coap_parse(b, n, &m));
-    CHECK_EQ(pair_request_check(&m, "XY12", true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(pair_request_check(&m, "XY12", true, &open, &dur), PAIR_REQUEST_FORWARD);
 
     /* Wrong serial goes before the method and the payload. */
     n = build(b, sizeof b, COAP_GET, "d/I/IB0000FT01001234567891/pair", NULL, 0);
     CHECK(n && coap_parse(b, n, &m));
-    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REMOTE_NOT_OURS);
+    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_NOT_OURS);
 
     /* Not a POST: 4.05. */
     static const uint8_t methods[] = {COAP_GET, COAP_PUT, COAP_CODE(0, 4)};
     for (unsigned i = 0; i < sizeof methods; i++) {
         n = build(b, sizeof b, methods[i], "d/I/IB0000FT01001234567890/pair", pl, sizeof pl);
         CHECK(n && coap_parse(b, n, &m));
-        CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REMOTE_METHOD);
+        CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_METHOD);
     }
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_METHOD), COAP_CODE(4, 5));
+    CHECK_EQ(pair_request_code(PAIR_REQUEST_METHOD), COAP_CODE(4, 5));
 }
 
-static enum pair_remote_rc check_payload(const uint8_t *p, size_t pn, bool *open, uint32_t *dur) {
+static unsigned check_payload(const uint8_t *p, size_t pn, bool *open, uint32_t *dur) {
     uint8_t         b[128];
     struct coap_msg m;
     size_t          n = build(b, sizeof b, COAP_POST, "d/I/IB0000FT01001234567890/pair", p, pn);
     if (!n || !coap_parse(b, n, &m)) {
-        return PAIR_REMOTE_RC_COUNT;
+        return PAIR_REQUEST_RC_COUNT;
     }
     return pair_request_check(&m, SERIAL, true, open, dur);
 }
@@ -182,23 +183,23 @@ static void test_payloads(void) {
 
     /* Variants that are well formed. */
     static const uint8_t only_dur[] = {0x01, 0x04, 0x00, 0x00, 0x00, 0x3c};
-    CHECK_EQ(check_payload(only_dur, sizeof only_dur, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_payload(only_dur, sizeof only_dur, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(open);
     CHECK_EQ(dur, 60);
     static const uint8_t tag2_first[] = {0x02, 0x01, 0x00, 0x01, 0x04, 0x00, 0x00, 0x00, 0x01};
-    CHECK_EQ(check_payload(tag2_first, sizeof tag2_first, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_payload(tag2_first, sizeof tag2_first, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK_EQ(dur, 1);
     static const uint8_t unknown[] = {
         0x7f, 0x00, 0x01, 0x04, 0x00, 0x00, 0x00, 0x02, 0x33, 0x03, 0xaa, 0xbb, 0xcc};
-    CHECK_EQ(check_payload(unknown, sizeof unknown, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_payload(unknown, sizeof unknown, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK_EQ(dur, 2);
     /* Upper bytes set (tanoclo never does): read as u32, the window capped. */
     static const uint8_t big[] = {0x01, 0x04, 0xff, 0xff, 0xff, 0xff};
-    CHECK_EQ(check_payload(big, sizeof big, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_payload(big, sizeof big, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK_EQ(dur, UINT32_MAX);
     CHECK(open);
     static const uint8_t close_only[] = {0x01, 0x04, 0x00, 0x00, 0x00, 0x00};
-    CHECK_EQ(check_payload(close_only, sizeof close_only, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_payload(close_only, sizeof close_only, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(!open);
 
     /* Malformed: 4.00, nothing opened. */
@@ -221,11 +222,11 @@ static void test_payloads(void) {
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         open = true;
         dur  = 7;
-        CHECK_EQ(check_payload(bad[i].b, bad[i].n, &open, &dur), PAIR_REMOTE_MALFORMED);
+        CHECK_EQ(check_payload(bad[i].b, bad[i].n, &open, &dur), PAIR_REQUEST_MALFORMED);
         CHECK(!open);
         CHECK_EQ(dur, 0);
     }
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_MALFORMED), COAP_BAD_REQUEST);
+    CHECK_EQ(pair_request_code(PAIR_REQUEST_MALFORMED), COAP_BAD_REQUEST);
 }
 
 /* The build's guard: receive-only. A close does not need it. Since #62
@@ -233,25 +234,25 @@ static void test_payloads(void) {
 static void test_build_guards(void) {
     bool     open;
     uint32_t dur;
-    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(open);
     CHECK_EQ(dur, 300);
-    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, false, &open, &dur), PAIR_REMOTE_RX_ONLY);
+    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, false, &open, &dur), BRIDGE_PAIRING_RX_ONLY);
     CHECK(!open);
     CHECK_EQ(dur, 300);
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_RX_ONLY), COAP_CODE(5, 1));
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_SELF_TARGET), COAP_CODE(5, 1));
+    CHECK_EQ(pair_request_code(BRIDGE_PAIRING_RX_ONLY), COAP_CODE(5, 1));
+    CHECK_EQ(pair_request_code(BRIDGE_PAIRING_SELF_TARGET), COAP_CODE(5, 1));
     /* Wrong serial and malformed still win over the build's guards. */
     CHECK_EQ(check_bytes(req_300, sizeof req_300, "IB1234567891", false, &open, &dur),
-             PAIR_REMOTE_NOT_OURS);
+             PAIR_REQUEST_NOT_OURS);
     static const uint8_t cut[] = {0x01, 0x04, 0x00};
     uint8_t              b[96];
     struct coap_msg      m;
     size_t n = build(b, sizeof b, COAP_POST, "d/I/IB0000FT01001234567890/pair", cut, sizeof cut);
     CHECK(n && coap_parse(b, n, &m));
-    CHECK_EQ(pair_request_check(&m, SERIAL, false, &open, &dur), PAIR_REMOTE_MALFORMED);
+    CHECK_EQ(pair_request_check(&m, SERIAL, false, &open, &dur), PAIR_REQUEST_MALFORMED);
     /* Duration 0 goes to the radio task, which closes a window if one is open. */
-    CHECK_EQ(check_bytes(req_0, sizeof req_0, SERIAL, false, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(check_bytes(req_0, sizeof req_0, SERIAL, false, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(!open);
 }
 
@@ -271,20 +272,20 @@ static void test_segment(void) {
 }
 
 static void test_codes(void) {
-    static const enum pair_remote_rc ok[] = {
-        PAIR_REMOTE_OPENED, PAIR_REMOTE_WAS_OPEN, PAIR_REMOTE_CLOSED, PAIR_REMOTE_WAS_CLOSED};
+    static const enum bridge_pairing_result ok[] = {
+        BRIDGE_PAIRING_OPENED, BRIDGE_PAIRING_WAS_OPEN, BRIDGE_PAIRING_CLOSED, BRIDGE_PAIRING_WAS_CLOSED};
     for (unsigned i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         CHECK_EQ(pair_request_code(ok[i]), COAP_CONTENT);
     }
-    for (unsigned rc = PAIR_REMOTE_SELF_TARGET; rc < PAIR_REMOTE_RC_COUNT; rc++) {
-        uint8_t c = pair_request_code((enum pair_remote_rc)rc);
+    for (unsigned rc = BRIDGE_PAIRING_SELF_TARGET; rc < BRIDGE_PAIRING_RESULT_COUNT; rc++) {
+        uint8_t c = pair_request_code(rc);
         CHECK(c == COAP_UNAVAILABLE || c == COAP_CODE(5, 1));
     }
-    for (unsigned rc = 0; rc < PAIR_REMOTE_RC_COUNT; rc++) {
-        const char *t = pair_remote_text((enum pair_remote_rc)rc);
+    for (unsigned rc = 0; rc < PAIR_REQUEST_RC_COUNT; rc++) {
+        const char *t = pair_request_text(rc);
         CHECK(t && *t && strlen(t) <= 80); /* the session's log line stays below 192 bytes */
     }
-    CHECK_EQ(pair_request_code(PAIR_REMOTE_RC_COUNT), COAP_INTERNAL);
+    CHECK_EQ(pair_request_code(PAIR_REQUEST_RC_COUNT), COAP_INTERNAL);
 }
 
 /* A key as pair_request_key_of() makes it, from made-up values. */
@@ -303,7 +304,7 @@ static void test_key(void) {
     bool                   open;
     uint32_t               dur;
     CHECK(coap_parse(req_300, sizeof req_300, &m));
-    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     pair_request_key_of(&m, dur, &a);
     CHECK_EQ(a.mid, 0x7abc);
     CHECK_EQ(a.tkl, 3);
@@ -314,7 +315,7 @@ static void test_key(void) {
     CHECK(pair_request_same(&a, &b));
     /* The close with the same Message ID and token is another request. */
     CHECK(coap_parse(req_0, sizeof req_0, &m));
-    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REMOTE_FORWARD);
+    CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     pair_request_key_of(&m, dur, &b);
     CHECK(!pair_request_same(&a, &b));
 
@@ -346,7 +347,7 @@ static void test_key(void) {
 static void test_seen(void) {
     struct pair_request_seen s;
     memset(&s, 0, sizeof s);
-    enum pair_remote_rc          rc;
+    enum bridge_pairing_result          rc;
     uint32_t                     secs;
     const struct pair_request_key op = key(0x7abc, "\x01\x02", 300);
     const struct pair_request_key cl = key(0x7abd, "\x03", 0);
@@ -354,9 +355,9 @@ static void test_seen(void) {
 
     /* A resent open gets the first answer for the lifetime, on a wrapping clock. */
     uint32_t t0 = 0xFFFFFF00u;
-    pair_request_seen_add(&s, &op, PAIR_REMOTE_OPENED, 300, t0);
+    pair_request_seen_add(&s, &op, BRIDGE_PAIRING_OPENED, 300, t0);
     CHECK(pair_request_seen_find(&s, &op, t0, &rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_OPENED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_OPENED);
     CHECK_EQ(secs, 300);
     CHECK(pair_request_seen_find(&s, &op, t0 + 185000u, &rc, &secs));
     CHECK(pair_request_seen_find(&s, &op, t0 + PAIR_REQUEST_LIFETIME_MS - 1u, &rc, &secs));
@@ -365,11 +366,11 @@ static void test_seen(void) {
 
     /* Open, close, then a late copy of the open: still the open's answer
      * (nothing reopened), the close's own copy gets the close's. */
-    pair_request_seen_add(&s, &cl, PAIR_REMOTE_CLOSED, 0, t0 + 10u);
+    pair_request_seen_add(&s, &cl, BRIDGE_PAIRING_CLOSED, 0, t0 + 10u);
     CHECK(pair_request_seen_find(&s, &op, t0 + 20u, &rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_OPENED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_OPENED);
     CHECK(pair_request_seen_find(&s, &cl, t0 + 20u, &rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_CLOSED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_CLOSED);
 
     /* fw-reviewer L2 of #40: after a restart tanoclo's IDs start at a
      * random point, so a new request may carry the ID of one in the cache.
@@ -389,9 +390,9 @@ static void test_seen(void) {
     /* Once acted on, the new request replaces the old one's entry: the old
      * one's copies ended with the server's restart. */
     const struct pair_request_key op2 = key(0x7abc, "\x09\x09", 0);
-    pair_request_seen_add(&s, &op2, PAIR_REMOTE_WAS_CLOSED, 0, t0 + 30u);
+    pair_request_seen_add(&s, &op2, BRIDGE_PAIRING_WAS_CLOSED, 0, t0 + 30u);
     CHECK(pair_request_seen_find(&s, &op2, t0 + 40u, &rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_WAS_CLOSED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_WAS_CLOSED);
     CHECK(!pair_request_seen_find(&s, &op, t0 + 40u, &rc, &secs));
     CHECK(pair_request_seen_find(&s, &cl, t0 + 40u, &rc, &secs));
     unsigned used = 0;
@@ -401,9 +402,9 @@ static void test_seen(void) {
     CHECK_EQ(used, 1);
 
     /* The same request again after its lifetime: one entry, the new outcome. */
-    pair_request_seen_add(&s, &op, PAIR_REMOTE_WAS_OPEN, 12, t0 + PAIR_REQUEST_LIFETIME_MS);
+    pair_request_seen_add(&s, &op, BRIDGE_PAIRING_WAS_OPEN, 12, t0 + PAIR_REQUEST_LIFETIME_MS);
     CHECK(pair_request_seen_find(&s, &op, t0 + PAIR_REQUEST_LIFETIME_MS, &rc, &secs));
-    CHECK_EQ(rc, PAIR_REMOTE_WAS_OPEN);
+    CHECK_EQ(rc, BRIDGE_PAIRING_WAS_OPEN);
     CHECK_EQ(secs, 12);
     used = 0;
     for (unsigned i = 0; i < PAIR_REQUEST_SEEN; i++) {
@@ -415,7 +416,7 @@ static void test_seen(void) {
     memset(&s, 0, sizeof s);
     for (unsigned i = 0; i < PAIR_REQUEST_SEEN + 2u; i++) {
         const struct pair_request_key k = key((uint16_t)(0x7000u + i), "t", 0);
-        pair_request_seen_add(&s, &k, PAIR_REMOTE_CLOSED, 0, i);
+        pair_request_seen_add(&s, &k, BRIDGE_PAIRING_CLOSED, 0, i);
     }
     for (unsigned i = 0; i < PAIR_REQUEST_SEEN + 2u; i++) {
         const struct pair_request_key k = key((uint16_t)(0x7000u + i), "t", 0);
@@ -429,7 +430,7 @@ static void test_seen(void) {
 static void test_sort(void) {
     struct pair_request_seen s;
     memset(&s, 0, sizeof s);
-    enum pair_remote_rc          rc   = PAIR_REMOTE_RC_COUNT;
+    enum bridge_pairing_result          rc   = BRIDGE_PAIRING_RESULT_COUNT;
     uint32_t                     secs = 77;
     const struct pair_request_key op   = key(0x7abc, "\x01\x02", 300);
     const struct pair_request_key cl   = key(0x7abd, "\x03", 0);
@@ -441,25 +442,25 @@ static void test_sort(void) {
     /* The close's resend 6 s later, the open still in work (not claimed
      * yet; at most PAIR_WAIT_MS): again no ACK. */
     CHECK_EQ(pair_request_sort(&s, &op, &cl, 6010, &rc, &secs), PAIR_REQUEST_WAIT);
-    CHECK_EQ(rc, PAIR_REMOTE_RC_COUNT); /* nothing to answer with */
+    CHECK_EQ(rc, BRIDGE_PAIRING_RESULT_COUNT); /* nothing to answer with */
     CHECK_EQ(secs, 77);
     /* A request with the open's ID but another token is not its copy. */
     const struct pair_request_key op_other = key(0x7abc, "\x09", 300);
     CHECK_EQ(pair_request_sort(&s, &op, &op_other, 10, &rc, &secs), PAIR_REQUEST_WAIT);
     /* The open done: the close's resend at 19 s is acted on. */
-    pair_request_seen_add(&s, &op, PAIR_REMOTE_OPENED, 300, 900);
+    pair_request_seen_add(&s, &op, BRIDGE_PAIRING_OPENED, 300, 900);
     CHECK_EQ(pair_request_sort(&s, NULL, &cl, 19010, &rc, &secs), PAIR_REQUEST_NEW);
     /* The close in work: a late copy of the open gets the open's answer
      * again, the close's copy waits for its own. */
     CHECK_EQ(pair_request_sort(&s, &cl, &op, 19020, &rc, &secs), PAIR_REQUEST_COPY_DONE);
-    CHECK_EQ(rc, PAIR_REMOTE_OPENED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_OPENED);
     CHECK_EQ(secs, 300);
     CHECK_EQ(pair_request_sort(&s, &cl, &cl, 19020, &rc, &secs), PAIR_REQUEST_COPY_IN_WORK);
-    pair_request_seen_add(&s, &cl, PAIR_REMOTE_CLOSED, 0, 19500);
+    pair_request_seen_add(&s, &cl, BRIDGE_PAIRING_CLOSED, 0, 19500);
     CHECK_EQ(pair_request_sort(&s, NULL, &cl, 45010, &rc, &secs), PAIR_REQUEST_COPY_DONE);
-    CHECK_EQ(rc, PAIR_REMOTE_CLOSED);
+    CHECK_EQ(rc, BRIDGE_PAIRING_CLOSED);
     CHECK_EQ(pair_request_sort(&s, NULL, &op, 45010, &rc, &secs), PAIR_REQUEST_COPY_DONE);
-    CHECK_EQ(rc, PAIR_REMOTE_OPENED); /* nothing reopened */
+    CHECK_EQ(rc, BRIDGE_PAIRING_OPENED); /* nothing reopened */
     CHECK_EQ(pair_request_sort(&s, NULL, &op_other, 45010, &rc, &secs), PAIR_REQUEST_NEW);
     /* After the lifetime the same key is new again. */
     CHECK_EQ(pair_request_sort(&s, NULL, &op, 900 + PAIR_REQUEST_LIFETIME_MS, &rc, &secs),

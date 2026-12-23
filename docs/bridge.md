@@ -66,9 +66,10 @@ Files, in `bridge/` with its four headers for others, and `coap.h` and `status_p
 | `bridge_configure.c` | Configuring: the coordinator's calls with no server, and "not here" beside one | The coordinator with no server, else nothing |
 | `bridge_network.h`, `.c` | What the firmware calls: a device's message, a pass, the flash's jobs, a reset. The same calls with a server and with none (`bridge-framework.md`) | The model; with no server the coordinator |
 | `bridge_server.h` | Where a server's connection plugs in; the calls are in `bridge_network.c` (`bridge-framework.md`, "A server") | |
-| `bridge_port.h` | What a board provides, 13 functions: storage, a lock, the device list, sending, random bytes, the log, the status page's facts | |
+| `board_interface.h` | What a board provides, for the framework and for a server's connection (`bridge-interfaces.md`) | |
+| `bridge_manage.h` | What a pairing request and an update can end in | |
 | `command.c` | What becomes of a command and of the schedules' writes, by `BRIDGE_SEND` and the server mode | The model; with no server the coordinator |
-| Bridge: `board/port.c`, `board/port_flash.c` | This board's side of `bridge_port.h`: the lock, the device list, random bytes and the log; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN`. Sending is in `src/server/session.c`, or `src/board/coord_port.c` with no server | FreeRTOS, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
+| Bridge: `board/model.c`, `board/storage.c` | This board's side of `board_interface.h` for the framework: the lock, the device list, random bytes and the log; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN`. Sending is in `src/board/devices.c`, and what a server's connection needs in `src/board/core.c` | FreeRTOS, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
 | `model/device.h`, `.c` | The devices: readings, battery, serial and name, with a change bit per value ("Zones and devices") | The C library, `device_slot` |
 | `model/zone.h`, `.c` | The zones and the hot water: target, mode, what a zone shows of its devices, the layout and its hash | `device` |
 | `messaging/exchange.h`, `.c` | Reads the relayed messages into the model, and sends commands as `z/s?lid=N` pushes until they are answered ("Beside a server") | The model, `coap` |
@@ -86,7 +87,7 @@ The status page is `bridge/status/status_page.c`, its text, and `src/status/stat
 
 The core (`src/net.c`, `src/server/session.c`, `src/radio.c`, `src/radio_flash.c`, the reset button) calls the framework under `BRIDGE_FRAMEWORK`. The host tests check that the portable files build with the C library and `bridge/` alone, with no FreeRTOS or libopencm3 on the include path (`tests/host/Makefile`, `framework-neutral`), and run them as a whole on a board of plain RAM (`test_bridge.c`) **[V host]**.
 
-A local protocol provides the calls in `src/local_protocol.h`, in place of `no_protocol.c`, and uses `bridge.h`. A new board implements `bridge_port.h` and calls `bridge_network.h`.
+A local protocol provides the calls in `src/local_protocol.h`, in place of `no_protocol.c`, and uses `bridge.h`. A new board implements `board_interface.h` and calls `bridge_network.h`.
 
 ## Zones and devices
 

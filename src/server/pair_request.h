@@ -25,8 +25,8 @@
  * for (device.js:357-376); a close of its own clears that timer first
  * (device.js:344). */
 
+#include "bridge_manage.h" /* enum bridge_pairing_result */
 #include "coap.h"
-#include "pair_remote.h" /* enum pair_remote_rc */
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -51,6 +51,16 @@ size_t pair_request_segment(const char *serial, char out[PAIR_REQUEST_SEGMENT_MA
 /* Uri-Path is exactly four segments d / I / <any> / pair. */
 bool pair_request_path(const struct coap_msg *m);
 
+/* What the checks below find, after the bridge's own outcomes (enum
+ * bridge_pairing_result): an outcome is one or the other. */
+enum {
+    PAIR_REQUEST_FORWARD = BRIDGE_PAIRING_RESULT_COUNT, /* for the radio (never answered as such) */
+    PAIR_REQUEST_NOT_OURS,                              /* the path names another serial */
+    PAIR_REQUEST_METHOD,                                /* not a POST */
+    PAIR_REQUEST_MALFORMED,                             /* no well-formed duration */
+    PAIR_REQUEST_RC_COUNT,
+};
+
 /* What a request on that path asks, in this order: a path for another
  * serial (the segment must be PAIR_REQUEST_PREFIX followed by serial without
  * a leading "IB", as tanoclo builds it; an empty serial matches nothing)
@@ -62,11 +72,13 @@ bool pair_request_path(const struct coap_msg *m);
  * read (also on RX_ONLY), else 0. Until #62 a build without a named
  * device answered NO_TARGET (5.01); every transmitting image can pair
  * now. */
-enum pair_remote_rc pair_request_check(
+unsigned pair_request_check(
     const struct coap_msg *m, const char *serial, bool tx_allowed, bool *open, uint32_t *dur_s);
 
 /* The answer's code to each outcome. */
-uint8_t pair_request_code(enum pair_remote_rc rc);
+uint8_t pair_request_code(unsigned rc);
+/* A short text for the log; the bridge's own outcomes as pair_remote_text(). */
+const char *pair_request_text(unsigned rc);
 
 /* --- Duplicates (RFC 7252 4.5) --------------------------------------------- */
 /* One request, as all its copies carry it: tanoclo resends the very frame
@@ -115,7 +127,7 @@ struct pair_request_seen {
 bool pair_request_seen_find(const struct pair_request_seen *s,
                             const struct pair_request_key  *k,
                             uint32_t                        now_ms,
-                            enum pair_remote_rc            *rc,
+                            enum bridge_pairing_result     *rc,
                             uint32_t                       *secs);
 /* Remember one. It replaces an entry with the same Message ID (the same
  * request after its lifetime, or a new request that reuses the ID: the old
@@ -123,7 +135,7 @@ bool pair_request_seen_find(const struct pair_request_seen *s,
  * full. */
 void pair_request_seen_add(struct pair_request_seen      *s,
                            const struct pair_request_key *k,
-                           enum pair_remote_rc            rc,
+                           enum bridge_pairing_result     rc,
                            uint32_t                       secs,
                            uint32_t                       now_ms);
 
@@ -148,7 +160,7 @@ enum pair_request_sort pair_request_sort(const struct pair_request_seen *s,
                                          const struct pair_request_key  *in_work,
                                          const struct pair_request_key  *k,
                                          uint32_t                        now_ms,
-                                         enum pair_remote_rc            *rc,
+                                         enum bridge_pairing_result     *rc,
                                          uint32_t                       *secs);
 
 #endif

@@ -7,13 +7,13 @@
 
 /* --- Order of the copies (net task only) --------------------------------------- */
 static struct {
-    struct server_port_joiner r;
-    uint32_t                  due_ms;
+    struct board_joiner r;
+    uint32_t            due_ms;
 } sec[JOINER_REPORT_SECONDS];
 static unsigned sec_first, sec_n;
 
 enum joiner_report_next joiner_report_next(uint32_t now_ms) {
-    if (sec_n < JOINER_REPORT_SECONDS && server_port_joiner_peek(NULL)) {
+    if (sec_n < JOINER_REPORT_SECONDS && board_joiner_peek(NULL)) {
         return JOINER_REPORT_NEXT_FIRST;
     }
     if (sec_n != 0u && (int32_t)(now_ms - sec[sec_first].due_ms) >= 0) {
@@ -25,15 +25,15 @@ enum joiner_report_next joiner_report_next(uint32_t now_ms) {
 void joiner_report_first_done(bool second, uint32_t due_ms) {
     if (second && sec_n < JOINER_REPORT_SECONDS) {
         unsigned i = (sec_first + sec_n) % JOINER_REPORT_SECONDS;
-        if (server_port_joiner_peek(&sec[i].r)) {
+        if (board_joiner_peek(&sec[i].r)) {
             sec[i].due_ms = due_ms;
             sec_n++;
         }
     }
-    server_port_joiner_pop();
+    board_joiner_pop();
 }
 
-bool joiner_report_second_peek(struct server_port_joiner *r) {
+bool joiner_report_second_peek(struct board_joiner *r) {
     if (sec_n == 0u) {
         return false;
     }
@@ -51,13 +51,13 @@ void joiner_report_second_done(void) {
 }
 
 /* --- The request and its answer ---------------------------------------------- */
-size_t joiner_report_build(uint8_t                         *out,
-                           size_t                           cap,
-                           uint16_t                         mid,
-                           const uint8_t                    token[JOINER_REPORT_TOKEN_LEN],
-                           const uint8_t                   *session,
-                           const char                      *serial,
-                           const struct server_port_joiner *r) {
+size_t joiner_report_build(uint8_t                   *out,
+                           size_t                     cap,
+                           uint16_t                   mid,
+                           const uint8_t              token[JOINER_REPORT_TOKEN_LEN],
+                           const uint8_t             *session,
+                           const char                *serial,
+                           const struct board_joiner *r) {
     char   seg[PAIR_REQUEST_SEGMENT_MAX];
     size_t sl = pair_request_segment(serial, seg);
     if (sl == 0u) {
@@ -72,9 +72,9 @@ size_t joiner_report_build(uint8_t                         *out,
     pl += 16u;
     if (r->has_key) {
         p[pl++] = JOINER_REPORT_TAG_KEY;
-        p[pl++] = SERVER_PORT_KEY_LEN;
-        memcpy(p + pl, r->key, SERVER_PORT_KEY_LEN);
-        pl += SERVER_PORT_KEY_LEN;
+        p[pl++] = BOARD_KEY_LEN;
+        memcpy(p + pl, r->key, BOARD_KEY_LEN);
+        pl += BOARD_KEY_LEN;
     }
     struct coap_writer w;
     coap_begin(&w, out, cap, COAP_CON, COAP_POST, mid, token, JOINER_REPORT_TOKEN_LEN);

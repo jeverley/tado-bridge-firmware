@@ -76,9 +76,9 @@ test_pair_found_SRCS := pair_found.c
 test_pair_request_SRCS := server/pair_request.c pair_remote.c ../bridge/messaging/coap.c
 # The joiner report (#41): order of the copies, request and answer bytes
 # against tanoclo's codec, retransmission schedule.
-JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_found.c ../tests/host/joiner_port.c \
+JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_remote.c pair_found.c ../tests/host/joiner_board.c \
     ../bridge/messaging/coap.c
-test_joiner_report_SRCS := $(JOINER_SRCS) pair_remote.c
+test_joiner_report_SRCS := $(JOINER_SRCS)
 # A joiner's uplinks held until its report's first copy has gone (#62
 # review L-a, L-b): with the real report queue and a model of found_poll().
 test_uplink_hold_SRCS := server/uplink_hold.c $(JOINER_SRCS)
@@ -276,8 +276,8 @@ test_cc110l_nofp_psa_PSA := 1
 test_cc110l_nofp_psa_FP := 0
 # The framework's key-value store: the module is included
 # whole by the test, so it lists only what kvs.c links against: the
-# bridge's storage port (src/board/port_flash.c) over the store's fake flash.
-test_kvs_SRCS := store.c board/port_flash.c
+# bridge's storage port (src/board/storage.c) over the store's fake flash.
+test_kvs_SRCS := store.c board/storage.c
 test_kvs_DEPS := $(FW)/storage/kvs.c $(FW)/storage/kvs.h
 test_kvs_FRAMEWORK := 1
 # S2-1 (#68): the anchor error's minute summary and its lines.
@@ -421,7 +421,7 @@ $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h
 # the framework (_1) and without it (_0).
 SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server/report.c \
     server/config_get.c server/bridge_cmd.c server/cloud_guard.c server/uplink_hold.c \
-    server/joiner_report.c server/pair_request.c board/server_port.c board/devices.c board/image_report.c \
+    server/joiner_report.c server/pair_request.c board/core.c board/devices.c board/image_report.c \
     pair_found.c pair_remote.c members.c relay.c lowpan.c mac.c store.c) \
     $(FW)/messaging/coap.c
 $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/board/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)

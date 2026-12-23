@@ -1,14 +1,14 @@
-/* The devices of the home (src/board/devices.h). */
-#include "devices.h"
+/* The devices of the home, for the net task: with a server and with none, and
+ * sending to them (bridge/include/board_interface.h). The radio task has its
+ * own table (src/link.c). */
+#include "board_interface.h"
 
 #include "devlist.h"
 #include "link.h"
 #include "log.h"
+#include "members.h"
 #include "radio.h"
 #include "relay.h"
-#if BRIDGE_FRAMEWORK
-#include "bridge_port.h"
-#endif
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -16,6 +16,7 @@
 #include <string.h>
 
 _Static_assert(MEMBERS_MAX == RELAY_PEERS, "as many members as the relay's devices");
+_Static_assert(BOARD_SEND_MAX == RELAY_COAP_MAX, "the longest message to a device");
 static struct members table;
 
 /* The devices of the device list (#61) are members from the start: once, as
@@ -45,29 +46,18 @@ static void load(uint32_t now_ms) {
         n);
 }
 
-struct members *devices(uint32_t now_ms) {
-    load(now_ms);
+struct members *board_devices_heard(void) {
+    load((uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS);
     return &table;
 }
 
-bool devices_message_send(const uint8_t  ipv6[16],
-                          uint16_t       udp_port,
-                          const uint8_t *coap,
-                          size_t         len) {
-    if (!members_has(devices((uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS), ipv6)) {
+bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
+    uint8_t ipv6[16] = {0xFE, 0x80};
+    memcpy(ipv6 + 8, iid, 8);
+    if (!members_has(board_devices_heard(), ipv6)) {
         return false;
     }
     bool queued = link_message_put(ipv6, udp_port, coap, len);
     radio_notify_link();
     return queued;
 }
-
-#if BRIDGE_FRAMEWORK
-/* The framework's message to a device, its own or the server's
- * (bridge/include/bridge_port.h). */
-bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
-    uint8_t ipv6[16] = {0xFE, 0x80};
-    memcpy(ipv6 + 8, iid, 8);
-    return devices_message_send(ipv6, udp_port, coap, len);
-}
-#endif

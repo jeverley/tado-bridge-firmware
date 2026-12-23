@@ -1,13 +1,13 @@
 # The bridge framework, for this firmware and an ESP32
 
-Design, 2026-12-22. Steps 1 and 2 are built: the port and the calls below are in the code, and the files are in `bridge/` ("Steps"). The aim is one copy of the bridge framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `bridge.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
+Design, 2026-12-22. Steps 1 and 2 are built: what the board provides and the calls below are in the code, and the files are in `bridge/` ("Steps"). The aim is one copy of the bridge framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `bridge.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. Statements about our own code were read from the code on the day above.
 
 ## In short
 
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
-- A board provides 13 functions in one header. Before step 1 the same files asked for 33, in 8 headers.
+- A board provides 13 functions to the framework, in one header, `board_interface.h`, which also has the 20 more that a server's connection needs (`bridge-interfaces.md`). Before step 1 the same files asked for 33, in 8 headers.
 - A board calls the framework through one header as well, in the same way with a server and without.
 - A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
@@ -21,7 +21,7 @@ flowchart TB
     C["Coordinator: what is decided"]
     K["Storage: what is kept"]
     ST["Status page text"]
-    PORT["bridge_port.h"]
+    BI["board_interface.h"]
   end
   subgraph bridge["Bridge firmware"]
     B1["HomeKit with Apple's ADK"]
@@ -41,10 +41,10 @@ flowchart TB
   G --> M
   K --> M
   ST --> P
-  G --> PORT
-  K --> PORT
-  PORT -. "provided by" .-> B2
-  PORT -. "provided by" .-> E2
+  G --> BI
+  K --> BI
+  BI -. "provided by" .-> B2
+  BI -. "provided by" .-> E2
 ```
 
 ## Folder layout
@@ -57,7 +57,8 @@ bridge/
     bridge.h            what HomeKit, Matter or a page uses
     bridge_network.h    what the firmware calls
     bridge_server.h     where a server's connection plugs in
-    bridge_port.h       what the board provides
+    board_interface.h   what the board provides
+    bridge_manage.h     what pairing and updates can end in
     status_page.h       the page's text, for the board to serve
     coap.h              the CoAP codec, which the firmware uses too
   bridge_network.c, command.c, bridge.c, bridge_configure.c, bridge_internal.h, bridge_crc32.h
@@ -97,7 +98,7 @@ These are the project's own rules [I]:
 | Prefix | Who | Example |
 | :--- | :--- | :--- |
 | `bridge_` | A protocol calls it (`bridge.h`), a server's connection (`bridge_server.h`), or the firmware (`bridge_network.h`). What all of the framework's files share has it too (`bridge_internal.h`) | `bridge_zone_get()`, `bridge_uplink_receive()` |
-| `port_` | The board provides it (`bridge_port.h`) | `port_message_send()` |
+| `board_` | The board provides it (`board_interface.h`). The firmware's own `src/board.h`, for pins and lights, has the prefix too | `board_message_send()` |
 | The file's name | The framework's own files call it | `device_battery_set()` |
 
 - "The bridge framework" is this code. "The bridge" is the box.
@@ -128,49 +129,49 @@ The left column is the code before step 1.
 
 ## What a board provides
 
-The whole of `bridge/include/bridge_port.h`, comments shortened:
+What the framework uses of `bridge/include/board_interface.h`, comments shortened:
 
 ```c
 /* --- Storage: raw flash, in erase units of 4096 bytes ------------------------ */
-enum port_area {
-    PORT_AREA_RECORD,    /* 2 units */
-    PORT_AREA_SCHEDULES, /* 34 units: two for each of 16 zones and the hot water */
+enum board_area {
+    BOARD_AREA_RECORD,    /* 2 units */
+    BOARD_AREA_SCHEDULES, /* 34 units: two for each of 16 zones and the hot water */
 };
 /* open() comes before an erase or a program, close() after. A program is at most
  * 64 bytes, on a multiple of 64. An erased byte reads 0xFF. */
-void port_flash_open(enum port_area a);
-void port_flash_close(enum port_area a);
-bool port_flash_read(enum port_area a, uint32_t off, uint8_t *dst, size_t n);
-bool port_flash_program(enum port_area a, uint32_t off, const uint8_t *src, size_t n);
-bool port_flash_erase(enum port_area a, unsigned unit);
+void board_flash_open(enum board_area a);
+void board_flash_close(enum board_area a);
+bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n);
+bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, size_t n);
+bool board_flash_erase(enum board_area a, unsigned unit);
 
 /* --- Tasks: around copies of a few microseconds. Never nested ------------------ */
-void port_lock(void);
-void port_unlock(void);
+void board_lock(void);
+void board_unlock(void);
 
 /* --- The device list: slot 0 to 63, kept over a restart ---------------------- */
-struct port_device {
+struct board_device {
     uint8_t iid[8];    /* the device's address in the network */
     uint8_t serial[8]; /* packed; all 0 if not known */
     bool    removed;   /* it has left the home */
     bool    gen;       /* flips each time the slot goes to another device */
 };
 /* False if the slot is empty, or could not be read just now. */
-bool port_device_get(unsigned slot, struct port_device *out);
+bool board_device_get(unsigned slot, struct board_device *out);
 /* The device named its serial. It may be kept later, or dropped if the slot has
  * gone to another device: the framework gives it again. */
-void port_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
+void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
 
 /* --- Radio ------------------------------------------------------------------- */
 /* Queues a CoAP message. Sends only to a device of our own network, and says
  * false otherwise, or if the queue is full. */
-#define PORT_SEND_MAX 1232u /* the longest */
-bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len);
-void port_random_get(uint8_t *out, size_t n); /* cryptographic quality */
+#define BOARD_SEND_MAX 1232u /* the longest */
+bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len);
+void board_random_get(uint8_t *out, size_t n); /* cryptographic quality */
 
 /* --- For people -------------------------------------------------------------- */
-void port_log_write(const char *line); /* no serial, key or home number is in it */
-void port_image_get(struct status_page_image *out); /* build, server, uptime */
+void board_log_write(const char *line); /* no serial, key or home number is in it */
+void board_image_get(struct status_page_image *out); /* build, server, uptime */
 ```
 
 How the 33 become 13:
@@ -182,7 +183,7 @@ How the 33 become 13:
 | Slot, address, serial (read, set) and generations (read, set) | 6 | 2: the framework finds slots and compares generations itself |
 | `zone_model_port_command`, `coord_schedule_port_write` | 2 | None: both only choose between functions of the framework |
 | `zone_feed_port_send`, `_random` | 2 | 2 |
-| `zone_feed_port_offline`, a log line | 1 | 1, `port_log_write`, which also takes the other log lines |
+| `zone_feed_port_offline`, a log line | 1 | 1, `board_log_write`, which also takes the other log lines |
 | `status_page_port_image` | 1 | 1 |
 | `coord_update_port_*` | 9 | None: updates stay in the firmware |
 
@@ -192,7 +193,7 @@ How the 33 become 13:
 /* --- One task, "the framework's" (net on the bridge) --------------------------- */
 void bridge_boot(void); /* once bridge_flash_boot() has run */
 /* A device's message. It answers one of the framework's own, or goes on to the
- * server, or with none is answered through port_message_send(). False if the
+ * server, or with none is answered through board_message_send(). False if the
  * server cannot take it now: give it again. */
 bool bridge_uplink_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms);
 /* What a zone's owner pushes to the rest of its zone. */
@@ -239,7 +240,7 @@ flowchart TB
   HK["HomeKit, Matter, a server of the owner's"] -->|"bridge.h: read, command, configure"| B
   SV["Connection to tado or tanoclo"] <-->|"bridge_server.h: the devices' own messages"| B
   B["Bridge framework: model, messaging, coordinator, storage"]
-  B <-->|"bridge_network.h, bridge_port.h"| N["Board: radio, flash, network"]
+  B <-->|"bridge_network.h, board_interface.h"| N["Board: radio, flash, network"]
 ```
 
 The whole of `bridge/include/bridge_server.h`, comments shortened:
@@ -257,7 +258,7 @@ bool bridge_server_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint
 
 - **The bytes stay as they are.** The framework understands only part of the messages, so ones built from the model would lose the rest. The UDP port goes along, as a request goes to the port the server names. A server of the owner's own can use `bridge.h`, as HomeKit does.
 - **What stays outside.** On this bridge `src/server/session.c`, `src/server/tls.c` and `src/server/ws.c` sign in, encrypt, and answer what the server asks of the bridge itself. The session also still decides which devices are the home's, holds back a joiner's messages until it is reported, and in tado mode refuses firmware.
-- **The connection has a folder of its own**, `src/server/`, since 2026-12-23: signing in, TLS, WebSocket, the bridge's own requests and reports, and what the server asks of the bridge. It reaches the bridge's radio, updates and board only through `server_port.h`, which `tests/host/check_layers.sh` checks and [`server-port.md`](server-port.md) describes (the pairing window, new devices, updates, which devices are the home's), so the folder can become `servers/` below once its other ties are gone.
+- **The connection has a folder of its own**, `src/server/`, since 2026-12-23: signing in, TLS, WebSocket, the bridge's own requests and reports, and what the server asks of the bridge. It reaches the bridge's radio, updates and board only through `board_interface.h`, which `tests/host/check_layers.sh` checks and [`bridge-interfaces.md`](bridge-interfaces.md) describes (the pairing window, new devices, updates, which devices are the home's), so the folder can become `servers/` below once its other ties are gone.
 - **The default image** has no framework and keeps the relay it had, so there is always a known version to go back to. It is the same size as before.
 - **What is checked.** `test_bridge` passes 4,000 messages each way, of any bytes and every length up to the longest. `test_link` compares the datagrams on air with those of the server's whole frame, and `test_ws_send` the bytes to the server. `test_session` runs the session itself against a scripted server.
 - **Only without the coordinator, so far.** An image has a server or the coordinator. Choosing while running needs both in one image, so it suits an ESP32 better than the 448 KB here.

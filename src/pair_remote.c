@@ -9,29 +9,26 @@ uint32_t pair_remote_window_ms(uint32_t dur_s) {
     return dur_s < PAIR_WINDOW_MS / 1000u ? dur_s * 1000u : PAIR_WINDOW_MS;
 }
 
-static const char *const texts[PAIR_REMOTE_RC_COUNT] = {
-    [PAIR_REMOTE_FORWARD]     = "for the radio task",
-    [PAIR_REMOTE_OPENED]      = "window opened",
-    [PAIR_REMOTE_WAS_OPEN]    = "window already open, left as it is",
-    [PAIR_REMOTE_CLOSED]      = "window closed",
-    [PAIR_REMOTE_WAS_CLOSED]  = "no window was open",
-    [PAIR_REMOTE_NOT_OURS]    = "the path names another bridge's serial",
-    [PAIR_REMOTE_METHOD]      = "not a POST",
-    [PAIR_REMOTE_MALFORMED]   = "malformed payload (one TLV 0x01 of 4 bytes, the duration, needed)",
-    [PAIR_REMOTE_RX_ONLY]     = "receive-only image (RADIO_TX_ALLOWED 0)",
-    [PAIR_REMOTE_SELF_TARGET] = "PAIR_TARGET_EUI64 (channel-26 build) is the bridge's own EUI-64",
-    [PAIR_REMOTE_NO_FLASH]    = "flash not ready at boot",
-    [PAIR_REMOTE_NO_IDENTITY] = "no identity",
-    [PAIR_REMOTE_RADIO]       = "radio not ready to transmit (no PLL lock or interrupts off)",
-    [PAIR_REMOTE_QUEUED]  = "frames of the last window still queued; try again in a few seconds",
-    [PAIR_REMOTE_NETWORK] = "a network record exists but is not in use, no new network over it",
-    [PAIR_REMOTE_OPEN_FAILED] = "window not opened (key not read back, no random numbers, or "
-                                "bad name)",
-    [PAIR_REMOTE_NO_RADIO]    = "the radio task did not take it in time",
+static const char *const texts[BRIDGE_PAIRING_RESULT_COUNT] = {
+    [BRIDGE_PAIRING_OPENED]     = "window opened",
+    [BRIDGE_PAIRING_WAS_OPEN]   = "window already open, left as it is",
+    [BRIDGE_PAIRING_CLOSED]     = "window closed",
+    [BRIDGE_PAIRING_WAS_CLOSED] = "no window was open",
+    [BRIDGE_PAIRING_RX_ONLY]    = "receive-only image (RADIO_TX_ALLOWED 0)",
+    [BRIDGE_PAIRING_SELF_TARGET] =
+        "PAIR_TARGET_EUI64 (channel-26 build) is the bridge's own EUI-64",
+    [BRIDGE_PAIRING_NO_FLASH]    = "flash not ready at boot",
+    [BRIDGE_PAIRING_NO_IDENTITY] = "no identity",
+    [BRIDGE_PAIRING_RADIO]       = "radio not ready to transmit (no PLL lock or interrupts off)",
+    [BRIDGE_PAIRING_QUEUED]  = "frames of the last window still queued; try again in a few seconds",
+    [BRIDGE_PAIRING_NETWORK] = "a network record exists but is not in use, no new network over it",
+    [BRIDGE_PAIRING_OPEN_FAILED] = "window not opened (key not read back, no random numbers, or "
+                                   "bad name)",
+    [BRIDGE_PAIRING_NO_RADIO]    = "the radio task did not take it in time",
 };
 
-const char *pair_remote_text(enum pair_remote_rc rc) {
-    return (unsigned)rc < PAIR_REMOTE_RC_COUNT ? texts[rc] : "?";
+const char *pair_remote_text(enum bridge_pairing_result rc) {
+    return (unsigned)rc < BRIDGE_PAIRING_RESULT_COUNT ? texts[rc] : "?";
 }
 
 /* --- Hand-over ------------------------------------------------------------------ */
@@ -69,11 +66,11 @@ bool pair_remote_withdraw(void) {
     return cas(POSTED, EMPTY);
 }
 
-bool pair_remote_result(enum pair_remote_rc *rc, uint32_t *secs) {
+bool pair_remote_result(enum bridge_pairing_result *rc, uint32_t *secs) {
     if (state() != DONE) {
         return false;
     }
-    *rc   = (enum pair_remote_rc)res_rc;
+    *rc   = (enum bridge_pairing_result)res_rc;
     *secs = res_secs;
     __atomic_store_n(&slot, (uint32_t)EMPTY, __ATOMIC_RELEASE);
     return true;
@@ -92,7 +89,7 @@ bool pair_remote_claim(bool *open, uint32_t *window_ms) {
     return true;
 }
 
-void pair_remote_finish(enum pair_remote_rc rc, uint32_t secs) {
+void pair_remote_finish(enum bridge_pairing_result rc, uint32_t secs) {
     if (state() != CLAIMED) {
         return;
     }

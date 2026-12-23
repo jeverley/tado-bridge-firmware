@@ -7,7 +7,7 @@
 TickType_t xTaskGetTickCount(void); /* not in the shim */
 #include "homekit/hk_pal.c"
 
-#include "bridge_port.h"
+#include "board_interface.h"
 #include "storage/kvs.h"
 
 #include "test.h"
@@ -41,26 +41,26 @@ void tls_free(void *p) {
     free(p);
 }
 /* No flash: the store lives in RAM. */
-void port_flash_open(enum port_area a) {
+void board_flash_open(enum board_area a) {
     (void)a;
 }
-void port_flash_close(enum port_area a) {
+void board_flash_close(enum board_area a) {
     (void)a;
 }
-bool port_flash_read(enum port_area a, uint32_t off, uint8_t *dst, size_t n) {
+bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n) {
     (void)a, (void)off, (void)dst, (void)n;
     return false;
 }
-bool port_flash_program(enum port_area a, uint32_t off, const uint8_t *src, size_t n) {
+bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, size_t n) {
     (void)a, (void)off, (void)src, (void)n;
     return false;
 }
-bool port_flash_erase(enum port_area a, unsigned unit) {
+bool board_flash_erase(enum board_area a, unsigned unit) {
     (void)a, (void)unit;
     return false;
 }
-void port_lock(void) {}
-void port_unlock(void) {}
+void board_lock(void) {}
+void board_unlock(void) {}
 
 /* --- Tests ------------------------------------------------------------------- */
 /* The verifier is the one of this code with this salt. */

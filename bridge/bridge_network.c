@@ -1,8 +1,8 @@
 /* What the firmware calls on the framework (bridge/include/bridge_network.h). */
 #include "bridge_network.h"
 
+#include "board_interface.h"
 #include "bridge_internal.h"
-#include "bridge_port.h"
 #include "bridge_server.h"
 
 #include "messaging/exchange.h"
@@ -30,7 +30,7 @@ void bridge_log(const char *fmt, ...) {
     va_start(ap, fmt);
     (void)vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
-    port_log_write(line);
+    board_log_write(line);
 }
 
 static uint32_t at_ms, at_s, whole_ms; /* whole_ms: the ms that at_s stands for */
@@ -90,7 +90,7 @@ bool bridge_server_receive(const uint8_t  ipv6[16],
                            const uint8_t *coap,
                            size_t         len) {
     exchange_downlink_receive(ipv6, coap, len);
-    return port_message_send(ipv6 + 8, udp_port, coap, len);
+    return board_message_send(ipv6 + 8, udp_port, coap, len);
 }
 #endif
 
@@ -98,7 +98,7 @@ bool bridge_server_receive(const uint8_t  ipv6[16],
 /* The last minute's, for the log. */
 static uint32_t answered[REQUEST_KINDS], not_queued, documents;
 _Static_assert(REQUEST_ANSWER_MAX <= ZONE_CONFIG_ANSWER_MAX, "every answer fits");
-_Static_assert(ZONE_CONFIG_ANSWER_MAX <= PORT_SEND_MAX, "and can be sent");
+_Static_assert(ZONE_CONFIG_ANSWER_MAX <= BOARD_SEND_MAX, "and can be sent");
 
 static void log_answer(enum request_kind k, const struct coap_msg *m) {
     char path[48];
@@ -129,7 +129,7 @@ static void log_answer(enum request_kind k, const struct coap_msg *m) {
 
 /* The model reads what the framework tells a device as it would a server's. */
 static void reply(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
-    if (port_message_send(ipv6 + 8, 0, coap, len)) {
+    if (board_message_send(ipv6 + 8, 0, coap, len)) {
         exchange_downlink_receive(ipv6, coap, len);
     } else {
         not_queued++; /* the device repeats its request */

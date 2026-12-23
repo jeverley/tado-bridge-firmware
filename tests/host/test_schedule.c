@@ -30,35 +30,35 @@ static bool power(void) {
     return fl.left != 0;
 }
 
-void port_flash_open(enum port_area a) {
-    CHECK(a == PORT_AREA_SCHEDULES);
+void board_flash_open(enum board_area a) {
+    CHECK(a == BOARD_AREA_SCHEDULES);
     fl.open = true;
 }
-void port_flash_close(enum port_area a) {
-    CHECK(a == PORT_AREA_SCHEDULES);
+void board_flash_close(enum board_area a) {
+    CHECK(a == BOARD_AREA_SCHEDULES);
     fl.open = false;
 }
 /* A sector is a unit; no access crosses one. */
-bool port_flash_read(enum port_area a, uint32_t at, uint8_t *dst, size_t n) {
-    const uint32_t sector = at / PORT_FLASH_UNIT, off = at % PORT_FLASH_UNIT;
-    CHECK(a == PORT_AREA_SCHEDULES);
+bool board_flash_read(enum board_area a, uint32_t at, uint8_t *dst, size_t n) {
+    const uint32_t sector = at / BOARD_FLASH_UNIT, off = at % BOARD_FLASH_UNIT;
+    CHECK(a == BOARD_AREA_SCHEDULES);
     CHECK(sector < SECTORS && off + n <= 4096u);
     fl.reads++;
     memcpy(dst, &fl.b[sector][off], n);
     return !fl.broken;
 }
-bool port_flash_program(enum port_area a, uint32_t at, const uint8_t *src, size_t n) {
-    const uint32_t sector = at / PORT_FLASH_UNIT, off = at % PORT_FLASH_UNIT;
-    CHECK(a == PORT_AREA_SCHEDULES);
-    CHECK(fl.open && sector < SECTORS && off % PORT_FLASH_XFER == 0 && n <= PORT_FLASH_XFER);
+bool board_flash_program(enum board_area a, uint32_t at, const uint8_t *src, size_t n) {
+    const uint32_t sector = at / BOARD_FLASH_UNIT, off = at % BOARD_FLASH_UNIT;
+    CHECK(a == BOARD_AREA_SCHEDULES);
+    CHECK(fl.open && sector < SECTORS && off % BOARD_FLASH_XFER == 0 && n <= BOARD_FLASH_XFER);
     const bool on = fl.left != 0 && !fl.broken, ok = power() && on;
     for (size_t i = 0; i < (ok ? n : n / 2u) && on; i++) {
         fl.b[sector][off + i] &= src[i];
     }
     return ok;
 }
-bool port_flash_erase(enum port_area a, unsigned sector) {
-    CHECK(a == PORT_AREA_SCHEDULES && fl.open && sector < SECTORS);
+bool board_flash_erase(enum board_area a, unsigned sector) {
+    CHECK(a == BOARD_AREA_SCHEDULES && fl.open && sector < SECTORS);
     fl.erases++;
     const bool on = fl.left != 0 && !fl.broken, ok = power() && on;
     if (on) {

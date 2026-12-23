@@ -1,8 +1,8 @@
 /* The devices behind the model's slots (bridge/model/device_slot.h). */
 #include "model/device_slot.h"
 
+#include "board_interface.h"
 #include "bridge_internal.h"
-#include "bridge_port.h"
 #include "model/device.h"
 #include "model/system.h"
 
@@ -15,8 +15,8 @@ static uint64_t offline_on, offline_known;
 
 int device_slot_find(const uint8_t iid[8]) {
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
-        struct port_device d;
-        if (!port_device_get(i, &d) || memcmp(d.iid, iid, 8) != 0) {
+        struct board_device d;
+        if (!board_device_get(i, &d) || memcmp(d.iid, iid, 8) != 0) {
             continue;
         }
         if (d.removed) {
@@ -36,8 +36,8 @@ int device_slot_find(const uint8_t iid[8]) {
 }
 
 bool device_slot_iid_get(uint8_t dev, uint8_t iid[8]) {
-    struct port_device d;
-    if (dev >= BRIDGE_DEVICES_MAX || !port_device_get(dev, &d) || d.removed) {
+    struct board_device d;
+    if (dev >= BRIDGE_DEVICES_MAX || !board_device_get(dev, &d) || d.removed) {
         return false;
     }
     /* The slot went to another device, which has not spoken yet: what the
@@ -51,8 +51,8 @@ bool device_slot_iid_get(uint8_t dev, uint8_t iid[8]) {
 }
 
 void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
-    struct port_device d;
-    if (dev < BRIDGE_DEVICES_MAX && port_device_get(dev, &d)) {
+    struct board_device d;
+    if (dev < BRIDGE_DEVICES_MAX && board_device_get(dev, &d)) {
         memcpy(packed, d.serial, 8);
     } else {
         memset(packed, 0, 8);
@@ -62,7 +62,7 @@ void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
 void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     uint8_t iid[8];
     if (device_slot_iid_get(dev, iid)) {
-        port_device_serial_set(dev, iid, packed);
+        board_device_serial_set(dev, iid, packed);
     }
 }
 

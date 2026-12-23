@@ -12,7 +12,7 @@
  * be changed through it.
  *
  * Net task only. Hardware independent: what it shows of the image comes through
- * port_image_get() (bridge/include/bridge_port.h), the connection is
+ * board_image_get() (bridge/include/board_interface.h), the connection is
  * src/status/status_tcp.c. Host test
  * tests/host/test_exchange.c. */
 
@@ -37,7 +37,7 @@ bool status_page_input(struct status_page_request *r, const uint8_t *p, size_t n
 /* The answer's header. */
 const char *status_page_header(const struct status_page_request *r);
 
-/* What port_image_get() fills in. */
+/* What board_image_get() fills in. */
 struct status_page_image {
     const char *build;  /* the commit it is built from */
     const char *server; /* "with no server" */

@@ -4,7 +4,7 @@
  * chain"; tado/tlv.go:260-380, freedo 2f598cc). */
 #include "coap.h"
 #include "bridge_internal.h"
-#include "bridge_port.h"
+#include "board_interface.h"
 #include "model/device_slot.h"
 #include "storage/snapshot.h"
 #include "storage/kvs.h"
@@ -135,7 +135,7 @@ uint32_t bridge_kvs_writes_get(void) {
 }
 
 /* The image's facts (src/status/status_tcp.c). */
-void port_image_get(struct status_page_image *out) {
+void board_image_get(struct status_page_image *out) {
     *out = (struct status_page_image){
         .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
 }
@@ -160,7 +160,7 @@ static struct {
     size_t   len;
 } sent;
 
-bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
+bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
     CHECK_EQ(udp_port, 0); /* the framework's own go to the usual port */
     if (sent.refuse) {
         return false;
@@ -174,7 +174,7 @@ bool port_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *c
 }
 
 static uint8_t rnd_next;
-void           port_random_get(uint8_t *out, size_t n) {
+void           board_random_get(uint8_t *out, size_t n) {
     for (size_t i = 0; i < n; i++) {
         out[i] = (uint8_t)(0xA0u + rnd_next++);
     }

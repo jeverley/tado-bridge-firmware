@@ -1,6 +1,8 @@
 /* The server's request for the pairing window. See pair_request.h. */
 #include "pair_request.h"
 
+#include "pair_remote.h"
+
 #include <string.h>
 
 bool pair_request_path(const struct coap_msg *m) {
@@ -81,50 +83,65 @@ static bool duration(const uint8_t *p, size_t n, uint32_t *dur_s) {
     return have;
 }
 
-enum pair_remote_rc pair_request_check(
+unsigned pair_request_check(
     const struct coap_msg *m, const char *serial, bool tx_allowed, bool *open, uint32_t *dur_s) {
     *open  = false;
     *dur_s = 0;
     if (!ours(m, serial)) {
-        return PAIR_REMOTE_NOT_OURS;
+        return PAIR_REQUEST_NOT_OURS;
     }
     if (m->code != COAP_POST) {
-        return PAIR_REMOTE_METHOD;
+        return PAIR_REQUEST_METHOD;
     }
     uint32_t d = 0;
     if (!duration(m->payload, m->payload_len, &d)) {
-        return PAIR_REMOTE_MALFORMED;
+        return PAIR_REQUEST_MALFORMED;
     }
     *dur_s = d;
     if (d > 0u && !tx_allowed) {
-        return PAIR_REMOTE_RX_ONLY;
+        return BRIDGE_PAIRING_RX_ONLY;
     }
     *open = d > 0u;
-    return PAIR_REMOTE_FORWARD;
+    return PAIR_REQUEST_FORWARD;
 }
 
-static const uint8_t codes[PAIR_REMOTE_RC_COUNT] = {
-    [PAIR_REMOTE_FORWARD]     = COAP_INTERNAL,
-    [PAIR_REMOTE_OPENED]      = COAP_CONTENT,
-    [PAIR_REMOTE_WAS_OPEN]    = COAP_CONTENT,
-    [PAIR_REMOTE_CLOSED]      = COAP_CONTENT,
-    [PAIR_REMOTE_WAS_CLOSED]  = COAP_CONTENT,
-    [PAIR_REMOTE_NOT_OURS]    = COAP_NOT_FOUND,
-    [PAIR_REMOTE_METHOD]      = COAP_CODE(4, 5),
-    [PAIR_REMOTE_MALFORMED]   = COAP_BAD_REQUEST,
-    [PAIR_REMOTE_RX_ONLY]     = COAP_CODE(5, 1),
-    [PAIR_REMOTE_SELF_TARGET] = COAP_CODE(5, 1),
-    [PAIR_REMOTE_NO_FLASH]    = COAP_UNAVAILABLE,
-    [PAIR_REMOTE_NO_IDENTITY] = COAP_UNAVAILABLE,
-    [PAIR_REMOTE_RADIO]       = COAP_UNAVAILABLE,
-    [PAIR_REMOTE_QUEUED]      = COAP_UNAVAILABLE,
-    [PAIR_REMOTE_NETWORK]     = COAP_UNAVAILABLE,
-    [PAIR_REMOTE_OPEN_FAILED] = COAP_UNAVAILABLE,
-    [PAIR_REMOTE_NO_RADIO]    = COAP_UNAVAILABLE,
+static const uint8_t codes[PAIR_REQUEST_RC_COUNT] = {
+    [PAIR_REQUEST_FORWARD]       = COAP_INTERNAL,
+    [BRIDGE_PAIRING_OPENED]      = COAP_CONTENT,
+    [BRIDGE_PAIRING_WAS_OPEN]    = COAP_CONTENT,
+    [BRIDGE_PAIRING_CLOSED]      = COAP_CONTENT,
+    [BRIDGE_PAIRING_WAS_CLOSED]  = COAP_CONTENT,
+    [PAIR_REQUEST_NOT_OURS]      = COAP_NOT_FOUND,
+    [PAIR_REQUEST_METHOD]        = COAP_CODE(4, 5),
+    [PAIR_REQUEST_MALFORMED]     = COAP_BAD_REQUEST,
+    [BRIDGE_PAIRING_RX_ONLY]     = COAP_CODE(5, 1),
+    [BRIDGE_PAIRING_SELF_TARGET] = COAP_CODE(5, 1),
+    [BRIDGE_PAIRING_NO_FLASH]    = COAP_UNAVAILABLE,
+    [BRIDGE_PAIRING_NO_IDENTITY] = COAP_UNAVAILABLE,
+    [BRIDGE_PAIRING_RADIO]       = COAP_UNAVAILABLE,
+    [BRIDGE_PAIRING_QUEUED]      = COAP_UNAVAILABLE,
+    [BRIDGE_PAIRING_NETWORK]     = COAP_UNAVAILABLE,
+    [BRIDGE_PAIRING_OPEN_FAILED] = COAP_UNAVAILABLE,
+    [BRIDGE_PAIRING_NO_RADIO]    = COAP_UNAVAILABLE,
 };
 
-uint8_t pair_request_code(enum pair_remote_rc rc) {
-    return (unsigned)rc < PAIR_REMOTE_RC_COUNT ? codes[rc] : COAP_INTERNAL;
+uint8_t pair_request_code(unsigned rc) {
+    return rc < PAIR_REQUEST_RC_COUNT ? codes[rc] : COAP_INTERNAL;
+}
+
+const char *pair_request_text(unsigned rc) {
+    switch (rc) {
+        case PAIR_REQUEST_FORWARD:
+            return "for the radio task";
+        case PAIR_REQUEST_NOT_OURS:
+            return "the path names another bridge's serial";
+        case PAIR_REQUEST_METHOD:
+            return "not a POST";
+        case PAIR_REQUEST_MALFORMED:
+            return "malformed payload (one TLV 0x01 of 4 bytes, the duration, needed)";
+        default:
+            return pair_remote_text((enum bridge_pairing_result)rc);
+    }
 }
 
 /* --- Duplicates ---------------------------------------------------------------- */
@@ -144,12 +161,12 @@ bool pair_request_same(const struct pair_request_key *a, const struct pair_reque
 bool pair_request_seen_find(const struct pair_request_seen *s,
                             const struct pair_request_key  *k,
                             uint32_t                        now_ms,
-                            enum pair_remote_rc            *rc,
+                            enum bridge_pairing_result     *rc,
                             uint32_t                       *secs) {
     for (unsigned i = 0; i < PAIR_REQUEST_SEEN; i++) {
         if (s->e[i].used && pair_request_same(&s->e[i].k, k)
             && (uint32_t)(now_ms - s->e[i].at_ms) < PAIR_REQUEST_LIFETIME_MS) {
-            *rc   = (enum pair_remote_rc)s->e[i].rc;
+            *rc   = (enum bridge_pairing_result)s->e[i].rc;
             *secs = s->e[i].secs;
             return true;
         }
@@ -159,7 +176,7 @@ bool pair_request_seen_find(const struct pair_request_seen *s,
 
 void pair_request_seen_add(struct pair_request_seen      *s,
                            const struct pair_request_key *k,
-                           enum pair_remote_rc            rc,
+                           enum bridge_pairing_result     rc,
                            uint32_t                       secs,
                            uint32_t                       now_ms) {
     unsigned i = 0;
@@ -181,7 +198,7 @@ enum pair_request_sort pair_request_sort(const struct pair_request_seen *s,
                                          const struct pair_request_key  *in_work,
                                          const struct pair_request_key  *k,
                                          uint32_t                        now_ms,
-                                         enum pair_remote_rc            *rc,
+                                         enum bridge_pairing_result     *rc,
                                          uint32_t                       *secs) {
     if (in_work && pair_request_same(k, in_work)) {
         return PAIR_REQUEST_COPY_IN_WORK;
