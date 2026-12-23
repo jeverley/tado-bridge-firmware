@@ -12,6 +12,16 @@ BaseType_t xTaskNotifyWait(uint32_t clear_on_entry,
 TickType_t xTaskGetTickCount(void);
 void vTaskSetTimeOutState(TimeOut_t *t);
 
+typedef enum { eNoAction, eSetBits } eNotifyAction;
+TaskHandle_t xTaskCreateStatic(void (*fn)(void *), const char *name, uint32_t words, void *arg,
+                               unsigned prio, StackType_t *stack, StaticTask_t *tcb);
+TaskHandle_t xTaskGetCurrentTaskHandle(void);
+BaseType_t xTaskNotifyGive(TaskHandle_t t);
+BaseType_t xTaskNotify(TaskHandle_t t, uint32_t bits, eNotifyAction how);
+uint32_t ulTaskNotifyTake(BaseType_t clear, TickType_t ticks);
+void vTaskDelay(TickType_t ticks);
+unsigned long uxTaskGetStackHighWaterMark(TaskHandle_t t);
+
 #define taskENTER_CRITICAL() ((void)0) /* one thread in the tests */
 #define taskEXIT_CRITICAL()  ((void)0)
 

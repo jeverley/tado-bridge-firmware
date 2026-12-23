@@ -175,6 +175,8 @@ bool coord_update_poll(uint32_t now_ms) {
         drop("no request within 10 s: closed");
     } else if (state == BLOCK_DUE && now_ms - since_ms >= COORD_UPDATE_BLOCK_MS) {
         drop("no block within 30 s: the update is dropped");
+    } else if ((state == SUBMIT || state == WRITING) && !bridge_update_is_held(ticket)) {
+        drop("another sender has the turn: the update is dropped");
     }
     return state == ENDING;
 }

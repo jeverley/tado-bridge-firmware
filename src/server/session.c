@@ -595,6 +595,11 @@ static void fw_poll(void) {
     enum bridge_update_result rc;
     char                      why[96];
     if (!bridge_update_result_take(fw.ticket, &rc, why, sizeof why)) {
+        if (fw.pending && !bridge_update_is_held(fw.ticket)) {
+            fw.pending = false; /* another sender has the turn */
+            (void)fw_answer(
+                fw.mid, fw.token, fw.tkl, COAP_UNAVAILABLE, false, "another update is under way");
+        }
         return;
     }
     if (fw.pending && phase == P_READY) {
@@ -800,6 +805,13 @@ static void pair_poll(void) {
         pair_request_seen_add(&pr_seen, &pr.key, rc, secs, now_ms());
     } else if (elapsed(pr.t0, PAIR_WAIT_MS) && bridge_pairing_withdraw(pr.ticket)) {
         rc = BRIDGE_PAIRING_NO_RADIO; /* never acted on: not remembered */
+    } else if (!bridge_pairing_is_known(pr.ticket)) {
+        /* Others asked twice since. No answer, so the server asks again. */
+        pr.pending = false;
+        LOG("session: the outcome of POST pair (mid %04x) is lost to later requests: no ACK, the "
+            "server resends it",
+            (unsigned)pr.key.mid);
+        return;
     } else {
         return; /* in work (once taken it always ends, within about a second) */
     }

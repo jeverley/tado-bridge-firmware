@@ -1,6 +1,6 @@
 # The bridge framework's interfaces
 
-**Agreed 2026-12-23 (fork owner).** The diagram below is the target, and the table under it says what is built. A change to the plan or the code updates both in the same commit. Steps 1 to 4 of five are built, and nothing here has run on a bridge.
+**Agreed 2026-12-23 (fork owner).** The diagram below is the target, and the table under it says what is built. A change to the plan or the code updates both in the same commit. All five steps are done. Nothing here has run on a bridge yet: "The first run on a bridge" says what to look at.
 
 ## The target
 
@@ -24,7 +24,8 @@ The blue boxes are the interfaces. HomeKit uses the manage interface for its ser
 | The model, HomeKit, and the coordinator for no server | Built |
 | Choosing the model and the status page at build | Built, step 3 |
 | The manage interface for more than one caller, with HomeKit, the status page and the update tool on it | Built, step 4 |
-| A separate safety review, before anything is flashed | Next, step 5 |
+| A separate safety review, before anything is flashed | Done, step 5 |
+| A first run on a bridge | Next |
 | Matter, and an ESP32 behind the board interface | Later |
 
 ### The parts
@@ -55,17 +56,17 @@ Built 2026-12-23 **[V host]**.
 - `BRIDGE_FRAMEWORK` is gone. The build stops and names `BRIDGE_MODEL` if it is still given.
 - **A part never asks which others are built.** The build files choose. `check_layers.sh` checks that, and that nothing in the framework uses the status page. `check_parts.sh` compiles each choice and checks that it needs the board and nothing else.
 
-**Size** after step 4, in bytes **[V build]**:
+**Size** after step 5's fixes, in bytes **[V build]**:
 
 | Image | Flash | Without the status page | Memory | Without the status page |
 | :--- | ---: | ---: | ---: | ---: |
-| Relay only, the default | 231,976 | | 105,624 | |
-| `BRIDGE_MODEL=1` | 251,924 | 248,700 | 111,644 | 111,620 |
-| `SERVER_MODE=none` | 203,444 | 200,176 | 107,044 | 106,972 |
-| `HOMEKIT=1` | 401,944 | 399,408 | 124,608 | 124,552 |
-| `SERVER_MODE=none HOMEKIT=1` | 357,436 | 354,284 | 120,012 | 119,940 |
+| Relay only, the default | 232,240 | | 105,624 | |
+| `BRIDGE_MODEL=1` | 252,248 | 249,024 | 111,644 | 111,620 |
+| `SERVER_MODE=none` | 203,656 | 200,388 | 107,044 | 106,972 |
+| `HOMEKIT=1` | 402,272 | 399,736 | 124,600 | 124,544 |
+| `SERVER_MODE=none HOMEKIT=1` | 357,572 | 354,436 | 120,012 | 119,940 |
 
-- **The model** costs 16,724 bytes of flash and 5,996 of memory beside a server.
+- **The model** costs 16,784 bytes of flash and 5,996 of memory beside a server.
 - **The status page** costs about 3 KB of flash and only 24 to 72 bytes of memory. Leaving it out does not help an image that is short of memory, as HomeKit's is.
 
 ### Managing the bridge: `bridge_manage.h`
@@ -77,10 +78,13 @@ Built 2026-12-23 **[V host]**. The server's session, the owner's update tool, th
 ```c
 /* --- Pairing window ------------------------------------------------------ */
 /* Open it for secs, or as long as the bridge allows, or close it. Returns a
- * ticket for the outcome, 0 if the radio still has another request: ask again. */
+ * ticket for the outcome, 0 if the radio still has another request: ask again.
+ * Also 0 to open it for no time. */
 uint32_t bridge_pairing_request(bool open, uint32_t secs);
 /* True if the radio had not taken it: it then never happens. */
 bool bridge_pairing_withdraw(uint32_t ticket);
+/* False once there is no outcome left to wait for. */
+bool bridge_pairing_is_known(uint32_t ticket);
 /* The outcome of that request, once. secs: how long the window stays open. */
 bool bridge_pairing_result_take(uint32_t ticket, enum bridge_pairing_result *r, uint32_t *secs);
 bool bridge_pairing_is_open(void);
@@ -107,8 +111,8 @@ void bridge_restart(void);
 ```
 
 - **Two callers at once** is what the ticket is for: only the one who asked can collect the outcome or take the request back. The first to ask is served, and the pair button keeps working as it did.
-- **A caller that goes away holds nobody up.** The core collects the outcome in its place. A pairing outcome is kept for it until two more requests have been made.
-- **An update belongs to one sender** until the image is whole, the sender leaves, or it has been silent for 120 s and another one asks. What it had sent is then dropped. The firmware dropped a silent transfer after the same time already.
+- **A caller that goes away holds nobody up.** The core collects the outcome in its place. A pairing outcome is kept for it until two more requests have been made. `bridge_pairing_is_known()` then says that there is nothing to wait for.
+- **An update belongs to one sender** until the image is whole, the sender leaves, or it has been silent for 120 s and another one asks. What it had sent is then dropped, unless its last block is already being stored: the image is then whole and checked, and the bridge restarts into it. The firmware dropped a silent transfer after the same time already.
 - **The board still does one thing at a time.** The tickets are the core's alone, so an ESP32 provides nothing for them.
 - **The framework does not know who is asking.** Each protocol lets only signed-in users through, and each decides what it shows. HomeKit gets nothing new by this.
 - **No keys here.** Nothing in this header returns the network key or a sign-in.
@@ -154,7 +158,18 @@ Each one passes the session test with its checks unchanged, and all the others.
 2. **The core. Built 2026-12-23 [V host].** In every image, with the only relay. The session uses `bridge_server.h` and `bridge_manage.h`, and no longer the board. The simple `bridge_manage.h` came forward from step 4, as the session needs pairing and updates.
 3. **The model and the status page are options. Built 2026-12-23 [V host].** `BRIDGE_MODEL` and `STATUS_PAGE`, with the checks and the sizes above.
 4. **`bridge_manage.h` for more than one caller. Built 2026-12-23 [V host].** The session, the owner's update tool, the status page and HomeKit's serial and version use it in place of the firmware's own functions. `test_manage.c` has two callers at once, and the session's test has a second one beside the server.
-5. **A separate safety review**, before any of it is flashed.
+5. **A separate safety review. Done 2026-12-23**, on `47f9fc7`, by a separate agent that also built the images and ran the tests. Nothing critical, high or medium. "Reviewed" below has its verdicts.
+
+### The first run on a bridge
+
+With the debug probe attached, for every image, as none has run on a bridge.
+
+1. **Memory.** The `alive:` line after signing in, after a pairing and after an update: the lowest free heap, and the unused stack of the radio, net, housekeeping and update tasks. With HomeKit also after its pairing.
+2. **A new device pairs while another one reports.** The report's first copy goes before the new device's first message, the hold is well under 10 s, and the second copy follows 10 s after the first.
+3. **A whole update**, then one that is broken off and started again. With no server also one where `upload.py` does not sign in: it must go back to the old image.
+4. **A few hours of relaying.** No watchdog in the reset cause, and the ACK and beacon times as in the bench notes.
+5. **A message for a device that is not the home's** is refused, and nothing is sent.
+6. **HomeKit images.** The server connects again while HomeKit is in use, and an update starts with a controller connected. Its 1 KB buffer needs 9 KB of heap to stay free.
 
 ### Decided 2026-12-23 (fork owner)
 
@@ -170,7 +185,14 @@ Each one passes the session test with its checks unchanged, and all the others.
 
 **Built 2026-12-23, and not run on a bridge.** The files that connect to a server are in `src/server/`. They use the framework, and never the bridge's radio, update or board code, so that the same files can serve an ESP32.
 
-**Reviewed up to `11b7166`**, before the two interfaces became one: nothing above low. The default image, the one with the framework and the one with no server were found safe to flash; `HOMEKIT=1` for a bench test; tado's only by reading, as it could not be built here. Its two low findings are fixed: a server's message that is too long for a device is logged as that, and an update takes the status page's connection when all are in use. Everything since, steps 1 to 4, is checked by the tests alone so far, so no image after `11b7166` should be flashed before the review in step 5.
+**Reviewed up to `47f9fc7`**, steps 1 to 4 included. Its four low findings are fixed since: a sender that never collected its last result kept others from updating until a restart, a pairing outcome lost to later requests left the server's request open for ever, a cancelled block 0 could still start a transfer, and a comment promised too much about the last block. Nothing could cause the first two yet, as each image has one caller.
+
+| Image | Verdict |
+| :--- | :--- |
+| Default, and `BRIDGE_MODEL=1` | Safe to flash |
+| `SERVER_MODE=none` | Safe to flash, by who holds the private half of its `UPDATE_KEY`. Without it only the debug probe can update the bridge |
+| `HOMEKIT=1`, with or without a server | Safe for a supervised bench test: its heap and stacks were never measured |
+| `SERVER_MODE=tado` | Nothing found by reading. It was not built, and there is no update over the network, so for a bench test alone |
 
 ## In short
 
@@ -192,7 +214,7 @@ A device's message comes from the board to the core. The core holds it if the se
 | Devices' messages | 4 | `bridge_server.h`, `bridge_network.h` | The relay, and refusing messages for devices that are not the home's |
 | New devices | 3 | `bridge_server.h` | Reporting a device that has just paired |
 | Identity, network key, light | 3 | `bridge_server.h` | Signing in, the server's request for the key, and the cloud light |
-| Pairing window | 4 | `bridge_manage.h` | "Add a device" in the server's app |
+| Pairing window | 5 | `bridge_manage.h` | "Add a device" in the server's app |
 | Updates | 8 | `bridge_manage.h` | Sending an image, and reporting which one runs |
 | Restart | 1 | `bridge_manage.h` | The server's request for it |
 
@@ -265,7 +287,7 @@ The table is the one place where the core and the session share memory. Both use
 
 7. **The core**, step 2 of the target. The session's log is the same in all 28 cases, but for the lines about held messages and the device list, which the core writes in its own words. Of 58 planted mistakes the session's test catches 50, and one does not build. The framework's own tests catch two of the others. The other five change nothing that can be seen, as the same thing is refused or done in a second place, or lose only a log line.
 
-8. **More than one caller**, step 4 of the target. The session's 28 cases pass with their checks unchanged, and three are new: two open the pairing window, two send an update, and what the bridge says of itself. All 20 mistakes planted in the tickets are caught. The update task also got a small fix: a cancel that comes just before another sender's first block can no longer drop that block.
+8. **More than one caller**, step 4 of the target. The session's 28 cases pass with their checks unchanged, and four are new: two open the pairing window, a pairing outcome that is lost, two send an update, and what the bridge says of itself. `test_fwupd_task.c` runs the real update task with the net task coming in at the worst moments. The update task was fixed for two orders of events: a cancel can no longer drop another sender's first block, and a cancelled block that was not stored yet is not stored any more.
 
 Sizes at step 7:
 
@@ -276,7 +298,7 @@ Sizes at step 7:
 | No server | 202,796 | +352 | 107,036 |
 | HomeKit beside tanoclo | 401,360 | +264 | 124,584 |
 
-Flash and memory in bytes **[V build]**. The memory is as before, or 16 bytes less. HomeKit beside tanoclo has the least to spare, 2,368 bytes after step 4.
+Flash and memory in bytes **[V build]**. The memory is as before, or 16 bytes less. HomeKit beside tanoclo has the least to spare, 2,376 bytes after step 5.
 
 ## What this leaves
 

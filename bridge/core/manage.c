@@ -30,11 +30,15 @@ uint32_t bridge_pairing_request(bool open, uint32_t secs) {
         pairing_kept.secs   = left;
         pairing             = 0;
     }
-    if (pairing || !board_pairing_request(open, secs)) {
+    if (pairing || (open && secs == 0) || !board_pairing_request(open, secs)) {
         return 0;
     }
     pairing = ticket_new();
     return pairing;
+}
+
+bool bridge_pairing_is_known(uint32_t ticket) {
+    return ticket && (ticket == pairing || ticket == pairing_kept.ticket);
 }
 
 bool bridge_pairing_withdraw(uint32_t ticket) {
@@ -82,10 +86,16 @@ bool bridge_update_is_busy(void) {
 }
 
 uint32_t bridge_update_begin(uint32_t now_ms) {
-    const bool working = bridge_update_is_busy() && update.block == update.ticket;
     if (update.ticket) {
-        if (working || now_ms - update.last_ms < BRIDGE_UPDATE_SILENT_MS) {
+        enum bridge_update_result rc;
+        if (now_ms - update.last_ms < BRIDGE_UPDATE_SILENT_MS) {
             return 0;
+        }
+        if (update.block == update.ticket) {
+            if (!board_update_result_take(&rc, NULL, 0)) {
+                return 0; /* the flash is slow, not the sender */
+            }
+            update.block = 0; /* its sender never came back for it */
         }
         bridge_update_cancel(update.ticket);
     }

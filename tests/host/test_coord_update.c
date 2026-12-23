@@ -370,6 +370,13 @@ static void test_limits(void) {
     CHECK(submits == s && aborts == 3u);
     bridge_update_cancel(other);
     CHECK_EQ(ask('U', h), COORD_UPDATE_OK);
+    /* It loses its turn while a block is out: closed, not waiting for ever. */
+    CHECK_EQ(coord_update_input(img_b, 1024, clock_ms), 1024);
+    CHECK(bridge_update_begin(clock_ms + BRIDGE_UPDATE_SILENT_MS) != 0);
+    CHECK(coord_update_poll(clock_ms));
+    coord_update_closed();
+    clock_ms += 2u * BRIDGE_UPDATE_SILENT_MS;
+    CHECK_EQ(ask('U', h), COORD_UPDATE_OK);
     /* The connection fails under an answer. */
     CHECK_EQ(coord_update_input(img_b, 1024, clock_ms), 1024);
     send_fails = true;

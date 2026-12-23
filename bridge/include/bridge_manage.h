@@ -32,10 +32,14 @@ enum bridge_pairing_result {
     BRIDGE_PAIRING_NO_RADIO,    /* the radio did not take it in time */
     BRIDGE_PAIRING_RESULT_COUNT,
 };
-/* Opens the window for secs, or for as long as the bridge allows, or closes
- * it. 0 if the radio still has a request: ask again. One that the radio has
+/* Opens the window for secs, at most as long as the bridge allows, or closes
+ * it. 0 if the radio still has a request: ask again. Also 0 to open it for no
+ * time. One that the radio has
  * taken always ends with a result. */
 uint32_t bridge_pairing_request(bool open, uint32_t secs);
+/* False once the outcome was collected, the request withdrawn, or the outcome
+ * dropped, as two later requests were made: there is nothing to wait for. */
+bool bridge_pairing_is_known(uint32_t ticket);
 /* True if the radio had not taken it: it then never happens. */
 bool bridge_pairing_withdraw(uint32_t ticket);
 /* Once per request. secs: how long the window stays open. A result that is not
@@ -62,7 +66,7 @@ enum bridge_update_result {
  * a block: what was received is then dropped. */
 #define BRIDGE_UPDATE_SILENT_MS 120000u
 uint32_t bridge_update_begin(uint32_t now_ms);
-/* The ticket still has the turn. */
+/* The ticket still has the turn. If not, no outcome comes for its block. */
 bool bridge_update_is_held(uint32_t ticket);
 /* The next block, copied. signed_in: the caller's own connection is good.
  * False without the turn, or while the block before is in work. */
@@ -80,7 +84,9 @@ bool bridge_update_result_take(uint32_t                   ticket,
                                enum bridge_update_result *rc,
                                char                      *why,
                                size_t                     cap);
-/* The sender has gone: what was received is dropped. */
+/* The sender has gone: what was received is dropped. Not if the last block is
+ * already being stored: the image is then whole and checked, and the bridge
+ * restarts into it. */
 void bridge_update_cancel(uint32_t ticket);
 /* A line of text for whoever sends an image. */
 size_t bridge_update_status_get(char *out, size_t cap);

@@ -139,7 +139,7 @@ static void test_pairing_left(void) {
     uint32_t                   secs;
     fresh();
     for (unsigned i = 0; i < 5u; i++) {
-        CHECK(bridge_pairing_request(true, i) != 0);
+        CHECK(bridge_pairing_request(true, 1u + i) != 0);
         radio.state = DONE;
     }
     const uint32_t t = bridge_pairing_request(true, 9);
@@ -237,6 +237,46 @@ static void test_update_left(void) {
     bridge_update_cancel(b);
 }
 
+/* A sender that leaves without a word, its last outcome not collected. */
+static void test_update_silent(void) {
+    enum bridge_update_result rc;
+    char                      why[16];
+    fresh();
+    const uint32_t a = bridge_update_begin(0);
+    CHECK(block(a, 0, 3));
+    stored(BRIDGE_UPDATE_CONTINUE);
+    CHECK_EQ(bridge_update_begin(BRIDGE_UPDATE_SILENT_MS - 1u), 0);
+    CHECK(flash.done); /* still a's to collect */
+    const uint32_t b = bridge_update_begin(BRIDGE_UPDATE_SILENT_MS);
+    CHECK(b != 0 && !bridge_update_is_held(a));
+    CHECK_EQ(flash.cancels, 1);
+    CHECK(!bridge_update_result_take(a, &rc, why, sizeof why));
+    CHECK(!bridge_update_result_take(b, &rc, why, sizeof why));
+    CHECK(block(b, BRIDGE_UPDATE_SILENT_MS, 0));
+    bridge_update_cancel(b);
+}
+
+/* A caller can tell an outcome that is lost from one still to come. */
+static void test_pairing_known(void) {
+    enum bridge_pairing_result rc;
+    uint32_t                   secs;
+    fresh();
+    CHECK_EQ(bridge_pairing_request(true, 0), 0); /* open for no time */
+    CHECK_EQ(radio.asked, 0);
+    const uint32_t a = bridge_pairing_request(true, 60);
+    CHECK(bridge_pairing_is_known(a) && !bridge_pairing_is_known(0));
+    radio.state = DONE;
+    const uint32_t b = bridge_pairing_request(true, 30);
+    CHECK(bridge_pairing_is_known(a) && bridge_pairing_is_known(b));
+    radio.state = DONE;
+    const uint32_t c = bridge_pairing_request(false, 0);
+    CHECK(c && !bridge_pairing_is_known(a) && bridge_pairing_is_known(b));
+    CHECK(!bridge_pairing_result_take(a, &rc, &secs) && !bridge_pairing_withdraw(a));
+    CHECK(bridge_pairing_result_take(b, &rc, &secs) && secs == 30);
+    CHECK(!bridge_pairing_is_known(b));
+    CHECK(bridge_pairing_withdraw(c) && !bridge_pairing_is_known(c));
+}
+
 /* Two callers at random against a record of what each is owed. */
 static void test_random(void) {
     fresh();
@@ -271,6 +311,8 @@ int main(void) {
     test_pairing_left();
     test_update_two();
     test_update_left();
+    test_update_silent();
+    test_pairing_known();
     test_random();
     return TEST_REPORT("test_manage");
 }

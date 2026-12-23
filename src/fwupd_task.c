@@ -54,6 +54,7 @@ static struct {
 static enum fwupd_rc res;
 static char          res_why[96];
 static volatile bool abort_req, restart_req;
+static volatile bool blk_cancelled; /* its sender left after it was submitted */
 
 /* What session_ready() stands for (src/server/session.h). */
 #if SERVER_MODE_NONE
@@ -62,7 +63,7 @@ static volatile bool abort_req, restart_req;
 #define HEALTHY "the server session ready"
 #endif
 
-#define BARRIER() __asm__ volatile("dmb" ::: "memory")
+#define BARRIER() __atomic_thread_fence(__ATOMIC_SEQ_CST) /* dmb */
 
 static uint32_t ms(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -110,6 +111,7 @@ bool fwupd_task_submit(uint32_t num, bool more, const uint8_t *data, size_t len,
     req.more       = more;
     req.len        = len;
     req.session_ok = session_ok;
+    blk_cancelled  = false;
     BARRIER();
     stage = SUBMITTED;
     xTaskNotifyGive(self);
@@ -132,7 +134,8 @@ bool fwupd_task_result(enum fwupd_rc *rc, char *why, size_t cap) {
 }
 
 void fwupd_task_abort(void) {
-    abort_req = true;
+    blk_cancelled = true;
+    abort_req     = true;
     if (self) {
         xTaskNotifyGive(self);
     }
@@ -156,6 +159,17 @@ static const char *const rc_name[] = {
     [FWUPD_FAILED]     = "5.00",
 };
 
+static void finish_block(enum fwupd_rc rc, const char *why) {
+    res = rc;
+    strncpy(res_why, why, sizeof res_why - 1u);
+    res_why[sizeof res_why - 1u] = '\0';
+    BARRIER();
+    stage = RESULT;
+    if (net) {
+        (void)xTaskNotify(net, NET_WAKE, eSetBits);
+    }
+}
+
 static void block(void) {
     BARRIER();
     uint32_t          t0 = ms();
@@ -172,14 +186,7 @@ static void block(void) {
             fwupd_why(),
             (unsigned long)(ms() - t0));
     }
-    res = rc;
-    strncpy(res_why, fwupd_why(), sizeof res_why - 1u);
-    res_why[sizeof res_why - 1u] = '\0';
-    BARRIER();
-    stage = RESULT;
-    if (net) {
-        (void)xTaskNotify(net, NET_WAKE, eSetBits);
-    }
+    finish_block(rc, fwupd_why());
 }
 
 /* The restart: an update was written (PENDING), or the candidate under
@@ -266,7 +273,12 @@ static void task(void *arg) {
             if (abort_req) {
                 continue; /* came before the block, which may be another sender's */
             }
-            block();
+            if (blk_cancelled) {
+                /* Block 0 would start a transfer that nobody goes on with. */
+                finish_block(FWUPD_REFUSED, "cancelled before it was stored");
+            } else {
+                block();
+            }
             continue;
         }
         t = ms();

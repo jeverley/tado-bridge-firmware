@@ -25,6 +25,13 @@ typedef struct {
     TickType_t xTimeOnEntering;
 } TimeOut_t;
 
+typedef struct {
+    int unused;
+} StaticTask_t;
+typedef uint32_t StackType_t;
+#define configASSERT(x) ((void)(x))
+#define tskIDLE_PRIORITY 0
+
 #define pdFALSE ((BaseType_t)0)
 #define pdTRUE  ((BaseType_t)1)
 

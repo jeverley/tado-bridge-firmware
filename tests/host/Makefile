@@ -40,7 +40,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_freqoff test_pair_found test_joiner_report test_pair_request test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
          test_cloud_guard test_members test_zone test_extui test_devlist \
-         test_manage test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
+         test_manage test_fwupd_task test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
@@ -79,6 +79,9 @@ test_pair_request_SRCS := server/pair_request.c pair_remote.c ../bridge/core/coa
 JOINER_SRCS := server/joiner_report.c server/pair_request.c pair_remote.c pair_found.c ../tests/host/joiner_board.c \
     ../bridge/core/coap.c
 test_joiner_report_SRCS := $(JOINER_SRCS)
+# The update task itself, with the net task coming in between.
+test_fwupd_task_SRCS := fwupd_task.c
+test_fwupd_task_CFLAGS := -Ishim -I../../vendor/lwip/src/include -Wno-conversion -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=0
 # Two callers at once for the pairing window and for an update.
 test_manage_SRCS := ../bridge/core/manage.c
 test_manage_CFLAGS := -DBRIDGE_COORDINATOR=1

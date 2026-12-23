@@ -1193,6 +1193,29 @@ static void case_pairing_window_two(void) {
     CHECK(rc == BRIDGE_PAIRING_OPENED && secs == 60);
 }
 
+/* Others ask twice before the session looks again: the server's request is not
+ * waited for any longer, and is served when it comes again. */
+static void case_pairing_outcome_lost(void) {
+    sign_in();
+    server_asks(COAP_POST, 0x47, PAIR, SECS_60, 6);
+    pass();
+    CHECK_EQ(asked_pairing, 1);
+    radio_takes(true, BRIDGE_PAIRING_OPENED, 60);
+    CHECK(bridge_pairing_request(false, 0) != 0);
+    radio_takes(false, BRIDGE_PAIRING_CLOSED, 0);
+    uint32_t t = bridge_pairing_request(false, 0);
+    CHECK(t != 0);
+    pass();
+    CHECK_EQ(answers(0x47), 0);
+    CHECK(bridge_pairing_withdraw(t));
+    server_asks(COAP_POST, 0x47, PAIR, SECS_60, 6);
+    pass();
+    CHECK_EQ(asked_pairing, 4);
+    radio_takes(true, BRIDGE_PAIRING_OPENED, 60);
+    pass();
+    CHECK_EQ(answered(0x47)->m.code, COAP_CONTENT);
+}
+
 /* What the bridge says of itself. */
 static void case_info(void) {
     struct bridge_info in;
@@ -1385,6 +1408,17 @@ static void case_update_two(void) {
     CHECK_EQ(upd.blocks, 2);
     block_done(FWUPD_CONTINUE);
     CHECK_EQ(answered(0x91)->m.code, COAP_CONTINUE);
+    /* The server's own turn goes to another while its block is out: told so. */
+    block(0x92, 1, true, 1024);
+    pass();
+    now += BRIDGE_UPDATE_SILENT_MS;
+    upd.rc   = FWUPD_CONTINUE;
+    upd.done = true;
+    t        = bridge_update_begin(now);
+    CHECK(t != 0);
+    pass();
+    CHECK_EQ(answered(0x92)->m.code, COAP_UNAVAILABLE);
+    bridge_update_cancel(t);
 }
 #endif
 
@@ -1501,6 +1535,7 @@ static const struct {
     {"reports", case_reports},
     {"config", case_config},
     {"two open the pairing window", case_pairing_window_two},
+    {"a pairing outcome is lost", case_pairing_outcome_lost},
     {"what the bridge says of itself", case_info},
 #if !SERVER_MODE_TADO
     {"two send an update", case_update_two},
