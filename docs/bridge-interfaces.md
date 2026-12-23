@@ -1,6 +1,11 @@
 # The bridge framework's interfaces
 
-**Agreed 2026-12-23 (fork owner).** "The target" below is where this goes, and "Steps" says how far it is. "Built so far" is what the code does today. Nothing here has run on a bridge.
+**Agreed 2026-12-23 (fork owner).** This note has two diagrams, and a change to the plan or the code updates them in the same commit:
+
+- [**The target**](#the-target) is where this goes. What is not built yet has a dashed line.
+- [**Built so far**](#built-so-far) is what the code does today.
+
+Steps 1 and 2 of five are built. Nothing here has run on a bridge.
 
 ## The target
 
@@ -8,15 +13,15 @@ Pairing, updates and a restart are not a server's business alone. HomeKit, Matte
 
 - **One core in every image.** It relays messages and manages the bridge: the pairing window, new devices, updates, versions, restart.
 - **Three parts to add:** the model, the coordinator and the status page.
-- **One interface to the board**, `board_interface.h`, for the framework and a server's connection.
+- **One interface to the board**, `board_interface.h`, which only the framework uses.
 - **Nothing changes** for a server or a device: the same messages in the same order. Flash is laid out as today.
 
 ```mermaid
 flowchart TB
   subgraph users["What people and servers use"]
-    SRV["Server<br/>tanoclo or tado"]
+    SRV["Server's connection<br/>tanoclo or tado"]
     HK["HomeKit"]
-    MT["Matter<br/>later"]
+    MT["Matter"]:::later
   end
   subgraph fw["Bridge framework"]
     subgraph iface["Interfaces"]
@@ -24,37 +29,46 @@ flowchart TB
       BM["bridge_manage.h<br/>pairing, updates, restart"]
       BB["bridge.h<br/>zones: read, command, configure"]
     end
-    CORE["Core<br/>always"]
-    MODEL["Model<br/>optional"]
+    PAGE["Status page<br/>chosen at build"]
     COORD["Coordinator<br/>with no server"]
-    PAGE["Status page<br/>optional"]
+    MODEL["Model<br/>chosen at build"]
+    CORE["Core<br/>always"]
   end
   BI["board_interface.h"]
-  BOARD["This bridge, or an ESP32<br/>radio, flash, updates, identity, light"]
+  BOARD["This bridge<br/>radio, flash, updates, identity, light"]
+  ESP["An ESP32"]:::later
   SRV <--> BS
   SRV --> BM
-  HK --> BM
+  HK -.-> BM
   HK --> BB
-  MT --> BM
-  MT --> BB
-  BS --> CORE
+  MT -.-> BM
+  MT -.-> BB
+  BS <--> CORE
   BM --> CORE
   BB --> MODEL
-  PAGE --> MODEL
+  PAGE --> BB
   COORD --> MODEL
   MODEL --> CORE
   CORE --> BI
   MODEL --> BI
   BI --> BOARD
+  BI -.-> ESP
+  classDef later stroke-dasharray: 6 4
 ```
 
-Every arrow in the framework points down: the core never uses the model, and the model never uses the coordinator. That is what makes a part optional. `check_layers.sh` checks it, as it does for the coordinator today.
+Every arrow in the framework points down: the core never uses the model, and the model never uses the coordinator. That is what makes a part optional. `check_layers.sh` checks it. The model is told of each message through a small table of functions that it gives the core, and an image without a model has none.
+
+| Still to build | Step |
+| :--- | ---: |
+| Choosing the model and the status page at build | 3 |
+| More than one user of `bridge_manage.h` at a time, and HomeKit and the update tool on it | 4 |
+| Matter, and an ESP32 behind `board_interface.h` | Later |
 
 ### The parts
 
 | Part | What it does | Folder |
 | :--- | :--- | :--- |
-| Core | Passes messages between devices and the server. Knows which devices are the home's. Manages the bridge | `core/`, new |
+| Core | Passes messages between devices and the server. Knows which devices are the home's. Manages the bridge | `core/` |
 | Model | Zones, devices, readings and commands, and what is kept of them | `model/`, `messaging/`, `storage/` |
 | Coordinator | Runs the home with no server: schedules, the time, setting up zones | `coordinator/` |
 | Status page | Shows the model in a browser | `status/` |
@@ -75,11 +89,13 @@ Four parts and no finer, as each switch doubles the images to test. Commands and
 - `BRIDGE_SEND=1` needs the model, as today. It stays off by default.
 - `BRIDGE_FRAMEWORK` goes. The build stops and names `BRIDGE_MODEL` if it is still given.
 
-**Size.** Today the whole framework adds 20,456 bytes of flash and 6,044 bytes of memory to the default image (`11b7166`). With the core alone it should add far less, as most of that is the model [I]. It is measured at step 3.
+**Size.** The core adds 444 bytes of flash and no memory to the default image, over the relay it had before. The other parts add 20,136 bytes of flash and 6,028 bytes of memory, which is why they are a choice **[V build]**.
 
 ### Managing the bridge: `bridge_manage.h`
 
 In the core, so every image has it. Any protocol may call it, from the framework's task. None of these functions waits.
+
+**Built today** for one caller at a time: the same functions without the tickets and without `bridge_update_begin()`, and `bridge_images_get()` in place of `bridge_info_get()`. The session uses it. Step 4 makes it this:
 
 ```c
 /* --- Pairing window ------------------------------------------------------ */
@@ -119,46 +135,52 @@ void bridge_restart(void);
 
 ### For a server alone: `bridge_server.h`
 
-| Function | Status |
+Built 2026-12-23.
+
+| Function | What for |
 | :--- | :--- |
-| `bridge_server_set()`, `bridge_server_receive()` | As today: plug a server in, and pass its message to a device |
+| `bridge_server_set()` | Plugs a server in: how it takes a device's message, and which devices must wait |
+| `bridge_server_receive()` | Passes the server's message to a device |
 | `bridge_server_identity_get()` | Serial and login, for signing in |
 | `bridge_server_devices()` | The home's devices and when each was heard, for the neighbour report |
 | `bridge_server_joiner_peek()`, `_pop()`, `_is_waiting()` | A device that has just paired, with the key it was given |
 | `bridge_server_network_key_get()` | The network key. Never logged |
-| `bridge_server_connected_set()` | Shows on the cloud light |
+| `bridge_server_light_set()` | The cloud light, which also blinks while connecting |
 
 An image with no server has none of these.
 
-**The hold for a new device stays on the server's side.** The core takes the devices' messages from the board. Before it gives one to the server, it asks whether that device must still wait, through a second function in `struct bridge_server`. The rule is the server's, and the 1.5 KB buffer for it is borrowed only while it is needed.
+**Which device has to wait stays the server's rule.** The core takes the devices' messages from the board. Before it gives one to the server, it asks `must_wait()` for that device. The core does the holding, 10 s at most, and borrows the 1.5 KB for it only while it is needed.
 
 ### The board: `board_interface.h`
 
-"The board" is the hardware and the firmware on it. Its functions start with `board_`, and an ESP32 provides them instead. It is built with 33 functions, 24 of them for the core. Two go with the steps below: the core takes over the table of the home's devices, and one function tells of the images and the uptime where two do now.
+"The board" is the hardware and the firmware on it. Its functions start with `board_`, and an ESP32 provides them instead.
 
 | Needed by | Functions | What for |
 | :--- | ---: | :--- |
-| Core | 22 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, versions, restart, light, log |
+| Core | 25 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, images, restart, light, log, borrowing memory |
 | Model | 9 | Storage, locks, a device's serial, random numbers |
-| **Total** | **31** | 33 today, and 34 in two files before |
+| Status page | 1 | Build, server and uptime |
+| **Total** | **35** | |
 
-A board that runs the core alone provides 22. So an ESP32 can start as a plain relay, and gain zones and HomeKit later.
+That is two more than after step 1. The table of the home's devices went to the core, but the core has to ask whether the device list can be read, and to borrow and give back the memory for held messages. Step 4 joins the images and the status page's function, which makes it 34.
+
+A board that runs the core alone provides 25. So an ESP32 can start as a plain relay, and gain zones and HomeKit later.
 
 ### Steps
 
 Each one passes the session test with its checks unchanged, and all the others.
 
-1. **One board interface. Built 2026-12-23 [V host].** Two files are one, the functions start with `board_`, and there is one way to send. What pairing and updates can end in is in `bridge_manage.h`, which step 4 fills.
-2. **The core.** Build it into every image. The session then uses `bridge_server.h`, and no longer the board directly. This step moves the order around a new device, so it is the one to be careful with.
+1. **One board interface. Built 2026-12-23 [V host].** Two files are one, the functions start with `board_`, and there is one way to send. What pairing and updates can end in went to `bridge_manage.h`.
+2. **The core. Built 2026-12-23 [V host].** In every image, with the only relay. The session uses `bridge_server.h` and `bridge_manage.h`, and no longer the board. The simple `bridge_manage.h` came forward from step 4, as the session needs pairing and updates.
 3. **The model and the status page become options**, with the layer check. Measure every image.
-4. **`bridge_manage.h`**, with tests for two callers at once. The session, the owner's update tool, the status page and HomeKit's serial and version use it in place of the firmware's own functions.
+4. **`bridge_manage.h` for more than one caller**, with tests for two at once. The session, the owner's update tool, the status page and HomeKit's serial and version use it in place of the firmware's own functions.
 5. **A separate safety review**, before any of it is flashed.
 
 ### Decided 2026-12-23 (fork owner)
 
 | # | Question | Decision |
 | :--- | :--- | :--- |
-| 1 | The default image, which relays without any framework code | It goes, at step 2: every image uses the framework's relay, so there is one relay to test. `main` keeps the old one |
+| 1 | The default image, which relays without any framework code | It went, at step 2: every image uses the framework's relay, so there is one relay to test. `main` keeps the old one |
 | 2 | Pairing, updates or restart in HomeKit | Not now. The framework offers them first, and what people see is chosen later |
 | 3 | The status page in HomeKit images | Kept as today. `STATUS_PAGE=0` is there if memory gets short |
 
@@ -166,16 +188,17 @@ Each one passes the session test with its checks unchanged, and all the others.
 
 # Built so far
 
-**Built 2026-12-23, and not run on a bridge.** The files that connect to a server are in `src/server/`. They use the bridge through `board_interface.h` instead of calling its radio, update and board code directly, so that the same files can serve an ESP32.
+**Built 2026-12-23, and not run on a bridge.** The files that connect to a server are in `src/server/`. They use the framework, and never the bridge's radio, update or board code, so that the same files can serve an ESP32.
 
-**Reviewed up to `11b7166`**, before the two interfaces became one: nothing above low. The default image, the one with the framework and the one with no server were found safe to flash; `HOMEKIT=1` for a bench test; tado's only by reading, as it could not be built here. Its two low findings are fixed: a server's message that is too long for a device is logged as that, and an update takes the status page's connection when all are in use. The single interface is checked by the tests alone so far.
+**Reviewed up to `11b7166`**, before the two interfaces became one: nothing above low. The default image, the one with the framework and the one with no server were found safe to flash; `HOMEKIT=1` for a bench test; tado's only by reading, as it could not be built here. Its two low findings are fixed: a server's message that is too long for a device is logged as that, and an update takes the status page's connection when all are in use. The single interface and the core are checked by the tests alone so far, so no image after `11b7166` should be flashed before the review in step 5.
 
 ## In short
 
 - **Before** `session.c` did two jobs: it talked to the server, and it reached into about ten of the firmware's modules to do what the server asks of the bridge.
-- **Now** it calls `board_interface.h`, as the framework does. The firmware provides the functions in `src/board/`: `core.c` for a server's connection, `devices.c` for the home's devices and sending, `model.c` and `storage.c` for the framework's model.
+- **Now** it talks to the server alone, and asks the bridge framework for the rest. The framework's core is in `bridge/core/`: `relay.c` passes messages on and knows the home's devices, `uplink_hold.c` holds a new device's messages, and `manage.c` manages the bridge.
+- **The firmware** provides `board_interface.h` in `src/board/`: `core.c` for the core, `model.c` and `storage.c` for the model.
 - **Nothing changes** for a server, a device or a user: the same messages in the same order, and no change to what is kept in flash.
-- **The order around a new device** is the risky part. A test of the whole session came first, and its checks pass unchanged with the interface in between.
+- **The order around a new device** is the risky part. A test of the whole session came first, and its checks pass unchanged after each step.
 - **This does not finish the ESP32 side.** The TLS connection and two flash records need their own work ("What this leaves").
 
 ## The picture
@@ -187,42 +210,48 @@ flowchart TB
     WS["Connection: TLS, WebSocket"]
     SES["Session: signs in, answers the server, reports"]
   end
+  HK["HomeKit, optional"]
   subgraph fw["bridge/"]
-    BF["Bridge framework: reads and relays devices' messages"]
+    subgraph iface["Interfaces"]
+      BS["bridge_server.h"]
+      BM["bridge_manage.h"]
+      BB["bridge.h"]
+    end
+    REST["Model, coordinator, status page<br/>all with BRIDGE_FRAMEWORK=1, or none"]
+    CORE["Core, in every image"]
   end
-  BI["board_interface.h: 33 functions"]
-  subgraph board["This bridge, or an ESP32"]
-    R["Radio and pairing"]
-    U["Updates and restart"]
-    I["Identity, light"]
-  end
+  BI["board_interface.h: 35 functions"]
+  BOARD["This bridge: radio, updates, flash, identity, light"]
   DEV["Valves, sensors, thermostats"]
   SRV <--> WS
   WS <--> SES
-  SES <-- "relays through" --> BF
-  SES -- "takes devices' messages, does what the server asks of the bridge" --> BI
-  BF --> BI
-  BI --> R
-  BI --> U
-  BI --> I
-  R <--> DEV
+  SES <--> BS
+  SES --> BM
+  HK --> BB
+  BB --> REST
+  BS <--> CORE
+  BM --> CORE
+  REST --> CORE
+  REST --> BI
+  CORE --> BI
+  BI --> BOARD
+  BOARD <--> DEV
 ```
 
-A device's message comes to the session through `board_interface.h`, and the session holds it back if the device is new. It then goes through the framework to the server, and the server's messages go through the framework to the radio. The default image has no framework yet (step 2). There the session relays by itself.
+A device's message comes from the board to the core. The core holds it if the server's rule says that the device must wait, lets the model read it, and gives it to the session, which sends it on. The server's message goes the other way: the session, the core, the model reading along, the board. With no server the coordinator answers in the session's place.
 
 ## What a server's connection uses
 
-| Group | Functions | What a server uses it for |
-| :--- | ---: | :--- |
-| Identity | 1 | Signing in |
-| Devices' messages | 4 | The relay, and refusing messages for devices that are not the home's |
-| New devices | 3 | Reporting a device that has just paired |
-| Pairing window | 4 | "Add a device" in the server's app |
-| Network key | 1 | The server's request for it |
-| Updates | 6 | Sending an image, and reporting which one runs |
-| Bridge | 2 | Restart, and the cloud light |
+| Group | Functions | Where | What a server uses it for |
+| :--- | ---: | :--- | :--- |
+| Devices' messages | 4 | `bridge_server.h`, `bridge_network.h` | The relay, and refusing messages for devices that are not the home's |
+| New devices | 3 | `bridge_server.h` | Reporting a device that has just paired |
+| Identity, network key, light | 3 | `bridge_server.h` | Signing in, the server's request for the key, and the cloud light |
+| Pairing window | 4 | `bridge_manage.h` | "Add a device" in the server's app |
+| Updates | 6 | `bridge_manage.h` | Sending an image, and reporting which one runs |
+| Restart | 1 | `bridge_manage.h` | The server's request for it |
 
-[`bridge/include/board_interface.h`](../bridge/include/board_interface.h) has the functions with what each promises.
+The headers in [`bridge/include/`](../bridge/include/) have what each function promises.
 
 The other direction exists already. The firmware calls the four functions of `src/server/session.h`: run a pass, write the minute's log line, and ask whether the bridge is signed in and what the time is. Logging, random numbers and the uptime stay as they are (`log.h`, `rng.h`, the tick count), as every module uses them.
 
@@ -234,29 +263,34 @@ tanoclo refuses a device's first request if it comes before the bridge's report 
 sequenceDiagram
   participant D as New device
   participant F as Firmware
+  participant C as Core
   participant S as Session
   participant V as Server
   D->>F: Answers the pairing
   F->>F: 1. Adds it to the new devices
   D->>F: Asks to sign in
   F->>F: 2. Queues the message
-  S->>F: joiner_peek
+  S->>C: joiner_peek
   S->>V: 3. Report, first copy
-  S->>F: uplink_peek
+  S->>C: uplink_poll
+  C->>F: uplink_peek
+  C->>S: must_wait? No, the report has gone
+  C->>S: send
   S->>V: 4. The device's message
   V->>S: Report taken
-  S->>F: joiner_pop
+  S->>C: joiner_pop
   S->>V: 5. Report, second copy, 10 s after the first
 ```
 
 | Rule | Who keeps it |
 | :--- | :--- |
 | A device is among the new ones before its own messages are queued | The firmware: one task does both, in that order |
-| Its messages wait until the first copy has gone, 10 s at most, while other devices' go on | The session, with `board_joiner_is_waiting()` |
+| Its messages wait until the first copy has gone, 10 s at most, while other devices' go on | The core holds them, and the session says which device must wait |
+| No device's message goes while a report is ready but the send queue is full | The session: it does not ask the core for messages on that pass |
 | Every first copy goes before any second copy | The session |
 | Every copy of the network key is wiped after use | Each side, for its own copies |
 
-The rules are as before. They are now written down where the two sides meet.
+The rules are as before.
 
 ## What moved
 
@@ -264,13 +298,16 @@ The rules are as before. They are now written down where the two sides meet.
 | :--- | :--- |
 | `src/pair_found.[ch]` holds the radio's queue of new devices, and the report's message, answer, repeats and second copies | The queue stayed. The rest is in `src/server/joiner_report.[ch]` |
 | `src/pair_remote.[ch]` holds the request to the radio, and the server's message, its checks and its copies | The request stayed. The rest is in `src/server/pair_request.[ch]` |
-| The table of the home's devices was in `session.c`, and again in `src/board/coord_port.c` for no server | Once, in `bridge/core/relay.c`, for both |
-| Sending to a device, and reading the device list at boot were written twice, in the same two files | Once, beside that table |
+| The table of the home's devices was in `session.c`, and again in `src/board/coord_port.c` for no server | Once, in `bridge/core/relay.c`, for every image |
+| Sending to a device, and reading the device list at boot were written twice, in the same two files | Once, beside that table. Only the core may send, so nothing goes to a device that is not the home's |
+| The default image relayed by itself, and an image with the framework through it | One relay, `bridge/core/relay.c` |
+| `src/server/uplink_hold.[ch]` held the messages of a new device | `bridge/core/uplink_hold.[ch]` |
+| Tado mode's rule against firmware requests was checked before the framework | In the function that takes every message for the server, so no way goes around it |
 | `bridge/core/members.c` also refused firmware for devices in tado mode | That rule is in the session, before the check for the home's devices. Only a server can send firmware |
 | The power light's code for a missing identity, the log line for a full queue of new devices, and the channel in the pairing log line | The firmware does these itself |
-| `report.c` read the update task's state | `src/board/image_report.c` does, for `core.c` |
+| `report.c` read the update task's state | `src/board/image_report.c` does, for `core.c`, and says it in the framework's own terms |
 
-The table is the one place where the two sides share memory. Both use it from the same task. Passing entries through functions instead would mean rewriting how neighbours are reported, for no gain today.
+The table is the one place where the core and the session share memory. Both use it from the same task. Passing entries through functions instead would mean rewriting how neighbours are reported, for no gain today.
 
 ## How it was built
 
@@ -281,7 +318,16 @@ The table is the one place where the two sides share memory. Both use it from th
 5. **Review**, by a separate agent. **Done 2026-12-23**, as above.
 6. **Put it together with the framework's interface to the board**, step 1 of the target. The session logs the same lines in every case of its test as before the change.
 
-The images stay about the same size, as the calls are the same ones behind another name: with everything above the default image grew by 100 bytes, and the one with the framework shrank by 32. The HomeKit image has the least memory to spare, 2376 bytes, 16 fewer than before.
+7. **The core**, step 2 of the target. The session's log is the same in all 28 cases, but for the lines about held messages and the device list, which the core writes in its own words. Of 58 planted mistakes the session's test catches 50, and one does not build. The framework's own tests catch two of the others. The other five change nothing that can be seen, as the same thing is refused or done in a second place, or lose only a log line.
+
+| Image | Flash | Change by the core | Memory |
+| :--- | ---: | ---: | ---: |
+| Default | 231,200 | +444 | 105,592 |
+| With the framework | 251,336 | +256 | 111,620 |
+| No server | 202,796 | +352 | 107,036 |
+| HomeKit beside tanoclo | 401,360 | +264 | 124,584 |
+
+Flash and memory in bytes **[V build]**. The memory is as before, or 16 bytes less. HomeKit beside tanoclo has the least to spare, 2,392 bytes.
 
 ## What this leaves
 

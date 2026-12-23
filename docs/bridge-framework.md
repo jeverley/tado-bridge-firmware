@@ -7,7 +7,7 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 ## In short
 
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
-- A board provides 13 functions to the framework, in one header, `board_interface.h`, which also has the 20 more that a server's connection needs (`bridge-interfaces.md`). Before step 1 the same files asked for 33, in 8 headers.
+- A board provides 35 functions in one header, `board_interface.h`: 25 for the core, which every image has, 9 for the model and 1 for the status page (`bridge-interfaces.md`, with the target's diagram).
 - A board calls the framework through one header as well, in the same way with a server and without.
 - A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
@@ -19,6 +19,7 @@ flowchart TB
     M["Model: what is known"]
     G["Messaging: what is said"]
     C["Coordinator: what is decided"]
+    CO["Core: relay, home's devices, managing the bridge"]
     K["Storage: what is kept"]
     ST["Status page text"]
     BI["board_interface.h"]
@@ -41,7 +42,8 @@ flowchart TB
   G --> M
   K --> M
   ST --> P
-  G --> BI
+  G --> CO
+  CO --> BI
   K --> BI
   BI -. "provided by" .-> B2
   BI -. "provided by" .-> E2
@@ -58,10 +60,16 @@ bridge/
     bridge_network.h    what the firmware calls
     bridge_server.h     where a server's connection plugs in
     board_interface.h   what the board provides
-    bridge_manage.h     what pairing and updates can end in
+    bridge_manage.h     pairing, updates and a restart
+    members.h           the table of the home's devices
     status_page.h       the page's text, for the board to serve
     coap.h              the CoAP codec, which the firmware uses too
   bridge_network.c, command.c, bridge.c, bridge_configure.c, bridge_internal.h, bridge_crc32.h
+  core/                 in every image
+    relay               messages between the devices and the server
+    uplink_hold         a new device's messages, until the server knows of it
+    members             the home's devices
+    manage              pairing, updates, restart
   model/                what is known
     device              readings, battery, serial, name
     device_slot         which device is in which slot of the board's list
@@ -97,7 +105,7 @@ These are the project's own rules [I]:
 
 | Prefix | Who | Example |
 | :--- | :--- | :--- |
-| `bridge_` | A protocol calls it (`bridge.h`), a server's connection (`bridge_server.h`), or the firmware (`bridge_network.h`). What all of the framework's files share has it too (`bridge_internal.h`) | `bridge_zone_get()`, `bridge_uplink_receive()` |
+| `bridge_` | A protocol calls it (`bridge.h`), a server's connection (`bridge_server.h`), or the firmware (`bridge_network.h`). What all of the framework's files share has it too (`bridge_internal.h`) | `bridge_zone_get()`, `bridge_uplink_poll()` |
 | `board_` | The board provides it (`board_interface.h`). The firmware's own `src/board.h`, for pins and lights, has the prefix too | `board_message_send()` |
 | The file's name | The framework's own files call it | `device_battery_set()` |
 
@@ -129,7 +137,7 @@ The left column is the code before step 1.
 
 ## What a board provides
 
-What the framework uses of `bridge/include/board_interface.h`, comments shortened:
+What the parts above the core use of `bridge/include/board_interface.h`, comments shortened. What the core needs is in `bridge-interfaces.md`.
 
 ```c
 /* --- Storage: raw flash, in erase units of 4096 bytes ------------------------ */
@@ -162,11 +170,7 @@ bool board_device_get(unsigned slot, struct board_device *out);
  * gone to another device: the framework gives it again. */
 void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]);
 
-/* --- Radio ------------------------------------------------------------------- */
-/* Queues a CoAP message. Sends only to a device of our own network, and says
- * false otherwise, or if the queue is full. */
-#define BOARD_SEND_MAX 1232u /* the longest */
-bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len);
+/* --- Others ------------------------------------------------------------------- */
 void board_random_get(uint8_t *out, size_t n); /* cryptographic quality */
 
 /* --- For people -------------------------------------------------------------- */
@@ -174,7 +178,9 @@ void board_log_write(const char *line); /* no serial, key or home number is in i
 void board_image_get(struct status_page_image *out); /* build, server, uptime */
 ```
 
-How the 33 become 13:
+A message to a device goes to the core, which checks that the device is one of the home's and hands it to `board_message_send()`.
+
+How the 33 became 13 at step 1:
 
 | Today | Count | Then |
 | :--- | ---: | :--- |
@@ -192,10 +198,10 @@ How the 33 become 13:
 ```c
 /* --- One task, "the framework's" (net on the bridge) --------------------------- */
 void bridge_boot(void); /* once bridge_flash_boot() has run */
-/* A device's message. It answers one of the framework's own, or goes on to the
- * server, or with none is answered through board_message_send(). False if the
- * server cannot take it now: give it again. */
-bool bridge_uplink_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len, uint32_t now_ms);
+/* Takes the devices' messages from the board. Each answers one of the framework's
+ * own, or goes on to the server, or with none is answered. With a server its
+ * connection calls this. */
+void bridge_uplink_poll(uint32_t now_ms);
 /* What a zone's owner pushes to the rest of its zone. */
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
 void bridge_poll(uint32_t now_ms); /* at least every second, once the device list can be read */
@@ -243,13 +249,15 @@ flowchart TB
   B <-->|"bridge_network.h, board_interface.h"| N["Board: radio, flash, network"]
 ```
 
-The whole of `bridge/include/bridge_server.h`, comments shortened:
+The messages' part of `bridge/include/bridge_server.h`, comments shortened:
 
 ```c
 struct bridge_server {
     /* A device's message for the server. False if it cannot be taken now: it is
      * then given again. True too if it is dropped, as without a connection. */
     bool (*send)(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *coap, size_t len);
+    /* This device's messages are to wait, 10 s at most. */
+    bool (*must_wait)(const uint8_t ipv6[16]);
 };
 void bridge_server_set(const struct bridge_server *server);
 /* The server's message to a device. False if it could not be queued. */
@@ -257,9 +265,9 @@ bool bridge_server_receive(const uint8_t ipv6[16], uint16_t udp_port, const uint
 ```
 
 - **The bytes stay as they are.** The framework understands only part of the messages, so ones built from the model would lose the rest. The UDP port goes along, as a request goes to the port the server names. A server of the owner's own can use `bridge.h`, as HomeKit does.
-- **What stays outside.** On this bridge `src/server/session.c`, `src/server/tls.c` and `src/server/ws.c` sign in, encrypt, and answer what the server asks of the bridge itself. The session also still decides which devices are the home's, holds back a joiner's messages until it is reported, and in tado mode refuses firmware.
-- **The connection has a folder of its own**, `src/server/`, since 2026-12-23: signing in, TLS, WebSocket, the bridge's own requests and reports, and what the server asks of the bridge. It reaches the bridge's radio, updates and board only through `board_interface.h`, which `tests/host/check_layers.sh` checks and [`bridge-interfaces.md`](bridge-interfaces.md) describes (the pairing window, new devices, updates, which devices are the home's), so the folder can become `servers/` below once its other ties are gone.
-- **The default image** has no framework and keeps the relay it had, so there is always a known version to go back to. It is the same size as before.
+- **What stays outside.** On this bridge `src/server/session.c`, `src/server/tls.c` and `src/server/ws.c` sign in, encrypt, and answer what the server asks of the bridge itself. The session also says which new device must wait until it is reported, and in tado mode refuses firmware.
+- **The connection has a folder of its own**, `src/server/`, since 2026-12-23: signing in, TLS, WebSocket, the bridge's own requests and reports, and what the server asks of the bridge. It uses the framework alone, `bridge_server.h` and `bridge_manage.h`, which `tests/host/check_layers.sh` checks and [`bridge-interfaces.md`](bridge-interfaces.md) describes, so the folder can become `servers/` below once its other ties are gone.
+- **The default image** has the core and nothing else of the framework, since 2026-12-23. `main` has the relay from before, as a known version to go back to.
 - **What is checked.** `test_bridge` passes 4,000 messages each way, of any bytes and every length up to the longest. `test_link` compares the datagrams on air with those of the server's whole frame, and `test_ws_send` the bytes to the server. `test_session` runs the session itself against a scripted server.
 - **Only without the coordinator, so far.** An image has a server or the coordinator. Choosing while running needs both in one image, so it suits an ESP32 better than the 448 KB here.
 
@@ -273,13 +281,13 @@ This repository's MIT licence and copyright notice go with the files. `bridge/mo
 
 1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `bridge_network.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_bridge.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
 2. **Move the files. Built 2026-12-22 [V host].** Into `bridge/` as renames, with only the includes and the build files changed, so that the history follows them. The firmware's include path has only `bridge/include/`, so it cannot use what is behind it. The framework builds without `src/`. Not run on hardware.
-3. **Relay through the framework. Built 2026-12-22 [V host].** In images that have it ("A server"). Not reviewed, and not run on hardware.
+3. **Relay through the framework. Built 2026-12-22 [V host].** At first in images that had the framework, since 2026-12-23 in every image ("A server"). Not run on hardware.
 4. **Build it alone**: its tests from its own folder, and an ESP-IDF component with a port that does nothing. This proves that it compiles there, not that it works.
 5. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
 After step 2 the files were sorted into the layout above, with no change in what they do or keep (2026-12-22) **[V host]**. A second review compared the code before and after and found the same three images safe to flash. The whole then took the name "bridge framework", before that "local framework", as names only.
 
-Steps 1 and 2 change every image with the framework. A review of both on 2026-12-22 found them safe to flash with `BRIDGE_SEND=0`: the default image, the framework beside a server, and no server. It did not cover an image built for tado's cloud, `BRIDGE_SEND=1` or HomeKit, and nothing has run on hardware. The default image must stay the same size. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
+Steps 1 and 2 change every image with the framework. A review of both on 2026-12-22 found them safe to flash with `BRIDGE_SEND=0`: the default image, the framework beside a server, and no server. It did not cover an image built for tado's cloud, `BRIDGE_SEND=1` or HomeKit, and nothing has run on hardware. If a first run on a real bridge comes soon, it is better done before step 1, on code that has been reviewed.
 
 HomeKit (`homekit.md`) uses `bridge.h` alone, so the move changed only names in it (2026-12-23) **[V host]**.
 
