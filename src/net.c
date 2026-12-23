@@ -7,10 +7,12 @@
  * the only lwIP context). */
 #include "net.h"
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 #include "bridge_network.h"
 #include "devlist.h"
 #include "local_protocol.h"
+#endif
+#if STATUS_PAGE
 #include "status/status_tcp.h"
 #endif
 
@@ -408,7 +410,7 @@ static void address_check(void) {
         leds();
         if (have_addr) {
             log_address();
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
             local_protocol_address_changed();
 #endif
             /* With no server there is no name to look up. */
@@ -488,7 +490,7 @@ static void minute_step(unsigned step) {
 #endif
     } else {
         session_log_minute();
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
         bridge_minute_log();
 #endif
     }
@@ -504,7 +506,7 @@ void net_wake(void) {
 }
 #endif
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 /* The devices' zone pushes to the bridge, then all that the framework does
  * by itself (bridge/include/bridge_network.h). */
 static void bridge_pass(void) {
@@ -540,7 +542,7 @@ void net_task_run(void) {
     board_led(LED_POWER, true); /* back to steady on */
 
     mac_choose(); /* before netif_add() copies it and enc28j60_init() writes it */
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     /* After the identity and before the network: a protocol's work on the
      * first start then has the heap to itself. */
     local_protocol_boot();
@@ -573,7 +575,7 @@ void net_task_run(void) {
          * take hundreds of ms each, and the lower-priority housekeeping task,
          * which kicks the watchdog, must get the CPU in between. */
         TickType_t wait = more ? 0 : (session_busy ? 1 : pdMS_TO_TICKS(POLL_MS));
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
         /* The local protocol's next timer, if sooner. */
         uint32_t bridge_wait = local_protocol_next_ms();
         if (bridge_wait < wait) {
@@ -628,7 +630,7 @@ void net_task_run(void) {
         sys_check_timeouts();
         address_check();
         session_poll(link_up && have_addr && dns_state == DNS_DONE, &server_ip, &session_busy);
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
         /* Whoever keeps sending keeps this task awake, and housekeeping below
          * it from the watchdog. */
         watchdog_make_room(WDG_NET, 1000);
@@ -636,6 +638,8 @@ void net_task_run(void) {
          * the local protocol takes them now. */
         more |= local_protocol_poll(&eth, link_up && have_addr);
         bridge_pass();
+#endif
+#if STATUS_PAGE
         status_page_poll(xTaskGetTickCount());
 #endif
 

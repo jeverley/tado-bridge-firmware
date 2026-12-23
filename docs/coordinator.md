@@ -134,7 +134,7 @@ So a network that ran on tado or tanoclo with this firmware can go to no server 
 - which device drives the boiler, and which the hot water, if any;
 - each device's temperature offset, `0140`: writing 0 would clear one the owner set (`:770-771`), and so would leaving it out, as a new document first empties the device's store (`:2697-2699`).
 
-**Built 2026-12-22 (H6.0) [V host]**, in every image with the bridge framework, beside any server (`bridge/model/system.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the framework's store. It logs a minute after the start, whenever the picture changes, and every hour, either `system: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
+**Built 2026-12-22 (H6.0) [V host]**, in every image with the model, beside any server (`bridge/model/system.h`). It sends nothing. The bridge keeps what it learns over a restart and an update, in the framework's store. It logs a minute after the start, whenever the picture changes, and every hour, either `system: 9 devices, nothing missing for running with no server` or which devices still lack what. The home number itself is not logged.
 
 - Zones are watched for all devices, owners and offsets too. Owners are heard again after each restart, or kept with the zones once one was set up here.
 - The thermostat's `hvac/codes` comes about every 30 minutes, so its interface should be known within the hour.
@@ -167,7 +167,7 @@ So a table of rules in the bridge, its own record of the wanted state and a deli
 
 Built and host-tested 2026-12-22, not on hardware yet (`bridge/messaging/exchange.h`) **[V host]**:
 
-- **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the bridge framework.
+- **The devices' own pushes** to the bridge's address, which it only acknowledged before, are read as well as the traffic between devices. This is in every image with the model.
 - **A command is sent again** until the owner answers: the same message after 10, 30, 70 and 150 s, given up after 230 s. Only the newest command of a zone waits. A turn of the dial or a server's write ends it, so an old target is never sent after a newer one. An answer of 5.03 means the device is reading its configuration, and the next try is a new message.
 - **After a restart**, with no server, the bridge asks each zone's owner once with `GET z/s?lid=N`, as another device of the zone does (`:1421-1422`) **[D]**: from 20 s after the start, a zone every 5 s, three tries a minute apart, then every hour until one is answered. It also asks after a command that was given up.
 - An empty answer to a device's state read changes nothing. H6a took it for the zone's new state and then refused commands to that zone.
@@ -262,7 +262,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 
 What was **learned** is different: it is kept in the framework's store over restarts and updates ("Adopting a network"). The status page shows it.
 
-**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the bridge framework (`bridge/include/status_page.h`, `src/status/status_tcp.c`):
+**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the model, unless built with `STATUS_PAGE=0` (`bridge/include/status_page.h`, `src/status/status_tcp.c`):
 
 ```mermaid
 flowchart LR

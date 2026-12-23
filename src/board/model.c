@@ -11,8 +11,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-#if !BRIDGE_FRAMEWORK
-#error "the bridge framework is built only with BRIDGE_FRAMEWORK=1"
+#if !BRIDGE_MODEL
+#error "the model is built only with BRIDGE_MODEL=1"
 #endif
 #if BRIDGE_COORDINATOR != SERVER_MODE_NONE
 #error "the framework runs the home when there is no server, and only then"

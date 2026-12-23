@@ -32,8 +32,8 @@
 
 #include <string.h>
 
-#if !SERVER_MODE_NONE || !BRIDGE_FRAMEWORK
-#error "only for SERVER_MODE=none, which needs BRIDGE_FRAMEWORK=1"
+#if !SERVER_MODE_NONE || !BRIDGE_MODEL
+#error "only for SERVER_MODE=none, which needs BRIDGE_MODEL=1"
 #endif
 
 #define LED_BLINK_MS 250u

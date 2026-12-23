@@ -135,7 +135,7 @@ test_mx25r_DEPS := $(SRC)/mx25r.c
 test_mx25r_none_MAIN := test_mx25r.c
 test_mx25r_none_SRCS := $(test_mx25r_SRCS)
 test_mx25r_none_DEPS := $(test_mx25r_DEPS)
-test_mx25r_none_FRAMEWORK := 1
+test_mx25r_none_MODEL := 1
 test_mx25r_none_NONE := 1
 # Bootloader decisions and the image and boot-state formats (#24), against
 # models of the external and internal flash with power cuts.
@@ -196,7 +196,7 @@ test_relay_ch26_CH := 26
 # The link layer as a channel-26 build compiles it (#65): no z/extui
 # request and no zone relay there; step 1's zone answer as before.
 # With the bridge framework here, without it on channel 26 and with PSA.
-test_link_FRAMEWORK := 1
+test_link_MODEL := 1
 test_link_ch26_SRCS := $(test_link_SRCS)
 test_link_ch26_CH := 26
 # Polite spectrum access (stage S4, #78-#85, src/psa.h): the listen's
@@ -279,7 +279,7 @@ test_cc110l_nofp_psa_FP := 0
 # bridge's storage port (src/board/storage.c) over the store's fake flash.
 test_kvs_SRCS := store.c board/storage.c
 test_kvs_DEPS := $(FW)/storage/kvs.c $(FW)/storage/kvs.h
-test_kvs_FRAMEWORK := 1
+test_kvs_MODEL := 1
 # S2-1 (#68): the anchor error's minute summary and its lines.
 test_anchor_err_SRCS := anchor_err.c
 # S3-1 (#72): the short train's guard (header only).
@@ -315,7 +315,8 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 # The bridge framework (bridge/) stays free of any protocol, RTOS and board:
 # each of its files builds with the C library and bridge/ alone, without
 # src/, with a server and with none. The bridge's side of it is in src/board.
-# check_layers.sh then checks who includes whom.
+# check_layers.sh then checks who includes whom, and check_parts.sh that each
+# choice of parts needs only the board.
 FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix core/,coap.c relay.c manage.c members.c uplink_hold.c) \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
@@ -323,8 +324,9 @@ FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
     status/status_page.c
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
-$(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh | $(OUT)
+$(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh check_parts.sh | $(OUT)
 	./check_layers.sh $(ROOT)
+	./check_parts.sh $(OUT)/parts $(ROOT)
 	for f in $(FRAMEWORK_NEUTRAL); do \
 	    for c in 0 1; do \
 	        $(CC) -std=c11 -Wall -Wextra -Werror -Wundef -DBRIDGE_COORDINATOR=$$c -fsyntax-only \
@@ -409,12 +411,12 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 # The connection's time limits: src/server/tls.c itself (included by the test) over
 # a fake TCP, with the same mbedTLS.
 $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/server/tls.c $(SRC)/server/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=0 -DHOMEKIT=0 \
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=0 -DSTATUS_PAGE=0 -DHOMEKIT=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
 # Sending over the WebSocket: src/server/ws.c itself, over a fake TLS.
 $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h $(SRC)/server/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_FRAMEWORK=1 \
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/server/ws_ping.c $(TLS_OBJS) -o $@
 
 # The session as a whole, src/server/session.c with all of its own code, over a
@@ -429,7 +431,7 @@ $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $
 	$(CC) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
 	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
 	    -DRADIO_ALLOW_CH26=0 -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
-	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_COORDINATOR=0 -DBRIDGE_FRAMEWORK=$(lastword $(subst _, ,$*)) \
+	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_COORDINATOR=0 -DBRIDGE_MODEL=$(lastword $(subst _, ,$*)) -DSTATUS_PAGE=$(lastword $(subst _, ,$*)) \
 	    -ffunction-sections -Wl,--gc-sections $< $(SESSION_SRCS) $(OUT)/platform_util.o -o $@
 
 # The bridge framework's tests (docs/bridge.md) that link more than
@@ -491,7 +493,7 @@ $(OUT)/test_configure_server: test_configure.c test_exchange.c test.h $(EXCHANGE
 	    -Wno-sign-conversion -Wno-unused-function $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
 # The status page's TCP port (src/status/status_tcp.c), over the real lwIP
-# with the options of a BRIDGE_FRAMEWORK=1 image, and room for the test's
+# with the options of a BRIDGE_MODEL=1 image, and room for the test's
 # clients beside the page's connection.
 LWIP          := $(ROOT)/vendor/lwip/src
 STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c memp.c netif.c \
@@ -500,7 +502,7 @@ STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c
     $(LWIP)/netif/ethernet.c
 $(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW)/include/status_page.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_FRAMEWORK=1 -DMEMP_NUM_TCP_PCB=4 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DMEMP_NUM_TCP_PCB=4 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c $(STATUS_LWIP) -o $@
 
@@ -513,7 +515,7 @@ COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     boot/bootctl.c ../bridge/core/coap.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DHOMEKIT=0 -DBRIDGE_FRAMEWORK=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
 # (src/homekit/hap_crypto_mbedtls3.c, docs/homekit.md): Apple's crypto test
@@ -530,7 +532,7 @@ HK_ADK_SRCS := PAL/HAPAssert.c PAL/HAPBase+Crypto.c PAL/HAPBase+Double.c PAL/HAP
                PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformClock.c PAL/Mock/HAPPlatformLog.c \
                PAL/Mock/HAPPlatformRandomNumber.c PAL/Mock/HAPPlatformTimer.c
 HK_CFLAGS   := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-               -DHAP_TESTING -DHAP_LOG_LEVEL=0 -DBRIDGE_FRAMEWORK=1 -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -I$(MBEDTLS)/include \
+               -DHAP_TESTING -DHAP_LOG_LEVEL=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -I$(MBEDTLS)/include \
                -I$(HK_ADK) -I$(HK_ADK)/HAP -I$(HK_ADK)/PAL -I$(HK_ADK)/PAL/Mock \
                -I$(HK_ADK)/PAL/Crypto/MbedTLS -I$(HK_ADK)/External/HTTP \
                -I$(HK_ADK)/External/JSON -I$(HK_ADK)/External/Base64 \
@@ -584,7 +586,7 @@ $(HK_SEND_TESTS): $(OUT)/test_hk_send_%: test_hk_send.c test_hk_accessories.c te
 # HomeKit's streams over the same lwIP; memory for two connections, one stream.
 $(OUT)/test_hk_tcp: test_hk_tcp.c test.h $(SRC)/homekit/hk_tcp.c $(SRC)/homekit/hk_tcp.h $(SRC)/homekit/hk_config.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DHK_IP_SESSIONS=2u -DBRIDGE_FRAMEWORK=1 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DHK_IP_SESSIONS=2u -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -DHAP_LOG_LEVEL=0 -ffunction-sections -Wl,--gc-sections \
 	    -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -isystem $(HK_ADK)/PAL -isystem $(HK_ADK)/HAP -I$(LWIP)/include \
 	    $< $(HK_ADK)/PAL/HAPAssert.c $(STATUS_LWIP) -o $@
@@ -624,7 +626,7 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
-	    -DHOMEKIT=0 -DBRIDGE_FRAMEWORK=$(or $(test_$*_FRAMEWORK),0) \
+	    -DHOMEKIT=0 -DBRIDGE_MODEL=$(or $(test_$*_MODEL),0) -DSTATUS_PAGE=$(or $(test_$*_MODEL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \

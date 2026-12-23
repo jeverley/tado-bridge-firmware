@@ -8,19 +8,20 @@ Citations follow `README.md`, "Conventions".
 
 ## Build options
 
-Two independent options, because they answer different questions:
+Three options, because they answer different questions:
 
 - `SERVER_MODE` says where the logic lives: tanoclo, tado's cloud, or with `none` the bridge itself.
-- `BRIDGE_FRAMEWORK` (default 0) adds the framework to an image with a server. With no server it is always there.
+- `BRIDGE_MODEL` (default 0) adds the zones and devices to an image with a server. With no server and under HomeKit they are always there. The framework's core is in every image (`bridge-interfaces.md`).
+- `STATUS_PAGE` (default 1 with the model) is the page that shows them. 0 leaves it out.
 
-| `SERVER_MODE` | `BRIDGE_FRAMEWORK` | Use |
+| `SERVER_MODE` | `BRIDGE_MODEL` | Use |
 | :--- | :--- | :--- |
-| `tanoclo`, `tado` | 0 | As before |
+| `tanoclo`, `tado` | 0 | The bridge passes messages on, and keeps nothing of them |
 | `tanoclo`, `tado` | 1 | The server as before; the bridge also keeps the home's state and shows it on the status page |
 | `none` | 1, the default there | The bridge runs the home itself |
 | `none` | 0 | Refused by the Makefile and CMake |
 
-`BRIDGE_SEND=1`, refused without the framework, lets the framework's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. HomeKit (`HOMEKIT=1`, `homekit.md`) is the one local protocol that gives commands.
+`BRIDGE_SEND=1`, refused without the model, lets the model's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. HomeKit (`HOMEKIT=1`, `homekit.md`) is the one local protocol that gives commands.
 
 ## The parts
 
@@ -86,7 +87,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 
 The status page is `bridge/status/status_page.c`, its text, and `src/status/status_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface.
 
-The core (`src/net.c`, `src/server/session.c`, `src/radio.c`, `src/radio_flash.c`, the reset button) calls the parts above the framework's core under `BRIDGE_FRAMEWORK`. The host tests check that the portable files build with the C library and `bridge/` alone, with no FreeRTOS or libopencm3 on the include path (`tests/host/Makefile`, `framework-neutral`), and run them as a whole on a board of plain RAM (`test_bridge.c`) **[V host]**.
+The core (`src/net.c`, `src/server/session.c`, `src/radio.c`, `src/radio_flash.c`, the reset button) calls the model under `BRIDGE_MODEL`, and the status page under `STATUS_PAGE`. The host tests check that the portable files build with the C library and `bridge/` alone, with no FreeRTOS or libopencm3 on the include path (`tests/host/Makefile`, `framework-neutral`), and run them as a whole on a board of plain RAM (`test_bridge.c`) **[V host]**.
 
 A local protocol provides the calls in `src/local_protocol.h`, in place of `no_protocol.c`, and uses `bridge.h`. A new board implements `board_interface.h` and calls `bridge_network.h`.
 
@@ -164,6 +165,6 @@ Static RAM counts what the linker places; an image must stay at or under 126976 
 
 | Image | Flash | Static RAM |
 | :--- | :--- | :--- |
-| Default | 230284 B | 108140 B |
-| `BRIDGE_FRAMEWORK=1` | 249860 B | 114144 B |
-| `SERVER_MODE=none` | 201988 B | 108028 B |
+| Default | 231200 B | 105592 B |
+| `BRIDGE_MODEL=1` | 251336 B | 111620 B |
+| `SERVER_MODE=none` | 202796 B | 107036 B |

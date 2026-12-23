@@ -487,7 +487,7 @@ void log_line(const char *line) {
 
 /* The model, as the framework plugs it into the core: it has tests of its own
  * (test_bridge.c). A message to /own is an answer to a message of its own. */
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 static unsigned read_down;
 static bool read_uplink(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     struct coap_msg m;
@@ -768,7 +768,7 @@ static void case_relay(void) {
     CHECK_EQ(n_down, 3);
     CHECK(!core_message_send(C + 8, 5683, c, n));
     CHECK_EQ(n_down, 3);
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     /* The model reads what the server sends to the home's devices alone. */
     unsigned r = read_down;
     server_frame(A, 5683, c, n);
@@ -1428,7 +1428,7 @@ static const struct {
 /* With a number: that case alone, with the session's log. */
 int main(int argc, char **argv) {
     const unsigned n = sizeof cases / sizeof cases[0];
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     core_reader_set(&model);
 #endif
     if (argc > 1) {

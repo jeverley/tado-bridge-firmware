@@ -21,7 +21,7 @@
 #include "server/etag.h"
 #include "watchdog.h"
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 #include "bridge_network.h"
 #include "local_protocol.h"
 #endif
@@ -131,7 +131,7 @@ bool flash_ready; /* flash_boot() succeeded: the records may be read and written
  * ("network: no network record"), or whatever survived a failed one. */
 #define FACTORY_LOG_MS 200u /* time for the debugger to read the last RTT lines */
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 /* How long the net task has to clear the local protocol's keys before the
  * radio task does it: the net task looks at every pass of its loop. */
 #define BRIDGE_RESET_WAIT_MS 1000u
@@ -176,7 +176,7 @@ void factory_reset(void) {
     bool ok = true;
     /* The network last: after a power cut before it the devices are still
      * paired, and holding the button again finishes the reset. */
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     ok = bridge_clear(true);
 #endif
     ok = network_factory_reset() && ok;

@@ -22,6 +22,15 @@ for part in model messaging storage; do
 done
 refuse "the core may not use the parts above it" "$root/bridge/core" \
     '(model|messaging|coordinator|storage|status)/|(bridge|bridge_internal|bridge_crc32|status_page)\.h'
+for part in model messaging storage coordinator; do
+    refuse "$part may not use the status page, which an image may leave out" "$root/bridge/$part" \
+        'status/|status_page\.h'
+done
+# What an image has is chosen by which files are built (cmake/CMakeLists.txt),
+# so the framework and the server's connection never ask.
+found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*(el)?if.*(BRIDGE_MODEL|STATUS_PAGE([^_]|$))' \
+    "$root/bridge" "$root/src/server")
+[ -z "$found" ] || { echo "check_layers: a part may not ask which others are built:"; echo "$found"; fail=1; }
 # Every message to a device passes the core's check that it is one of the home's.
 found=$(grep -rn --include='*.[ch]' 'board_message_send(' "$root/bridge" "$root/src" \
     | grep -vE '/bridge/(core/relay\.c|include/board_interface\.h):|/src/board/core\.c:')

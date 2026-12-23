@@ -8,7 +8,7 @@ When a version is tagged, its section below becomes the release notes on GitHub.
 
 ### Added
 
-- The bridge framework, a build option that is off by default (`BRIDGE_FRAMEWORK=1`): the bridge keeps what its devices report and shows it on a read-only status page on port 80. See [`docs/bridge.md`](https://github.com/aavdiere/tado-bridge-firmware/blob/main/docs/bridge.md). Tested on the host only.
+- The bridge's model, a build option that is off by default (`BRIDGE_MODEL=1`): the bridge keeps what its devices report and shows it on a read-only status page on port 80. `STATUS_PAGE=0` leaves the page out. See [`docs/bridge.md`](https://github.com/aavdiere/tado-bridge-firmware/blob/main/docs/bridge.md). Tested on the host only.
 - `SERVER_MODE=none`, a build without a server: the bridge answers its devices itself, keeps their zones and schedules, and takes updates over the home network signed with the owner's key. Tested on the host only.
 - HomeKit, a build option that is off by default (`HOMEKIT=1`), on top of the local framework. See [`docs/homekit.md`](https://github.com/aavdiere/tado-bridge-firmware/blob/main/docs/homekit.md). Tested on the host only.
 

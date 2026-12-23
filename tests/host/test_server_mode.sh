@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Host test of the server-mode build option (P8.1 stage 1, #45;
 # cmake/CMakeLists.txt SERVER_MODE, Makefile, src/server_mode.h): only
-# tanoclo, tado and none are modes, and none needs the bridge framework; a tado build needs SERVER_CA_PEM to be exactly
+# tanoclo, tado and none are modes, and none needs the framework's model; a tado build needs SERVER_CA_PEM to be exactly
 # one certificate, tado's root CA (pinned), and refuses a tanoclo host or
 # port. tado's root is not in git, so the passing tado configure is checked
 # only when TADO_ROOT_CA_PEM names it (e.g. the owner's backup); everything
@@ -68,14 +68,37 @@ mk pass "" SERVER_MODE=tanoclo
 mk pass "" SERVER_MODE=tado
 mk pass "" SERVER_MODE=none
 mk pass "" SERVER_MODE=none UPDATE_KEY=$(printf '5a%.0s' {1..64})
-mk fail "SERVER_MODE=none needs BRIDGE_FRAMEWORK=1" SERVER_MODE=none BRIDGE_FRAMEWORK=0
-mk fail "BRIDGE_FRAMEWORK must be 0 or 1" BRIDGE_FRAMEWORK=2
-mk pass "" BRIDGE_FRAMEWORK=1 BRIDGE_SEND=1
+mk fail "SERVER_MODE=none needs BRIDGE_MODEL=1" SERVER_MODE=none BRIDGE_MODEL=0
+mk fail "BRIDGE_MODEL must be 0 or 1" BRIDGE_MODEL=2
+mk pass "" BRIDGE_MODEL=1 BRIDGE_SEND=1
+# The status page comes with the model, and only with it. The stamp names
+# what was chosen.
+stamp() { # <what the stamp has> <make arguments>
+    local pat="$1"
+    shift
+    if make -s --no-print-directory -C "$ROOT" --eval 'stamp:;@echo $(DEVICE_STAMP)' stamp \
+        BUILD_DIR="$T/build" "$@" 2>&1 | grep -- "$pat" >/dev/null; then
+        ok
+    else
+        bad "make $*: the stamp has no '$pat'"
+    fi
+}
+stamp "-model0-page0-"
+stamp "-model1-page1-" BRIDGE_MODEL=1
+stamp "-model1-page0-" BRIDGE_MODEL=1 STATUS_PAGE=0
+stamp "-model1-page1-" HOMEKIT=1
+stamp "-model1-page0-" HOMEKIT=1 STATUS_PAGE=0
+stamp "-model1-page1-" SERVER_MODE=none
+stamp "-model1-page0-" SERVER_MODE=none STATUS_PAGE=0
+mk fail "STATUS_PAGE must be 0 or 1" BRIDGE_MODEL=1 STATUS_PAGE=yes
+mk fail "STATUS_PAGE=1 needs BRIDGE_MODEL=1" STATUS_PAGE=1
+mk fail "BRIDGE_FRAMEWORK is now BRIDGE_MODEL" BRIDGE_FRAMEWORK=1
+mk fail "BRIDGE_FRAMEWORK is now BRIDGE_MODEL" BRIDGE_FRAMEWORK=0
 mk pass "" SERVER_MODE=none BRIDGE_SEND=1
-mk fail "BRIDGE_SEND=1 needs BRIDGE_FRAMEWORK=1" BRIDGE_SEND=1
+mk fail "BRIDGE_SEND=1 needs BRIDGE_MODEL=1" BRIDGE_SEND=1
 mk pass "" HOMEKIT=1
 mk pass "" SERVER_MODE=none HOMEKIT=1
-mk fail "HOMEKIT=1 needs BRIDGE_FRAMEWORK=1" HOMEKIT=1 BRIDGE_FRAMEWORK=0
+mk fail "HOMEKIT=1 needs BRIDGE_MODEL=1" HOMEKIT=1 BRIDGE_MODEL=0
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=cloud
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=TADO
 
@@ -110,13 +133,16 @@ cm "must be tanoclo, tado or none" -DSERVER_MODE=cloud
 cm "must be tanoclo, tado or none" -DSERVER_MODE=
 # The update key: only with no server, 128 hex digits, a point on
 # the curve (test_direct_tool.sh has the keys that pass).
-cm "SERVER_MODE=none needs BRIDGE_FRAMEWORK=1" -DSERVER_MODE=none
-cm "HOMEKIT=1 needs BRIDGE_FRAMEWORK=1" -DHOMEKIT=1
-cm "BRIDGE_SEND=1 needs BRIDGE_FRAMEWORK=1" -DBRIDGE_SEND=1
+cm "SERVER_MODE=none needs BRIDGE_MODEL=1" -DSERVER_MODE=none
+cm "HOMEKIT=1 needs BRIDGE_MODEL=1" -DHOMEKIT=1
+cm "BRIDGE_SEND=1 needs BRIDGE_MODEL=1" -DBRIDGE_SEND=1
+cm "STATUS_PAGE=1 needs BRIDGE_MODEL=1" -DSTATUS_PAGE=1
+cm "must be 0 or 1" -DBRIDGE_MODEL=1 -DSTATUS_PAGE=yes
+cm "BRIDGE_FRAMEWORK is now BRIDGE_MODEL" -DBRIDGE_FRAMEWORK=1
 cm "UPDATE_KEY is only for SERVER_MODE=none" -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
-cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_FRAMEWORK=1 -DUPDATE_KEY=5a5a
-cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_FRAMEWORK=1 -DUPDATE_KEY=$(printf '5z%.0s' {1..64})
-cm "UPDATE_KEY was refused: error: not a public key" -DSERVER_MODE=none -DBRIDGE_FRAMEWORK=1 -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
+cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=5a5a
+cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=$(printf '5z%.0s' {1..64})
+cm "UPDATE_KEY was refused: error: not a public key" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
 cm "is not tado's root CA" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/other.pem"
 cm "exactly one" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/two.pem"
 cm "never a key" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/key.pem"

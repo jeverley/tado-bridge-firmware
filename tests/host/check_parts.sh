@@ -1,0 +1,58 @@
+#!/bin/bash
+# The parts of the bridge framework that an image chooses
+# (docs/bridge-interfaces.md "Choosing them"): each is compiled as in an image,
+# and what it leaves for others to provide is held against what it may use.
+# The core needs the board alone, so an image without the model links. The
+# status page adds one function of the board, and nothing needs the page.
+#   ./check_parts.sh <scratch dir> [repository]
+set -euo pipefail
+T="$1"
+FW="$(cd "${2:-$(dirname "$0")/../..}" && pwd)/bridge"
+mkdir -p "$T"
+fail=0
+bad() { echo "check_parts: $*"; fail=1; }
+# part <name> <coordinator> <files>: one object of them, and what it still needs
+part() {
+    local name="$1" c="$2" o=() f
+    shift 2
+    for f in "$@"; do
+        "${CC:-gcc}" -std=c11 -O1 -fno-stack-protector -DBRIDGE_COORDINATOR="$c" -DBRIDGE_SEND=0 \
+            -DSERVER_MODE_NONE="$c" -DSERVER_MODE_TADO=0 -I"$FW/include" -I"$FW" \
+            -c "$FW/$f" -o "$T/$name-${f//\//_}.o"
+        o+=("$T/$name-${f//\//_}.o")
+    done
+    "${CC:-gcc}" -r -nostdlib "${o[@]}" -o "$T/$name.o"
+    nm -u "$T/$name.o" | awk '{print $2}' | sort -u >"$T/$name.needs"
+}
+libc='^(_.*|mem[a-z]+|str[a-z]+|v?snprintf|abort)$'
+# others <name>: what it needs beyond the board and the C library
+others() { grep -vE "$libc|^board_" "$T/$1.needs" || true; }
+# board <name> <number>: how many of the board's functions it needs
+board() {
+    local n
+    n=$(grep -c '^board_' "$T/$1.needs" || true)
+    [ "$n" = "$2" ] || bad "$1 needs $n functions of the board, not $2 (docs/bridge-interfaces.md)"
+}
+core="core/coap.c core/members.c core/relay.c core/manage.c"
+model="bridge_network.c command.c bridge.c bridge_configure.c model/device_slot.c model/device.c
+    model/zone.c model/system.c messaging/exchange.c storage/snapshot.c storage/kvs.c"
+coordinator="coordinator/request.c coordinator/zone_config.c coordinator/time_zone.c
+    coordinator/schedule.c coordinator/utc_clock.c storage/schedule_store.c"
+# With a server, and with none.
+part core 0 $core core/uplink_hold.c
+part model 0 $core core/uplink_hold.c $model
+part page 0 $core core/uplink_hold.c $model status/status_page.c
+part none 1 $core $model $coordinator
+part none_page 1 $core $model $coordinator status/status_page.c
+for p in core model page none none_page; do
+    x=$(others $p)
+    [ -z "$x" ] || bad "$p needs more than the board:" $x
+done
+if grep -q '^board_image_get$' "$T/model.needs" "$T/none.needs"; then
+    bad "only the status page may use board_image_get()"
+fi
+board core 25
+board model 34
+board page 35
+[ "$fail" = 0 ] && echo "check_parts: each choice of parts needs the board alone"
+exit "$fail"

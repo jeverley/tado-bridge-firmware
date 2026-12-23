@@ -99,10 +99,10 @@ uint32_t rng_u32(void);
  * they cannot keep the bridge from its server, nor push each other out. The
  * status page is below it, at TCP_PRIO_MIN. */
 #define LOCAL_TCP_PRIO (TCP_PRIO_MIN + 1)
-#if BRIDGE_FRAMEWORK
-#define MEMP_NUM_TCP_PCB_LISTEN (1 + SERVER_MODE_NONE + HOMEKIT)
+#if STATUS_PAGE + SERVER_MODE_NONE + HOMEKIT
+#define MEMP_NUM_TCP_PCB_LISTEN (STATUS_PAGE + SERVER_MODE_NONE + HOMEKIT)
 #else
-#define MEMP_NUM_TCP_PCB_LISTEN 1
+#define MEMP_NUM_TCP_PCB_LISTEN 1 /* none listens, but the pool cannot be empty */
 #endif
 #define MEMP_NUM_ARP_QUEUE 4
 #define ARP_TABLE_SIZE     4

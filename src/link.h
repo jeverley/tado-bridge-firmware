@@ -226,7 +226,7 @@ bool link_message_put(const uint8_t ipv6[16], uint16_t udp_port, const uint8_t *
 size_t link_uplink_peek(uint8_t *out, size_t cap);
 void   link_uplink_pop(void);
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 /* The oldest zone push a member sent to the bridge itself (src/zone.h
  * ZONE_ANSWER): the member's link-local address and the CoAP message, for
  * the model (bridge/messaging/exchange.h exchange_push_receive()). Never the

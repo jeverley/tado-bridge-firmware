@@ -1104,7 +1104,7 @@ static void test_zone(uint32_t *now_ms) {
     CHECK_EQ(link_stats()->zone_acks_queued, q0 + 1u);
     CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL - 1u);
     CHECK_EQ(link_uplink_peek(out, sizeof out), 0); /* not for the server */
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     /* For the model: its address and the CoAP message, once. The one
      * before it was a member was not kept. */
     size_t          pl = link_push_peek(out, sizeof out);
@@ -1884,7 +1884,7 @@ static void test_tx_kinds(uint32_t *now_ms) {
     auto_ack = NULL;
 }
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 /* The datagram to dst in data_log[0..], put together. */
 static size_t dgram_sent(const uint8_t *dst, uint8_t *out) {
     static struct lowpan_reasm ra;
@@ -2627,7 +2627,7 @@ int main(void) {
     test_several_joiners(&now_ms);
     test_dpair_list_full(&now_ms);
     test_from_network();
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     test_message_parts(&now_ms);
 #endif
     test_zone(&now_ms);

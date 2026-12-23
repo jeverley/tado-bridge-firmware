@@ -90,7 +90,7 @@
 
 #include "radio_internal.h"
 
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
 #include "bridge_network.h"
 #define BRIDGE_DUE(now) bridge_flash_is_due((uint32_t)(now))
 #else
@@ -654,7 +654,7 @@ void radio_task_run(void) {
     /* Before the session's first GET d/<IB>/config (#59), which waits for
      * etag_ready(). Reads only. */
     etag_flash_boot(flash_ok);
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
     /* The net task waits for it (bridge_kvs_is_ready()). Reads only. */
     bridge_flash_boot(flash_ok);
 #endif
@@ -841,7 +841,7 @@ void radio_task_run(void) {
         if (devlist_due((uint32_t)now, pairing) && flash_quiet()) {
             devlist_flash_run((uint32_t)now, pairing);
         }
-#if BRIDGE_FRAMEWORK
+#if BRIDGE_MODEL
         if (bridge_flash_is_due((uint32_t)now) && flash_quiet()) {
             bridge_flash_run((uint32_t)now);
         }

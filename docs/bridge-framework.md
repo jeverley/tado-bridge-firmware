@@ -93,7 +93,7 @@ bridge/
   docs/                 step 5: bridge.md, schedules.md, the shared part of coordinator.md
 ```
 
-The folder says what kind of work it is, and the file says what it is about. The model, messaging and storage are in every image with the framework, but for the weekly schedules, which only an image with no server has. None of them uses the coordinator. `tests/host/check_layers.sh` checks that.
+The folder says what kind of work it is, and the file says what it is about. The core is in every image. The model, messaging and storage come with `BRIDGE_MODEL=1`, but for the weekly schedules, which only an image with no server has. None of them uses the coordinator. `tests/host/check_layers.sh` checks that.
 
 ### Names
 

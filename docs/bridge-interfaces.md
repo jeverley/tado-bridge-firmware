@@ -1,6 +1,6 @@
 # The bridge framework's interfaces
 
-**Agreed 2026-12-23 (fork owner).** The diagram below is the target, and the table under it says what is built. A change to the plan or the code updates both in the same commit. Steps 1 and 2 of five are built, and nothing here has run on a bridge.
+**Agreed 2026-12-23 (fork owner).** The diagram below is the target, and the table under it says what is built. A change to the plan or the code updates both in the same commit. Steps 1 to 3 of five are built, and nothing here has run on a bridge.
 
 ## The target
 
@@ -21,9 +21,9 @@ The blue boxes are the interfaces. HomeKit is to use the manage interface as Mat
 | :--- | :--- |
 | One interface to the board | Built, step 1 |
 | The core in every image, the server interface, and the manage interface for one caller | Built, step 2 |
-| The model, HomeKit, and the coordinator for no server | Built, but the model always brings the status page |
-| Choosing the model and the status page at build | Next, step 3 |
-| The manage interface for more than one caller, with HomeKit and the update tool on it | Step 4 |
+| The model, HomeKit, and the coordinator for no server | Built |
+| Choosing the model and the status page at build | Built, step 3 |
+| The manage interface for more than one caller, with HomeKit and the update tool on it | Next, step 4 |
 | Matter, and an ESP32 behind the board interface | Later |
 
 ### The parts
@@ -39,6 +39,8 @@ Four parts and no finer, as each switch doubles the images to test. Commands and
 
 ### Choosing them
 
+Built 2026-12-23 **[V host]**.
+
 | Chosen | Core | Model | Coordinator | Status page |
 | :--- | :---: | :---: | :---: | :---: |
 | `SERVER_MODE=tanoclo` or `tado` | Yes | | | |
@@ -47,11 +49,23 @@ Four parts and no finer, as each switch doubles the images to test. Commands and
 | `BRIDGE_MODEL=1` | Yes | Yes | | Yes |
 
 - The rows add up: `SERVER_MODE=none HOMEKIT=1` has all four.
-- `STATUS_PAGE=0` leaves the page out, which frees some memory beside HomeKit.
+- `STATUS_PAGE=0` leaves the page out of any of them. `STATUS_PAGE=1` without the model is refused, as there is nothing to show.
 - `BRIDGE_SEND=1` needs the model, as today. It stays off by default.
-- `BRIDGE_FRAMEWORK` goes. The build stops and names `BRIDGE_MODEL` if it is still given.
+- `BRIDGE_FRAMEWORK` is gone. The build stops and names `BRIDGE_MODEL` if it is still given.
+- **A part never asks which others are built.** The build files choose. `check_layers.sh` checks that, and that nothing in the framework uses the status page. `check_parts.sh` compiles each choice and checks that it needs the board and nothing else.
 
-**Size.** The core adds 444 bytes of flash and no memory to the default image, over the relay it had before. The other parts add 20,136 bytes of flash and 6,028 bytes of memory, which is why they are a choice **[V build]**.
+**Size.** The core adds 444 bytes of flash and no memory to the default image, over the relay it had before. What the other parts add, in bytes **[V build]**:
+
+| Image | Flash | Without the status page | Memory | Without the status page |
+| :--- | ---: | ---: | ---: | ---: |
+| Relay only, the default | 231,200 | | 105,592 | |
+| `BRIDGE_MODEL=1` | 251,336 | 248,244 | 111,620 | 111,580 |
+| `SERVER_MODE=none` | 202,796 | 199,464 | 107,036 | 106,956 |
+| `HOMEKIT=1` | 401,360 | 398,736 | 124,584 | 124,504 |
+| `SERVER_MODE=none HOMEKIT=1` | 356,716 | 353,516 | 119,988 | 119,916 |
+
+- **The model** costs 17,044 bytes of flash and 5,988 of memory beside a server.
+- **The status page** costs about 3 KB of flash and only 40 to 80 bytes of memory. Leaving it out does not help an image that is short of memory, as HomeKit's is.
 
 ### Managing the bridge: `bridge_manage.h`
 
@@ -134,7 +148,7 @@ Each one passes the session test with its checks unchanged, and all the others.
 
 1. **One board interface. Built 2026-12-23 [V host].** Two files are one, the functions start with `board_`, and there is one way to send. What pairing and updates can end in went to `bridge_manage.h`.
 2. **The core. Built 2026-12-23 [V host].** In every image, with the only relay. The session uses `bridge_server.h` and `bridge_manage.h`, and no longer the board. The simple `bridge_manage.h` came forward from step 4, as the session needs pairing and updates.
-3. **The model and the status page become options**, with the layer check. Measure every image.
+3. **The model and the status page are options. Built 2026-12-23 [V host].** `BRIDGE_MODEL` and `STATUS_PAGE`, with the checks and the sizes above.
 4. **`bridge_manage.h` for more than one caller**, with tests for two at once. The session, the owner's update tool, the status page and HomeKit's serial and version use it in place of the firmware's own functions.
 5. **A separate safety review**, before any of it is flashed.
 
@@ -144,7 +158,7 @@ Each one passes the session test with its checks unchanged, and all the others.
 | :--- | :--- | :--- |
 | 1 | The default image, which relays without any framework code | It went, at step 2: every image uses the framework's relay, so there is one relay to test. `main` keeps the old one |
 | 2 | Pairing, updates or restart in HomeKit | Not now. The framework offers them first, and what people see is chosen later |
-| 3 | The status page in HomeKit images | Kept as today. `STATUS_PAGE=0` is there if memory gets short |
+| 3 | The status page in HomeKit images | Kept as today. `STATUS_PAGE=0` is there if flash gets short. It saves hardly any memory |
 
 ---
 
@@ -250,7 +264,7 @@ The table is the one place where the core and the session share memory. Both use
 | Image | Flash | Change by the core | Memory |
 | :--- | ---: | ---: | ---: |
 | Default | 231,200 | +444 | 105,592 |
-| With the framework | 251,336 | +256 | 111,620 |
+| With the model and the status page | 251,336 | +256 | 111,620 |
 | No server | 202,796 | +352 | 107,036 |
 | HomeKit beside tanoclo | 401,360 | +264 | 124,584 |
 

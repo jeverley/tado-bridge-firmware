@@ -24,7 +24,7 @@ set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/mbedtls")
 # below. Passed to every application source as SERVER_MODE_TADO=0 or 1
 # (src/server_mode.h). `none` is no server at all: the bridge runs its
 # network itself (docs/coordinator.md, SERVER_MODE_NONE=1), which needs
-# BRIDGE_FRAMEWORK=1. From the top-level Makefile: `make SERVER_MODE=tado
+# BRIDGE_MODEL=1. From the top-level Makefile: `make SERVER_MODE=tado
 # SERVER_CA_PEM=<root>` (docs/build.md "Build options").
 set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default), tado (tado's cloud directly) or none")
 set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado none)
@@ -404,32 +404,44 @@ endforeach()
 include(${FAMILY_CMAKE})
 
 ################################################################################
-# The bridge framework (docs/bridge.md): ON keeps what the devices
-# report in the bridge, with a status page, beside a server or with none
-# (SERVER_MODE=none needs it). Passed to every application source as
-# BRIDGE_FRAMEWORK=0 or 1. OFF is the default. From the top-level Makefile:
-# `make BRIDGE_FRAMEWORK=1`.
-option(BRIDGE_FRAMEWORK "The bridge framework: the home's state kept in the bridge" OFF)
-string(TOUPPER "${BRIDGE_FRAMEWORK}" bridge_framework_on)
-if(bridge_framework_on STREQUAL "ON" OR bridge_framework_on STREQUAL "1" OR bridge_framework_on STREQUAL "TRUE")
-    set(BRIDGE_FRAMEWORK_DEF 1)
-    message("Bridge framework: ON (BRIDGE_FRAMEWORK=1): model, status page, its own record in flash")
-elseif(bridge_framework_on STREQUAL "OFF" OR bridge_framework_on STREQUAL "0" OR bridge_framework_on STREQUAL "FALSE")
-    set(BRIDGE_FRAMEWORK_DEF 0)
-else()
-    message(FATAL_ERROR "BRIDGE_FRAMEWORK '${BRIDGE_FRAMEWORK}' must be ON or OFF (1 or 0)")
+# The bridge framework's parts (docs/bridge-interfaces.md "Choosing them").
+# The core is in every image. ON adds the model: what the devices report is
+# kept in the bridge, beside a server or with none (SERVER_MODE=none needs
+# it). Passed to every application source as BRIDGE_MODEL=0 or 1. OFF is the
+# default. From the top-level Makefile: `make BRIDGE_MODEL=1`.
+if(DEFINED BRIDGE_FRAMEWORK)
+    message(FATAL_ERROR "BRIDGE_FRAMEWORK is now BRIDGE_MODEL")
 endif()
-if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_FRAMEWORK_DEF)
-    message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_FRAMEWORK=1")
+option(BRIDGE_MODEL "The bridge framework's model: the home's state kept in the bridge" OFF)
+string(TOUPPER "${BRIDGE_MODEL}" bridge_model_on)
+if(bridge_model_on STREQUAL "ON" OR bridge_model_on STREQUAL "1" OR bridge_model_on STREQUAL "TRUE")
+    set(BRIDGE_MODEL_DEF 1)
+    message("Bridge model: ON (BRIDGE_MODEL=1): zones and devices, their own record in flash")
+elseif(bridge_model_on STREQUAL "OFF" OR bridge_model_on STREQUAL "0" OR bridge_model_on STREQUAL "FALSE")
+    set(BRIDGE_MODEL_DEF 0)
+else()
+    message(FATAL_ERROR "BRIDGE_MODEL '${BRIDGE_MODEL}' must be ON or OFF (1 or 0)")
+endif()
+# The status page shows the model on port 80. It comes with the model;
+# `make STATUS_PAGE=0` leaves it out.
+set(STATUS_PAGE ${BRIDGE_MODEL_DEF} CACHE STRING "The status page on port 80 (0 or 1)")
+if(NOT STATUS_PAGE MATCHES "^[01]$")
+    message(FATAL_ERROR "STATUS_PAGE '${STATUS_PAGE}' must be 0 or 1")
+endif()
+if(STATUS_PAGE AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "STATUS_PAGE=1 needs BRIDGE_MODEL=1: the page shows the model")
+endif()
+if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_MODEL=1")
 endif()
 # Its commands pushed to the zone's owner (bridge/messaging/exchange.h
 # "Commands"); 0 logs and refuses them. `make BRIDGE_SEND=1`.
-set(BRIDGE_SEND 0 CACHE STRING "The bridge framework's commands sent to the devices (0 or 1)")
+set(BRIDGE_SEND 0 CACHE STRING "The model's commands sent to the devices (0 or 1)")
 if(NOT BRIDGE_SEND MATCHES "^[01]$")
     message(FATAL_ERROR "BRIDGE_SEND '${BRIDGE_SEND}' must be 0 or 1")
 endif()
-if(BRIDGE_SEND AND NOT BRIDGE_FRAMEWORK_DEF)
-    message(FATAL_ERROR "BRIDGE_SEND=1 needs BRIDGE_FRAMEWORK=1: the commands it sends are the framework's")
+if(BRIDGE_SEND AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "BRIDGE_SEND=1 needs BRIDGE_MODEL=1: the commands it sends are the model's")
 endif()
 
 ################################################################################
@@ -437,7 +449,7 @@ endif()
 # Apple's ADK (vendor/HomeKitADK) beside the server session, in either
 # SERVER_MODE. Passed to every application source as HOMEKIT=0 or 1. OFF
 # (the default) builds the image as before the option existed: no ADK, no
-# mDNS, no multicast. It needs the bridge framework. From the top-level
+# mDNS, no multicast. It needs the framework's model. From the top-level
 # Makefile: `make HOMEKIT=1`, which turns that on.
 option(HOMEKIT "HomeKit bridge accessory (Apple's ADK) beside the server session" OFF)
 string(TOUPPER "${HOMEKIT}" homekit_on)
@@ -449,8 +461,8 @@ elseif(homekit_on STREQUAL "OFF" OR homekit_on STREQUAL "0" OR homekit_on STREQU
 else()
     message(FATAL_ERROR "HOMEKIT '${HOMEKIT}' must be ON or OFF (1 or 0)")
 endif()
-if(HOMEKIT_DEF AND NOT BRIDGE_FRAMEWORK_DEF)
-    message(FATAL_ERROR "HOMEKIT=1 needs BRIDGE_FRAMEWORK=1")
+if(HOMEKIT_DEF AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "HOMEKIT=1 needs BRIDGE_MODEL=1")
 endif()
 # HomeKit connections at once (src/homekit/hk_config.h): 1, as stock, or 2
 # for a home hub and Home Assistant side by side. `make HK_SESSIONS=2`.
@@ -675,10 +687,10 @@ if(SERVER_MODE_TADO_DEF)
     target_sources(${BINARY} PRIVATE ../src/server/cloud_guard.c)
 endif()
 
-# The bridge framework (bridge/, docs/bridge-framework.md), this board's
-# side of it (src/board) and the status page's port. The coordinator is
-# above, with no server.
-if(BRIDGE_FRAMEWORK_DEF)
+# The bridge framework's model (bridge/, docs/bridge-framework.md) and this
+# board's side of it (src/board). The core and, with no server, the
+# coordinator are above.
+if(BRIDGE_MODEL_DEF)
     target_sources(${BINARY} PRIVATE
         ../bridge/bridge_network.c
         ../bridge/command.c
@@ -691,14 +703,19 @@ if(BRIDGE_FRAMEWORK_DEF)
         ../bridge/messaging/exchange.c
         ../bridge/model/device.c
         ../bridge/model/zone.c
-        ../bridge/status/status_page.c
         ../src/board/model.c
         ../src/board/storage.c
-        ../src/status/status_tcp.c
     )
     if(NOT HOMEKIT_DEF)
         target_sources(${BINARY} PRIVATE ../src/board/no_protocol.c)
     endif()
+endif()
+# The status page's text, and its port on this board.
+if(STATUS_PAGE)
+    target_sources(${BINARY} PRIVATE
+        ../bridge/status/status_page.c
+        ../src/status/status_tcp.c
+    )
 endif()
 
 # HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE
@@ -805,7 +822,8 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
     HOMEKIT=${HOMEKIT_DEF}
-    BRIDGE_FRAMEWORK=${BRIDGE_FRAMEWORK_DEF}
+    BRIDGE_MODEL=${BRIDGE_MODEL_DEF}
+    STATUS_PAGE=${STATUS_PAGE}
     BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
     BRIDGE_SEND=${BRIDGE_SEND}
     MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"

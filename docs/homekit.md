@@ -85,9 +85,9 @@ Still open: whether 16 read contexts are enough for the Home app and Home Assist
 
 ## Build options
 
-`SERVER_MODE` says where the logic lives, and `BRIDGE_FRAMEWORK` keeps the home's state in the bridge (`bridge.md`, "Build options"). HomeKit adds one more option:
+`SERVER_MODE` says where the logic lives, and `BRIDGE_MODEL` keeps the home's state in the bridge (`bridge.md`, "Build options"). HomeKit adds one more option:
 
-- `HOMEKIT` (default 0) adds HomeKit as a way in for controllers, on top of any server mode. It turns the bridge framework on. Stock runs the cloud session and HomeKit together on this chip **[I]**. With it, `HK_SESSIONS` (default 1, as stock) sets how many HomeKit connections are served at once: 2 lets a home hub and Home Assistant connect side by side.
+- `HOMEKIT` (default 0) adds HomeKit as a way in for controllers, on top of any server mode. It turns the model on. Stock runs the cloud session and HomeKit together on this chip **[I]**. With it, `HK_SESSIONS` (default 1, as stock) sets how many HomeKit connections are served at once: 2 lets a home hub and Home Assistant connect side by side.
 
 Combinations:
 
