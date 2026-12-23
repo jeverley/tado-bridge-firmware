@@ -82,12 +82,13 @@ static const char *configure(void) {
         case BRIDGE_NOT_HERE:
             return "done through the server";
         case BRIDGE_OK:
-            return "possible, for zones whose devices' offsets are known and that no wireless "
-                   "receiver heats";
+            return "possible, for zones whose devices' offsets are known";
         case BRIDGE_NO_NETWORK:
             return "refused, the bridge has no network";
         case BRIDGE_UNKNOWN_KIND:
             return "refused, a device's kind is not known";
+        case BRIDGE_RECEIVER:
+            return "refused, a wireless receiver cannot be told of a change yet";
         case BRIDGE_WALL:
             return "refused, a wall thermostat does not drive the boiler";
         default:

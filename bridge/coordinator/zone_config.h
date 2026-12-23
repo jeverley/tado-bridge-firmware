@@ -36,9 +36,9 @@
  * the owner sets another.
  *
  * Not possible here, as no document of theirs is known: a wall thermostat
- * that only measures, with which every edit is refused, and a wireless
- * receiver, with which the edits of the zones it is the controller of are.
- * Such a zone would go on in the receiver as it last was.
+ * that only measures, and a wireless receiver. With one in the network every
+ * edit is refused: a zone would go on in the receiver as it last was, and which
+ * zones it heats is learned, never certain. The names can be changed.
  *
  * Net task only. Hardware independent; host test
  * tests/host/test_zone_config.c. */
@@ -63,7 +63,7 @@ enum zone_config_rc {
     ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
     ZONE_CONFIG_CONTROLLER, /* the device cannot be the zone's, or the zone keeps the one it has */
-    ZONE_CONFIG_RECEIVER,   /* it would change what a wireless receiver is to do */
+    ZONE_CONFIG_RECEIVER,   /* a wireless receiver, which cannot be told of an edit */
     ZONE_CONFIG_NO_NETWORK, /* no network since the start: which devices are left is not known */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */

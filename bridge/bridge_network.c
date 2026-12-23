@@ -254,7 +254,9 @@ void bridge_poll(uint32_t now_ms) {
     const bool timed = utc_clock_get(now_ms, &t);
     zone_config_poll(now_ms);
     schedule_poll(now_ms, timed ? &t : NULL);
-    if (snapshot_is_checked() && bridge_hot_water_get() == NULL) {
+    uint8_t hot;
+    if (snapshot_is_checked() && bridge_hot_water_get() == NULL
+        && bridge_system_hot_water_device_get(&hot) && hot == BRIDGE_DEVICE_NONE) {
         (void)schedule_clear(0); /* it went with its device, maybe before the last start */
     }
 #endif

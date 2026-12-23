@@ -40,7 +40,8 @@
  *     in the same hourly round. A zone it reads is one at once. That it does
  *     not heat the others is taken from two rounds in a row that read the
  *     same ones, as a round can stop halfway when the server is away, and
- *     never from a round that read none.
+ *     never from a round that read none, or one of which it holds no document:
+ *     such a round may stop there each time.
  *
  * Hardware independent; net task only; host test
  * tests/host/test_exchange.c. */
@@ -73,8 +74,8 @@ void system_offset_set(uint8_t dev, int16_t c100);
 #define SYSTEM_CYCLE_S 3000u
 void system_heat_source_set(uint8_t dev);
 void system_hot_water_device_set(uint8_t dev);
-/* The device reads the zone's document. */
-void system_zone_read(uint8_t dev, uint8_t zone);
+/* The device reads the zone's document; held: it has one already. */
+void system_zone_read(uint8_t dev, uint8_t zone, bool held);
 /* Its device was removed: known to have none, until one reports it. */
 void system_hot_water_none(void);
 void system_cycle_read(uint8_t dev, uint32_t now_s);

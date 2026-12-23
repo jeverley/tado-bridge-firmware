@@ -1739,6 +1739,14 @@ static void test_learn_heated(void) {
     heat_round(4, bp, t += SYSTEM_CYCLE_S, "39");
     heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
     CHECK(!bridge_system_zone_heated_get(2, &heated));
+    /* Rounds that stop at a room it holds no document of do not count. */
+    CHECK(system_load(s, sizeof s));
+    for (unsigned i = 0; i < 4u; i++) {
+        heat_round(4, bp, t += SYSTEM_CYCLE_S, "");
+        request(&m, 0x01, "h/7/z/3/config", NULL, NULL, 0);
+        up(4, &m, t + 1u);
+    }
+    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
     /* What it asks and tells of a room it heats puts it in none. */
     request(&m, 0x01, "h/7/z/2/s", NULL, NULL, 0);
     up(4, &m, t);

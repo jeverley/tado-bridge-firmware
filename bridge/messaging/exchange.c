@@ -573,6 +573,19 @@ static void owner_state(uint8_t z, uint8_t dev, const struct coap_msg *m) {
     zone_state(z, m, true);
 }
 
+/* A read by a device that holds the document. */
+static bool has_etag(const struct coap_msg *m) {
+    size_t         pos = 0, vl;
+    unsigned       num = 0;
+    const uint8_t *v;
+    while (coap_next_option(m, &pos, &num, &v, &vl)) {
+        if (num == COAP_OPT_ETAG && vl != 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool is_request(const struct coap_msg *m) {
     return m->code >= CODE_GET && m->code <= CODE_DELETE;
 }
@@ -599,14 +612,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
         }
         (void)device_serial_set(dev, p.seg[1]);
         if (p.n == 3u && m.code == CODE_GET && strcmp(p.seg[2], "config") == 0) {
-            size_t         pos = 0, vl;
-            unsigned       num = 0;
-            const uint8_t *v;
-            bool           tagged = false;
-            while (coap_next_option(&m, &pos, &num, &v, &vl)) {
-                tagged = tagged || (num == COAP_OPT_ETAG && vl != 0);
-            }
-            if (tagged) {
+            if (has_etag(&m)) {
                 system_cycle_read(dev, now_s);
             } else if (block_value(&m, OPT_BLOCK2) >> 4 == 0u) {
                 system_blank_set(dev);
@@ -683,7 +689,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
     }
     if (z != EXCHANGE_HOT_WATER && z != hot_water_zone && m.code == CODE_GET
         && strcmp(p.seg[4], "config") == 0) {
-        system_zone_read(dev, z);
+        system_zone_read(dev, z, has_etag(&m));
     }
     /* Every device of a zone reads its document, and so does the heat
      * source of each zone it heats, in which it need not be. */

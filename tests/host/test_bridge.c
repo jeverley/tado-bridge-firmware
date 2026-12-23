@@ -9,6 +9,7 @@
 #include "bridge.h"
 #include "core/core.h"
 #include "model/device_slot.h"
+#include "model/system.h"
 #include "model/zone.h"
 #if BRIDGE_COORDINATOR
 #include "coordinator/zone_config.h"
@@ -766,6 +767,20 @@ static void test_remove(void) {
     bridge_schedule_block_put(week + 2, 0, 500);
     CHECK_EQ(bridge_schedule_set(0, week, sizeof week), BRIDGE_OK);
     polls(120000);
+    /* A start that lost what was learned, but not the schedules, keeps this one
+     * until it is known that there is no hot water. */
+    uint8_t held_week[BRIDGE_SCHEDULE_MAX];
+    size_t  held_n;
+    zone_hot_water_remove();
+    system_device_clear(7);
+    polls(1000);
+    CHECK(bridge_hot_water_get() == NULL && !bridge_system_hot_water_device_get(&hot));
+    CHECK_EQ(bridge_schedule_get(0, held_week, &held_n), BRIDGE_OK);
+    make(COAP_PUT, "h/424242/z/0/act", NULL, 0x61E0, 1, 0);
+    (void)up(7, ms);
+    make(COAP_PUT, "z/s", "id=0", 0x6160, 1, 0x6180, 0, 0x6020, 2, 0x61E0, 1, 0x62E0, 0, 0);
+    down(7);
+    polls(120000);
     CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
           && e == (BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER));
     CHECK_EQ(zone_config_due_get(), 0);
@@ -789,8 +804,6 @@ static void test_remove(void) {
     CHECK_EQ(zone_config_due_get(), 0);
     list[30].d.removed = list[31].d.removed = true;
     polls(120000);
-    uint8_t held_week[BRIDGE_SCHEDULE_MAX];
-    size_t  held_n;
     CHECK(bridge_schedule_get(0, held_week, &held_n) != BRIDGE_OK);
     CHECK(bridge_zone_delete(8) == BRIDGE_OK && bridge_zone_delete(9) == BRIDGE_OK);
     CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);

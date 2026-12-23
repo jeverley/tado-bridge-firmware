@@ -280,7 +280,7 @@ enum bridge_rc {
     BRIDGE_UNKNOWN_KIND, /* a device has not said yet what it is */
     BRIDGE_NOT_LEARNED,  /* something a device would lose is not known yet */
     BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
-    BRIDGE_RECEIVER, /* it would change what a wireless receiver does, which cannot be told yet */
+    BRIDGE_RECEIVER, /* the home has a wireless receiver, which cannot be told of a change yet */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -374,6 +374,9 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
 /* The others cannot be told yet (bridge_zones_check(), or an offset not known), so until then they
  * go on as if it were there. */
 #define BRIDGE_REMOVAL_TOLD_LATER 0x08u
+/* A wireless receiver that heats its zone, or may, is not told: the boiler may stay on with the
+ * zone's last call for heat, and for how long is not known. */
+#define BRIDGE_REMOVAL_HEAT_STAYS 0x10u
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
  * turns false. It still holds the network key until it is reset by its own button, which nothing

@@ -48,7 +48,7 @@ static bool     cycle_timed;
 /* The heat source's round of reads: the zones of this one and the last. */
 static uint32_t round_s;
 static uint16_t round_now, round_was;
-static bool     round_timed, round_odd; /* odd: it read a zone the model has not */
+static bool     round_timed, round_odd; /* odd: it may not have read them all */
 
 static bool circuit_long;
 
@@ -264,7 +264,7 @@ static unsigned zone_slot(uint8_t zone) {
     return i;
 }
 
-void system_zone_read(uint8_t dev, uint8_t zone) {
+void system_zone_read(uint8_t dev, uint8_t zone, bool held) {
     const unsigned i = zone_slot(zone);
     if (dev != got.source || dev == SLOT_NONE) {
         return;
@@ -275,6 +275,7 @@ void system_zone_read(uint8_t dev, uint8_t zone) {
         got.home_flags &= (uint8_t)~ZONES_KNOWN;
         return;
     }
+    round_odd = round_odd || !held;
     round_now |= (uint16_t)(1u << i);
     got.heated |= (uint16_t)(1u << i);
 }

@@ -75,14 +75,17 @@ static bool in_zone(uint8_t dev, uint8_t zone) {
            && live(dev, iid);
 }
 
+static bool is_kind(uint8_t dev, enum bridge_device_kind kind) {
+    return dev < BRIDGE_DEVICES_MAX && bridge_device_get(dev)->kind == (uint8_t)kind;
+}
+
 /* The device that drives the boiler, or BRIDGE_DEVICE_NONE. */
 static uint8_t boiler_dev(void) {
     uint8_t dev = bridge_system_heat_source_get(), iid[8];
-    return live(dev, iid) ? dev : BRIDGE_DEVICE_NONE;
-}
-
-static bool is_kind(uint8_t dev, enum bridge_device_kind kind) {
-    return dev != BRIDGE_DEVICE_NONE && bridge_device_get(dev)->kind == (uint8_t)kind;
+    /* Any other kind was taken for it by mistake. */
+    return live(dev, iid) && (is_kind(dev, BRIDGE_KIND_WALL) || is_kind(dev, BRIDGE_KIND_RECEIVER))
+               ? dev
+               : BRIDGE_DEVICE_NONE;
 }
 
 /* The same if it is a wall thermostat, whose documents this file makes. */
@@ -114,6 +117,9 @@ static bool controller_with(size_t slot, uint8_t boiler, uint8_t *dev) {
     const bool    set = chosen >> slot & 1u, none = alone >> slot & 1u;
     bool          heated, known;
     *dev = BRIDGE_DEVICE_NONE;
+    if (!is_kind(boiler, BRIDGE_KIND_RECEIVER) && receiver_is_here()) {
+        return false; /* it may heat the zone, beside a thermostat too */
+    }
     if (boiler == BRIDGE_DEVICE_NONE) {
         uint8_t iid[8];
         for (uint8_t i = 0; !none && i < BRIDGE_DEVICES_MAX; i++) {
@@ -127,7 +133,7 @@ static bool controller_with(size_t slot, uint8_t boiler, uint8_t *dev) {
     if (is_kind(boiler, BRIDGE_KIND_RECEIVER)) {
         /* What it does counts, not what was set here: it cannot be told. */
         *dev = heated ? boiler : BRIDGE_DEVICE_NONE;
-        return known || none;
+        return known;
     }
     /* A thermostat's own zone has it. It heats the others too unless it is seen
      * not to, as in a home that never had a server. */
@@ -156,19 +162,6 @@ static bool is_heated(uint8_t zone) {
     uint8_t      dev;
     return i < BRIDGE_ZONES_MAX && source_dev() != BRIDGE_DEVICE_NONE && controller_get(i, &dev)
            && dev != BRIDGE_DEVICE_NONE;
-}
-
-/* Whether the documents of the zone's devices can be made: not if they name a
- * wireless receiver, which would have to hear of an edit too. zone 0: none. */
-static enum zone_config_rc zone_check(uint8_t zone) {
-    const size_t i = slot_of(zone);
-    uint8_t      dev;
-    if (i == BRIDGE_ZONES_MAX) {
-        return ZONE_CONFIG_OK;
-    }
-    return !controller_get(i, &dev)             ? ZONE_CONFIG_NOT_LEARNED
-           : is_kind(dev, BRIDGE_KIND_RECEIVER) ? ZONE_CONFIG_RECEIVER
-                                                : ZONE_CONFIG_OK;
 }
 
 static void choose(size_t slot, bool none) {
@@ -243,6 +236,11 @@ static enum zone_config_rc network(void) {
             rc = boiler_dev() == BRIDGE_DEVICE_NONE ? ZONE_CONFIG_NOT_LEARNED : ZONE_CONFIG_WALL;
         }
     }
+    if (receiver_is_here()) {
+        /* It cannot be told, and would go on with what it last heard of a zone. That
+         * a zone is not one of its own is learned, never certain. */
+        rc = ZONE_CONFIG_RECEIVER;
+    }
     if (rc == ZONE_CONFIG_OK && source != BRIDGE_DEVICE_NONE && !source_known(source)) {
         rc = ZONE_CONFIG_NOT_LEARNED;
     }
@@ -265,9 +263,7 @@ static bool offsets_known(uint8_t zone, uint8_t other, uint8_t dev) {
 }
 
 static enum zone_config_rc editable(uint8_t zone, uint8_t other, uint8_t dev) {
-    enum zone_config_rc rc = network();
-    rc                     = rc == ZONE_CONFIG_OK ? zone_check(zone) : rc;
-    rc                     = rc == ZONE_CONFIG_OK ? zone_check(other) : rc;
+    const enum zone_config_rc rc = network();
     return rc == ZONE_CONFIG_OK && !offsets_known(zone, other, dev) ? ZONE_CONFIG_NOT_LEARNED : rc;
 }
 
@@ -676,7 +672,7 @@ bool zone_config_document_answer(uint8_t                dev,
         }
     }
     if ((d->zone == 0 && dev != source) || !system_home_get(NULL) || network() != ZONE_CONFIG_OK
-        || !offset_known(dev) || zone_check(d->zone) != ZONE_CONFIG_OK) {
+        || !offset_known(dev)) {
         return false;
     }
     const struct bridge_zone *r = bridge_zone_get(d->zone);
@@ -768,11 +764,8 @@ enum zone_config_rc zone_config_create(const char *name, uint8_t *zone) {
                 return ZONE_CONFIG_FULL;
             }
             (void)schedule_clear(z); /* another zone had this number */
-            chosen &= (uint16_t)~(1u << slot_of(z));
-            alone &= (uint16_t)~(1u << slot_of(z));
-            if (source_dev() != BRIDGE_DEVICE_NONE || receiver_is_here()) {
-                /* A receiver has not heard of it. */
-                choose(slot_of(z), source_dev() == BRIDGE_DEVICE_NONE);
+            if (source_dev() != BRIDGE_DEVICE_NONE) {
+                choose(slot_of(z), false);
             }
             *zone = z;
             dirty = true;
@@ -807,10 +800,15 @@ enum zone_config_rc zone_config_delete(uint8_t zone) {
     if (members(zone) != 0) {
         return ZONE_CONFIG_HAS_DEVICES;
     }
-    /* A receiver would go on with it, and take another zone of this number for it. */
-    if (receiver_is_here() && zone_check(zone) != ZONE_CONFIG_OK) {
-        return zone_check(zone);
+    /* A receiver would take another zone of this number for it. */
+    if (receiver_is_here()) {
+        return ZONE_CONFIG_RECEIVER;
     }
+    /* Another zone can have its slot. */
+    const uint16_t slot = (uint16_t)(1u << slot_of(zone));
+    chosen &= (uint16_t)~slot;
+    alone &= (uint16_t)~slot;
+    untold &= (uint16_t)~slot;
     zone_remove(zone);
     exchange_state_delete(zone);
     (void)schedule_clear(zone);
@@ -831,11 +829,7 @@ enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone) {
     }
     const struct bridge_device *d   = bridge_device_get(dev);
     const uint8_t               was = d->zone;
-    if (d->kind == BRIDGE_KIND_RECEIVER
-        || (dev == bridge_system_hot_water_control_get() && receiver_is_here())) {
-        return ZONE_CONFIG_RECEIVER; /* the second is in the receiver's zone, the hot water */
-    }
-    enum zone_config_rc rc = editable(zone, was, dev);
+    enum zone_config_rc         rc  = editable(zone, was, dev);
     if (rc != ZONE_CONFIG_OK) {
         return rc;
     }
@@ -911,12 +905,12 @@ enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev) {
     }
     if (dev == now) {
         /* Also set from now on, if it was the server's or only for want of one. */
-        if (!(chosen >> slot & 1u) && !is_kind(now, BRIDGE_KIND_RECEIVER)) {
+        if (!(chosen >> slot & 1u) && !receiver_is_here()) {
             choose(slot, dev == BRIDGE_DEVICE_NONE);
         }
         return ZONE_CONFIG_OK;
     }
-    if (is_kind(boiler_dev(), BRIDGE_KIND_RECEIVER) || is_kind(dev, BRIDGE_KIND_RECEIVER)) {
+    if (receiver_is_here()) {
         return ZONE_CONFIG_RECEIVER;
     }
     if ((dev != BRIDGE_DEVICE_NONE && dev != source_dev()) || in_zone(source_dev(), zone)) {
@@ -1093,10 +1087,11 @@ static void look_for_gone(void) {
     }
     /* Not made this bridge's before, as an offset is learned only from a device
      * that is not (messaging/exchange.c). */
+    const bool can = untold != 0 && network() == ZONE_CONFIG_OK;
     for (size_t k = 0; untold != 0 && k < BRIDGE_ZONES_MAX; k++) {
         const struct bridge_zone *r = bridge_zone_slot_get(k);
         if (!(untold >> k & 1u)
-            || (r->used && editable(r->zone, 0, BRIDGE_DEVICE_NONE) != ZONE_CONFIG_OK)) {
+            || (r->used && !(can && offsets_known(r->zone, 0, BRIDGE_DEVICE_NONE)))) {
             continue;
         }
         untold &= (uint16_t)~(1u << k);
@@ -1124,6 +1119,23 @@ static bool may_control(size_t slot, uint8_t dev) {
                || controller == dev);
 }
 
+/* Whether a wireless receiver may go on with the last call for heat of the zone
+ * that the device leaves: it measured there, or nobody is left who does. */
+static bool may_leave_heat(uint8_t dev) {
+    const uint8_t             zone = bridge_device_get(dev)->zone;
+    const struct bridge_zone *r    = bridge_zone_get(zone);
+    uint8_t                   controller;
+    if (is_kind(dev, BRIDGE_KIND_RECEIVER) || !receiver_is_here()
+        || dev == bridge_system_hot_water_control_get()) {
+        return false;
+    }
+    if (r == NULL) {
+        return !system_is_blank(dev); /* its zone is not known yet */
+    }
+    return (!controller_get(slot_of(zone), &controller) || controller != BRIDGE_DEVICE_NONE)
+           && (members(zone) == 1u || r->measuring == dev || r->measuring == BRIDGE_DEVICE_NONE);
+}
+
 enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effects) {
     uint8_t iid[8];
     *effects = 0;
@@ -1143,6 +1155,7 @@ enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effect
     }
     *effects = (uint8_t)((may_drive_boiler(dev) ? BRIDGE_REMOVAL_BOILER : 0u)
                          | (drives_hot_water(dev) ? BRIDGE_REMOVAL_HOT_WATER : 0u)
+                         | (may_leave_heat(dev) ? BRIDGE_REMOVAL_HEAT_STAYS : 0u)
                          | (members(zone) == 1u ? BRIDGE_REMOVAL_ZONE_EMPTY : 0u));
     leaving  = dev;
     for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
@@ -1212,6 +1225,12 @@ void zone_config_poll(uint32_t now_ms) {
     if (due == 0 || (tell_timed && now_ms - tell_ms < ZONE_CONFIG_TELL_MS)
         || network() != ZONE_CONFIG_OK) {
         return;
+    }
+    /* The thermostat that drives the boiler first: a zone it no longer heats must
+     * not leave it with the zone's last call for heat. */
+    const uint8_t source = source_dev();
+    if (source != BRIDGE_DEVICE_NONE && (due & bit(source)) && told[source] == 0) {
+        tell_next = source;
     }
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         uint8_t dev = (uint8_t)((tell_next + i) % BRIDGE_DEVICES_MAX);
