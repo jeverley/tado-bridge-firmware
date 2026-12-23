@@ -13,6 +13,36 @@ static uint64_t seen_gen, seen_valid;
 /* The offline schedule enable last logged, for the slots in offline_known. */
 static uint64_t offline_on, offline_known;
 
+/* The slot went to another device since the model last heard its device. */
+static bool is_reused(uint8_t dev, bool gen) {
+    const uint64_t bit = (uint64_t)1 << dev;
+    return (seen_valid & bit) && ((seen_gen & bit) != 0) != gen;
+}
+
+static void watch(uint8_t dev, bool gen) {
+    const uint64_t bit = (uint64_t)1 << dev;
+    seen_valid |= bit;
+    seen_gen = gen ? seen_gen | bit : seen_gen & ~bit;
+}
+
+void device_slot_watch(uint8_t dev) {
+    struct board_device d;
+    if (dev < BRIDGE_DEVICES_MAX && board_device_get(dev, &d)) {
+        watch(dev, d.gen);
+    }
+}
+
+void device_slot_clear(uint8_t dev) {
+    if (dev >= BRIDGE_DEVICES_MAX) {
+        return;
+    }
+    const uint64_t bit = (uint64_t)1 << dev;
+    device_clear(dev);
+    system_device_clear(dev);
+    offline_known &= ~bit;
+    seen_valid &= ~bit;
+}
+
 int device_slot_find(const uint8_t iid[8]) {
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         struct board_device d;
@@ -22,14 +52,10 @@ int device_slot_find(const uint8_t iid[8]) {
         if (d.removed) {
             return -1;
         }
-        uint64_t bit = (uint64_t)1 << i;
-        if ((seen_valid & bit) && ((seen_gen & bit) != 0) != d.gen) {
-            device_clear((uint8_t)i);
-            system_device_clear((uint8_t)i);
-            offline_known &= ~bit;
+        if (is_reused((uint8_t)i, d.gen)) {
+            device_slot_clear((uint8_t)i);
         }
-        seen_valid |= bit;
-        seen_gen = d.gen ? seen_gen | bit : seen_gen & ~bit;
+        watch((uint8_t)i, d.gen);
         return (int)i;
     }
     return -1;
@@ -42,8 +68,7 @@ bool device_slot_iid_get(uint8_t dev, uint8_t iid[8]) {
     }
     /* The slot went to another device, which has not spoken yet: what the
      * model holds is still the old one's, so nothing may go to the new one. */
-    const uint64_t bit = (uint64_t)1 << dev;
-    if ((seen_valid & bit) && ((seen_gen & bit) != 0) != d.gen) {
+    if (is_reused(dev, d.gen)) {
         return false;
     }
     memcpy(iid, d.iid, 8);
@@ -66,18 +91,13 @@ void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     }
 }
 
-void device_slot_generations_get(uint8_t out[8]) {
-    for (unsigned i = 0; i < 8u; i++) {
-        out[i] = (uint8_t)(seen_gen >> (8u * i));
+void device_slot_id_get(uint8_t dev, uint8_t id[DEVICE_SLOT_ID_LEN]) {
+    struct board_device d;
+    if (dev < BRIDGE_DEVICES_MAX && board_device_get(dev, &d) && !is_reused(dev, d.gen)) {
+        memcpy(id, d.iid + sizeof d.iid - DEVICE_SLOT_ID_LEN, DEVICE_SLOT_ID_LEN);
+    } else {
+        memset(id, 0, DEVICE_SLOT_ID_LEN);
     }
-}
-
-void device_slot_generations_set(const uint8_t in[8]) {
-    seen_gen = 0;
-    for (unsigned i = 0; i < 8u; i++) {
-        seen_gen |= (uint64_t)in[i] << (8u * i);
-    }
-    seen_valid = ~(uint64_t)0;
 }
 
 void device_slot_offline_set(uint8_t dev, bool on) {

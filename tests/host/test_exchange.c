@@ -87,7 +87,7 @@ static struct {
     struct {
         bool    used;
         uint8_t domain, key;
-        uint8_t b[256];
+        uint8_t b[KVS_VALUE_MAX];
         size_t  len;
     } e[KVS_MAX];
     unsigned sets;
@@ -128,6 +128,12 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, ui
     return true;
 }
 
+bool kvs_is_same(uint8_t domain, uint8_t key, size_t len, size_t off, const void *val, size_t n) {
+    const unsigned i = kvs_find(domain, key);
+    return i < KVS_MAX && kvs.e[i].len == len && off + n <= len
+           && memcmp(kvs.e[i].b + off, val, n) == 0;
+}
+
 bool kvs_is_saved(void) {
     return true;
 }
@@ -142,15 +148,22 @@ void bridge_info_get(struct bridge_info *out) {
         .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
 }
 
-/* The device list slots' generations (bridge/model/device_slot.c). */
-static uint8_t port_gens[8];
-static bool    port_gens_set;
-void           device_slot_generations_get(uint8_t out[8]) {
-    memcpy(out, port_gens, 8);
+/* The ids of the slots' devices (bridge/model/device_slot.c). */
+static uint8_t  slot_ids[BRIDGE_DEVICES_MAX][DEVICE_SLOT_ID_LEN];
+static uint64_t slots_cleared;
+static bool     list_is_ready = true;
+void            device_slot_id_get(uint8_t dev, uint8_t id[DEVICE_SLOT_ID_LEN]) {
+    memcpy(id, slot_ids[dev], DEVICE_SLOT_ID_LEN);
 }
-void device_slot_generations_set(const uint8_t in[8]) {
-    memcpy(port_gens, in, 8);
-    port_gens_set = true;
+void device_slot_watch(uint8_t dev) {
+    (void)dev;
+}
+void device_slot_clear(uint8_t dev) {
+    slots_cleared |= (uint64_t)1 << dev;
+    device_clear(dev);
+}
+bool board_devices_is_ready(void) {
+    return list_is_ready;
 }
 
 /* What the exchange sent, the last of it kept. */
@@ -1174,15 +1187,15 @@ static void     look(void) {
 }
 
 /* The bridge framework keeps the zones' kinds, the layout with the slots'
- * generations and what was learned, once two looks in a row found the same;
+ * ids and what was learned, once two looks in a row found the same;
  * a start loads them. */
 static void test_keep(void) {
     fresh();
     memset(&kvs, 0, sizeof kvs);
-    memset(port_gens, 0, sizeof port_gens);
-    port_gens_set = false;
-    keep_now      = 1;
+    memset(slot_ids, 0, sizeof slot_ids);
+    keep_now = 1;
     CHECK(snapshot_load() == 0);
+    (void)snapshot_devices_check();
     snapshot_poll(keep_now);
     cloud_hot_water_write(40, 2);
     struct msg m = {0};
@@ -1196,7 +1209,7 @@ static void test_keep(void) {
     request(&m, 0x03, "h/1/z/5/act", NULL, NULL, 0);
     up(3, &m, 2);
     CHECK(bridge_device_get(3)->zone == 5);
-    port_gens[0] = 0x08; /* slot 3 in its second generation */
+    slot_ids[3][4] = 0x33; /* the board has slot 3's device */
     look();
     CHECK(kvs.sets == 0);
     look();
@@ -1204,23 +1217,30 @@ static void test_keep(void) {
     unsigned l = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_LAYOUT);
     CHECK(kvs.sets == 3 && z < KVS_MAX && l < KVS_MAX && snapshot_is_saved());
     CHECK(kvs.e[z].len == EXCHANGE_SAVE_LEN && kvs.e[z].b[1] == 2);
-    CHECK(kvs.e[l].len == SNAPSHOT_LAYOUT_LEN && kvs.e[l].b[ZONE_LAYOUT_LEN] == 0x08);
+    CHECK(kvs.e[l].len == SNAPSHOT_LAYOUT_LEN && kvs.e[l].b[ZONE_LAYOUT_LEN + 19u] == 0x33);
     /* Nothing new, or a change that is undone by the next look: no write. */
     look();
     look();
-    port_gens[0] = 0x00;
+    slot_ids[3][4] = 0x00;
     look();
-    port_gens[0] = 0x08;
+    slot_ids[3][4] = 0x33;
     look();
     look();
     CHECK(kvs.sets == 3);
 
-    /* A restart: all loaded, the slots' generations handed to the port. */
+    /* A restart: all loaded, and nothing written until it was compared with
+     * the board's list, where slot 3 holds the same device. */
     fresh();
-    memset(port_gens, 0, sizeof port_gens);
     CHECK(snapshot_load()
           == (SNAPSHOT_LOADED_ZONES | SNAPSHOT_LOADED_LAYOUT | SNAPSHOT_LOADED_SYSTEM));
-    CHECK(port_gens_set && port_gens[0] == 0x08);
+    list_is_ready = false;
+    slots_cleared = 0;
+    (void)snapshot_devices_check();
+    snapshot_save(keep_now);
+    CHECK(kvs.sets == 3 && slots_cleared == 0);
+    list_is_ready = true;
+    (void)snapshot_devices_check();
+    CHECK(slots_cleared == ~((uint64_t)1 << 3));
     CHECK(bridge_device_get(3)->zone == 5 && bridge_device_get(3)->kind == BRIDGE_KIND_VALVE);
     CHECK(bridge_zone_get(5) != NULL && bridge_hot_water_get() != NULL);
     cloud_hot_water_write(40, 2);
@@ -1228,6 +1248,16 @@ static void test_keep(void) {
     look();
     look();
     CHECK(kvs.sets == 3);
+
+    /* A restart with another device in slot 3, or none: its zone goes. */
+    for (uint8_t other = 0; other < 2u; other++) {
+        fresh();
+        slot_ids[3][4] = other ? 0x44 : 0x00;
+        (void)snapshot_load();
+        CHECK(bridge_device_get(3)->zone == 5);
+        (void)snapshot_devices_check();
+        CHECK(slots_cleared == ~(uint64_t)0 && bridge_device_get(3)->zone == 0);
+    }
 
     /* Records of another version load nothing. */
     fresh();
@@ -1246,12 +1276,14 @@ static void test_first_start(void) {
     system_hot_water_device_set(0);
     device_demand_set(0, 0);
     CHECK_EQ(snapshot_load(), 0);
+    (void)snapshot_devices_check();
     CHECK(bridge_system_heat_source_get() == BRIDGE_DEVICE_NONE && !bridge_system_hot_water_device_get(&hot));
     CHECK_EQ(bridge_device_get(0)->demand, BRIDGE_DEMAND_NONE);
     CHECK(bridge_system_missing_get(&w) && w.home && w.devices == 0);
     snapshot_save(1);
     CHECK_EQ(snapshot_load(),
              SNAPSHOT_LOADED_ZONES | SNAPSHOT_LOADED_LAYOUT | SNAPSHOT_LOADED_SYSTEM);
+    (void)snapshot_devices_check();
 }
 
 /* A value that never stops changing costs the first writes, then one an
@@ -1259,21 +1291,22 @@ static void test_first_start(void) {
 static void test_keep_wear(void) {
     fresh();
     memset(&kvs, 0, sizeof kvs);
-    memset(port_gens, 0, sizeof port_gens);
+    memset(slot_ids, 0, sizeof slot_ids);
     keep_now = 0xFFFFFFFFu - 3600000u; /* the tick count starts again on the way */
     (void)snapshot_load();
+    (void)snapshot_devices_check();
     snapshot_poll(keep_now);
     look();
     look();
     CHECK(kvs.sets == 3); /* the first write, all three */
     const unsigned looks = 24u * (3600000u / SNAPSHOT_LOOK_MS);
     for (unsigned i = 0; i < looks; i++) {
-        port_gens[1] = (uint8_t)(i / 2u); /* another value every minute */
+        slot_ids[1][0] = (uint8_t)(i / 2u); /* another value every minute */
         look();
     }
     CHECK(kvs.sets > 3u + SNAPSHOT_WRITES);
     CHECK(kvs.sets <= 2u + SNAPSHOT_WRITES + 24u + 1u);
-    port_gens[2]    = 1;
+    slot_ids[2][0]  = 1;
     unsigned before = kvs.sets;
     snapshot_save(keep_now);
     CHECK(kvs.sets == before + 1u && snapshot_is_saved());

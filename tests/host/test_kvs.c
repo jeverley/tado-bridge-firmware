@@ -200,6 +200,14 @@ static void test_ops(void) {
     CHECK(bridge_kvs_set(0x90, 0x21, ltsk, sizeof ltsk, now));
     CHECK(!kvs_is_due(now + KVS_SETTLE_MS));
 
+    /* Part of a value, compared in place. */
+    CHECK(kvs_is_same(0x90, 0x21, sizeof ltsk, 0, ltsk, sizeof ltsk));
+    CHECK(kvs_is_same(0x90, 0x21, sizeof ltsk, 27, ltsk + 27, 5));
+    CHECK(!kvs_is_same(0x90, 0x21, sizeof ltsk, 26, ltsk + 27, 5));
+    CHECK(!kvs_is_same(0x90, 0x21, sizeof ltsk, 28, ltsk + 27, 5));
+    CHECK(!kvs_is_same(0x90, 0x21, 31, 0, ltsk, 5));
+    CHECK(!kvs_is_same(0x90, 0x22, sizeof ltsk, 0, ltsk, 5));
+
     /* Replace with a different length, then with the same length. */
     CHECK(bridge_kvs_set(0x90, 0x21, ltsk, 16, now));
     CHECK(has(0x90, 0x21, ltsk, 16));

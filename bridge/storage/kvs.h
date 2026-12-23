@@ -46,12 +46,13 @@
 #include <stdint.h>
 
 /* The arena: entries of domain u8 | key u8 | length u16 (LE) | value. What
- * the bridge framework keeps is 436 bytes (bridge/storage/snapshot.h) and
- * the zones set up with no server 429 (bridge/coordinator/zone_config.h).
+ * the bridge framework keeps is 748 bytes (bridge/storage/snapshot.h) and
+ * the zones set up with no server 445 (bridge/coordinator/zone_config.h),
+ * with the time zone rule 51 more (bridge/coordinator/schedule.h).
  * The rest is for a local protocol: HomeKit's 16 pairings of 70 bytes are
  * 1184 with their headers, its setup information 420 and its configuration
  * about 60. */
-#define KVS_ARENA        2560u
+#define KVS_ARENA        2944u
 #define KVS_VALUE_MAX    512u /* largest value: the setup information, 400 bytes */
 #define KVS_SETTLE_MS    2000u
 #define KVS_RETRY_MAX_MS 600000u
@@ -107,6 +108,9 @@ bool kvs_reset_finish(uint32_t now_ms);
 /* --- Net task ---------------------------------------------------------------- */
 /* Reading and changing the arena, which a protocol may do too, and the first
  * steps of a reset: bridge/include/bridge.h. */
+
+/* The entry is there, len bytes long, and holds these n bytes at off. */
+bool kvs_is_same(uint8_t domain, uint8_t key, size_t len, size_t off, const void *val, size_t n);
 
 /* The flash holds what the arena does. */
 bool kvs_is_saved(void);

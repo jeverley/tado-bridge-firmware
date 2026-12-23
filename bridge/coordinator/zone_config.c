@@ -40,7 +40,7 @@
 #define GAIN_D    1500u
 
 _Static_assert(ZONE_CONFIG_SAVE_MAX <= KVS_VALUE_MAX, "the store takes it");
-_Static_assert(1184u + 420u + 60u + 436u + 4u + ZONE_CONFIG_SAVE_MAX <= KVS_ARENA,
+_Static_assert(1184u + 420u + 60u + 748u + 51u + 4u + ZONE_CONFIG_SAVE_MAX <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
 _Static_assert(BRIDGE_DEVICES_MAX == 64u, "a bit per slot");
 

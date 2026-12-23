@@ -119,9 +119,18 @@ bool bridge_clock_get(uint32_t now_ms, uint32_t *unix_s) {
 }
 #endif
 
+/* What was kept is about the devices that the board has now. */
+static void devices_check(void) {
+    const unsigned dropped = snapshot_devices_check();
+    if (dropped != 0) {
+        bridge_log("bridge: zone of %u devices dropped: no longer in their slot", dropped);
+    }
+}
+
 /* What the core gives it (core/core.h). With no server it also answers. */
 static bool uplink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
+    devices_check();
 #if BRIDGE_COORDINATOR
     struct coap_msg m;
     if (!coap_parse(coap, len, &m)) {
@@ -142,9 +151,13 @@ static bool uplink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len,
 #endif
 }
 
+static void downlink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len) {
+    devices_check();
+    exchange_downlink_receive(ipv6, coap, len);
+}
+
 void bridge_boot(void) {
-    static const struct core_reader reader = {.uplink   = uplink_read,
-                                              .downlink = exchange_downlink_receive};
+    static const struct core_reader reader = {.uplink = uplink_read, .downlink = downlink_read};
     core_reader_set(&reader);
     const unsigned kept = snapshot_load();
 #if BRIDGE_COORDINATOR
@@ -191,6 +204,7 @@ static void system_log(uint32_t now_ms) {
 
 void bridge_poll(uint32_t now_ms) {
     clock_at(now_ms);
+    devices_check();
 #if BRIDGE_COORDINATOR
     uint32_t   t;
     const bool timed = utc_clock_get(now_ms, &t);

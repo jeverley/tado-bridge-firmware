@@ -8,6 +8,7 @@
 #include "bridge_server.h"
 #include "bridge.h"
 #include "core/core.h"
+#include "model/device_slot.h"
 #include "status_page.h"
 #if BRIDGE_COORDINATOR
 #include "messaging/exchange.h"
@@ -640,6 +641,60 @@ static void test_reused_slot(void) {
     CHECK_EQ(sent.n, 0);
 }
 
+/* A power cut after the framework's record was written and before the board's
+ * device list was: slot 3 is empty after it, and may go to another device
+ * under the same generation. What was kept of the old one is not the new
+ * one's, whether that is there before the first pass or comes later. Runs
+ * before test_reset(), after which the store takes nothing until a start. */
+static void restart(void) {
+    list_ready = false;
+    logged[0]  = '\0';
+    bridge_flash_boot(true);
+    bridge_boot();
+    CHECK_EQ(bridge_device_get(3)->zone, 5);
+}
+static void test_power_cut(void) {
+    uint8_t iid[8];
+    list_ready = true;
+    device(3, 0, false);
+    zone_5(ms);
+    polls(120000);
+    CHECK(bridge_is_saved() && bridge_device_get(3)->zone == 5);
+
+    /* The same device: kept. */
+    restart();
+    list_ready = true;
+    bridge_poll(ms);
+    CHECK(bridge_device_get(3)->zone == 5 && bridge_device_is_present(3));
+    CHECK_EQ(lines("no longer in their slot"), 0);
+
+    /* It has not spoken since, and its slot goes to another. */
+    device(3, 1, true);
+    CHECK(!device_slot_iid_get(3, iid));
+    CHECK(device_slot_find(list[3].d.iid) == 3 && bridge_device_get(3)->zone == 0);
+
+    for (unsigned k = 0; k < 3u; k++) {
+        restart();
+        list[3].used = false;
+        if (k == 1u) { /* another device is there already */
+            device(3, 1, false);
+        }
+        if (k == 2u) { /* its first message is the first thing that comes */
+            device(3, 1, false);
+            list_ready = true;
+            make(COAP_GET, "time", NULL, 0);
+            (void)up(3, ms);
+            CHECK_EQ(bridge_device_get(3)->zone, 0);
+        }
+        list_ready = true;
+        bridge_poll(ms);
+        CHECK_EQ(bridge_device_get(3)->zone, 0);
+        CHECK_EQ(lines("zone of 1 devices dropped"), 1);
+        device(3, 1, false);
+        CHECK(device_slot_find(list[3].d.iid) == 3 && bridge_device_get(3)->zone == 0);
+    }
+}
+
 int main(void) {
     test_boot();
 #if !BRIDGE_COORDINATOR
@@ -654,6 +709,7 @@ int main(void) {
     test_answers();
     test_schedule();
 #endif
+    test_power_cut();
     test_reset();
     test_older_time();
     test_reused_slot();

@@ -1,8 +1,8 @@
 /* The snapshot of the model (bridge/storage/snapshot.h). */
 #include "storage/snapshot.h"
 
+#include "board_interface.h"
 #include "messaging/exchange.h"
-#include "model/device_slot.h"
 #include "model/system.h"
 #include "storage/kvs.h"
 
@@ -11,22 +11,22 @@
 #include <string.h>
 
 /* The longest value kept. */
-#define KEEP_MAX SYSTEM_SAVE_LEN
-_Static_assert(KEEP_MAX >= SNAPSHOT_LAYOUT_LEN && KEEP_MAX >= EXCHANGE_SAVE_LEN, "every value");
+#define KEEP_MAX SNAPSHOT_LAYOUT_LEN
+_Static_assert(KEEP_MAX >= SYSTEM_SAVE_LEN && KEEP_MAX >= EXCHANGE_SAVE_LEN, "every value");
 _Static_assert(KEEP_MAX <= KVS_VALUE_MAX, "the store takes it");
 
 static uint32_t look_due, looked; /* looked: the CRC of the last look */
 static bool     look_timed, unsure;
+static bool     unchecked; /* loaded, not yet compared with the device list */
 static unsigned writes_left;
 static uint32_t refill_at;
 
+/* The id of slot i's device in the layout's value. */
+#define ID_AT(i) (ZONE_LAYOUT_LEN + (size_t)DEVICE_SLOT_ID_LEN * (i))
+
 /* Whether the store holds another value; writes it if asked to. */
 static bool keep(uint8_t key, const uint8_t *b, size_t n, bool write, uint32_t now_ms) {
-    uint8_t old[KEEP_MAX];
-    size_t  len   = 0;
-    bool    found = false;
-    (void)bridge_kvs_get(BRIDGE_KVS_DOMAIN_FRAMEWORK, key, old, sizeof old, &len, &found);
-    if (found && len == n && memcmp(old, b, n) == 0) {
+    if (kvs_is_same(BRIDGE_KVS_DOMAIN_FRAMEWORK, key, n, 0, b, n)) {
         return false;
     }
     if (write) {
@@ -44,7 +44,9 @@ static bool all(bool write, uint32_t now_ms, uint32_t *crc) {
     c[0]         = bridge_crc32(b, EXCHANGE_SAVE_LEN);
     bool differs = keep(SNAPSHOT_KEY_ZONES, b, EXCHANGE_SAVE_LEN, write, now_ms);
     zone_layout_save(b);
-    device_slot_generations_get(b + ZONE_LAYOUT_LEN);
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        device_slot_id_get(i, b + ID_AT(i));
+    }
     c[1]    = bridge_crc32(b, SNAPSHOT_LAYOUT_LEN);
     differs = keep(SNAPSHOT_KEY_LAYOUT, b, SNAPSHOT_LAYOUT_LEN, write, now_ms) || differs;
     system_save(b);
@@ -67,7 +69,6 @@ unsigned snapshot_load(void) {
     system_reset();
     if (bridge_kvs_get(BRIDGE_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_LAYOUT, b, sizeof b, &len, &found)
         && found && len == SNAPSHOT_LAYOUT_LEN && zone_layout_load(b, ZONE_LAYOUT_LEN)) {
-        device_slot_generations_set(b + ZONE_LAYOUT_LEN);
         loaded |= SNAPSHOT_LOADED_LAYOUT;
         if (bridge_kvs_get(
                 BRIDGE_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_SYSTEM, b, sizeof b, &len, &found)
@@ -79,22 +80,54 @@ unsigned snapshot_load(void) {
         && found && exchange_load(b, len)) {
         loaded |= SNAPSHOT_LOADED_ZONES;
     }
+    unchecked  = true;
     look_timed = unsure = false;
     writes_left         = SNAPSHOT_WRITES;
     return loaded;
 }
 
+unsigned snapshot_devices_check(void) {
+    if (!unchecked || !board_devices_is_ready()) {
+        return 0;
+    }
+    unchecked        = false;
+    unsigned dropped = 0;
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        static const uint8_t none[DEVICE_SLOT_ID_LEN];
+        uint8_t              id[DEVICE_SLOT_ID_LEN];
+        device_slot_watch(i); /* before the id is read, so no change is missed */
+        device_slot_id_get(i, id);
+        const bool same = kvs_is_same(BRIDGE_KVS_DOMAIN_FRAMEWORK,
+                                      SNAPSHOT_KEY_LAYOUT,
+                                      SNAPSHOT_LAYOUT_LEN,
+                                      ID_AT(i),
+                                      id,
+                                      sizeof id);
+        if (same && memcmp(id, none, sizeof id) != 0) {
+            continue;
+        }
+        dropped += bridge_device_get(i)->zone != 0 ? 1u : 0u;
+        device_slot_clear(i);
+    }
+    return dropped;
+}
+
 void snapshot_save(uint32_t now_ms) {
     uint32_t crc;
-    (void)all(true, now_ms, &crc);
+    if (!unchecked) {
+        (void)all(true, now_ms, &crc);
+    }
 }
 
 bool snapshot_is_saved(void) {
     uint32_t crc;
-    return !all(false, 0, &crc);
+    return unchecked || !all(false, 0, &crc);
 }
 
 void snapshot_poll(uint32_t now_ms) {
+    if (unchecked) {
+        return;
+    }
     if (!look_timed) {
         look_timed = true;
         look_due   = now_ms + SNAPSHOT_LOOK_MS;

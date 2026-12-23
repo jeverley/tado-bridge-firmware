@@ -228,6 +228,7 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 | What | Where | About |
 | :--- | :--- | --: |
 | Each device's zone and kind, each room's slot | The framework's store, `snapshot` | 2 B a device or room |
+| Which device each slot is about, checked after a start | The framework's store, `snapshot` | 5 B a device |
 | Each zone's name and measuring device, and which devices have this bridge's documents | The framework's store, `zone_config` | 9 B, and 27 B a zone at most |
 | Offsets, the interface, the circuit, the home number | The framework's store, `system` | |
 | Each zone's kind | The framework's store, `exchange` | |

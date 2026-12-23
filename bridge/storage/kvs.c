@@ -437,6 +437,12 @@ bool bridge_kvs_get(uint8_t domain, uint8_t key, void *out, size_t max, size_t *
     return true;
 }
 
+bool kvs_is_same(uint8_t domain, uint8_t key, size_t len, size_t off, const void *val, size_t n) {
+    const long at = bridge_kvs_is_ready() ? find(domain, key) : -1;
+    return at >= 0 && get16(arena + at + 2) == len && off <= len && n <= len - off
+           && memcmp(arena + at + ENTRY_HDR + off, val, n) == 0;
+}
+
 bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *val, size_t len, uint32_t now_ms) {
     if (!bridge_kvs_is_ready() || closed() || len > KVS_VALUE_MAX || (len && val == NULL)) {
         return false;

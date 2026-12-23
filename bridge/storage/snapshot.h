@@ -5,14 +5,15 @@
  * (bridge/storage/kvs.h), whatever local protocol shows it:
  *   key 0  each zone's kind and the hot water's zone (bridge/messaging/exchange.h
  *          "Kept over a restart");
- *   key 1  the layout (bridge/model/zone.h), then each device list
- *          slot's generation (model/device_slot.h), so that a start shows
- *          the last run's zones and devices before their reports come in
- *          again, and a slot that went to another device meanwhile is not
- *          shown with the old one's zone;
+ *   key 1  the layout (bridge/model/zone.h), so that a start shows the
+ *          last run's zones and devices before their reports come in again,
+ *          then the id of each slot's device (model/device_slot.h). All
+ *          that is kept names a device by its slot in the board's device
+ *          list, which is written at other times: after a power cut a slot
+ *          may be another device's. snapshot_devices_check() finds those;
  *   key 2  the system configuration, for running with no server
  *          (bridge/model/system.h). It is loaded only with the layout, whose
- *          generations tell whether a slot still holds the same device.
+ *          ids tell whether a slot still holds the same device.
  *
  * Wear: the three are compared with the store every SNAPSHOT_LOOK_MS, and
  * written only when they differ from it and were the same at two looks in a
@@ -34,6 +35,7 @@
  * Net task only. Hardware independent: the model, the messages and the store
  * alone; host test tests/host/test_exchange.c. */
 
+#include "model/device_slot.h"
 #include "model/zone.h"
 
 #include <stdbool.h>
@@ -42,7 +44,7 @@
 #define SNAPSHOT_KEY_ZONES  0x00u
 #define SNAPSHOT_KEY_LAYOUT 0x01u
 #define SNAPSHOT_KEY_SYSTEM 0x02u
-#define SNAPSHOT_LAYOUT_LEN (ZONE_LAYOUT_LEN + 8u)
+#define SNAPSHOT_LAYOUT_LEN (ZONE_LAYOUT_LEN + DEVICE_SLOT_ID_LEN * BRIDGE_DEVICES_MAX)
 #define SNAPSHOT_LOOK_MS    30000u
 #define SNAPSHOT_WRITES     16u
 #define SNAPSHOT_REFILL_MS  3600000u
@@ -56,6 +58,12 @@
  * before the first relayed message: empties the model and loads into it what
  * was kept. SNAPSHOT_LOADED_* bits. */
 unsigned snapshot_load(void);
+
+/* Before each message is read and each pass: once the board's device list can
+ * be read, drops what was loaded for each slot that does not hold the
+ * same device any more, and returns how many of them had a zone. Until then
+ * nothing is written. */
+unsigned snapshot_devices_check(void);
 
 /* Every pass of the net task's loop. */
 void snapshot_poll(uint32_t now_ms);
