@@ -64,6 +64,10 @@ static bool release(struct uplink_hold *h, const struct uplink_hold_io *io, uint
         h->used -= sz;
         memset(h->buf + h->used, 0, sz);
     }
+    if (h->buf != NULL && h->used == 0u) {
+        io->give_back(io->ctx, h->buf);
+        h->buf = NULL;
+    }
     return true;
 }
 
@@ -84,7 +88,10 @@ void uplink_hold_run(struct uplink_hold          *h,
         if (hold) {
             rel.capped = rel.held_ms >= UPLINK_HOLD_MS;
             if (!rel.capped) {
-                if (h->used + UPLINK_HOLD_ENTRY + n > sizeof h->buf) {
+                if (h->buf == NULL) {
+                    h->buf = io->borrow(io->ctx, UPLINK_HOLD_BYTES);
+                }
+                if (h->buf == NULL || h->used + UPLINK_HOLD_ENTRY + n > UPLINK_HOLD_BYTES) {
                     /* No room: it waits here, and the queue behind it. */
                     if (!waited) {
                         h->head_waits = true;

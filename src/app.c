@@ -34,7 +34,11 @@
  * (#17). 896 words leave about 1.6 KB. To be measured on the bench
  * ("alive:" line, after a window opened on a bridge without a network). */
 #define RADIO_STACK_WORDS 896
-#define NET_STACK_WORDS   1536 /* 6 KB: lwIP input down to the driver (#13), then TLS (#15) */
+/* 6 KB: lwIP input down to the driver (#13), then TLS (#15). HomeKit's pair
+ * setup runs here too and would leave about 600 B of it [I], so its images
+ * have 7 KB (and as much more heap, src/FreeRTOSConfig.h). To be measured
+ * on the bench ("alive:" line, after pairing). */
+#define NET_STACK_WORDS (HOMEKIT ? 1792 : 1536)
 
 static TaskHandle_t h_radio, h_net, h_hk;
 

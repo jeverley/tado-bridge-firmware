@@ -49,6 +49,7 @@
 #include "etag.h"
 #include "fault_led.h"
 #include "fwupd_task.h"
+#include "heap_borrow.h"
 #include "identity.h"
 #include "link.h"
 #include "log.h"
@@ -1619,14 +1620,26 @@ static bool up_deliver(void *ctx, const uint8_t *msg, size_t n, const struct upl
     return true;
 }
 
+static void *up_borrow(void *ctx, size_t n) {
+    (void)ctx;
+    return heap_borrow(n);
+}
+
+static void up_give_back(void *ctx, void *p) {
+    (void)ctx;
+    heap_give_back(p);
+}
+
 static void relay_uplinks(void) {
     static const struct uplink_hold_io io = {
-        .ctx     = NULL,
-        .peek    = up_peek,
-        .pop     = up_pop,
-        .held    = up_held,
-        .deliver = up_deliver,
-        .on_hold = up_on_hold,
+        .ctx       = NULL,
+        .peek      = up_peek,
+        .pop       = up_pop,
+        .held      = up_held,
+        .deliver   = up_deliver,
+        .on_hold   = up_on_hold,
+        .borrow    = up_borrow,
+        .give_back = up_give_back,
     };
     uplink_hold_run(&up_hold, &io, up_msg, sizeof up_msg, now_ms());
 }

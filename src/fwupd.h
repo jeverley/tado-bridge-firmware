@@ -112,6 +112,10 @@ bool fwupd_port_op(struct fwupd_op *op);
 /* Around changes of the status that fwupd_info() copies (another task reads it). */
 void fwupd_port_lock(void);
 void fwupd_port_unlock(void);
+/* The transfer's read buffer, held from block 0 until the transfer ends:
+ * n bytes, or NULL if there is no memory for it now. */
+void *fwupd_port_borrow(size_t n);
+void  fwupd_port_give_back(void *p);
 
 /* --- Update logic (update task) ------------------------------------------------ */
 /* The running image: its bytes (internal flash at FWIMG_APP_BASE, image_size()

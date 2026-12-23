@@ -40,7 +40,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_freqoff test_pair_found test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
          test_cloud_guard test_members test_members_tado test_zone test_extui test_devlist \
-         test_uplink_hold test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
+         test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
@@ -110,6 +110,10 @@ test_identity_SRCS := store.c
 test_server_rec_SRCS := store.c
 # The record's copy on the heap is freed on every path (src/server_cfg.h).
 test_server_cfg_SRCS := server_cfg.c
+# Buffers lent from the heap, over the kernel's own heap_4.c.
+test_heap_borrow_SRCS := heap_borrow.c ../vendor/FreeRTOS-Kernel/portable/MemMang/heap_4.c
+test_heap_borrow_DEPS := shim_heap/FreeRTOS.h shim_heap/task.h
+test_heap_borrow_CFLAGS := -Ishim_heap -Wno-conversion -Wno-sign-conversion
 test_server_cfg_DEPS := shim/FreeRTOS.h
 test_server_cfg_CFLAGS := -Ishim -I$(ROOT)/vendor/lwip/src/include -DNET_SERVER_HOST='"build.example"' -DNET_SERVER_PORT=8443
 # Config ETag record (#59): the record against a flash model with power

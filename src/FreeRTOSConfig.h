@@ -44,8 +44,10 @@ void            fw_panic(const char *what, const char *file, int line);
  * stack does not come out of the heap. The idle task's stack and TCB are
  * then static too (vApplicationGetIdleTaskMemory() in src/hooks.c), which
  * moves about 0.6 KB from the heap to .bss. */
-#define configSUPPORT_STATIC_ALLOCATION  1
-#define configTOTAL_HEAP_SIZE            ((size_t)(32 * 1024))
+#define configSUPPORT_STATIC_ALLOCATION 1
+/* The task stacks come out of it. A HomeKit image's net task has 1 KB more
+ * (NET_STACK_WORDS, src/app.c), and the heap grows by as much. */
+#define configTOTAL_HEAP_SIZE            ((size_t)((HOMEKIT ? 33 : 32) * 1024))
 #define configAPPLICATION_ALLOCATED_HEAP 0
 #define configUSE_NEWLIB_REENTRANT                                                         \
     0 /* no errno per task; log.c serialises printf, and bridge_log() formats integers and \

@@ -3,6 +3,7 @@
 #include "fwupd_task.h"
 
 #include "fwimg.h"
+#include "heap_borrow.h"
 #include "image_desc.h"
 #include "log.h"
 #include "radio.h"
@@ -78,6 +79,14 @@ void fwupd_port_lock(void) {
 
 void fwupd_port_unlock(void) {
     taskEXIT_CRITICAL();
+}
+
+void *fwupd_port_borrow(size_t n) {
+    return heap_borrow(n);
+}
+
+void fwupd_port_give_back(void *p) {
+    heap_give_back(p);
 }
 
 /* fwimg_slot_verify() is the bootloader's; the application checks slots

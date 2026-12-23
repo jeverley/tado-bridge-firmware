@@ -912,6 +912,13 @@ bool fwupd_port_op(struct fwupd_op *op) {
 }
 void fwupd_port_lock(void) {}
 void fwupd_port_unlock(void) {}
+void *fwupd_port_borrow(size_t n) {
+    (void)n;
+    return NULL;
+}
+void fwupd_port_give_back(void *p) {
+    (void)p;
+}
 void fwimg_port_progress(void) {}
 
 int main(void) {

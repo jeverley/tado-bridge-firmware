@@ -25,7 +25,7 @@
 
 **SysTick.** `delay_ms()` polls SysTick and is only for the 2 s startup delay and `clock_init()`, before `vTaskStartScheduler()`. After that SysTick belongs to FreeRTOS; `delay_ms()` then calls `fw_panic()`. Tasks use `vTaskDelay`.
 
-**Heap and malloc.** The firmware code does not call `malloc`; all allocation goes through FreeRTOS `heap_4`. `_sbrk` in `src/syscalls.c` stays because newlib-nano's printf internals link `_malloc_r`; that heap is the RAM between `end` and the stack limit and is unused in practice **[I]** (not proven; `log_printf` is serialised by a mutex, so newlib's lock hooks, which are no-ops, are not a concern). Newlib's reentrancy (`errno` per task) is off.
+**Heap and malloc.** The firmware code does not call `malloc`; all allocation goes through FreeRTOS `heap_4`. `_sbrk` in `src/syscalls.c` stays because newlib-nano's printf internals link `_malloc_r`; that heap is the RAM between `end` and the stack limit and is unused in practice **[I]** (not proven; `log_printf` is serialised by a mutex, so newlib's lock hooks, which are no-ops, are not a concern). Newlib's reentrancy (`errno` per task) is off. Two buffers needed only now and then are lent from the heap if enough of it stays free (`src/heap_borrow.h`). A `HOMEKIT=1` image has 33 KB of heap and a net task stack of 7 KB; the others have 32 KB and 6 KB.
 
 **Tasks** (`src/app.c`; priorities from `design.md`, higher number = higher priority):
 

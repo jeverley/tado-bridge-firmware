@@ -55,7 +55,7 @@ _Static_assert(RELAY_MSG_MAX <= 0xFFFFu, "a length of two bytes");
 _Static_assert(UPLINK_HOLD_SRC + 16u <= RELAY_HDR_LEN, "the address is in the header");
 
 struct uplink_hold {
-    uint8_t  buf[UPLINK_HOLD_BYTES];
+    uint8_t *buf; /* UPLINK_HOLD_BYTES, borrowed while an uplink is held; else NULL */
     size_t   used;
     bool     head_waits;             /* the queue's head, a held device's, found no room here */
     uint32_t head_t0;                /* since when */
@@ -85,6 +85,12 @@ struct uplink_hold_io {
     bool (*deliver)(void *ctx, const uint8_t *msg, size_t n, const struct uplink_hold_rel *rel);
     /* An uplink was moved into the hold (for the log). */
     void (*on_hold)(void *ctx, const uint8_t *msg, size_t n);
+    /* The hold's memory: asked for when the first uplink is to be moved
+     * aside, given back once none is held. NULL if there is none now: the
+     * uplink then waits at the queue's head, as when the hold is full, and
+     * the next run asks again. */
+    void *(*borrow)(void *ctx, size_t n);
+    void (*give_back)(void *ctx, void *p);
 };
 
 void uplink_hold_init(struct uplink_hold *h);

@@ -13,6 +13,7 @@
 #include "test.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 
 static const uint8_t ip_j1[16]  = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0x1b, 0xc5, 0, 1, 1, 1, 1};
 static const uint8_t ip_j2[16]  = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0x1b, 0xc5, 0, 2, 2, 2, 2};
@@ -183,18 +184,48 @@ static void on_hold(void *ctx, const uint8_t *msg, size_t n) {
     n_onhold++;
 }
 
+/* The hold's memory: at most one lent, freed when it comes back. */
+static void    *lent;
+static bool     no_mem;
+static unsigned lends;
+
+static void *borrow(void *ctx, size_t n) {
+    (void)ctx;
+    CHECK(lent == NULL);
+    CHECK_EQ(n, UPLINK_HOLD_BYTES);
+    if (no_mem) {
+        return NULL;
+    }
+    lends++;
+    lent = malloc(n);
+    memset(lent, 0xA5, n);
+    return lent;
+}
+
+static void give_back(void *ctx, void *p) {
+    (void)ctx;
+    CHECK(p != NULL && p == lent);
+    free(p);
+    lent = NULL;
+}
+
 static struct uplink_hold          hold;
 static uint8_t                     up_buf[RELAY_MSG_MAX];
-static const struct uplink_hold_io io = {.ctx     = NULL,
-                                         .peek    = q_peek,
-                                         .pop     = q_pop,
-                                         .held    = held,
-                                         .deliver = deliver,
-                                         .on_hold = on_hold};
+static const struct uplink_hold_io io = {.ctx       = NULL,
+                                         .peek      = q_peek,
+                                         .pop       = q_pop,
+                                         .held      = held,
+                                         .deliver   = deliver,
+                                         .on_hold   = on_hold,
+                                         .borrow    = borrow,
+                                         .give_back = give_back};
 
 static void pass(void) {
     found_poll();
     uplink_hold_run(&hold, &io, up_buf, sizeof up_buf, now);
+    if (uplink_hold_count(&hold) != 0) {
+        CHECK(lent != NULL);
+    }
 }
 
 /* Passes every 10 ms (the net task's loop) for ms. */
@@ -209,6 +240,7 @@ static void reset(void) {
     run_ms(200000); /* every report done or given up */
     CHECK_EQ(q.head, q.tail);
     CHECK_EQ(uplink_hold_count(&hold), 0);
+    CHECK(lent == NULL && hold.buf == NULL);
     struct pair_found_report r;
     CHECK(!pair_found_peek(&r));
     CHECK(!pair_found_second_peek(&r));
@@ -561,6 +593,46 @@ static void test_short(void) {
     reset();
 }
 
+/* Memory is borrowed for the first uplink moved aside and given back with
+ * the last. Without any, a joiner's uplink waits at the head, in order and
+ * at most UPLINK_HOLD_MS, and goes aside once there is memory. */
+static void test_memory(void) {
+    unsigned before = lends;
+    uplink(ip_d, 0x901, 60); /* no joiner: nothing borrowed */
+    pass();
+    CHECK(find(EV_UP, ip_d, 0x901) >= 0 && lends == before);
+
+    answer_after = UINT32_MAX;
+    CHECK_EQ(pair_found_post(ip_j1, netkey), PAIR_FOUND_QUEUED);
+    pass();
+    CHECK_EQ(pair_found_post(ip_j2, netkey), PAIR_FOUND_QUEUED);
+    no_mem = true;
+    uplink(ip_j2, 0x201, 60);
+    uplink(ip_d, 0x902, 60);
+    run_ms(2000);
+    CHECK(hold.head_waits && lent == NULL && uplink_hold_count(&hold) == 0);
+    CHECK_EQ(find(EV_UP, ip_d, 0x902), -1);
+    no_mem = false;
+    pass();
+    CHECK(!hold.head_waits && lent != NULL && uplink_hold_count(&hold) == 1);
+    CHECK(find(EV_UP, ip_d, 0x902) >= 0 && lends == before + 1u);
+    run_ms(UPLINK_HOLD_MS - 2000u - 10u);
+    CHECK_EQ(find(EV_UP, ip_j2, 0x201), -1);
+    run_ms(30); /* its time counts from when it first waited */
+    int a = find(EV_UP, ip_j2, 0x201);
+    CHECK(a >= 0 && evs[a].capped && lent == NULL);
+
+    no_mem = true; /* never any memory: it goes from the head at the limit */
+    uplink(ip_j2, 0x202, 60);
+    run_ms(UPLINK_HOLD_MS - 10u);
+    CHECK_EQ(find(EV_UP, ip_j2, 0x202), -1);
+    run_ms(30);
+    a = find(EV_UP, ip_j2, 0x202);
+    CHECK(a >= 0 && evs[a].capped && lends == before + 1u);
+    no_mem = false;
+    reset();
+}
+
 int main(void) {
     uplink_hold_init(&hold);
     test_single_joiner();
@@ -574,5 +646,6 @@ int main(void) {
     test_send_full();
     test_no_session();
     test_short();
+    test_memory();
     return TEST_REPORT("test_uplink_hold");
 }

@@ -249,6 +249,32 @@ void fwupd_port_unlock(void) {
     m.locked--;
 }
 
+/* The transfer's read buffer: at most one lent. It is filled with rubbish
+ * and freed when it comes back, so the sanitizer sees any later use. */
+static struct {
+    void    *p;
+    bool     none; /* no memory for it now */
+    unsigned lent;
+} mem;
+
+void *fwupd_port_borrow(size_t n) {
+    CHECK(mem.p == NULL);
+    CHECK_EQ(n, FWUPD_READ_MAX);
+    if (mem.none) {
+        return NULL;
+    }
+    mem.lent++;
+    mem.p = malloc(n);
+    memset(mem.p, 0xA5, n);
+    return mem.p;
+}
+
+void fwupd_port_give_back(void *p) {
+    CHECK(p != NULL && p == mem.p);
+    free(p);
+    mem.p = NULL;
+}
+
 /* --- Images ------------------------------------------------------------------------ */
 /* An application image as the linker lays it out (cmake/sections.ld): stack
  * pointer, reset vector after the descriptor, the descriptor at 0x200, then
@@ -1282,6 +1308,71 @@ static int feed_frames(const char *image, const char *path, const char *ipv6hex)
     return TEST_REPORT("test_fwupd (frames of tools/update/upload.py)");
 }
 
+/* The read buffer is held from block 0 until the transfer ends, however it
+ * ends, and without one an update is refused before anything is written. */
+static void test_read_buffer(void) {
+    make_image(img_a, SZ_A, 91);
+    make_image(img_b, SZ_B, 92);
+    for (unsigned end = 0; end < 7u; end++) {
+        reset_models();
+        install_int(img_a, SZ_A);
+        uint32_t t = 0;
+        app_boot(t);
+        CHECK(mem.p == NULL);
+        unsigned w0 = m.app_programs + m.app_erases;
+        mem.none    = true;
+        CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_REFUSED);
+        CHECK(strstr(fwupd_why(), "memory") != NULL);
+        CHECK_EQ(m.app_programs + m.app_erases, w0);
+        struct fwupd_info in;
+        fwupd_info(&in);
+        CHECK(!in.active);
+        mem.none      = false;
+        unsigned lent = mem.lent;
+        CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_CONTINUE);
+        CHECK(mem.p != NULL);
+        mem.none = true; /* what the transfer has, it keeps */
+        switch (end) {
+            case 0: /* to its end */
+                for (uint32_t n = 1; n < nblocks(SZ_B); n++) {
+                    CHECK_EQ(send(img_b, SZ_B, n, t), FWUPD_CONTINUE);
+                    CHECK(mem.p != NULL);
+                }
+                CHECK_EQ(send(img_b, SZ_B, nblocks(SZ_B), t), FWUPD_DONE);
+                break;
+            case 1: /* its connection ended */
+                fwupd_abort();
+                break;
+            case 2: /* no block for FWUPD_IDLE_MS */
+                CHECK_EQ(ticks(&t, FWUPD_IDLE_MS + 1000u, true), FWUPD_EV_DROPPED);
+                break;
+            case 3: /* the first block is not an application */
+                memset(blk, 0, sizeof blk);
+                CHECK_EQ(fwupd_block(1, true, blk, FWUPD_BLOCK, true, t), FWUPD_BAD);
+                break;
+            case 4: /* the flash does not answer */
+                m.ops_lost = true;
+                CHECK_EQ(send(img_b, SZ_B, 1, t), FWUPD_FAILED);
+                m.ops_lost = false;
+                break;
+            case 5: /* block 0 again, which is refused */
+                memset(blk, 0, sizeof blk);
+                CHECK_EQ(fwupd_block(0, true, blk, FWUPD_BLOCK, true, t), FWUPD_BAD);
+                break;
+            default: /* block 0 again, which starts over with a buffer of its own */
+                mem.none = false;
+                CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_CONTINUE);
+                CHECK(mem.p != NULL && mem.lent == lent + 2u);
+                lent++;
+                fwupd_abort();
+                break;
+        }
+        CHECK(mem.p == NULL);
+        CHECK_EQ(mem.lent, lent + 1u);
+        mem.none = false;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 5 && strcmp(argv[1], "--write-image") == 0) {
         return write_image(
@@ -1301,5 +1392,6 @@ int main(int argc, char **argv) {
     test_slots();
     test_boot_state_unread();
     test_pending_readback();
+    test_read_buffer();
     return TEST_REPORT("test_fwupd");
 }

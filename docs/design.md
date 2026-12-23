@@ -1097,7 +1097,7 @@ The 161376 B quoted elsewhere in this section is the build without `config/local
 - `GET b/fw` answers a status line: `run <id> boot <state> tries <n> cand <id> prev <id> xfer <idle|n/N|done> healthy <s>` (`fwupd_status_text()`), with state `unread` until the boot state has been read.
 
 **RAM and stack [V]/[I]** (`arm-none-eabi-size`, `-nm`, this build) **[V]**:
-- `.bss` grows 80024 → 85208 bytes (+5184). The update task's stack (2048) and TCB (80, static); the idle task's stack (512) and TCB (80), now static instead of from the heap; the block buffer (1024) and the read buffer (1024); the SHA-256 context (104); the update state (160); the session's request (28) and result text (96).
+- `.bss` grows 80024 → 85208 bytes (+5184). The update task's stack (2048) and TCB (80, static); the idle task's stack (512) and TCB (80), now static instead of from the heap; the block buffer (1024) and the read buffer (1024); the SHA-256 context (104); the update state (160); the session's request (28) and result text (96). Since 2026-12-23 the read buffer is borrowed from the heap from block 0 to the end of the transfer; without room for it block 0 gets 4.03 and nothing is written.
 - The heap no longer holds the idle task, so its free bytes should rise by about 0.6 KB **[I]**. With `xTaskCreate` it would have lost 2.1 KB at the handshake peak (7960 bytes lowest, `bench-flash-update.md`, "Bootloader (#24) ... result"), hence `xTaskCreateStatic`.
 
 Stack, by `-fstack-usage` per function (without LTO) **[I]**:

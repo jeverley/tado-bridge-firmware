@@ -627,6 +627,7 @@ add_executable(${BINARY}
     ../src/fwimg.c
     ../src/fwupd.c
     ../src/fwupd_task.c
+    ../src/heap_borrow.c
     ../src/handoff.c
     ../src/freqoff.c
     ${FREERTOS_DIR}/tasks.c
