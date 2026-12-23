@@ -132,7 +132,7 @@ static struct {
     bool        mute_login, mute_reports;
     uint8_t     login_code; /* instead of 2.05 */
     const char *found;      /* answers POST found: "2.03", "4.03", or NULL for not at all */
-    uint8_t     in[64][RELAY_MSG_MAX];
+    uint8_t     in[64][RELAY_MSG_MAX + 1u];
     size_t      in_len[64];
     unsigned    in_first, in_n;
 } ws = {.state = WS_CLOSED};
@@ -371,7 +371,7 @@ void link_uplink_pop(void) {
     up.n--;
 }
 bool link_message_put(const uint8_t ipv6[16], uint16_t port, const uint8_t *coap, size_t len) {
-    if (down_full) {
+    if (down_full || len > RELAY_COAP_MAX) {
         return false;
     }
     struct down *d = &down[n_down++ % 16u];
@@ -732,6 +732,15 @@ static void case_relay(void) {
     run(1000);
     CHECK_EQ(n_down, 1);
 
+    /* The longest that a device can get goes, one byte more does not. */
+    static uint8_t big[RELAY_COAP_MAX + 1u]; /* zeros after the first payload byte */
+    (void)request(big, COAP_CON, COAP_PUT, 0x56, "z/x", (const uint8_t *)"a", 1);
+    server_frame(A, 5683, big, RELAY_COAP_MAX);
+    server_frame(A, 5683, big, RELAY_COAP_MAX + 1u);
+    run(100);
+    CHECK_EQ(n_down, 2);
+    CHECK_EQ(down[1].len, RELAY_COAP_MAX);
+
     /* The send queue is full: the uplinks wait, in order. */
     ws.full = true;
     device_sends(A, 0x102, "z/s");
@@ -744,9 +753,9 @@ static void case_relay(void) {
 #if BRIDGE_FRAMEWORK
     /* The framework's own messages go to the home's devices alone, too. */
     CHECK(port_message_send(A + 8, 5683, c, n));
-    CHECK_EQ(n_down, 2);
+    CHECK_EQ(n_down, 3);
     CHECK(!port_message_send(C + 8, 5683, c, n));
-    CHECK_EQ(n_down, 2);
+    CHECK_EQ(n_down, 3);
     device_sends(A, 0x104, "own"); /* the framework's own business */
     pass();
     CHECK_EQ(up.n, 0);

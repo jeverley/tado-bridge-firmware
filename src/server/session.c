@@ -1350,8 +1350,10 @@ static void on_message(const uint8_t *d, size_t n) {
         down_relayed += queued;
         down_dropped += !queued;
         if (!queued) {
-            LOG("session: downlink for a device dropped, radio queue full (mid %04x)",
-                (unsigned)m.mid);
+            LOG("session: downlink for a device dropped, %s (mid %04x, %u bytes)",
+                clen > RELAY_COAP_MAX ? "too long" : "radio queue full",
+                (unsigned)m.mid,
+                (unsigned)clen);
         }
         return;
     }
