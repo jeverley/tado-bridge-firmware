@@ -186,9 +186,11 @@ static void test_lock(void) {
     CHECK_EQ(setup_lock_get(now, ZERO), SETUP_LOCKED);
     CHECK_EQ(setup_lock_ask(now, two), SETUP_WAITING); /* at once */
     CHECK(memcmp(one, two, sizeof one) != 0);
-    setup_lock_close(now, two); /* gave up */
+    setup_lock_close(now, two); /* gave up, and cannot wait again at once */
     setup_lock_press(now);
     CHECK_EQ(setup_lock_get(now, two), SETUP_LOCKED);
+    CHECK_EQ(setup_lock_ask(now, two), SETUP_REST);
+    pass(SETUP_LOCK_REST_MS);
 }
 
 static void test_lock_ends(void) {
@@ -304,6 +306,13 @@ static void test_requests(void) {
     step(SETUP_LOCK_REST_MS);
     CHECK(strcmp(ask_in("GET / HTTP/1.1\r\nHost: bridge.example\r\n\r\n", 7),
                  "HTTP/1.1 200\r\n\r\nline 0\nline 1\nline 2\n") == 0);
+    const char *page = strstr(ask_in("GET /setup HTTP/1.1\r\nHost: bridge.example\r\n\r\n", 9), "\r\n\r\n");
+    FILE       *f    = fopen("../../bridge/setup/setup.html", "rb");
+    static char html[65536];
+    CHECK(page != NULL && f != NULL && has("200 OK") && has("frame-ancestors 'none'"));
+    html[fread(html, 1, sizeof html - 1u, f)] = '\0';
+    fclose(f);
+    CHECK(strlen(html) > 1000u && strcmp(page + 4, html) == 0);
     CHECK(strcmp(ask_in("GET /setups HTTP/1.1\r\n\r\n", 100), "HTTP/1.1 404\r\n\r\n") == 0);
     CHECK(strcmp(ask_in("OPTIONS /api/home HTTP/1.1\r\n\r\n", 3), "HTTP/1.1 404\r\n\r\n") == 0);
     CHECK(strcmp(ask_in("GET /api/home?a HTTP/1.1\r\n\r\n", 3), "HTTP/1.1 404\r\n\r\n") == 0);

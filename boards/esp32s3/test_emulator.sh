@@ -34,6 +34,7 @@ trap 'kill "${started[@]}" 2> /dev/null' EXIT
 start() { # <name> <log> [options]: sets pid
     local name=$1 log=$2
     shift 2
+    : > "$out/$log" # now, or until_line may still see the last run's
     qemu-system-xtensa -nographic -machine esp32s3 -no-reboot \
         -drive "file=$out/$name.flash.bin,if=mtd,format=raw" "$@" > "$out/$log" 2>&1 < /dev/null &
     pid=$!
@@ -105,7 +106,10 @@ start board first.log "${net[@]}"
 until_line first.log 'all is set' || { echo "test_emulator: the board did not get far, see $out/first.log"; exit 1; }
 get / page.txt
 get /other other.txt
-# A client that says nothing holds the page up for 20 s and no longer.
+get /setup setup.txt
+curl --noproxy '*' -s --max-time 40 -X POST -H 'X-Setup-Key: none' \
+    "http://127.0.0.1:$page_port/api/unlock" > "$out/unlock.txt"
+# A client that says nothing gives way.
 exec 3<> "/dev/tcp/127.0.0.1/$page_port"
 sleep 0.5
 get / after.txt
@@ -134,6 +138,9 @@ want page.txt "Schedules: running"
 want page.txt "3: valve, zone 1"
 want after.txt "3: valve, zone 1"
 want other.txt "HTTP/1.1 404"
+want setup.txt "frame-ancestors 'none'"
+sed '1,/^\r$/d' "$out/setup.txt" | cmp - "$here/../../bridge/setup/setup.html" || fail=1
+want unlock.txt '{"state":"waiting","key":"'
 # Three frames of ours, of them one twice, one spoilt, one for another bridge, one
 # with another key. Nothing may be sent.
 want radio.log "link: identity set"

@@ -19,7 +19,8 @@ if(coordinator)
         coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
         coordinator/utc_clock.c coordinator/zone_config.c
         storage/schedule_store.c
-        setup/setup_change.c setup/setup_home.c setup/setup_lock.c setup/setup_page.c)
+        setup/setup_change.c setup/setup_home.c setup/setup_html.S setup/setup_lock.c
+        setup/setup_page.c)
 else()
     list(APPEND srcs core/uplink_hold.c)
 endif()
@@ -27,3 +28,8 @@ endif()
 idf_component_register(SRCS ${srcs} INCLUDE_DIRS include PRIV_INCLUDE_DIRS .)
 target_compile_definitions(${COMPONENT_LIB} PUBLIC
     BRIDGE_COORDINATOR=${coordinator} BRIDGE_SEND=${send})
+if(coordinator) # after the registration: a component's file is first read as a script
+    set_source_files_properties(setup/setup_html.S PROPERTIES
+        OBJECT_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/setup/setup.html
+        COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_LIST_DIR}") # Xtensa's gcc does not pass -I on
+endif()

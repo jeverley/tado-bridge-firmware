@@ -596,7 +596,10 @@ static void check_own_rooms(void) {
     }
 }
 
-int main(int argc, char **argv) {
+#ifndef ZONE_RANDOM_MAIN /* setup_serve.c has its own */
+#define ZONE_RANDOM_MAIN main
+#endif
+int ZONE_RANDOM_MAIN(int argc, char **argv) {
     const uint64_t first = argc > 1 ? strtoull(argv[1], NULL, 10) : 1u;
     const uint64_t count = argc > 2 ? strtoull(argv[2], NULL, 10) : SEEDS;
     for (seed = first; seed < first + count && t_failed < 5; seed++) {

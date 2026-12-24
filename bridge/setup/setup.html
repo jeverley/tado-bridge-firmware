@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up the bridge</title>
+<link rel="icon" href="data:,">
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f7;--card:#fff;--text:#1b2530;--soft:#5a6876;--line:#d5dbe1;--main:#1f5f99;--on:#fff;--bad:#a33a1c}
+@media(prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1c232a;--text:#e6ebf0;--soft:#9dabb8;--line:#36414c;--main:#7db6ea;--on:#0e1a26;--bad:#f09a7d}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
+main,header{max-width:44rem;margin:auto;padding:1rem}
+header{display:flex;justify-content:space-between;align-items:center;padding-bottom:0}
+h1{font-size:1.3rem;margin:0}
+h2{font-size:1.1rem;margin:0;overflow-wrap:anywhere}
+p{margin:.5rem 0}
+nav{display:flex;gap:.25rem;border-bottom:1px solid var(--line);margin-bottom:1rem}
+nav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--soft)}
+nav button[aria-pressed=true]{border-color:var(--main);color:var(--text);font-weight:600}
+button,select,input{font:inherit;min-height:2.75rem;padding:.4rem .8rem;border:1px solid var(--line);border-radius:.4rem;background:var(--card);color:var(--text);max-width:100%}
+button{cursor:pointer}
+button.main{background:var(--main);border-color:var(--main);color:var(--on)}
+:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:1rem;margin-bottom:1rem}
+.top{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
+.row{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:.3rem 1rem;align-items:center;margin-top:.7rem}
+.row>span:last-child{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
+.soft{color:var(--soft);font-size:.9rem;overflow-wrap:anywhere}
+.needs{color:var(--bad)}
+@media(max-width:32rem){.row{grid-template-columns:minmax(0,1fr)}}
+dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text);max-width:26rem;width:calc(100% - 2rem)}
+dialog::backdrop{background:#0008}
+dialog input{width:100%}
+dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+#said{position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
+#said:empty{display:none}
+</style>
+</head>
+<body>
+<header><h1>Set up the bridge</h1><button id="done" hidden>Done</button></header>
+<main>
+<section id="door"><p id="how"></p><button id="ask" class="main">Unlock</button></section>
+<div id="home" hidden>
+<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="heating">Heating</button></nav>
+<div id="list"></div>
+</div>
+</main>
+<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="40" aria-labelledby="title"><div id="keys"></div></form></dialog>
+<div id="said" role="status"></div>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const KINDS = {valve: "TRV", thermostat: "Wall thermostat", sensor: "Temperature sensor", receiver: "Wireless receiver", unknown: "Device"};
+const NEEDS = {
+  interface: "Say how it is connected to the boiler",
+  water_max: "Its highest water temperature is not known yet.",
+  hot_water: "Say what switches the hot water",
+  reports: "It has not reported everything yet. This can take an hour. Look under Rooms too, whether each room is measured by a device.",
+  controller: "Choose the Zone Controller of its room.",
+  place: "The home has more wall thermostats and receivers than the bridge can keep."
+};
+const WHY = {
+  not_here: "A server decides this.",
+  busy: "The bridge is busy. Try again in a moment.",
+  no_room: "That room is gone.",
+  no_device: "That device is gone.",
+  invalid: "That is not possible.",
+  not_kept: "The bridge could not save it.",
+  not_in_room: "The device must be in that room.",
+  full: "There is no space for it. A room takes 7 devices.",
+  has_devices: "The room still has devices.",
+  has_thermostat: "The room has a wall thermostat or a sensor already, and takes one.",
+  needs_room: "Put the device in a room first.",
+  unknown_kind: "The device has not said yet what it is. Try again later.",
+  no_network: "No device was ever paired.",
+  not_for_room: "This device is never in a room.",
+  controller_not_known: "Choose the Zone Controller of the room first.",
+  controller_not_ready: "The Zone Controller of the room is not there. Choose another one."
+};
+const DOOR = {
+  locked: "Someone at the bridge has to let you in. Select Unlock, then press the button on the bridge.",
+  waiting: "Now press the button on the bridge briefly. Its light flashes twice every 2 seconds. You have 2 minutes.",
+  clash: "Another browser asked too, so neither was let in. Do not press the button now. Wait half a minute, make sure that nobody else has this page open, and try again.",
+  rest: "Wait half a minute, then try again.",
+  in_use: "Another browser is using this page. It is free once that one selects Done, or after 10 minutes without a change.",
+  lost: "The bridge does not answer. Trying again.",
+  name: "Open this page by the bridge's address, such as http://192.168.1.20/setup, and not by a name."
+};
+let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", home = null, shown = "", busy = false;
+
+/* One at a time, as the bridge answers one at a time. What only reads is asked for again. */
+let last = Promise.resolve();
+function call(method, path, body) {
+  const once = async () => {
+    const r = await fetch("/api/" + path, {method, body, headers: {"X-Setup-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(20000)});
+    return JSON.parse(await r.text() || "{}");
+  };
+  const now = last.then(once).catch(e => {
+    if (method !== "GET") throw e;
+    return new Promise(done => setTimeout(done, 500)).then(once);
+  });
+  last = now.catch(() => 0);
+  return now;
+}
+function el(tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+let quiet;
+function say(text) {
+  $("said").textContent = text;
+  clearTimeout(quiet);
+  quiet = setTimeout(() => $("said").textContent = "", 6000);
+}
+function door(now) {
+  state = now;
+  const open = now === "unlocked";
+  if (!open) {
+    home = null;
+    shown = "";
+    $("list").replaceChildren();
+    if ($("box").open) $("box").close("");
+  }
+  $("door").hidden = open;
+  $("home").hidden = $("done").hidden = !open;
+  $("how").textContent = DOOR[now] || DOOR.locked;
+  $("ask").hidden = now === "waiting" || now === "lost" || now === "name";
+}
+function forget() {
+  key = "";
+  sessionStorage.removeItem("key");
+}
+
+/* A question with its answers, each [value, text]. Gives the value, or "" for none. */
+function ask(title, text, answers, name) {
+  const box = $("box");
+  $("title").textContent = title;
+  $("text").textContent = text;
+  $("name").hidden = name === undefined;
+  $("name").value = name || "";
+  $("keys").replaceChildren(...answers.map(([value, words], i) => el("button", {value, textContent: words, className: i ? "" : "main"})), el("button", {value: "", textContent: "Cancel"}));
+  box.returnValue = "";
+  box.showModal();
+  return new Promise(done => box.addEventListener("close", () => done(box.returnValue), {once: true}));
+}
+async function askName(title, was) {
+  const yes = await ask(title, "", [["yes", "Save"]], was);
+  const name = $("name").value.trim();
+  if (yes && new TextEncoder().encode(name).length > 40) {
+    say("That name is too long.");
+    return "";
+  }
+  return yes && name;
+}
+
+const who = d => d.id + (d.serial ? " " + d.serial : "");
+const device = id => home.devices.find(d => d.id === id);
+const room = id => home.rooms.find(r => r.id === id);
+const within = id => home.devices.filter(d => d.room === id && d.kind !== "receiver");
+const label = d => d ? KINDS[d.kind] + (d.serial ? " " + d.serial : "") : "A device that is gone";
+const controllers = () => home.devices.filter(d => d.controls);
+const inRoom = d => d.kind === "receiver" || !!room(d.room);
+
+async function change(...lines) {
+  if (busy) {
+    say("Not saved. The last change is still on its way.");
+    return draw();
+  }
+  busy = true;
+  try {
+    const r = await call("POST", "change", lines.join("\n"));
+    if (r.state) return door(r.state);
+    say(r.result === "ok" ? "Saved" : "Not saved. " + (WHY[r.result] || "Try again."));
+  } catch (e) {
+    say("The bridge did not answer. Look below whether it was saved.");
+  } finally {
+    busy = false;
+  }
+  shown = "";
+  await look();
+}
+
+/* The last device of a room takes the room with it. */
+async function mayLeave(d) {
+  const r = room(d.room);
+  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the room. The room goes with it, and so does its schedule.", [["yes", "Go on"]]);
+}
+async function move(d, to) {
+  if (!await mayLeave(d)) return draw();
+  if (to !== "new") return change("device_room", who(d), to);
+  const name = await askName("Name of the new room", "");
+  return name ? change("room_new", who(d), name) : draw();
+}
+async function remove(d) {
+  const r = room(d.room);
+  let text = "It has to be paired again to come back.";
+  if (d.controls) text += " This is a Zone Controller. Reset it or switch it off as well, or the boiler may stay on.";
+  if (r && within(r.id).length === 1) text += " It is the last device in " + r.name + ", so the room and its schedule go too.";
+  if (await ask("Remove " + label(d) + "?", text, [["yes", "Remove"]])) change("device_remove", who(d));
+}
+const isRelay = n => [1, 5, 6, 7, 9].includes(n);
+/* Several numbers are a relay. One that the device has already is left alone. */
+async function connect(d) {
+  const relaysOnly = d.kind === "receiver" && home.hot_water.device === d.id;
+  const answers = [];
+  if (!relaysOnly && d.interface !== 71) answers.push(["71", "Yes, by OpenTherm"]);
+  if (!isRelay(d.interface)) answers.push(["1", relaysOnly ? "Set relay" : "No, it switches the boiler on and off"]);
+  if (d.controls === false) answers.push(["200", "It is not connected to the boiler"]);
+  const how = relaysOnly
+    ? await ask("Set the connection to relay?", "A receiver that also switches the hot water has relays only.", answers)
+    : await ask("Is it connected to the boiler by OpenTherm?", "This is about the wires, not about what the boiler can do. If it is another digital connection, such as eBUS or EMS, or you are not sure, cancel. What the device reports is then kept.", answers);
+  const words = {71: "OpenTherm", 1: "relay", 200: "not connected"}[how];
+  if (how && await ask("Are you sure?", "With the wrong answer the heating stops working, or the boiler may stay on, until it is put right.", [["yes", "Set " + words]])) change("boiler_interface", who(d), how);
+}
+
+function row(words, ...kids) {
+  return el("div", {className: "row"}, el("span", {textContent: words}), el("span", {}, ...kids));
+}
+/* Choices are [value, text]. One that is not offered, as it is lost or not known, shows as text. */
+function choose(words, now, choices, then, other) {
+  const s = el("select", {ariaLabel: words}, ...choices.map(([value, text]) => el("option", {value, textContent: text})));
+  if (!choices.some(c => String(c[0]) === String(now))) s.prepend(el("option", {value: "?", textContent: other || "Not known", disabled: true}));
+  s.value = choices.some(c => String(c[0]) === String(now)) ? now : "?";
+  s.onchange = () => then(s.value);
+  return row(words, s);
+}
+function number(words, now, unit, min, max, step, then) {
+  const i = el("input", {type: "number", value: now, min, max, step, ariaLabel: words, required: true});
+  const b = el("button", {textContent: "Save", hidden: true});
+  i.oninput = () => b.hidden = false;
+  b.onclick = () => i.reportValidity() && then(i.valueAsNumber);
+  return row(words, i, unit, b);
+}
+const button = (words, then) => el("button", {textContent: words, onclick: then});
+const soft = (text, more) => el("p", {className: "soft " + (more || ""), textContent: text});
+function ago(s) {
+  return s < 120 ? "just now" : s < 7200 ? Math.floor(s / 60) + " minutes ago" : Math.floor(s / 3600) + " hours ago";
+}
+/* A Zone Controller also waits for the thermostat that measures one of its rooms. It is that one
+ * that has to be told how it is connected then. */
+const lacksConnection = d => d.needs.includes("interface") && (d.interface === undefined || d.controls && d.kind === "thermostat" && d.interface === 200);
+function need(d, n) {
+  if (n === "interface" && !lacksConnection(d)) return "It waits for the thermostat that measures one of its rooms. Say how that one is connected to the boiler.";
+  return (NEEDS[n] || n) + (n !== "interface" && n !== "hot_water" ? "" : tab === "heating" ? "." : ", under Heating.");
+}
+function states(d) {
+  const all = inRoom(d) ? d.needs.map(n => soft(need(d, n), "needs"))
+    : [soft(tab === "heating" ? "Put it in a room first, under Devices." : "Put it in a room first.", "needs")];
+  if (d.due) all.push(soft("Updating. It has not read the last change yet."));
+  if (d.low) all.push(soft("Its battery is low.", "needs"));
+  return all;
+}
+const pick = d => [who(d), label(d)];
+const pickOrNone = (list, none) => [["none", none], ...list.map(pick)];
+const chosen = id => id === null ? "none" : device(id) ? who(device(id)) : "?";
+
+function drawRooms() {
+  const cards = home.rooms.map(r => {
+    const gone = {lost: "Not there any more", unknown: "Not known"}[r.controller];
+    return el("section", {},
+      el("div", {className: "top"}, el("h2", {textContent: r.name}), button("Rename", async () => {
+        const name = await askName("Rename " + r.name, r.name);
+        if (name) change("room_name", r.id, name);
+      })),
+      choose("Measured by", chosen(r.measuring), within(r.id).map(pick), v => change("room_measuring", r.id, v), "Nothing"),
+      choose("Zone Controller", gone ? "?" : chosen(r.controller), pickOrNone(controllers(), "None"), v => change("room_controller", r.id, v), gone),
+      row("Devices", el("span", {className: "soft", textContent: within(r.id).map(label).join(", ")})));
+  });
+  return cards.length ? cards : [soft("There is no room yet. Pair a device, then put it in a room under Devices.")];
+}
+function drawDevices() {
+  const cards = home.devices.map(d => {
+    const parts = [el("div", {className: "top"}, el("h2", {textContent: label(d)}), button("Remove", () => remove(d)))];
+    if (d.heard_s !== undefined) parts.push(soft("Heard " + ago(d.heard_s)));
+    parts.push(...states(d));
+    if (d.kind !== "receiver") {
+      const rooms = home.rooms.map(r => [r.id, r.name]);
+      parts.push(choose("Room", inRoom(d) ? d.room : "?", [...rooms, ["new", "New room..."]], v => move(d, v), "None yet"));
+      if (inRoom(d) && d.offset !== undefined) parts.push(number("Temperature offset", d.offset / 100, "°C", -10, 10, 0.1, v => change("device_offset", who(d), Math.round(v * 100))));
+    }
+    return el("section", {}, ...parts);
+  });
+  return cards.length ? cards : [soft("No device is paired yet. Hold the button on the bridge to pair one.")];
+}
+function drawHeating() {
+  const cards = home.devices.filter(d => d.kind === "thermostat" || d.kind === "receiver").map(d => {
+    const parts = [el("h2", {textContent: label(d)}), ...states(d)];
+    if (!inRoom(d)) return el("section", {}, ...parts);
+    if (d.kind === "thermostat") parts.push(choose("What it does", d.controls === undefined ? "?" : d.controls ? "yes" : "no", [["yes", "Switches the heating"], ["no", "Only measures"]], v => change("device_controls", who(d), v)));
+    if (d.controls || lacksConnection(d)) {
+      const n = d.interface, words = n === undefined ? "Not known" : n === 71 ? "OpenTherm" : isRelay(n) ? "Relay" : n === 200 ? "Not connected" : "Other (" + n + ")";
+      const fixed = d.kind === "receiver" && home.hot_water.device === d.id && isRelay(n); /* it has nothing else */
+      parts.push(row("Boiler connection", el("span", {textContent: words}), ...(fixed ? [] : [button("Change", () => connect(d))])));
+    }
+    if (d.controls && (d.interface === 71 || d.needs.includes("water_max"))) {
+      const max = d.water_max;
+      parts.push(number("Highest water temperature", max || "", "°C", 30, 75, 1, v => change("boiler_water_max", who(d), v)));
+      if (max !== 0) parts[parts.length - 1].lastChild.append(button("No limit", () => change("boiler_water_max", who(d), 0)));
+      parts.push(soft((max === 0 ? "No limit is set. " : "") + "Common are 50 to 60 °C for radiators and 35 to 45 °C for underfloor heating. With underfloor heating, set one unless something else limits it."));
+    }
+    return el("section", {}, ...parts);
+  });
+  const h = home.hot_water, water = [el("div", {className: "top"}, el("h2", {textContent: h.name}), button("Rename", async () => {
+    const name = await askName("Rename " + h.name, h.name);
+    if (name) change("room_name", 0, name);
+  }))];
+  water.push(choose("Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), "No hot water tank"), v => change("hot_water_device", v)));
+  if (h.device !== undefined && h.device !== null) water.push(choose("Controlled from", h.control === undefined ? "?" : chosen(h.control),
+    pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "The bridge alone"), v => change("hot_water_control", v)));
+  return [...cards, el("section", {}, ...water)];
+}
+function draw() {
+  if (!home) return;
+  document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
+  const parts = {rooms: drawRooms, devices: drawDevices, heating: drawHeating}[tab]();
+  if (!home.ready && home.devices.length) parts.unshift(soft("The bridge is starting. Nothing can be changed yet.", "needs"));
+  $("list").replaceChildren(...parts);
+}
+
+/* What is being typed or chosen is not drawn over. */
+const inUse = () => $("box").open || $("list").contains(document.activeElement) && document.activeElement.matches("input,select");
+async function look() {
+  const now = await call("GET", "home");
+  if (!now.rooms) {
+    if (state === "unlocked") say("The page is locked again.");
+    forget();
+    return door(now.state || "locked");
+  }
+  if (state !== "unlocked") door("unlocked");
+  home = now;
+  const all = JSON.stringify(now, (k, v) => k === "heard_s" ? ago(v) : v);
+  if (all !== shown && (!shown || !inUse())) {
+    shown = all;
+    draw();
+  }
+}
+async function pass() {
+  try {
+    if (key && !busy) {
+      if (state === "unlocked") {
+        await look();
+      } else {
+        const now = (await call("GET", "unlock")).state || "locked";
+        if (now === "unlocked") await look();
+        else {
+          if (now !== "waiting") forget();
+          door(now);
+        }
+      }
+    }
+  } catch (e) {
+    if (state === "unlocked") say("The bridge does not answer. Trying again.");
+    else door("lost");
+  }
+  setTimeout(pass, state === "unlocked" ? 10000 : 1000);
+}
+
+$("ask").onclick = async () => {
+  forget();
+  try {
+    const r = await call("POST", "unlock");
+    if (r.key) sessionStorage.setItem("key", key = r.key);
+    door(r.state);
+  } catch (e) {
+    say("The bridge does not answer. Try again.");
+  }
+};
+$("done").onclick = async () => {
+  try {
+    await call("POST", "lock");
+    forget();
+    door("locked");
+  } catch (e) {
+    say("The bridge does not answer. Try again.");
+  }
+};
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
+if (/^[\d.]+$/.test(location.hostname)) {
+  door("locked");
+  pass();
+} else door("name");
+</script>
+</body>
+</html>

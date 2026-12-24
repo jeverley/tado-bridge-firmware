@@ -66,11 +66,16 @@ The app shows a temperature if the server says that the home's hot water can hav
    | :--- | :--- |
    | Yes, by OpenTherm | 71 |
    | No, it switches the boiler on and off | 1, a relay |
-   | Something else, or not sure | Nothing. What the device reports is kept, and tado's names are shown to compare |
+   | It is not connected to the boiler. Only for a thermostat that only measures | 200 |
+   | Something else, such as eBUS or EMS, or not sure | Nothing. What the device reports is kept |
 
-2. A receiver with hot water control has relays alone, by its manual, so it is not asked.
-3. Ask for a confirmation. A thermostat loads other software for another number, and stops the heating with a wrong one.
-4. Offer the highest water temperature for OpenTherm alone, with tado's ranges beside it: 50 to 60 °C for a boiler, 35 to 45 °C for underfloor heating.
+   It is asked of the device that lacks it. A Zone Controller also waits for the thermostat that measures one of its rooms, and then says so.
+
+   What it has already is not offered again. So a device with another relay number, such as 6, keeps it.
+
+2. A receiver with hot water control has relays alone, by its manual, so it is not asked. If its number is not a relay's, the page offers to set one.
+3. Ask for a confirmation. A thermostat loads other software for another number. With a wrong one the heating stops, or the boiler may stay on, as a relay keeps its last state.
+4. Offer the highest water temperature for OpenTherm, and for any other connection that lacks one (`water_max` in the device's needs), with tado's ranges beside it: 50 to 60 °C for a boiler, 35 to 45 °C for underfloor heating.
 5. For OpenTherm with no readings, say "No data from the boiler. Check the wiring and the connection."
 
 ## Not known

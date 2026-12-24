@@ -22,9 +22,10 @@ enum asks {
     ASKS_LOCK_STATE,
     ASKS_LOCK,
     ASKS_HOME,
-    ASKS_CHANGE
+    ASKS_CHANGE,
+    ASKS_PAGE
 };
-enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME, RESULT };
+enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME, RESULT, PAGE };
 enum header { NOT_SEEN, GOOD, BAD };
 
 /* --- The request ------------------------------------------------------------- */
@@ -37,6 +38,7 @@ static uint8_t asks_for(const char *line) {
         {"POST /api/unlock ", ASKS_UNLOCK},
         {"GET /api/unlock ", ASKS_LOCK_STATE},
         {"POST /api/lock ", ASKS_LOCK},
+        {"GET /setup ", ASKS_PAGE},
         {"GET /api/home ", ASKS_HOME},
         {"POST /api/change ", ASKS_CHANGE},
     };
@@ -151,6 +153,10 @@ static void act(struct setup_page_request *r) {
         r->answer = r->asks == ASKS_STATUS ? STATUS : NOT_FOUND;
         return;
     }
+    if (r->asks == ASKS_PAGE) {
+        r->answer = PAGE; /* there is nothing of the home in it */
+        return;
+    }
     r->answer = REFUSED;
     if (r->host != GOOD || r->header != GOOD || r->has_key != (r->asks != ASKS_UNLOCK)) {
         return;
@@ -224,6 +230,14 @@ static size_t head(const struct setup_page_request *r, char *out) {
     switch (r->answer) {
         case STATUS:
             return text(out, status_page_header(&STATUS_GOOD));
+        case PAGE: /* it runs its own script alone, and in no other site's frame */
+            return text(out,
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                        "Cache-Control: no-store\r\nContent-Security-Policy: default-src "
+                        "'none';img-src data:;"
+                        "style-src 'unsafe-inline';script-src 'unsafe-inline';connect-src 'self';"
+                        "frame-ancestors 'none';base-uri 'none';form-action 'none'\r\nConnection: "
+                        "close\r\n\r\n");
         case HOME:
             return text(out, JSON("200 OK"));
         case STATE:
@@ -240,6 +254,9 @@ static size_t head(const struct setup_page_request *r, char *out) {
             return text(out, status_page_header(&STATUS_OTHER));
     }
 }
+
+extern const char setup_html[], setup_html_end[]; /* setup_html.S */
+#define PAGE_PIECE 300u
 
 static size_t state(const struct setup_page_request *r, char *out) {
     static const char *const NAMES[] = {
@@ -283,6 +300,14 @@ size_t setup_page_next(struct setup_page_request *r, unsigned *at, char *out) {
     size_t   n  = 0;
     if (r->answer == STATUS) {
         n = status_page_next(&in, out);
+    } else if (r->answer == PAGE) {
+        const size_t all  = (size_t)(setup_html_end - setup_html);
+        const size_t from = (size_t)in * PAGE_PIECE;
+        if (from < all) {
+            n = all - from < PAGE_PIECE ? all - from : PAGE_PIECE;
+            memcpy(out, setup_html + from, n);
+            in++;
+        }
     } else if (r->answer == HOME) {
         n = setup_home_next(&in, out);
     } else if ((r->answer == STATE || r->answer == RESULT) && in == 0) {

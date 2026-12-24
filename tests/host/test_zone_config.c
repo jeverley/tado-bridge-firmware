@@ -3656,6 +3656,19 @@ static void test_hot_water_name(void) {
     CHECK(strcmp(zone_config_hot_water_name_get(), "Hot water") == 0);
     CHECK_EQ(zone_config_hot_water_name_set(""), ZONE_CONFIG_NAME);
     CHECK_EQ(zone_config_hot_water_name_set("a\nb"), ZONE_CONFIG_NAME);
+    /* Latin-1, cut short, too long a form, a half of a pair, beyond the last, and a lone tail. */
+    static const char *const BAD[] = {"K\xFC""che", "K\xC3", "\xE2\x82", "\xC0\xAF", "\xC1\xBF", "\xE0\x9F\xBF",
+                                      "\xF0\x8F\xBF\xBF", "\xED\xA0\x80", "\xED\xBF\xBF", "\xF4\x90\x80\x80", "\xF8\x88\x80\x80\x80",
+                                      "a\x80", "\xE2\x82(", "a\x7F"};
+    static const char *const GOOD[] = {"K\xC3\xBC""che", "\xC2\x80", "\xE0\xA0\x80", "\xED\x9F\xBF", "\xEE\x80\x80",
+                                       "\xF0\x90\x80\x80", "\xF0\x9F\x9B\x81 Bath", "\xF4\x8F\xBF\xBF"};
+    for (unsigned i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+        CHECK_EQ(zone_config_hot_water_name_set(BAD[i]), ZONE_CONFIG_NAME);
+        CHECK_EQ(zone_config_name_set(1, BAD[i]), ZONE_CONFIG_NAME);
+    }
+    for (unsigned i = 0; i < sizeof GOOD / sizeof GOOD[0]; i++) {
+        CHECK_EQ(zone_config_hot_water_name_set(GOOD[i]), ZONE_CONFIG_OK);
+    }
     CHECK_EQ(zone_config_hot_water_name_set("Cylinder upstairs"), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_hot_water_name_set("Tank"), ZONE_CONFIG_OK);
     restart();

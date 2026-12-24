@@ -383,7 +383,7 @@ include(./toolchain-arm-none-eabi.cmake)
 
 ################################################################################
 # Setup project
-project(${BINARY})
+project(${BINARY} LANGUAGES C CXX ASM)
 
 ################################################################################
 # Device, e.g. STM32L476RG -> stm32l4.cmake + stm32l476rg.ld
@@ -731,9 +731,12 @@ if(SETUP_PAGE)
     target_sources(${BINARY} PRIVATE
         ../bridge/setup/setup_change.c
         ../bridge/setup/setup_home.c
+        ../bridge/setup/setup_html.S
         ../bridge/setup/setup_lock.c
         ../bridge/setup/setup_page.c
     )
+    set_source_files_properties(../bridge/setup/setup_html.S PROPERTIES OBJECT_DEPENDS
+        ${CMAKE_CURRENT_LIST_DIR}/../bridge/setup/setup.html)
 endif()
 
 # HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE

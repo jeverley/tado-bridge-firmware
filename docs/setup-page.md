@@ -1,6 +1,6 @@
 # Setting up rooms and devices in a browser
 
-Design, 2026-12-24. **Built so far: steps S1 and S2,** the lock, the list of the home and the changes. They are in an image only with `SETUP_PAGE=1`, and have not run on hardware. The page itself is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework can already make all of these changes (`bridge.h`, "Configure"), but nothing offers them to the owner yet.
+Design, 2026-12-24. **Built: steps S1 to S3,** so all but schedules. It is in an image only with `SETUP_PAGE=1`, and has run in a browser on a computer, not on hardware. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework makes all of these changes (`bridge.h`, "Configure").
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -148,7 +148,7 @@ stateDiagram-v2
 
 - **Only the browser that asked is unlocked.** The bridge gives it a random key of 128 bits, which starts to count with the press. The key is kept in RAM alone.
 - **If a second browser asks while one waits, neither is unlocked,** and both are told. So a device on the network cannot wait for the owner's press in secret.
-- **Then nobody can ask for 30 seconds, and a press does nothing.** The same goes after a wait that nobody answered. Without this rest, a stranger's browser that asks twice would wait alone, and get the press that the owner meant for their own.
+- **Then nobody can ask for 30 seconds, and a press does nothing.** The same goes after a wait that nobody answered, or that the browser ended itself. Without this rest, a stranger's browser that asks twice would wait alone, and get the press that the owner meant for their own.
 - **While one is unlocked,** others are told that the page is in use.
 - **A press with nobody waiting does nothing.**
 - **A short press alone unlocks.** Holding the same button for 1 s opens the pairing window (`src/app.c`) **[D]**, and that must not unlock anything, as somebody else may be waiting. A short press has no use today **[D]**.
@@ -178,9 +178,13 @@ stateDiagram-v2
 | The connection on port 80 | Each board, shared with the status page: `src/status/status_tcp.c` on the IB01, `status_socket.c` on the ESP32 |
 | The button and the light | Each board |
 
-- **An option of the image,** `SETUP_PAGE`, off until the page is finished, and refused with a server. The status page must be in it too. The ESP32 image always has it.
-- **The page is one fixed file in flash.** What it shows comes in small pieces, made as they are sent, as the status page's lines are. A request has a fixed largest size, and a longer one is refused.
-- **Cost so far:** 8.5 KB of flash and 220 bytes of memory. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
+- **An option of the image,** `SETUP_PAGE`, off until the fork owner turns it on, and refused with a server. The status page must be in it too. The ESP32 image always has it.
+- **The page is one fixed file in flash,** `bridge/setup/setup.html`, which `setup_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
+- **To try it on a computer:** `make -C tests/host setup-serve`, then `build/host-tests-psa/setup_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button.
+- **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
+- **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
+- **In memory it is never whole.** What it shows comes in small pieces, made as they are sent, as the status page's lines are. A request has a fixed largest size, and a longer one is refused.
+- **Cost:** 28 KB of flash, 19 KB of it the page, and 220 bytes of memory. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
@@ -203,7 +207,7 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 | :--- | :--- | :--- |
 | S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
-| S3 | The page | Tried in a browser against the framework on a computer |
+| S3, built | The page | Tried in a browser against the framework on a computer |
 | Later | Schedules | Its own design |
 
 S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The room rules do, and come before it as a change of their own.

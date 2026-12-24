@@ -76,3 +76,7 @@ void devices_serial_get(char *out, size_t cap) {
 void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t serial[8]) {
     (void)devlist_serial(slot, iid, serial);
 }
+
+bool board_device_remove(const uint8_t iid[8]) {
+    return devlist_remove_ask(iid);
+}

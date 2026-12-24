@@ -26,7 +26,7 @@ static struct {
     uint32_t                  since_ms;
     size_t                    n, sent; /* of b */
     char                      b[PAGE_CHUNK];
-    bool                      asked, end;
+    bool                      heard, asked, end;
 } page = {.s = -1};
 
 static bool would_wait(void) {
@@ -74,6 +74,7 @@ static bool receive(void) {
     if (n == 0) {
         return page.asked; /* it may close its side once it asked */
     }
+    page.heard = true;
     page.asked = page.asked || setup_page_input(&page.req, b, (size_t)n);
     return true;
 }
@@ -111,16 +112,25 @@ void status_socket_poll(uint32_t now_ms) {
         open_port(now_ms);
         return;
     }
-    if (page.s < 0) {
-        const int s = accept(listener, NULL, NULL);
-        if (s < 0) {
-            return;
-        }
-        memset(&page, 0, sizeof page);
-        page.s        = s;
-        page.since_ms = now_ms;
+    if (page.s >= 0 && !receive()) {
+        finish();
     }
-    if (now_ms - page.since_ms >= PAGE_MS || !receive() || (page.asked && !send_some())) {
+    if (page.s < 0 || !page.heard) {
+        /* One that said nothing yet gives way, as a browser may open one to spare. */
+        const int s = accept(listener, NULL, NULL);
+        if (s >= 0) {
+            if (page.s >= 0) {
+                finish();
+            }
+            memset(&page, 0, sizeof page);
+            page.s        = s;
+            page.since_ms = now_ms;
+        }
+    }
+    if (page.s < 0) {
+        return;
+    }
+    if (now_ms - page.since_ms >= PAGE_MS || (page.asked && !send_some())) {
         finish();
     }
 }

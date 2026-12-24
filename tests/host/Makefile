@@ -472,15 +472,15 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 # and nothing else. Built as test_command is.
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
 # Managing the bridge (core/manage.c) has test_manage.
-FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)))
+FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) setup/setup_html.S)
 $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # The set-up page's requests and lock (bridge/include/setup_page.h) over a made-up home.
-SETUP_SRCS := $(addprefix $(FW)/setup/,setup_change.c setup_home.c setup_lock.c setup_page.c)
-$(OUT)/test_setup_page: test_setup_page.c test.h $(SETUP_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+SETUP_SRCS := $(addprefix $(FW)/setup/,setup_change.c setup_home.c setup_html.S setup_lock.c setup_page.c)
+$(OUT)/test_setup_page: test_setup_page.c test.h $(SETUP_SRCS) $(FW)/setup/setup.html $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(SETUP_SRCS) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
@@ -489,6 +489,14 @@ SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
 $(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+
+# The page itself, in a browser over the real framework and a made-up home. Not a test:
+#   make setup-serve && ../../build/host-tests-psa/setup_serve
+.PHONY: setup-serve
+setup-serve: $(OUT)/setup_serve
+$(OUT)/setup_serve: setup_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(SETUP_SRCS) $(FW)/setup/setup.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(SETUP_SRCS) $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The same with changes at random. More of them: test_zone_random <first seed> <seeds>.
@@ -531,7 +539,7 @@ $(OUT)/test_setup_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(SET
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DSETUP_PAGE=1 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c \
-	    $(FW)/setup/setup_lock.c $(FW)/setup/setup_page.c $(STATUS_LWIP) -o $@
+	    $(FW)/setup/setup_html.S $(FW)/setup/setup_lock.c $(FW)/setup/setup_page.c $(STATUS_LWIP) -o $@
 
 # The update with no server (src/update_direct/coord_update.h): with the
 # firmware's signature check, and the update logic, bootloader and flash

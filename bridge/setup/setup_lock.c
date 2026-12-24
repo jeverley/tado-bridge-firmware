@@ -82,7 +82,8 @@ void setup_lock_press(uint32_t now_ms) {
 void setup_lock_close(uint32_t now_ms, const uint8_t key[SETUP_KEY_LEN]) {
     setup_lock_poll(now_ms);
     if (is_key(key) && lock.state != SETUP_REST) {
-        enter(SETUP_LOCKED, now_ms);
+        /* One that waited cannot ask again at once either, and so for ever. */
+        enter(lock.state == SETUP_WAITING ? SETUP_REST : SETUP_LOCKED, now_ms);
     }
 }
 

@@ -221,10 +221,14 @@ static void test_refused(void) {
     c_close(&a);
 }
 
-/* One at a time; a client that says nothing, or takes nothing, is dropped
- * after a while and the next one is served. */
+/* One at a time; a client that says nothing gives way to the next. One that takes
+ * nothing, or asks for nothing, is dropped after a while and the next one is served. */
 static void test_slow(void) {
+    c_open(&b);
     c_open(&a);
+    CHECK(b.lost && !a.lost);
+    c_ask(&a, "GET / HT");
+    turn(100);
     c_open(&b);
     CHECK(b.lost && !a.lost);
     turn(21000);
@@ -284,6 +288,12 @@ static void ask(const char *what, const char *key) {
 
 static void test_setup(void) {
     char key[33] = {0};
+    /* The page, in much less than the 20 s that an answer may take. */
+    c_open(&a);
+    c_ask(&a, "GET /setup HTTP/1.1\r\n\r\n");
+    turn(8000);
+    CHECK(a.end && !a.lost && strstr(a.text, "</html>") != NULL);
+    c_close(&a);
     ask("POST /api/unlock", "none");
     const char *k = strstr(a.text, "\"key\":\"");
     CHECK(k != NULL && strstr(a.text, "waiting") != NULL);

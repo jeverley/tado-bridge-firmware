@@ -1306,15 +1306,36 @@ bool zone_config_document_answer(uint8_t                dev,
 }
 
 /* --- Commands --------------------------------------------------------------------- */
+/* The length of the UTF-8 character at s, 0 if it is none. HomeKit stops the bridge for a name that
+ * has one of those. */
+static size_t character_length(const uint8_t *s) {
+    static const uint32_t FIRST[] = {0, 0, 0x80, 0x800, 0x10000}; /* the first of each length */
+    const size_t          n       = s[0] < 0x80u              ? 1u
+                                    : (s[0] & 0xE0u) == 0xC0u ? 2u
+                                    : (s[0] & 0xF0u) == 0xE0u ? 3u
+                                    : (s[0] & 0xF8u) == 0xF0u ? 4u
+                                                              : 0u;
+    uint32_t              c       = n > 1u ? s[0] & (0x7Fu >> n) : s[0];
+    for (size_t i = 1; i < n; i++) {
+        if ((s[i] & 0xC0u) != 0x80u) { /* its NUL too */
+            return 0;
+        }
+        c = c << 6 | (s[i] & 0x3Fu);
+    }
+    return n != 0 && c >= FIRST[n] && c <= 0x10FFFFu && (c < 0xD800u || c > 0xDFFFu) ? n : 0u;
+}
+
 static bool name_good(const char *s) {
     size_t n = s ? strlen(s) : 0;
     if (n == 0 || n >= BRIDGE_ZONE_NAME_MAX) {
         return false;
     }
-    for (; *s; s++) {
-        if ((unsigned char)*s < 0x20u || *s == 0x7F) {
+    while (*s) {
+        n = character_length((const uint8_t *)s);
+        if (n == 0 || (unsigned char)*s < 0x20u || *s == 0x7F) {
             return false;
         }
+        s += n;
     }
     return true;
 }

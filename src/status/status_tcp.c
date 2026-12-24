@@ -52,7 +52,7 @@ static struct {
     request_t       req;
     unsigned        at; /* the next piece */
     uint32_t        since_ms;
-    bool            used, timed, asked, gone;
+    bool            used, timed, heard, asked, gone;
 } page;
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
@@ -61,6 +61,7 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) 
         page.gone = page.gone || !page.asked; /* a client may close its side once it asked */
         return ERR_OK;
     }
+    page.heard = true;
     for (const struct pbuf *q = p; q && err == ERR_OK && !page.asked; q = q->next) {
         page.asked = request_input(&page.req, q->payload, q->len);
     }
@@ -76,15 +77,28 @@ static void on_err(void *arg, err_t err) {
     page.gone = true;
 }
 
+static void close_page(bool abort) {
+    if (page.pcb) {
+        tcp_recv(page.pcb, NULL);
+        tcp_err(page.pcb, NULL);
+        if (abort || tcp_close(page.pcb) != ERR_OK) {
+            tcp_abort(page.pcb);
+        }
+    }
+    memset(&page, 0, sizeof page);
+}
+
 static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     (void)arg;
     if (err != ERR_OK || pcb == NULL) {
         return ERR_VAL;
     }
-    if (page.used) {
-        tcp_abort(pcb); /* one at a time */
+    /* One at a time. One that said nothing yet gives way, as a browser may open one to spare. */
+    if (page.used && (page.heard || page.gone)) {
+        tcp_abort(pcb);
         return ERR_ABRT;
     }
+    close_page(true);
     page.used = true;
     page.pcb  = pcb;
     tcp_nagle_disable(pcb); /* else the second piece waits for the first, send_some() */
@@ -108,17 +122,6 @@ static void open_port(void) {
         return;
     }
     tcp_accept(l, on_accept);
-}
-
-static void close_page(bool abort) {
-    if (page.pcb) {
-        tcp_recv(page.pcb, NULL);
-        tcp_err(page.pcb, NULL);
-        if (abort || tcp_close(page.pcb) != ERR_OK) {
-            tcp_abort(page.pcb);
-        }
-    }
-    memset(&page, 0, sizeof page);
 }
 
 /* The next piece, once at most one is on its way. With two, the client answers at once, and need
