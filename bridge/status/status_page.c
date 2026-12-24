@@ -126,13 +126,16 @@ static int zone_line(const struct bridge_zone *r, char *out, size_t max) {
 static int controller_line(uint8_t dev, char *out, size_t max) {
     bool    controls;
     uint8_t c;
-    char    water[16] = "not set";
+    char    water[16] = "not known";
     if (!bridge_device_is_present(dev) || bridge_device_controls_get(dev, &controls) != BRIDGE_OK
         || !controls) {
         return 0;
     }
     if (bridge_controller_water_max_get(dev, &c) == BRIDGE_OK) {
         snprintf(water, sizeof water, "%u C", (unsigned)c);
+        if (c == BRIDGE_WATER_MAX_NONE) {
+            snprintf(water, sizeof water, "none");
+        }
     }
     return snprintf(
         out, max, "  controller %u: highest water temperature %s\n", (unsigned)dev, water);

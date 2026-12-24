@@ -184,8 +184,8 @@ static bool    read_doc(uint8_t slot, const char *path, const uint8_t *tag) {
             CHECK(ans.payload_len == 0);
             return true;
         }
-        CHECK(ans.code == 0x45 && (more ? ans.payload_len == size : ans.payload_len != 0));
-        memcpy(doc + doc_len, ans.payload, ans.payload_len);
+        CHECK(ans.code == 0x45 && (more ? ans.payload_len == size : ans.payload_len != 0 || n == 0));
+        memcpy(doc + doc_len, ans.payload_len != 0 ? ans.payload : doc, ans.payload_len);
         doc_len += ans.payload_len;
         if (!more) {
             return true;
@@ -644,9 +644,7 @@ static void test_wall(void) {
     CHECK(memcmp(doc, ru, sizeof ru) == 0 && memcmp(etag, own, 8) != 0);
     memcpy(own, etag, 8);
     /* And another flow limit. */
-    struct msg m = {0};
-    tlv(&m, 0x2040, 5500, 2);
-    device_document(4, "h/7654321/c/1/config", &m);
+    CHECK_EQ(zone_config_water_max_set(4, 55), ZONE_CONFIG_OK);
     CHECK(read_doc(4, "d/RU1234567894/config", own) && ans.code == 0x45);
     /* A valve of its room measures it: role 03, never 0d or 05. */
     CHECK_EQ(zone_config_device_set(1, 1), ZONE_CONFIG_OK);
@@ -724,7 +722,7 @@ static void test_held(void) {
     CHECK_EQ(sent.n, 10);
     CHECK_EQ(zone_config_create("Study", 3, &z), ZONE_CONFIG_OK);
     /* Its report and the owner give the rest. */
-    number(4, 0x03, "h/7/hvac/codes", 0x015D, 112);
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 71);
     CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_WATER_MAX);
     CHECK_EQ(zone_config_water_max_set(4, 50), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_device_needs_get(4), 0);
@@ -940,8 +938,7 @@ static void test_two_relays(void) {
     /* What the one before had is not taken for its own. */
     CHECK_EQ(zone_config_controller_set(2, 5), ZONE_CONFIG_OK);
     CHECK(controller_of(2) == 5 && zone_config_hot_water_get(&dev) && dev == BRIDGE_DEVICE_NONE);
-    CHECK_EQ(zone_config_device_needs_get(5),
-             BRIDGE_DEVICE_NEEDS_INTERFACE | BRIDGE_DEVICE_NEEDS_WATER_MAX);
+    CHECK_EQ(zone_config_device_needs_get(5), BRIDGE_DEVICE_NEEDS_INTERFACE); /* it is new */
     zone_config_poll(70000);
     CHECK_EQ(zone_config_due_get(), 0x26u);
     w_heated(L(1, 2), L(1, 2), 5);
@@ -3334,6 +3331,123 @@ static unsigned records(uint16_t want[4]) {
     return n;
 }
 
+/* The highest water temperature can be left out, unless a server may have set one. */
+static void test_water_none(void) {
+    uint8_t c = 1, tag[8];
+    /* A server's 48, and the owner wants none. */
+    start_heated();
+    CHECK_EQ(zone_config_water_max_set(4, 1), ZONE_CONFIG_INVALID);
+    CHECK_EQ(zone_config_water_max_set(4, BRIDGE_WATER_MAX_NONE), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_due_get(), 0x10u);
+    CHECK(zone_config_water_max_get(4, &c) && c == BRIDGE_WATER_MAX_NONE);
+    CHECK(read_doc(4, "d/RU1234567894/config", NULL));
+    memcpy(tag, etag, 8);
+    CHECK(read_doc(4, "h/7654321/c/1/config", NULL) && doc_len == 0);
+    /* It stands: over a restart, and whatever a server's document says. */
+    struct msg m = {0};
+    tlv(&m, 0x2040, 3500, 2);
+    device_document(4, "h/7654321/c/1/config", &m);
+    zone_config_poll(1000);
+    restart();
+    LIVE(1, 2, 3, 4, 5);
+    CHECK(zone_config_water_max_get(4, &c) && c == BRIDGE_WATER_MAX_NONE);
+    CHECK(read_doc(4, "d/RU1234567894/config", NULL) && memcmp(tag, etag, 8) == 0);
+    CHECK_EQ(zone_config_water_max_set(4, 40), ZONE_CONFIG_OK);
+    CHECK(read_doc(4, "d/RU1234567894/config", NULL) && memcmp(tag, etag, 8) != 0);
+    CHECK(read_doc(4, "h/7654321/c/1/config", NULL) && doc_len == 5u
+          && memcmp(doc, "\x20\x40\x02\x0F\xA0", 5) == 0);
+    /* One with a server's set-up whose limit was not seen: the owner says, and it reads nothing. */
+    start_receiver();
+    CHECK(!zone_config_water_max_get(4, &c) && c == BRIDGE_WATER_MAX_NONE);
+    CHECK(!get(4, "h/7/c/1/config", NULL, 3));
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 71);
+    CHECK(!get(4, "h/7/c/1/config", NULL, 3));
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_WATER_MAX);
+    CHECK_EQ(zone_config_water_max_set(4, BRIDGE_WATER_MAX_NONE), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    CHECK(get(4, "h/7/c/1/config", NULL, 3) && ans.code == 0x45 && ans.payload_len == 0);
+    /* One that only switches is told no temperature, so nothing is asked. */
+    start_receiver();
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 6);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    CHECK(zone_config_water_max_get(4, &c) && c == BRIDGE_WATER_MAX_NONE);
+    /* A server had something else for its circuit, but no limit. That is kept while it is lost. */
+    start_receiver();
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 71);
+    struct msg o = {0};
+    tlv(&o, 0x2041, 7, 1);
+    device_document(4, "h/7/c/1/config", &o);
+    CHECK(zone_config_water_max_get(4, &c) && c == BRIDGE_WATER_MAX_NONE);
+    zone_config_poll(1000);
+    leaves(4, false);
+    LIVE(1, 2, 3, 4);
+    is_a(4, "BP1234567894");
+    zone_config_poll(2000);
+    CHECK(zone_config_water_max_get(4, &c) && c == BRIDGE_WATER_MAX_NONE);
+}
+
+/* No limit goes without the owner's word. */
+static void test_water_stays(void) {
+    uint8_t    c = 0;
+    struct msg m = {0};
+    /* It asks for a circuit of another number, and what was seen of the one before is gone. */
+    for (unsigned set = 0; set < 2u; set++) {
+        start_heated();
+        CHECK(zone_config_water_max_get(4, &c) && c == 48);
+        if (set) {
+            CHECK_EQ(zone_config_water_max_set(4, 48), ZONE_CONFIG_OK);
+        }
+        zone_config_poll(1000);
+        number(4, 0x03, "h/7654321/c/2/act", 0x40A0, 0);
+        zone_config_poll(2000);
+        CHECK(zone_config_water_max_get(4, &c) && c == 48);
+        restart();
+        CHECK(zone_config_water_max_get(4, &c) && c == 48);
+    }
+    /* A relay's number by mistake, then the right one: it is asked again. */
+    start_receiver();
+    CHECK_EQ(zone_config_interface_set(4, 6), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    CHECK(read_doc(4, "d/BP1234567894/config", NULL));
+    CHECK_EQ(zone_config_interface_set(4, 71), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_WATER_MAX);
+    CHECK(!get(4, "h/7/c/1/config", NULL, 3));
+    /* Nor does a reset answer it: the limit is there for the floor. */
+    start_receiver();
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 71);
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_WATER_MAX);
+    system_blank_set(4);
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_WATER_MAX);
+    /* What the owner says stands for another interface too. */
+    CHECK_EQ(zone_config_water_max_set(4, BRIDGE_WATER_MAX_NONE), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_interface_set(4, 6), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_interface_set(4, 71), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    /* Said while it is on a relay, which needs none: it is kept over a restart. */
+    start_receiver();
+    CHECK_EQ(zone_config_interface_set(4, 6), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    restart();
+    CHECK_EQ(zone_config_water_max_set(4, BRIDGE_WATER_MAX_NONE), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    restart();
+    CHECK_EQ(zone_config_interface_set(4, 71), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    /* With a limit its circuit's document is answered whatever else is missing. */
+    start_receiver();
+    CHECK_EQ(zone_config_water_max_set(4, 50), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_INTERFACE);
+    CHECK(get(4, "h/7/c/1/config", NULL, 3) && ans.payload_len == 5u);
+    /* Without one it waits for the interface. */
+    CHECK_EQ(zone_config_water_max_set(4, BRIDGE_WATER_MAX_NONE), ZONE_CONFIG_OK);
+    CHECK(!get(4, "h/7/c/1/config", NULL, 3));
+    tlv(&m, 0x2040, 3500, 2);
+    start_receiver();
+    device_document(4, "h/7/c/1/config", &m);
+    system_blank_set(4); /* reset before the bridge looked: what was seen counts */
+    CHECK(zone_config_water_max_get(4, &c) && c == 35);
+}
+
 /* The bathroom's sensor is in its room and the hot water is controlled from it. */
 static void test_hot_water_from_room(void) {
     uint16_t r[4];
@@ -3652,6 +3766,8 @@ int ZONE_CONFIG_MAIN(void) {
     test_room_goes();
     test_needs_room();
     test_room_limits();
+    test_water_none();
+    test_water_stays();
     test_hot_water_from_room();
     test_hot_water_from_wall();
     test_hot_water_name();

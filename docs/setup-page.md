@@ -25,7 +25,7 @@ flowchart LR
 | :--- | :--- |
 | Rooms | Rename a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room or in a new one, set its temperature offset, remove it |
-| Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and the highest water temperature |
+| Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
 
 **The heating is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, the room rules, and what of it is built.
 
@@ -37,7 +37,7 @@ flowchart LR
 | :--- | :--- |
 | Up to date | Nothing to say |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
-| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Set the highest water temperature" |
+| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Say how it is connected to the boiler" |
 
 Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
 
@@ -77,7 +77,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `device_remove` | Device | `bridge_device_remove()` |
 | `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
 | `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
-| `boiler_water_max` | Zone Controller, 30 to 75 degrees C | `bridge_controller_water_max_set()` |
+| `boiler_water_max` | Zone Controller, 30 to 75 degrees C, or none | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
 

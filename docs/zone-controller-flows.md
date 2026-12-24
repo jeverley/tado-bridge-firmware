@@ -78,7 +78,7 @@ flowchart LR
 
 | Missing | Holds back | Who gives it |
 | :--- | :--- | :--- |
-| Boiler interface, highest water temperature, what switches the hot water | That controller | The owner, or a report |
+| Boiler interface, what switches the hot water, and the highest water temperature if a server may have set one that was not seen | That controller | The owner, or a report |
 | Which controller a room has | That room's devices, and the room's controller if another device is to measure there | The owner, or a report |
 | A valve's or thermostat's offset | That device, and the room's controller if it is new as the one that measures there | Its reports, within minutes **[I]**, or the owner |
 | What a device is, or the home's number | The room's devices, or all | Reports. A device that stays silent is removed |

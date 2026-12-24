@@ -187,12 +187,11 @@ static void test_wired(void) {
     CHECK_EQ(bridge_device_controls_set(2, true), BRIDGE_OK);
     CHECK(bridge_device_controls_get(2, &wired) == BRIDGE_OK && wired);
     CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN
-          && bridge_controller_water_max_get(2, &c) == BRIDGE_NOT_KNOWN
+          && bridge_controller_water_max_get(2, &c) == BRIDGE_OK && c == BRIDGE_WATER_MAX_NONE
           && bridge_hot_water_device_get(&dev) == BRIDGE_NOT_KNOWN);
     CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK
           && needs
-                 == (BRIDGE_DEVICE_NEEDS_INTERFACE | BRIDGE_DEVICE_NEEDS_WATER_MAX
-                     | BRIDGE_DEVICE_NEEDS_HOT_WATER));
+                 == (BRIDGE_DEVICE_NEEDS_INTERFACE | BRIDGE_DEVICE_NEEDS_HOT_WATER));
     static const uint16_t bad[] = {0, 2, 112, 200, 202, 0x7FFF, 71 + 256};
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK_EQ(bridge_controller_interface_set(2, bad[i]), BRIDGE_INVALID);

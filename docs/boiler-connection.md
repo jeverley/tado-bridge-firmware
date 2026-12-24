@@ -1,0 +1,73 @@
+# How a Zone Controller is connected to the boiler
+
+What tado does about the connection between the boiler and a device that switches it, and what this bridge does with no server. For V3+ and older; tado X is left out. Nothing here was tried on hardware.
+
+**Marks:** **[D]** what the tado app does, or what tado's help pages (by article number) and its manuals for professional installers say; **[I]** our inference. The manuals are version 3.2: 104210 (wired thermostat), 104204 (receiver), 104172 (receiver with hot water control), and the older 101961 (extension kit).
+
+## In short
+
+- **The connection is told, not detected.** The owner or the installer chooses it, and tado's server gives the device a number for it, tag `015d` **[I]**. The device reports that number back and does not look at its wires (`freedo/docs/PROTOCOL.md:631-633`) **[D]**.
+- **71 is OpenTherm** (`:670`), and 1, 5, 6, 7 and 9 are relays (`:680`) **[D]**. All captured thermostats had 71 (`:664`).
+- **What a receiver reports is not known.** It has the same choices, below, but no capture of one on OpenTherm was found.
+
+## The connections
+
+The code is what an installer picks in the menu on the device (104210, steps 4 and 5; 104204) **[D]**. A receiver has no screen, so there it is done on the wireless sensor.
+
+| Code | Connection | Hot water control |
+| :--- | :--- | :--- |
+| R01 | Relay, potential free or 230 V | No |
+| D01 | OpenTherm | Yes |
+| D07, D05 | Vaillant eBus. D05 with a VRC 430 or 470 | D07 only |
+| D17 | HT-Bus | Yes |
+| D31, D27 | EMS bus, EMS+ bus | D31 only |
+| D24 | UBA bus | Yes |
+| D57 | Chaffoteaux eBus, BridgeNet | Yes |
+| D62 | BS-Bus | Yes |
+| D45 | Wolf eBus | Yes |
+| D37 | Viessmann KM-Bus | No |
+| A01, A07, A08 | 24 V: Junkers 1-2-4, Vaillant 7-8-9, Wolf 1-2-3 | No |
+
+- **From the factory it is a relay,** which needs no set-up **[D]**.
+- **Which number belongs to which code is known for OpenTherm alone.**
+- **The receiver with hot water control has no codes.** Its test buttons, held for 5 seconds, show a colour: green for two relays, fully pumped (from the factory); yellow for one relay, a combi boiler; blue for two relays, gravity fed (104172) **[D]**.
+
+## How tado sets it
+
+- **By the owner:** the tado app asks for the old controller or the boiler and shows the steps. It sends which one was chosen, and the server knows the connections of each boiler **[D]**. tado then configures the device by itself (3387234) **[D]**.
+- **By an installer:** in the menu on the device. It takes up to 2 minutes to load, and saving is followed by a download (101961) **[D]**. So it most likely needs the server **[I]**.
+- **Later,** for a new boiler, the devices are configured again in the same way (3657753) **[D]**. The device is not removed. Its room and schedule should stay **[I]**.
+
+## How tado checks it
+
+- The manual has the heating turned to maximum for 3 minutes, then off again **[D]**.
+- **E10** on a device means that the wires do not match the setting (3405531) **[D]**.
+- The app does not say that a boiler no longer answers **[D]**. A thermostat that loses it goes on with its last readings, so unchanged ones prove nothing **[I]**.
+
+## The highest water temperature
+
+- **It is optional.** With none, a thermostat on OpenTherm stops at the highest temperature that the boiler reports, or at 70 °C if it reports none (`freedo/docs/PROTOCOL.md:1892-1896`) **[D]**. What a receiver does then is not known.
+- **A relay cannot pass one on.** Its limit is set on the boiler.
+- **What tado offers** is in [`tado-app-flows.md`](tado-app-flows.md), "Limits".
+
+**This bridge** (fork owner, 2026-12-24) takes 30 to 75 °C or none for each Zone Controller. What a server had is taken over once, when it is first seen, and stays. A new device has none, and nothing waits for it.
+
+**One case still asks.** A Zone Controller has a server's documents and its limit was not seen. A document without one would lift a limit that may protect underfloor heating, so the owner says which, or none. A device on a relay is not asked for, until its connection is changed. A reset does not answer the question either, as the limit protects the floor and not the device: only a device that never named a connection counts as new.
+
+## Hot water temperature
+
+The app shows a temperature if the server says that the home's hot water can have one, else on and off **[D]**. It needs a digital connection with hot water control **[I]**. For this bridge it comes later: on and off are enough to start with.
+
+## For the set-up page
+
+1. Ask "How is it connected to the boiler?" by name, with the code beside it, never for a number. Show what the device has.
+2. Offer OpenTherm alone as a change, until the numbers of the others are known. For the rest, keep what the device reports.
+3. Ask for a confirmation. A thermostat loads other software for another number, and stops the heating with a wrong one.
+4. Offer the highest water temperature for OpenTherm alone, with tado's ranges beside it: 50 to 60 °C for a boiler, 35 to 45 °C for underfloor heating.
+5. For OpenTherm with no readings, say "No data from the boiler. Check the wiring and the connection."
+
+## Not known
+
+- What number a receiver has for each code, and what it does with no limit or a lost connection.
+- Which of the five relay numbers goes with which device. So **a new relay device that reports no number cannot be set up with no server.**
+- Whether the installer menu opens with no server.

@@ -21,6 +21,7 @@
 #define ETAG_LEN   8u
 /* A server may have set more than the owner can here, BRIDGE_WATER_MAX_C_MAX. */
 #define WATER_SEEN_MAX_C 100u
+#define WATER_NONE       0xFFu   /* the owner set none, or a server had none */
 #define TAG_WATER_MAX    0x2040u /* of the circuit's document, 0.01 C */
 #define VALVE_ID         0x0070u /* 015d of every valve; no other value works (PROTOCOL.md:626) */
 #define ROLE_OWNER       0x0Du
@@ -51,12 +52,14 @@
 _Static_assert(ZONE_CONFIG_SAVE_MAX <= KVS_VALUE_MAX, "the store takes it");
 _Static_assert(ZONE_CONFIG_SAVE_HEAD == 1u + 8u + 8u + 1u + DEVICE_SLOT_ID_LEN + 2u,
                "zone_config.h");
+#if BRIDGE_COORDINATOR /* an image for a server never has the zones' record */
 /* Each value has a header of 4. */
 _Static_assert(1184u + 420u + 60u + 3u * 4u + EXCHANGE_SAVE_LEN + SNAPSHOT_LAYOUT_LEN
                        + SYSTEM_SAVE_LEN + 51u + 4u + ZONE_CONFIG_SAVE_MAX + 4u
                        + ZONE_CONFIG_CONTROLLERS_LEN
                    <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
+#endif
 _Static_assert(BRIDGE_DEVICES_MAX == 64u && BRIDGE_ZONES_MAX <= 16u, "a bit per slot");
 
 #define CONTROLLERS ZONE_CONFIG_CONTROLLERS_MAX
@@ -95,7 +98,7 @@ static uint8_t  tell_next;
 static struct {
     uint8_t  iid[8];
     uint16_t interface; /* 015d, 0 not known */
-    uint8_t  water_c;   /* 0 not set */
+    uint8_t  water_c;   /* 0 not set, or WATER_NONE */
     uint8_t  circuit;   /* 0 none yet */
     uint8_t  flags;
     uint8_t  at;   /* the slot it was last in, BRIDGE_DEVICE_NONE once that is not its own */
@@ -319,6 +322,23 @@ static bool has_interface(uint8_t c) {
            && !(is_wall(c) && controllers[c].interface == INTERFACE_NONE);
 }
 
+/* What the document of its circuit has, whole degrees or WATER_NONE; 0 if that was not seen. */
+static uint8_t water_seen(uint8_t dev) {
+    const uint8_t *doc, *v;
+    size_t         n, vl;
+    if (bridge_device_circuit_get(dev, &doc, &n) == 0) {
+        return 0;
+    }
+    if (!tlv_find(doc, n, TAG_WATER_MAX, &v, &vl)) {
+        return WATER_NONE;
+    }
+    if (vl != 2u) {
+        return 0;
+    }
+    const unsigned whole = (unsigned)(v[0] << 8 | v[1]) / 100u;
+    return (uint8_t)(whole < WATER_SEEN_MAX_C ? whole : WATER_SEEN_MAX_C);
+}
+
 /* What was seen gives a setting that is missing its first value. */
 static void first_values_take(uint8_t c) {
     const uint8_t dev   = controllers[c].at;
@@ -332,6 +352,13 @@ static void first_values_take(uint8_t c) {
     flags |= system_controls_get(dev, &is) && is ? SEEN_CONTROLS : 0u;
     flags |= system_has_no_hot_water(dev) ? NO_HOT : 0u;
     const bool is_seen = bridge_device_interface_get(dev, &id);
+    if (controllers[c].water_c == 0) {
+        /* A new one has none. One that was reset had an interface, and maybe a limit too. */
+        const uint8_t t        = water_seen(dev);
+        const bool    is_new   = system_is_blank(dev) && !is_seen && controllers[c].interface == 0;
+        controllers[c].water_c = t == 0 && is_new ? WATER_NONE : t;
+        dirty                  = dirty || controllers[c].water_c != 0;
+    }
     /* With 200 the owner said that it drives nothing, once the rest is set too. */
     const bool open = !has_interface(c) && !(flags & SET_MEASURES);
     const bool newly =
@@ -527,12 +554,21 @@ static bool offset_known(uint8_t dev) {
            || bridge_device_offset_get(dev, &c100);
 }
 
-/* Its circuit's document as it was seen, with the owner's water temperature. */
+/* An interface that is a relay (freedo docs/PROTOCOL.md:680). What a receiver's say is not known,
+ * so any other may have a limit. */
+static bool is_switch(uint16_t id) {
+    return id == 1u || (id >= 5u && id <= 7u) || id == 9u;
+}
+
+/* None is fine: the boiler's own limit counts then (freedo docs/PROTOCOL.md:1892-1896). But a
+ * server may have set one that was not seen, for underfloor heating say, and a document without
+ * it would lift that. One that only switches cannot tell a temperature. */
 static bool water_is_known(uint8_t c) {
-    const uint8_t *doc;
-    size_t         n;
-    return controllers[c].water_c != 0
-           || bridge_device_circuit_get(controller_dev(c), &doc, &n) != 0;
+    return controllers[c].water_c != 0 || (has_interface(c) && is_switch(controllers[c].interface));
+}
+
+static bool has_water_max(uint8_t c) {
+    return controllers[c].water_c != 0 && controllers[c].water_c != WATER_NONE;
 }
 
 /* It may have records of zones that nobody knows of: it has documents, not this bridge's, and
@@ -854,11 +890,9 @@ static void circuit_document(struct sink *s, uint8_t c) {
     const uint8_t *doc;
     size_t         n;
     (void)bridge_device_circuit_get(controller_dev(c), &doc, &n);
-    if (controllers[c].water_c == 0) {
-        put(s, doc, n);
-        return;
+    if (has_water_max(c)) {
+        put_u16(s, TAG_WATER_MAX, (uint16_t)(controllers[c].water_c * 100u));
     }
-    put_u16(s, TAG_WATER_MAX, (uint16_t)(controllers[c].water_c * 100u));
     for (size_t i = 0; i + 3u <= n && i + 3u + doc[i + 2] <= n; i += 3u + doc[i + 2]) {
         if ((doc[i] << 8 | doc[i + 1]) != TAG_WATER_MAX) {
             put(s, doc + i, 3u + (size_t)doc[i + 2]);
@@ -1233,9 +1267,11 @@ bool zone_config_document_answer(uint8_t                dev,
     }
     if (c < CONTROLLERS) {
         /* Its boiler interface starts only once it has this one, whoever
-         * its own document came from, or its zones' (PROTOCOL.md:639-645). */
+         * its own document came from, or its zones' (PROTOCOL.md:639-645). So one with nothing in
+         * it waits for the interface, or it would start with none. */
         const uint8_t n = number_path(m, 'c', "config");
         if (n != NO_ZONE && n != EXCHANGE_HOT_WATER && water_is_known(c)
+            && (has_interface(c) || has_water_max(c))
             && (n == circuit(c) || n == system_circuit_number_get(dev))) {
             return answer_document(dev, DOC_CIRCUIT, m, out, len);
         }
@@ -1798,30 +1834,20 @@ bool zone_config_interface_get(uint8_t dev, uint16_t *id) {
     return *id != 0;
 }
 
-/* What the document of its circuit has, whole degrees; 0 if that was not seen. */
-static uint8_t water_seen(uint8_t dev) {
-    const uint8_t *doc, *v;
-    size_t         n, vl;
-    if (bridge_device_circuit_get(dev, &doc, &n) == 0 || !tlv_find(doc, n, TAG_WATER_MAX, &v, &vl)
-        || vl != 2u) {
-        return 0;
-    }
-    const unsigned whole = (unsigned)(v[0] << 8 | v[1]) / 100u;
-    return (uint8_t)(whole < WATER_SEEN_MAX_C ? whole : WATER_SEEN_MAX_C);
-}
-
 enum zone_config_rc zone_config_water_max_set(uint8_t dev, uint8_t t) {
     uint8_t                   c, now;
     const enum zone_config_rc rc = setting_place(dev, &c);
     if (rc != ZONE_CONFIG_OK) {
         return rc;
     }
-    if (t < BRIDGE_WATER_MAX_C_MIN || t > BRIDGE_WATER_MAX_C_MAX) {
+    if (t != BRIDGE_WATER_MAX_NONE && (t < BRIDGE_WATER_MAX_C_MIN || t > BRIDGE_WATER_MAX_C_MAX)) {
         return ZONE_CONFIG_INVALID;
     }
     settle(c);
-    if (!zone_config_water_max_get(dev, &now) || now != t) {
-        controllers[c].water_c = t;
+    const bool same        = zone_config_water_max_get(dev, &now) && now == t;
+    controllers[c].water_c = t != BRIDGE_WATER_MAX_NONE ? t : WATER_NONE;
+    dirty                  = true;
+    if (!same) {
         controller_edited(c);
     }
     return ZONE_CONFIG_OK;
@@ -1830,10 +1856,14 @@ enum zone_config_rc zone_config_water_max_set(uint8_t dev, uint8_t t) {
 bool zone_config_water_max_get(uint8_t dev, uint8_t *t) {
     begin();
     const uint8_t c = controller_of(dev);
-    *t              = c == CONTROLLERS              ? 0u
-                      : controllers[c].water_c != 0 ? controllers[c].water_c
-                                                    : water_seen(dev);
-    return *t != 0;
+    *t              = BRIDGE_WATER_MAX_NONE;
+    if (c == CONTROLLERS || !water_is_known(c)) {
+        return false;
+    }
+    if (has_water_max(c)) {
+        *t = controllers[c].water_c;
+    }
+    return true;
 }
 
 /* --- The hot water ------------------------------------------------------------------ */
@@ -2085,7 +2115,7 @@ static bool controllers_load(void) {
             continue;
         }
         const uint8_t kind = p[14];
-        if (p[10] > WATER_SEEN_MAX_C
+        if ((p[10] > WATER_SEEN_MAX_C && p[10] != WATER_NONE)
             || (kind != 0 && kind != BRIDGE_KIND_WALL && kind != BRIDGE_KIND_RECEIVER)
             || (p[13] >= BRIDGE_DEVICES_MAX && p[13] != BRIDGE_DEVICE_NONE)) {
             return false;
@@ -2308,9 +2338,6 @@ static void controller_drop(uint8_t c, bool by_owner) {
         if (!controls(c) && (controllers[c].interface == INTERFACE_NONE || !may_hold_others(c))) {
             settle(c); /* else it was only assumed, and what it shows later counts */
         }
-        /* What was seen goes with the slot. */
-        controllers[c].water_c =
-            controllers[c].water_c != 0 ? controllers[c].water_c : water_seen(dev);
         controllers[c].at = BRIDGE_DEVICE_NONE;
         return;
     }

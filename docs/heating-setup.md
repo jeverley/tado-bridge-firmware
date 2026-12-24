@@ -39,7 +39,7 @@ The two parts meet in one place: which Zone Controller a room calls.
 | Belongs to | Settings | How often |
 | :--- | :--- | :--- |
 | Home | Which devices control the heating, whether there is a hot water tank and what switches it, the time zone | Once |
-| Zone Controller | How it is connected, the highest water temperature where that applies | Once |
+| Zone Controller | How it is connected ([`boiler-connection.md`](boiler-connection.md)), and for OpenTherm the highest water temperature or none | Once |
 | Room | Name, measuring device, Zone Controller or none, schedule, when a manual change ends | Now and then |
 | Device | Its room, its temperature offset | Now and then |
 

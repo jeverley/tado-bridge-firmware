@@ -35,6 +35,7 @@ static struct {
     bool     says_no;  /* a thermostat whose owner said that it controls nothing */
     room_bits heats;   /* the rooms in the document it has, a bit for each number */
     uint16_t interface; /* of a thermostat, in its store: 0 none */
+    uint8_t  water;    /* the highest water temperature that the owner set, plus 1: 0 not set */
 } devices[DEVICES];
 static bool     controls(uint8_t d);
 static void     holds_true(bool ok, const char *what, unsigned dev, uint8_t zone);
@@ -316,6 +317,11 @@ static void check_heat(bool settled) {
                            || bridge_device_is_due(d),
                        "it heats a room that is gone and is not to hear", d, z);
         }
+        uint8_t water = 0;
+        if (devices[d].here && controls(d) && devices[d].water != 0) {
+            holds_true(zone_config_water_max_get(d, &water) && water + 1u == devices[d].water,
+                       "the owner's water limit is lost", d, 0);
+        }
         bool seen = false;
         if (d >= FIRST_WALL && devices[d].here && devices[d].says_no && !controls(d)
             && bridge_device_get(d)->zone != 0 && !devices[d].read_ours
@@ -436,7 +442,9 @@ static void changes(void) {
     }
     case 8:
         (void)zone_config_interface_set(c, 71);
-        if (zone_config_water_max_set(c, (uint8_t)(40u + any(10))) == ZONE_CONFIG_OK) {
+        const uint8_t water = any(3) ? (uint8_t)(40u + any(10)) : BRIDGE_WATER_MAX_NONE;
+        if (zone_config_water_max_set(c, water) == ZONE_CONFIG_OK) {
+            devices[c].water = (uint8_t)(water + 1u);
             step("water(%u) ", c);
         }
         break;
@@ -471,6 +479,7 @@ static void changes(void) {
             devices[c].here    = false;
             devices[c].removed = true;
             devices[c].says_no = false;
+            devices[c].water   = 0;
             devices[c].heats   = 0;
             const uint8_t was  = bridge_device_get(c)->zone;
             leaves(c, true);
@@ -524,7 +533,10 @@ static void settles(void) {
         for (uint8_t d = FIRST_CONTROLLER; d < DEVICES; d++) {
             if (devices[d].here) {
                 (void)zone_config_interface_set(d, 71);
-                (void)zone_config_water_max_set(d, 50);
+                const uint8_t water = r % 2u ? 50u : BRIDGE_WATER_MAX_NONE;
+                if (zone_config_water_max_set(d, water) == ZONE_CONFIG_OK) {
+                    devices[d].water = (uint8_t)(water + 1u);
+                }
             }
         }
         for (uint8_t d = 1; d < DEVICES; d++) { /* it tells its offset */

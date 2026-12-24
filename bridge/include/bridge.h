@@ -406,7 +406,9 @@ enum bridge_rc bridge_device_controls_get(uint8_t dev, bool *controls);
  * it, and with a wrong one the boiler stops until the right one is set. */
 enum bridge_rc bridge_controller_interface_set(uint8_t dev, uint16_t id);
 enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id);
-/* The highest temperature of its heating water, whole degrees C. */
+/* The highest temperature of its heating water, whole degrees C, or none: then the boiler's own
+ * counts. Of use with OpenTherm, interface 71. */
+#define BRIDGE_WATER_MAX_NONE  0u
 #define BRIDGE_WATER_MAX_C_MIN 30u
 #define BRIDGE_WATER_MAX_C_MAX 75u
 enum bridge_rc bridge_controller_water_max_set(uint8_t dev, uint8_t c);
@@ -433,7 +435,9 @@ bool bridge_device_is_due(uint8_t dev);
  * that measures there. */
 /* bridge_controller_interface_set(), also for a thermostat that controls no heating. */
 #define BRIDGE_DEVICE_NEEDS_INTERFACE 0x01u
-#define BRIDGE_DEVICE_NEEDS_WATER_MAX 0x02u /* bridge_controller_water_max_set() */
+/* A server may have set one that was not seen, so the owner says which, or none:
+ * bridge_controller_water_max_set(). Not of one whose interface is a relay. */
+#define BRIDGE_DEVICE_NEEDS_WATER_MAX 0x02u
 #define BRIDGE_DEVICE_NEEDS_HOT_WATER 0x04u /* bridge_hot_water_device_set() */
 /* The home's number, its offset, or what a device in its zone is: the devices tell it, so wait. Or
  * the one that measures there is lost: bridge_zone_measuring_set(). */

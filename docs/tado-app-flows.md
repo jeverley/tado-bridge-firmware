@@ -142,7 +142,7 @@ flowchart TD
 | Thermostats or sensors in a room | 1 (help 3752302) | 1 |
 | Rooms of one Zone Controller | 10 (help 4689126). The app does not check it | More are allowed |
 | Temperature offset | -9.9 to +10.0 °C in steps of 0.1 | -10.0 to +10.0 °C |
-| Highest water temperature | One for the home, for one device. Whole degrees or none, in a range that the server sets | One for each Zone Controller, 30 to 75 °C |
+| Highest water temperature | One for the home, for one device. Whole degrees or none, in a range that the server sets | One for each Zone Controller, 30 to 75 °C or none |
 
 **The highest water temperature** is offered only for a home that the server says can have it **[D]**. Help 9720327 names OpenTherm, through a receiver or at least one wired thermostat. A boiler that is only switched on and off would not have it **[I]**.
 
