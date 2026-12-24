@@ -25,9 +25,9 @@ flowchart LR
 | :--- | :--- |
 | Rooms | Create, rename and delete a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room, set its temperature offset, remove it |
-| Boiler | For each Zone Controller: how it is wired, and the highest water temperature. For the home: what switches the hot water |
+| Heating | Say which devices control the heating, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and the highest water temperature |
 
-**The boiler is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding a device or moving one never leads through it. Whether a wall thermostat is wired is said here too. While something is missing, the device says so and links here.
+**The heating is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, which the code does not follow yet.
 
 **Each device shows one of three states:**
 
@@ -75,7 +75,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `device_room` | Device, room | `bridge_device_zone_set()` |
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
-| `device_wired` | Wall thermostat, yes or no | `bridge_device_wired_set()` |
+| `device_controls` | Wall thermostat: controls the heating, yes or no | `bridge_device_wired_set()` today, to change with the model |
 | `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
