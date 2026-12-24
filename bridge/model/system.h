@@ -67,6 +67,8 @@ void system_home_read(const char *path);
 void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n);
 /* It holds none: it was reset, or is new. */
 void system_blank_set(uint8_t dev);
+/* A wall thermostat that the coordinator has measure only: nothing of a controller is missing. */
+void system_measures_only_set(uint8_t dev, bool is);
 /* 012d and 012e of one report of a valve or a wall thermostat. */
 void system_readings_read(uint8_t dev, int16_t with_c100, int16_t without_c100);
 /* Set here, not learned. */
@@ -91,9 +93,8 @@ bool system_home_get(uint32_t *home); /* home may be NULL */
 bool system_is_blank(uint8_t dev);
 /* The number of the circuit it drives, 0 if none was seen. */
 uint8_t system_circuit_number_get(uint8_t dev);
-/* Whether the device is wired to a boiler or a zone valve, as a wall thermostat that only
- * measures is not. False if not known. */
-bool system_wired_get(uint8_t dev, bool *wired);
+/* Whether the device controls the heating by a server's set-up. False if that was not seen. */
+bool system_controls_get(uint8_t dev, bool *controls);
 /* It was seen to switch no hot water. */
 bool system_has_no_hot_water(uint8_t dev);
 /* The others, and what is still missing: bridge/include/bridge.h. */

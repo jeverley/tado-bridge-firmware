@@ -85,8 +85,8 @@ tado's compatibility guide for the Smart Thermostat V3+ (UK and Ireland, Novembe
 
 | Answer | The room calls | Status |
 | :--- | :--- | :--- |
-| Nothing, it only measures | Its Zone Controller, or none | Written, not finished |
-| The heating | The thermostat itself | Works today, as "wired" |
+| Nothing, it only measures | Its Zone Controller, or none | Host-tested, not tried on hardware |
+| The heating | The thermostat itself | Host-tested, not tried on hardware |
 | Its own room's valve, while a receiver switches the boiler | The receiver as well | Not supported, see H3 |
 
 - **With a receiver the assumption is wrong for underfloor heating,** as tado recommends both there. So the page asks this question for each wired thermostat, and says that the third answer is not supported yet.
@@ -101,8 +101,11 @@ As the tado app has them (fork owner, 2026-12-24) **[owner]**. They replace the 
 | :--- | :--- |
 | A room is made with its first device. There is no empty room | Help 3392828 **[D]** |
 | When the last device is moved or removed, the room goes, and its schedule too. The owner is asked first | Help 3746222 **[D]**, for the schedule **[I]** |
+| A device is in no room only between pairing and its first room. After that it can be moved to another room or removed from the home, never just taken out | The tado app's room page **[D]**, fork owner, 2026-12-24 **[owner]** |
+| It gets its room first, then its settings: until then the bridge refuses them and says why. A wall thermostat always has a room. The bridge and a wireless receiver never have one. | Fork owner, 2026-12-24 **[owner]** |
+| What the hot water is controlled from is in a room as well: one sensor can do both. The hot water is shown as a room of its own, with a name that can be changed | The live home's sensor, in the tado app, 2026-12-24 **[D]**. **The bridge has this wrong today:** it takes a device for one or the other |
 | 7 devices at most in a room, and one of them at most a wall thermostat or a wireless sensor | Help 3752302 **[D]** |
-| 10 rooms call one Zone Controller | Help 4689126 **[D]**. The app does not check it, and neither does this bridge: more are allowed, and the owner hears that one may not be heard |
+| 10 rooms call one Zone Controller | Help 4689126 **[D]**. The app does not check it, and neither does this bridge: more are allowed |
 
 - **A silent device keeps its room,** for example one with flat batteries, or one that lost its place in the device list. Only the owner's move or removal deletes a room **[I]**.
 - **To replace the only device of a room,** put the new one in first, then take the old one out. A sensor or thermostat that replaces another cannot be put in first, as the room takes one. If no TRV is there, the room and its schedule are lost then **[I]**.
@@ -132,32 +135,28 @@ Only for a home with no server. With one, the server decides and the bridge rela
 
 | Step | Content | State |
 | :--- | :--- | :--- |
-| 1 | A wall thermostat that switches nothing works like a wireless sensor | Written and host-tested, not committed. The safety review of 2026-12-24 said no, see below |
-| 2 | The review's findings, each with a test | Next |
-| 3 | "May still switch the boiler", in place of the refusal | With step 2 |
-| 4 | Another safety review, then commit | |
-| 5 | The room rules above | A change of its own, with its own review |
+| 1 | A wall thermostat that switches nothing works like a wireless sensor | Done, host-tested. Nothing of it has run on hardware |
+| 2 | The review's findings, each with a test | Done, see below |
+| 3 | No refusal where a thermostat is said to switch nothing, and no warnings in the framework | Done, see below |
+| 4 | Another safety review, then commit | Done |
+| 5 | The room rules above | Next: a change of its own, with its own review |
 | 6 | The set-up page ([`setup-page.md`](setup-page.md)) | After that |
 | Later | A thermostat with its own valve beside a receiver | Needs a capture, H3 |
 
-Until step 4, [`coordinator.md`](coordinator.md) and [`zone-controller-flows.md`](zone-controller-flows.md) describe the code as it was before step 1: a thermostat is "wired" or "only measures".
-
-**What the review found:**
+**What the review of 2026-12-24 found, and what was done:**
 
 | # | Finding | Fix |
 | :--- | :--- | :--- |
-| 1 | A thermostat that switched the heating is taken to have stopped once it read `09` or `03`, and nobody is warned | Say "may still switch the boiler" before and after, until H2 is answered |
-| 2 | One that a server set up, and whose set-up was not seen, is taken to switch nothing beside a receiver. It is told nothing, and nobody is warned | The same warning, and tell it |
+| 1 | A thermostat that switched the heating is taken to have stopped once it read `09` or `03`, and nobody is warned | No warning, as the fork owner decided. H2 is to be answered on hardware before anyone relies on it |
+| 2 | One that a server set up, and whose set-up was not seen, is taken to switch nothing beside a receiver. It is told nothing, and nobody is warned | It is told once the owner says so or changes something in its room: until then a server may still run it |
 | 3 | An interface of 200 set by the owner is lost again | Keep it |
 | 4 | A server's `03` with interface 200 is read as switching the heating | Read it as switching nothing |
-| 5 | Moving more than 10 rooms to the receiver at once gives no warning | Give the one that a single room gets |
-| 6 | A reset thermostat gets its former interface back. Needed if it switches the heating, not if it only measures | Hand it back only in the first case |
+| 5 | Moving more than 10 rooms to the receiver at once gives no warning | None is given any more |
+| 6 | A reset thermostat gets its former interface back. Needed if it switches the heating, not if it only measures | Always hand it back. With none, nothing drives the relay again and it keeps its last state, so the second review took this back |
 
-**"May still switch the boiler"** is a state that a thermostat shows from when the owner says that it switches nothing.
+**The framework gives no warnings** (fork owner, 2026-12-24) **[owner]**. It saves what is valid, tells the devices, and reports facts: who is in a room, what measures there, what controls it, what is still missing, and which device has yet to read a change. The tado app keeps no such warning either. What to ask before a change is for the page.
 
-- **The answer is always saved,** also for a thermostat in no room, which gets no document to tell it. Today that is refused.
-- **It asks for what helps [I]:** in no room, "Put it in a room so it can be told". In a room, "Check that the boiler goes off, or reset the thermostat". It ends when the owner confirms that, or the thermostat is reset.
-- **If H2 shows that a thermostat lets go,** the state ends by itself once it has read.
+**A thermostat that is said to switch nothing** is told so by its room's documents. The answer is saved in any case, also in no room. With the room rules above that case goes: the room comes first.
 
 ## Open
 
@@ -166,3 +165,4 @@ Until step 4, [`coordinator.md`](coordinator.md) and [`zone-controller-flows.md`
 | H1 | Does a real thermostat take `09`, and `03` when it switches nothing? | Hardware, or a capture of a home with such a one. The first try is with the owner there |
 | H2 | Does one that switched a boiler open its contact when it reads `09` or `03` with its old interface? | Hardware, with the boiler's own switch in reach |
 | H3 | How does tado set up a wired thermostat that opens its own valve while its room also calls a receiver? Its help pages recommend it (3482224, 3487152), and also say that V3+ devices talk to one Zone Controller only (4689126). `09` with the receiver's circuit would fit both **[I]** | A capture of such a home |
+| H4 | What document does a sensor get that measures a room and also controls the hot water? A record for each would fit **[I]** | A capture of the live home's sensor |

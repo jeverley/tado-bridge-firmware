@@ -30,6 +30,12 @@
 #define ROLE_SOURCE_OWNER  0x0Bu
 #define ROLE_SOURCE_MEMBER 0x03u
 #define ROLE_SOURCE        0x02u
+/* A wall thermostat that controls no heating, in its zone: it measures there, or another does
+ * (tanoclo docs/coap_tlv.md, 6.1b). Not seen in a capture. */
+#define ROLE_WALL_OWNER  0x09u
+#define ROLE_WALL_MEMBER 0x03u
+/* The interface of a thermostat that controls nothing. */
+#define INTERFACE_NONE 200u
 /* A document other than a zone's by its number. */
 #define DOC_DEVICE  0u
 #define DOC_CIRCUIT 0xFFu
@@ -82,8 +88,8 @@ static uint32_t look_ms; /* the last look for one to tell */
 static bool     tell_timed, looked, dirty;
 static uint8_t  tell_next;
 
-/* The home's wall thermostats and wireless receivers: those that are wired are its zone
- * controllers. One stays here while it is not in the network, until its owner removes it. */
+/* The home's wall thermostats and wireless receivers: those that control the heating are its
+ * zone controllers. One stays here while it is not in the network, until its owner removes it. */
 #define ID_NOT_SET 0xFFu /* every byte: a free place, or a setting not made; 0 for no device */
 static struct {
     uint8_t  iid[8];
@@ -91,23 +97,25 @@ static struct {
     uint8_t  water_c;   /* 0 not set */
     uint8_t  circuit;   /* 0 none yet */
     uint8_t  flags;
-    uint8_t  at; /* the slot it was last in, BRIDGE_DEVICE_NONE once that is not its own */
+    uint8_t  at;   /* the slot it was last in, BRIDGE_DEVICE_NONE once that is not its own */
+    uint8_t  kind; /* also while it is not in the network */
 } controllers[CONTROLLERS];
-#define IS_WIRED   0x01u /* the owner says so */
-#define IS_SENSOR  0x02u /* the owner says that it only measures */
-#define SEEN_WIRED 0x04u
-#define HAD_OURS   0x08u /* it was given a document of this file's */
-#define OWED       0x10u /* a change it is to hear of once it is back */
-#define KEEPS_ZONE 0x20u /* a zone was taken from it, and it has not read that yet */
-#define NO_HOT     0x40u /* it switches no hot water */
-#define FLAGS_ALL  0x7Fu
+/* Whether it controls the heating: the owner says so, or it was set up here as if it does. */
+#define SET_CONTROLS  0x01u
+#define SET_MEASURES  0x02u
+#define SEEN_CONTROLS 0x04u
+#define HAD_OURS      0x08u /* it was given a controller's document of this file's */
+/* A change it is to hear of once it is back. One that controls no more: it has not read so. */
+#define OWED         0x10u
+#define NO_HOT       0x40u /* it switches no hot water */
+#define NO_INTERFACE 0x80u /* it had none as it got a document of this file's */
 
 /* The home's one device that switches the hot water. */
 enum { HOT_NOT_SET, HOT_NONE, HOT_FIRST /* and the controller's place */ };
 static uint8_t hot;
 static uint8_t control[DEVICE_SLOT_ID_LEN]; /* the one to control it from */
 static uint8_t control_at;                  /* the slot it was last in */
-static uint8_t others_n, other;             /* devices that could be wired, and are not above */
+static uint8_t others_n, other;             /* devices that could control, and are not above */
 static bool    due_unsaved;                 /* one has read all, and the record does not say so */
 
 static uint64_t bit(uint8_t dev) {
@@ -115,10 +123,8 @@ static uint64_t bit(uint8_t dev) {
 }
 
 /* --- What the devices reported ----------------------------------------------------- */
-static uint8_t leaving = BRIDGE_DEVICE_NONE; /* zone_config_removal_effects_get(): as if it had */
-
 static bool live(uint8_t dev, uint8_t iid[8]) {
-    return dev < BRIDGE_DEVICES_MAX && dev != leaving && device_slot_iid_get(dev, iid);
+    return dev < BRIDGE_DEVICES_MAX && device_slot_iid_get(dev, iid);
 }
 
 static bool in_zone(uint8_t dev, uint8_t zone) {
@@ -158,7 +164,7 @@ static uint8_t controller_dev(uint8_t c) {
                : BRIDGE_DEVICE_NONE;
 }
 
-/* The device's place, wired or not; CONTROLLERS for none. */
+/* The device's place, whether it controls or not; CONTROLLERS for none. */
 static uint8_t place_of(uint8_t dev) {
     uint8_t c = 0;
     while (c < CONTROLLERS && (dev == BRIDGE_DEVICE_NONE || controller_dev(c) != dev)) {
@@ -193,39 +199,55 @@ static bool is_control(uint8_t dev) {
                || (control_at == dev && all_are(id, sizeof id, 0)));
 }
 
-enum wired { WIRED_NO, WIRED_YES, WIRED_UNKNOWN };
-/* The owner's word first: a wall thermostat can be hung up as a sensor. */
-static enum wired wired(uint8_t c) {
-    const uint8_t f = controllers[c].flags;
-    bool          seen;
-    if (f & (IS_WIRED | IS_SENSOR)) {
-        return f & IS_WIRED ? WIRED_YES : WIRED_NO;
-    }
-    if (f & SEEN_WIRED) {
-        return WIRED_YES;
-    }
-    return controllers[c].at < BRIDGE_DEVICES_MAX && system_wired_get(controllers[c].at, &seen)
-                   && !seen
-               ? WIRED_NO
-               : WIRED_UNKNOWN;
+static bool is_wall(uint8_t c) {
+    return is_used(c) && controllers[c].kind == BRIDGE_KIND_WALL;
 }
 
-/* The device's place if it is wired, else CONTROLLERS. */
+static bool is_receiver(uint8_t c) {
+    return is_used(c) && controllers[c].kind == BRIDGE_KIND_RECEIVER;
+}
+
+static bool has_receiver(void) {
+    uint8_t c = 0;
+    while (c < CONTROLLERS && !is_receiver(c)) {
+        c++;
+    }
+    return c < CONTROLLERS;
+}
+
+/* Whether it controls the heating. A receiver always does. A wall thermostat, the first that
+ * applies: as was set; as was seen of a server's set-up; else it does if the home has no receiver.
+ * It is settled (settle()) once the owner sets it up as a controller, or it has read a document by
+ * it, so that a receiver that joins later, or leaves, changes nothing by itself. */
+static bool controls(uint8_t c) {
+    const uint8_t f = is_used(c) ? controllers[c].flags : 0u;
+    bool          seen;
+    if (!is_used(c) || is_receiver(c)) {
+        return is_used(c);
+    }
+    if (f & (SET_CONTROLS | SET_MEASURES)) {
+        return f & SET_CONTROLS;
+    }
+    if (f & (SEEN_CONTROLS | HAD_OURS)) {
+        return true;
+    }
+    if (controllers[c].at < BRIDGE_DEVICES_MAX && system_controls_get(controllers[c].at, &seen)) {
+        return seen;
+    }
+    return !has_receiver();
+}
+
+static void settle(uint8_t c) {
+    if (is_wall(c) && !(controllers[c].flags & (SET_CONTROLS | SET_MEASURES))) {
+        controllers[c].flags |= controls(c) ? SET_CONTROLS : SET_MEASURES;
+        dirty = true;
+    }
+}
+
+/* The device's place if it controls the heating, else CONTROLLERS. */
 static uint8_t controller_of(uint8_t dev) {
     const uint8_t c = place_of(dev);
-    return c < CONTROLLERS && wired(c) == WIRED_YES ? c : CONTROLLERS;
-}
-
-/* It may be the controller of a zone. One that the hot water is controlled from is not, unless
- * it is known to be wired. */
-static bool may_control(uint8_t c) {
-    if (!is_used(c) || wired(c) == WIRED_NO) {
-        return false;
-    }
-    return wired(c) == WIRED_YES
-           || !(memcmp(controllers[c].iid + 8u - DEVICE_SLOT_ID_LEN, control, sizeof control) == 0
-                || (controllers[c].at < BRIDGE_DEVICES_MAX
-                    && bridge_system_hot_water_control_get() == controllers[c].at));
+    return c < CONTROLLERS && controls(c) ? c : CONTROLLERS;
 }
 
 /* The slot's zone goes, so what is held of it does. */
@@ -239,7 +261,7 @@ static void slot_clear(size_t slot) {
 }
 
 /* The model gives a zone that is new on the air the slot of one with no devices. */
-static void let_go(uint8_t c);
+static void controller_tell(uint8_t c);
 static void slots_check(void) {
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r    = bridge_zone_slot_get(i);
@@ -252,10 +274,8 @@ static void slots_check(void) {
             slot_zone[i]          = zone;
             slot_clear(i);
             for (uint8_t c = 0; tell_it && c < CONTROLLERS; c++) {
-                if (c == had || (had == LINK_AUTO && may_control(c) && wired(c) == WIRED_YES)) {
-                    let_go(c);
-                } else if (had == LINK_AUTO && may_control(c)) {
-                    controllers[c].flags |= OWED; /* if it is one */
+                if (c == had || (had == LINK_AUTO && controls(c))) {
+                    controller_tell(c);
                 }
             }
         }
@@ -263,6 +283,7 @@ static void slots_check(void) {
 }
 
 /* A free place, else that of one that is lost and that no zone names; CONTROLLERS for none. */
+static void    settle_beside(uint8_t c);
 static uint8_t place_free(void) {
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
         if (!is_used(c)) {
@@ -272,6 +293,7 @@ static uint8_t place_free(void) {
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
         if (controllers[c].at == BRIDGE_DEVICE_NONE && hot != HOT_FIRST + c
             && memchr(link_set, c, sizeof link_set) == NULL) {
+            settle_beside(c);
             return c;
         }
     }
@@ -287,24 +309,37 @@ static bool circuit_taken(uint8_t n) {
     return false;
 }
 
+/* One that drives something: a thermostat can have INTERFACE_NONE. */
+static bool has_interface(uint8_t c) {
+    return controllers[c].interface != 0
+           && !(is_wall(c) && controllers[c].interface == INTERFACE_NONE);
+}
+
 /* What was seen gives a setting that is missing its first value. */
 static void first_values_take(uint8_t c) {
     const uint8_t dev   = controllers[c].at;
     uint8_t       flags = controllers[c].flags;
     uint16_t      id;
     bool          is;
-    flags |= system_wired_get(dev, &is) && is ? SEEN_WIRED : 0u;
-    flags |= system_has_no_hot_water(dev) ? NO_HOT : 0u;
-    if (system_is_blank(dev)) {
-        flags &= (uint8_t)~KEEPS_ZONE; /* it was reset */
+    if (is_relay(dev) && controllers[c].kind != bridge_device_get(dev)->kind) {
+        controllers[c].kind = bridge_device_get(dev)->kind;
+        dirty               = true;
     }
+    flags |= system_controls_get(dev, &is) && is ? SEEN_CONTROLS : 0u;
+    flags |= system_has_no_hot_water(dev) ? NO_HOT : 0u;
+    const bool is_seen = bridge_device_interface_get(dev, &id);
+    /* With 200 the owner said that it drives nothing, once the rest is set too. */
+    const bool open = !has_interface(c) && !(flags & SET_MEASURES);
+    const bool newly =
+        is_seen && id != controllers[c].interface && (controllers[c].interface == 0 || open);
+    if (newly) {
+        controllers[c].interface = id;
+        dirty                    = true;
+    }
+    system_measures_only_set(dev, !controls(c));
     if (flags != controllers[c].flags) {
         controllers[c].flags = flags;
         dirty                = true;
-    }
-    if (controllers[c].interface == 0 && bridge_device_interface_get(dev, &id)) {
-        controllers[c].interface = id;
-        dirty                    = true;
     }
     /* Not one that another has by this bridge's documents: then it gets one of its own, circuit().
      */
@@ -316,11 +351,12 @@ static void first_values_take(uint8_t c) {
 }
 
 /* Every wall thermostat and wireless receiver of the network has its place, and what was seen
- * of it. Not while a removal is being tried out: that must leave no trace. */
+ * of it. */
 static void home_number_make(void);
+static void receiver_joined(uint8_t c);
 static void begin(void) {
     uint8_t iid[8], dev;
-    if (!snapshot_is_checked() || leaving != BRIDGE_DEVICE_NONE) {
+    if (!snapshot_is_checked()) {
         return;
     }
     slots_check();
@@ -339,9 +375,13 @@ static void begin(void) {
             controllers[c].at = BRIDGE_DEVICE_NONE;
         }
         if (c < CONTROLLERS) {
+            const bool was    = is_receiver(c);
             dirty             = dirty || controllers[c].at != i;
             controllers[c].at = i;
             first_values_take(c);
+            if (!was && is_receiver(c)) {
+                receiver_joined(c);
+            }
         } else if (is_relay(i) || is_kind(i, BRIDGE_KIND_NONE)) {
             others_n++;
             other = i;
@@ -374,7 +414,7 @@ static uint8_t link_seen(size_t slot) {
     bool    any = false, all = others_n == 0;
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
         uint32_t zones = 0;
-        if (!may_control(c)) {
+        if (!controls(c)) {
             continue;
         }
         any = true;
@@ -390,13 +430,9 @@ static uint8_t link_seen(size_t slot) {
     return by != LINK_NONE || (any && all) ? by : LINK_UNKNOWN;
 }
 
-/* A controller that was removed, or only measures, is none: its zones go on by themselves. */
+/* A controller that was removed, or controls no more, is none: its zones go on by themselves. */
 static uint8_t link_left(uint8_t link) {
-    return link < CONTROLLERS
-                   && (wired(link) == WIRED_NO
-                       || (leaving != BRIDGE_DEVICE_NONE && controllers[link].at == leaving))
-               ? LINK_NONE
-               : link;
+    return link < CONTROLLERS && !controls(link) ? LINK_NONE : link;
 }
 
 /* The zone's controller but for a thermostat in it: what was set; what a server had; the home's
@@ -404,47 +440,37 @@ static uint8_t link_left(uint8_t link) {
 static uint8_t link_base(size_t slot) {
     const uint8_t set   = link_set[slot];
     uint8_t       found = LINK_NONE, link;
-    unsigned      n     = others_n - (others_n != 0 && other == leaving ? 1u : 0u);
+    unsigned      n     = others_n;
     link = set == LINK_AUTO ? here >> slot & 1u ? LINK_UNKNOWN : link_seen(slot) : set;
     if (link == LINK_UNKNOWN) {
         for (uint8_t c = 0; c < CONTROLLERS; c++) {
-            if (may_control(c) && (leaving == BRIDGE_DEVICE_NONE || controllers[c].at != leaving)) {
+            if (controls(c)) {
                 found = c;
                 n++;
             }
         }
-        link = n == 0                                                       ? LINK_NONE
-               : n == 1u && found != LINK_NONE && wired(found) == WIRED_YES ? found
-                                                                            : LINK_UNKNOWN;
+        link = n == 0 ? LINK_NONE : n == 1u && found != LINK_NONE ? found : LINK_UNKNOWN;
     }
     return link_left(link);
 }
 
-/* The zone's controller: its place, LINK_NONE or LINK_UNKNOWN. A wired thermostat in the zone
- * is it. While it is not known whether one there is wired, what was set stands, so that a zone
- * in use does not lose its controller. */
+/* The zone's controller: its place, LINK_NONE or LINK_UNKNOWN. A thermostat in the zone that
+ * controls the heating is it. */
 static uint8_t zone_link(size_t slot) {
     const uint8_t zone  = bridge_zone_slot_get(slot)->zone;
     uint8_t       found = LINK_NONE;
-    bool          asked = false;
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
         const uint8_t at = is_used(c) ? controllers[c].at : BRIDGE_DEVICE_NONE;
-        if (at >= BRIDGE_DEVICES_MAX || at == leaving || !is_kind(at, BRIDGE_KIND_WALL)
-            || bridge_device_get(at)->zone != zone) {
+        if (at >= BRIDGE_DEVICES_MAX || !is_kind(at, BRIDGE_KIND_WALL)
+            || bridge_device_get(at)->zone != zone || !controls(c)) {
             continue;
         }
-        if (wired(c) == WIRED_YES) {
-            if (found != LINK_NONE) {
-                return LINK_UNKNOWN; /* two, which a server would not have */
-            }
-            found = c;
+        if (found != LINK_NONE) {
+            return LINK_UNKNOWN; /* two, which a server would not have */
         }
-        asked = asked || wired(c) == WIRED_UNKNOWN;
+        found = c;
     }
-    if (found != LINK_NONE) {
-        return found;
-    }
-    return asked && link_set[slot] == LINK_AUTO ? LINK_UNKNOWN : link_base(slot);
+    return found != LINK_NONE ? found : link_base(slot);
 }
 
 static size_t slot_of(uint8_t zone) {
@@ -465,6 +491,17 @@ static uint8_t link_of(uint8_t zone) {
 static void choose(size_t slot, uint8_t link) {
     dirty          = dirty || link_set[slot] != link;
     link_set[slot] = link;
+}
+
+/* A receiver came to the home. The zones of a thermostat that was only taken to control them are
+ * its own from now on: that one has no document that says so. */
+static void receiver_joined(uint8_t c) {
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        if (link_set[i] < CONTROLLERS && is_wall(link_set[i]) && !controls(link_set[i])) {
+            choose(i, c);
+            untold |= (uint16_t)(1u << i);
+        }
+    }
 }
 
 static bool switches_hot_water(uint8_t c) {
@@ -511,7 +548,7 @@ static bool holds(uint8_t c, size_t slot, uint8_t had) {
     if (c == had) {
         return true;
     }
-    if (!is_used(c) || wired(c) != WIRED_YES) {
+    if (!controls(c)) {
         return false;
     }
     if (had == LINK_UNKNOWN && may_hold_others(c)) {
@@ -524,42 +561,30 @@ static bool holds(uint8_t c, size_t slot, uint8_t had) {
     return zones >> slot & 1u;
 }
 
-/* With this zone it heats more than it is made for: one of them may call for heat unheard. */
-static bool is_too_many(uint8_t c, uint8_t zone) {
-    unsigned n = 0;
-    for (size_t i = 0; c < CONTROLLERS && i < BRIDGE_ZONES_MAX; i++) {
-        const struct bridge_zone *r = bridge_zone_slot_get(i);
-        n += r->used && r->zone != zone && members(r->zone) != 0 && zone_link(i) == c;
-    }
-    return n >= BRIDGE_CONTROLLER_ZONES_ADVISED;
-}
-
 #define NEEDS_DEVICE 0x80u /* it is not in the network */
-/* It may go on heating by the documents it has, a server's or this bridge's. */
-static bool can_go_on(uint8_t c) {
-    return (controllers[c].flags & (HAD_OURS | KEEPS_ZONE))
-           || controllers[c].at >= BRIDGE_DEVICES_MAX || !system_is_blank(controllers[c].at);
-}
-
-/* It is known which device measures the zone. If that one is leaving another takes over. */
+/* It is known which device measures the zone. */
 static bool is_measured(const struct bridge_zone *r) {
-    return in_zone(r->measuring, r->zone)
-           || (leaving != BRIDGE_DEVICE_NONE && r->measuring == leaving);
+    return in_zone(r->measuring, r->zone);
 }
 
-/* A wall thermostat in the zone, but for one device, or BRIDGE_DEVICE_NONE. */
-static uint8_t wall_in(uint8_t zone, uint8_t but) {
-    uint8_t i = 0;
-    while (i < BRIDGE_DEVICES_MAX
-           && (i == but || !is_kind(i, BRIDGE_KIND_WALL) || !in_zone(i, zone))) {
-        i++;
+/* A wall thermostat in the zone that controls the heating, but for one device. */
+static bool has_controller_in(uint8_t zone, uint8_t but) {
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        if (i != but && is_kind(i, BRIDGE_KIND_WALL) && in_zone(i, zone)
+            && controller_of(i) < CONTROLLERS) {
+            return true;
+        }
     }
-    return i < BRIDGE_DEVICES_MAX ? i : BRIDGE_DEVICE_NONE;
+    return false;
 }
 
-static bool only_measures(uint8_t dev) {
+/* A thermostat that controls no heating has an interface all the same, and rewrites its own
+ * firmware if a document has another, or none (PROTOCOL.md:626-662). So it must be handed back,
+ * unless it has none. */
+static bool lacks_interface(uint8_t dev) {
     const uint8_t c = place_of(dev);
-    return c < CONTROLLERS && is_kind(dev, BRIDGE_KIND_WALL) && wired(c) == WIRED_NO;
+    return c < CONTROLLERS && controllers[c].interface == 0
+           && !(controllers[c].flags & NO_INTERFACE) && !system_is_blank(dev);
 }
 
 /* What is missing for a device's documents as one of a zone: its own, or its zone's. A new document
@@ -569,16 +594,16 @@ static uint8_t room_needs(uint8_t dev, uint8_t zone) {
     uint8_t n = !system_home_get(NULL) || !offset_known(dev) || r == NULL || !is_measured(r)
                     ? BRIDGE_DEVICE_NEEDS_REPORTS
                     : 0u;
+    n |= lacks_interface(dev) ? BRIDGE_DEVICE_NEEDS_INTERFACE : 0u;
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
-        n |= is_kind(i, BRIDGE_KIND_NONE) && in_zone(i, zone) ? BRIDGE_DEVICE_NEEDS_REPORTS : 0u;
+        if (in_zone(i, zone)) {
+            n |= is_kind(i, BRIDGE_KIND_NONE) ? BRIDGE_DEVICE_NEEDS_REPORTS : 0u;
+            n |= is_kind(i, BRIDGE_KIND_WALL) && place_of(i) == CONTROLLERS
+                     ? BRIDGE_DEVICE_NEEDS_PLACE
+                     : 0u;
+        }
     }
-    const uint8_t wall = wall_in(zone, BRIDGE_DEVICE_NONE);
-    if (only_measures(wall)) {
-        n |= BRIDGE_DEVICE_NEEDS_SUPPORT;
-    } else if (wall != BRIDGE_DEVICE_NONE
-               && (place_of(wall) == CONTROLLERS || wired(place_of(wall)) == WIRED_UNKNOWN)) {
-        n |= BRIDGE_DEVICE_NEEDS_WIRED;
-    } else if (link_of(zone) == LINK_UNKNOWN) {
+    if (!(n & BRIDGE_DEVICE_NEEDS_PLACE) && link_of(zone) == LINK_UNKNOWN) {
         n |= BRIDGE_DEVICE_NEEDS_CONTROLLER;
     }
     return n;
@@ -592,7 +617,7 @@ static uint8_t needs(uint8_t c, uint8_t but) {
     if (dev == BRIDGE_DEVICE_NONE) {
         return NEEDS_DEVICE;
     }
-    n |= controllers[c].interface == 0 ? BRIDGE_DEVICE_NEEDS_INTERFACE : 0u;
+    n |= !has_interface(c) ? BRIDGE_DEVICE_NEEDS_INTERFACE : 0u;
     n |= !water_is_known(c) ? BRIDGE_DEVICE_NEEDS_WATER_MAX : 0u;
     n |=
         hot == HOT_NOT_SET && !(controllers[c].flags & NO_HOT) ? BRIDGE_DEVICE_NEEDS_HOT_WATER : 0u;
@@ -605,8 +630,7 @@ static uint8_t needs(uint8_t c, uint8_t but) {
         const uint8_t link = zone_link(i);
         if (link == c && r->zone != but && !is_measured(r)) {
             n |= BRIDGE_DEVICE_NEEDS_REPORTS;
-        } else if (link == c && r->zone != but && (unread >> i & 1u) && knows[i] != r->measuring
-                   && r->measuring != leaving) {
+        } else if (link == c && r->zone != but && (unread >> i & 1u) && knows[i] != r->measuring) {
             /* Else it would ask a device that does not know yet that it measures. */
             n |= room_needs(r->measuring, r->zone);
         }
@@ -623,16 +647,6 @@ static uint8_t waits(uint8_t dev) {
     const uint8_t c = controller_of(dev), zone = bridge_device_get(dev)->zone;
     return (uint8_t)((c < CONTROLLERS ? needs(c, 0) : 0u)
                      | (zone != 0 ? room_needs(dev, zone) : 0u));
-}
-
-/* A device of the zone cannot be told yet, or its controller, which hears of an empty one too. */
-static bool zone_waits(uint8_t zone) {
-    bool any = false;
-    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
-        any = any || (in_zone(i, zone) && waits(i) != 0);
-    }
-    const uint8_t c = link_of(zone);
-    return any || c == LINK_UNKNOWN || (c < CONTROLLERS && needs(c, 0) != 0);
 }
 
 /* The home needs a number. One that a server ran has its own, which a thermostat or a receiver
@@ -658,14 +672,6 @@ static void home_number_make(void) {
 
 enum zone_config_rc zone_config_check(void) {
     return snapshot_is_checked() ? ZONE_CONFIG_OK : ZONE_CONFIG_NO_NETWORK;
-}
-
-/* The zone's last call for heat may be this device's: it measures there, or nobody else is left
- * who does. */
-static bool measures(uint8_t zone, uint8_t dev) {
-    const struct bridge_zone *r = bridge_zone_get(zone);
-    return r != NULL && in_zone(dev, zone)
-           && (members(zone) == 1u || r->measuring == dev || !in_zone(r->measuring, zone));
 }
 
 /* The device that measures the zone: the one that does now, else a wireless sensor, else a wall
@@ -792,20 +798,23 @@ static void put_controller_records(struct sink *s, uint8_t c, uint8_t dev) {
 /* The device's own document, in the cloud's order (build_resources.go
  * configDocDefaults()). */
 static void device_document(struct sink *s, uint8_t dev) {
-    const struct bridge_device *d      = bridge_device_get(dev);
-    const struct bridge_zone   *r      = bridge_zone_get(d->zone);
-    const bool                  valve  = d->kind == BRIDGE_KIND_VALVE;
-    const uint8_t               c      = controller_of(dev);
-    const bool                  wall   = c < CONTROLLERS;
-    uint32_t                    number = 0;
+    const struct bridge_device *d               = bridge_device_get(dev);
+    const struct bridge_zone   *r               = bridge_zone_get(d->zone);
+    const bool                  valve           = d->kind == BRIDGE_KIND_VALVE;
+    const uint8_t               c               = controller_of(dev);
+    const uint8_t               place           = place_of(dev);
+    const bool                  valve_or_sensor = place == CONTROLLERS;
+    uint32_t                    number          = 0;
     int16_t                     offset;
     (void)system_home_get(&number);
     put_u8(s, 0x0143, 0);
     if (d->kind != BRIDGE_KIND_RECEIVER) {
         put_u16(s, 0x0140, bridge_device_offset_get(dev, &offset) ? (uint16_t)offset : 0u);
     }
-    if (valve || wall) {
-        put_u16(s, 0x015D, valve ? VALVE_ID : controllers[c].interface);
+    if (valve) {
+        put_u16(s, 0x015D, VALVE_ID);
+    } else if (place < CONTROLLERS && controllers[place].interface != 0) {
+        put_u16(s, 0x015D, controllers[place].interface);
     }
     const uint8_t h[4] = {
         (uint8_t)(number >> 24), (uint8_t)(number >> 16), (uint8_t)(number >> 8), (uint8_t)number};
@@ -815,12 +824,15 @@ static void device_document(struct sink *s, uint8_t dev) {
         put_u16(s, 0x021A, 0);
         put_u8(s, 0x0149, 0);
     }
-    if (wall) {
+    const bool owner = r && r->measuring == dev;
+    if (c < CONTROLLERS) {
         put_controller_records(s, c, dev);
+    } else if (valve_or_sensor) {
+        put_record(s, owner ? ROLE_OWNER : ROLE_MEMBER, d->zone);
     } else {
-        put_record(s, r && r->measuring == dev ? ROLE_OWNER : ROLE_MEMBER, d->zone);
+        put_record(s, owner ? ROLE_WALL_OWNER : ROLE_WALL_MEMBER, d->zone);
     }
-    put_u16(s, 0x0158, wall ? 0u : 0x0200u);
+    put_u16(s, 0x0158, valve_or_sensor ? 0x0200u : 0u);
 }
 
 /* As it was seen, as not all its tags are known, with the owner's 2040 for its own. */
@@ -1155,18 +1167,22 @@ answer_document(uint8_t dev, uint8_t what, const struct coap_msg *m, uint8_t *ou
         if (what == DOC_DEVICE) {
             fresh |= bit(dev);
         }
-        const uint8_t c = controller_of(dev);
-        if (what == DOC_DEVICE && c < CONTROLLERS) {
-            const uint8_t f = (uint8_t)((controllers[c].flags | HAD_OURS) & ~KEEPS_ZONE);
-            dirty           = dirty || controllers[c].flags != f;
-            links_keep(c);
-            controllers[c].flags = f;
-        }
     }
-    const uint8_t own = controller_of(dev);
-    if (same && what == DOC_DEVICE && own < CONTROLLERS && (controllers[own].flags & KEEPS_ZONE)) {
-        controllers[own].flags &= (uint8_t)~KEEPS_ZONE; /* it got the zone back before it read */
-        dirty = true;
+    const uint8_t c = place_of(dev);
+    if (what == DOC_DEVICE && c < CONTROLLERS) {
+        settle(c);
+        uint8_t f = controllers[c].flags;
+        if (controls(c)) {
+            if (!same) {
+                f = (uint8_t)((f | HAD_OURS) & ~NO_INTERFACE);
+                links_keep(c);
+            }
+        } else {
+            f &= (uint8_t)~(HAD_OURS | OWED);
+            f |= controllers[c].interface == 0 ? NO_INTERFACE : 0u;
+        }
+        dirty                = dirty || controllers[c].flags != f;
+        controllers[c].flags = f;
     }
     if (same || !more) {
         read_done(dev, what);
@@ -1280,42 +1296,13 @@ static void controller_edited(uint8_t c) {
     controller_tell(c);
 }
 
-/* Whether the controller hears that a zone is taken from it: it can be told, or has nothing to
- * go on with. If not it is to hear later, and the owner knows (BRIDGE_EFFECT_HEAT_STAYS). */
-static bool can_let_go(uint8_t c, uint8_t but_needs) {
-    return controller_dev(c) == BRIDGE_DEVICE_NONE || !can_go_on(c)
-           || (needs(c, 0) & ~but_needs) == 0;
-}
-
-/* It has lost a zone. Its other zones are kept as it reads (links_keep()), not here, which that
- * calls. */
-static void let_go(uint8_t c) {
-    if (can_go_on(c)) {
-        controllers[c].flags |= KEEPS_ZONE;
-    }
-    controller_tell(c);
-}
-
-/* It may go on heating a zone that was taken from it, and cannot be told so now. */
-static bool goes_on(uint8_t c) {
-    return (controllers[c].flags & KEEPS_ZONE) && (wired(c) != WIRED_YES || needs(c, 0) != 0);
-}
-
-static uint8_t may_lack(uint8_t had) {
-    return had == LINK_UNKNOWN ? BRIDGE_DEVICE_NEEDS_CONTROLLER : 0u;
-}
-
-/* The zone has gone to the controller want, or none: the others that hold it hear of it. Returns
- * whether there is one. */
-static bool others_let_go(size_t slot, uint8_t want, uint8_t had) {
-    bool any = false;
+/* The zone has gone to the controller want, or none: the others that hold it hear of it. */
+static void others_let_go(size_t slot, uint8_t want, uint8_t had) {
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
         if (c != want && holds(c, slot, had)) {
-            let_go(c);
-            any = true;
+            controller_tell(c);
         }
     }
-    return any;
 }
 
 /* The zone goes from whoever had it, to the controller link or to none. c is the one that knows of
@@ -1325,7 +1312,7 @@ static void hand_over(size_t slot, uint8_t link, uint8_t c) {
     const uint8_t had = link_base(slot);
     choose(slot, link);
     if (had != c) {
-        (void)others_let_go(slot, c, had);
+        others_let_go(slot, c, had);
     }
 }
 
@@ -1364,7 +1351,7 @@ static void edited(uint8_t zone) {
     const uint8_t c    = zone_link(slot);
     measuring_choose(zone, elect(zone));
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
-        if (in_zone(i, zone) && !only_measures(i)) {
+        if (in_zone(i, zone)) {
             ours |= bit(i);
             due_add(i);
         }
@@ -1474,18 +1461,11 @@ enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone) {
     if (d->kind == BRIDGE_KIND_RECEIVER || dev == control_dev()) {
         return ZONE_CONFIG_NOT_FOR_ZONE;
     }
-    if (was != zone && d->kind == BRIDGE_KIND_WALL && place_of(dev) < CONTROLLERS
-        && wired(place_of(dev)) == WIRED_UNKNOWN) {
-        return ZONE_CONFIG_CONTROLLER_NOT_KNOWN; /* one that only measures cannot be moved */
-    }
-    if (only_measures(dev) || only_measures(wall_in(zone, dev))) {
-        return ZONE_CONFIG_WALL;
-    }
     if (was == zone) {
         return ZONE_CONFIG_OK;
     }
-    if (d->kind == BRIDGE_KIND_WALL && wall_in(zone, dev) != BRIDGE_DEVICE_NONE) {
-        return ZONE_CONFIG_WALL; /* a zone has one */
+    if (c < CONTROLLERS && has_controller_in(zone, dev)) {
+        return ZONE_CONFIG_WALL; /* a zone has one that controls the heating */
     }
     if (members(zone) >= ZONE_CONFIG_MEMBERS_MAX
         || (d->kind == BRIDGE_KIND_WALL && place_of(dev) == CONTROLLERS)) {
@@ -1522,34 +1502,10 @@ enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev) {
     if (!in_zone(dev, zone)) {
         return ZONE_CONFIG_NOT_IN_ZONE;
     }
-    const size_t slot = slot_of(zone);
-    if (only_measures(wall_in(zone, BRIDGE_DEVICE_NONE))
-        && !((unread >> slot & 1u) && knows[slot] == dev)) { /* back to the one before is */
-        return ZONE_CONFIG_WALL;
-    }
     /* Also if it does already, but by a server's documents: they may not say so. */
     if (r->measuring != dev || !(ours & bit(dev))) {
         measuring_choose(zone, dev);
         edited(zone);
-    }
-    return ZONE_CONFIG_OK;
-}
-
-enum zone_config_rc zone_config_measuring_effects_get(uint8_t zone, uint8_t *effects) {
-    const struct bridge_zone *r = bridge_zone_get(zone);
-    *effects                    = 0;
-    if (!snapshot_is_checked()) {
-        return ZONE_CONFIG_NO_NETWORK;
-    }
-    if (r == NULL) {
-        return ZONE_CONFIG_NO_ZONE;
-    }
-    begin();
-    const uint8_t c = link_of(zone);
-    /* That one is told of the next, but for what else it needs. */
-    if (c < CONTROLLERS && members(zone) != 0 && !in_zone(r->measuring, zone)
-        && needs(c, zone) != 0) {
-        *effects = BRIDGE_EFFECT_HEAT_STAYS;
     }
     return ZONE_CONFIG_OK;
 }
@@ -1573,8 +1529,8 @@ enum zone_config_rc zone_config_controller_get(uint8_t zone, uint8_t *dev) {
                                                          : ZONE_CONFIG_OK;
 }
 
-/* The place of a device that is to be wired. */
-static enum zone_config_rc wired_place(uint8_t dev, uint8_t *c) {
+/* The place of a device that is to control the heating. */
+static enum zone_config_rc controller_place(uint8_t dev, uint8_t *c) {
     uint8_t iid[8];
     *c = CONTROLLERS;
     if (!snapshot_is_checked()) {
@@ -1588,10 +1544,9 @@ static enum zone_config_rc wired_place(uint8_t dev, uint8_t *c) {
         return ZONE_CONFIG_CONTROLLER;
     }
     *c = place_of(dev);
-    return *c == CONTROLLERS            ? ZONE_CONFIG_FULL
-           : wired(*c) == WIRED_UNKNOWN ? ZONE_CONFIG_CONTROLLER_NOT_KNOWN
-           : wired(*c) == WIRED_NO      ? ZONE_CONFIG_CONTROLLER
-                                        : ZONE_CONFIG_OK;
+    return *c == CONTROLLERS ? ZONE_CONFIG_FULL
+           : !controls(*c)   ? ZONE_CONFIG_CONTROLLER
+                             : ZONE_CONFIG_OK;
 }
 
 enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev) {
@@ -1604,18 +1559,21 @@ enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev) {
         return ZONE_CONFIG_NO_ZONE;
     }
     if (dev != BRIDGE_DEVICE_NONE) {
-        rc = wired_place(dev, &want);
+        rc = controller_place(dev, &want);
     }
     if (rc != ZONE_CONFIG_OK) {
         return rc;
     }
     begin();
+    if (want < CONTROLLERS) {
+        settle(want);
+    }
     const size_t  slot = slot_of(zone);
     const uint8_t now = zone_link(slot), was = link_set[slot];
     const uint8_t had = link_base(slot); /* not now's yet, if its thermostat only just showed */
     if (now < CONTROLLERS && now != want && is_kind(controller_dev(now), BRIDGE_KIND_WALL)
         && in_zone(controller_dev(now), zone)) {
-        return ZONE_CONFIG_CONTROLLER; /* a wired thermostat in the zone has it for good */
+        return ZONE_CONFIG_CONTROLLER; /* the thermostat in the zone that controls has it */
     }
     if (members(zone) == 0) {
         if (is_unused(slot)) {
@@ -1636,136 +1594,98 @@ enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev) {
     return ZONE_CONFIG_OK;
 }
 
-enum zone_config_rc
-zone_config_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects) {
-    uint8_t iid[8];
-    *effects = 0;
-    if (!snapshot_is_checked()) {
-        return ZONE_CONFIG_NO_NETWORK;
-    }
-    if (bridge_zone_get(zone) == NULL) {
-        return ZONE_CONFIG_NO_ZONE;
-    }
-    if (dev != BRIDGE_DEVICE_NONE && !live(dev, iid)) {
-        return ZONE_CONFIG_NO_DEVICE;
-    }
-    begin();
-    const uint8_t want = place_of(dev), now = link_of(zone);
-    const size_t  slot = slot_of(zone);
-    const uint8_t had  = link_base(slot); /* not now's yet, if its thermostat only just showed */
-    if (others_n != 0 && now == LINK_UNKNOWN && members(zone) != 0) {
-        *effects = BRIDGE_EFFECT_HEAT_STAYS; /* it may be that device's, whatever that is */
-    }
-    if (is_too_many(want, zone)) {
-        *effects |= BRIDGE_EFFECT_UNHEARD;
-    }
-    for (uint8_t c = 0; c < CONTROLLERS; c++) {
-        if (c == want || !is_used(c)) {
-            continue;
-        }
-        const bool lost = controller_dev(c) == BRIDGE_DEVICE_NONE;
-        if (goes_on(c)
-            || (members(zone) != 0
-                && ((c == now && lost)
-                    || (c != now && now < CONTROLLERS && holds(c, slot, had)
-                        && (lost || !can_let_go(c, may_lack(had))))
-                    || (now == LINK_UNKNOWN && may_control(c) && may_hold_others(c)
-                        && (lost || wired(c) != WIRED_YES))))) {
-            *effects |= BRIDGE_EFFECT_HEAT_STAYS;
-        }
-    }
-    return ZONE_CONFIG_OK;
-}
-
-enum zone_config_rc zone_config_wired_get(uint8_t dev, bool *is) {
+enum zone_config_rc zone_config_controls_get(uint8_t dev, bool *is) {
     uint8_t                   c;
-    const enum zone_config_rc rc = wired_place(dev, &c);
+    const enum zone_config_rc rc = controller_place(dev, &c);
     *is                          = rc == ZONE_CONFIG_OK;
-    /* Known, and it only measures. */
     return rc == ZONE_CONFIG_CONTROLLER && c < CONTROLLERS ? ZONE_CONFIG_OK : rc;
 }
 
-enum zone_config_rc zone_config_wired_set(uint8_t dev, bool is) {
+/* What the zones of a controller get that is none any more: the home's only other one, else none.
+ */
+static uint8_t link_after(uint8_t c) {
+    uint8_t found = LINK_NONE;
+    for (uint8_t i = 0; i < CONTROLLERS; i++) {
+        if (i != c && controls(i)) {
+            if (found != LINK_NONE) {
+                return LINK_NONE;
+            }
+            found = i;
+        }
+    }
+    return found;
+}
+
+/* It switches the hot water no more, and none of the others did. */
+static void hot_water_leaves(void) {
+    hot = HOT_NOT_SET;
+    for (uint8_t i = 0; i < CONTROLLERS; i++) {
+        controllers[i].flags |= is_used(i) ? NO_HOT : 0u;
+    }
+}
+
+enum zone_config_rc zone_config_controls_set(uint8_t dev, bool is) {
     uint8_t                   c;
-    const enum zone_config_rc rc = wired_place(dev, &c);
+    bool                      seen;
+    const enum zone_config_rc rc = controller_place(dev, &c);
     if (c == CONTROLLERS) {
         return rc;
     }
     if (is_kind(dev, BRIDGE_KIND_RECEIVER)) {
         return is ? ZONE_CONFIG_OK : ZONE_CONFIG_CONTROLLER;
     }
-    const uint8_t flags = controllers[c].flags;
-    if (is == (rc == ZONE_CONFIG_OK) && rc != ZONE_CONFIG_CONTROLLER_NOT_KNOWN) {
-        controllers[c].flags =
-            (uint8_t)((flags & ~(IS_WIRED | IS_SENSOR)) | (is ? IS_WIRED : IS_SENSOR));
-        dirty = true;
+    const uint8_t zone = bridge_device_get(dev)->zone;
+    const size_t  slot = slot_of(zone);
+    if (is == controls(c)) {
+        settle(c);
+        if (!is && !(ours & bit(dev)) && (!system_controls_get(dev, &seen) || seen)) {
+            controllers[c].flags |= OWED; /* only assumed until now, so never told */
+            dirty = true;
+        }
         return ZONE_CONFIG_OK;
     }
-    const uint8_t zone = bridge_device_get(dev)->zone;
+    const uint8_t flags = controllers[c].flags;
     if (is) {
-        const size_t  slot = slot_of(zone);
-        const uint8_t had  = slot < BRIDGE_ZONES_MAX ? link_base(slot) : LINK_NONE;
-        for (uint8_t i = 0; slot < BRIDGE_ZONES_MAX && i < CONTROLLERS; i++) {
-            if (i != c && controller_dev(i) != BRIDGE_DEVICE_NONE && wired(i) == WIRED_YES
-                && in_zone(controller_dev(i), zone)) {
-                return ZONE_CONFIG_WALL; /* a zone has one */
-            }
+        const uint8_t had = slot < BRIDGE_ZONES_MAX ? link_base(slot) : LINK_NONE;
+        if (zone != 0 && has_controller_in(zone, dev)) {
+            return ZONE_CONFIG_WALL; /* a zone has one */
         }
-        /* Said before to only measure, it was told nothing since, and may heat by what it has. */
-        const bool back      = (flags & IS_SENSOR) && can_go_on(c);
-        controllers[c].flags = (uint8_t)((flags & ~(IS_SENSOR | KEEPS_ZONE)) | IS_WIRED);
-        if (back) {
-            let_go(c);
+        controllers[c].flags = (uint8_t)((flags & ~(SET_MEASURES | OWED)) | SET_CONTROLS);
+        if (flags & OWED) {
+            controller_tell(c); /* it has read nothing since, and may name zones it lost */
         }
         dirty = true;
         if (slot < BRIDGE_ZONES_MAX) {
             choose(slot, c); /* the zone is its own */
-            untold |= (uint16_t)(others_let_go(slot, c, had) || any_ours(zone) ? 1u << slot : 0u);
+            others_let_go(slot, c, had);
+            untold |= (uint16_t)(1u << slot);
         }
         return ZONE_CONFIG_OK;
     }
-    /* With this bridge's documents it goes on heating, and none takes that back. */
-    if (flags & HAD_OURS) {
-        return ZONE_CONFIG_CONTROLLER_IN_USE;
-    }
+    const uint8_t next = link_after(c);
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r = bridge_zone_slot_get(i);
         if (r->used && zone_link(i) == c) {
-            hand_over(i, LINK_NONE, c);
+            hand_over(i, next, c);
             untold |= (uint16_t)(members(r->zone) != 0 ? 1u << i : 0u);
         }
     }
     if (switches_hot_water(c)) {
-        hot = HOT_NOT_SET;
+        exchange_hot_water_drop();
+        system_hot_water_none();
+        hot_water_leaves();
     }
-    controllers[c].flags = (uint8_t)((flags & ~(IS_WIRED | OWED)) | IS_SENSOR | NO_HOT
-                                     | (system_is_blank(dev) ? 0u : KEEPS_ZONE));
-    ours &= ~bit(dev);
-    due &= ~bit(dev);
-    own_read &= ~bit(dev);
+    controllers[c].flags = (uint8_t)((flags & ~SET_CONTROLS) | SET_MEASURES | NO_HOT | OWED);
+    /* Its zone's document tells it. In no zone it gets none, and hears it once it is in one. */
+    if (zone != 0) {
+        untold |= (uint16_t)(slot < BRIDGE_ZONES_MAX ? 1u << slot : 0u);
+    } else {
+        ours &= ~bit(dev);
+        due &= ~bit(dev);
+        own_read &= ~bit(dev);
+    }
     placed_tell();
     dirty = true;
-    return ZONE_CONFIG_OK;
-}
-
-enum zone_config_rc zone_config_wired_effects_get(uint8_t dev, bool is, uint8_t *effects) {
-    uint8_t                   c;
-    const enum zone_config_rc rc = wired_place(dev, &c);
-    *effects                     = 0;
-    if (c == CONTROLLERS) {
-        return rc;
-    }
-    if (!is) {
-        *effects = (uint8_t)((wired(c) != WIRED_NO ? BRIDGE_EFFECT_CONTROLLER : 0u)
-                             | (switches_hot_water(c) ? BRIDGE_EFFECT_HOT_WATER : 0u)
-                             /* It keeps the documents it has, until it is reset. */
-                             | ((wired(c) != WIRED_NO ? can_go_on(c)
-                                                      : (controllers[c].flags & KEEPS_ZONE) != 0)
-                                    ? BRIDGE_EFFECT_HEAT_STAYS
-                                    : 0u));
-    } else if (wired(c) != WIRED_YES && bridge_device_get(dev)->zone != 0) {
-        (void)zone_config_controller_effects_get(bridge_device_get(dev)->zone, dev, effects);
-    }
     return ZONE_CONFIG_OK;
 }
 
@@ -1784,21 +1704,27 @@ static bool is_interface(uint16_t id) {
 }
 
 enum zone_config_rc zone_config_interface_set(uint8_t dev, uint16_t id) {
-    uint8_t                   c;
-    uint16_t                  seen;
-    const enum zone_config_rc rc = wired_place(dev, &c);
-    if (rc != ZONE_CONFIG_OK) {
+    uint8_t             c;
+    uint16_t            seen;
+    enum zone_config_rc rc       = controller_place(dev, &c);
+    const bool          measures = rc == ZONE_CONFIG_CONTROLLER && c < CONTROLLERS;
+    if (rc != ZONE_CONFIG_OK && !measures) {
         return rc;
     }
-    if (!is_interface(id) && !(bridge_device_interface_get(dev, &seen) && seen == id)) {
+    if (!is_interface(id) && !(measures && id == INTERFACE_NONE)
+        && !(bridge_device_interface_get(dev, &seen) && seen == id)) {
         return ZONE_CONFIG_INVALID;
     }
+    settle(c);
     if (controllers[c].interface != id) {
-        const bool first         = controllers[c].interface == 0;
+        /* Else it is what the device has already. */
+        const bool first = controllers[c].interface == 0 && !(controllers[c].flags & NO_INTERFACE);
         controllers[c].interface = id;
         dirty                    = true;
-        if (!first) { /* else what it has already */
+        if (!first && !measures) {
             controller_edited(c);
+        } else if (!first && (ours & bit(dev))) {
+            due_add(dev);
         }
     }
     return ZONE_CONFIG_OK;
@@ -1806,7 +1732,7 @@ enum zone_config_rc zone_config_interface_set(uint8_t dev, uint16_t id) {
 
 bool zone_config_interface_get(uint8_t dev, uint16_t *id) {
     begin();
-    const uint8_t c = controller_of(dev);
+    const uint8_t c = place_of(dev);
     *id             = c < CONTROLLERS ? controllers[c].interface : 0u;
     return *id != 0;
 }
@@ -1825,13 +1751,14 @@ static uint8_t water_seen(uint8_t dev) {
 
 enum zone_config_rc zone_config_water_max_set(uint8_t dev, uint8_t t) {
     uint8_t                   c, now;
-    const enum zone_config_rc rc = wired_place(dev, &c);
+    const enum zone_config_rc rc = controller_place(dev, &c);
     if (rc != ZONE_CONFIG_OK) {
         return rc;
     }
     if (t < BRIDGE_WATER_MAX_C_MIN || t > BRIDGE_WATER_MAX_C_MAX) {
         return ZONE_CONFIG_INVALID;
     }
+    settle(c);
     if (!zone_config_water_max_get(dev, &now) || now != t) {
         controllers[c].water_c = t;
         controller_edited(c);
@@ -1853,7 +1780,7 @@ enum zone_config_rc zone_config_hot_water_set(uint8_t dev) {
     uint8_t             c  = CONTROLLERS;
     enum zone_config_rc rc = !snapshot_is_checked() ? ZONE_CONFIG_NO_NETWORK : ZONE_CONFIG_OK;
     if (dev != BRIDGE_DEVICE_NONE) {
-        rc = wired_place(dev, &c);
+        rc = controller_place(dev, &c);
     }
     if (rc != ZONE_CONFIG_OK) {
         return rc;
@@ -1878,6 +1805,7 @@ enum zone_config_rc zone_config_hot_water_set(uint8_t dev) {
     }
     if (c < CONTROLLERS) {
         controllers[c].flags &= (uint8_t)~NO_HOT;
+        settle(c);
         if (tell_it) {
             controller_edited(c);
         }
@@ -1892,7 +1820,7 @@ bool zone_config_hot_water_get(uint8_t *dev) {
         return true;
     }
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
-        if (is_used(c) && wired(c) == WIRED_YES && !(controllers[c].flags & NO_HOT)) {
+        if (controls(c) && !(controllers[c].flags & NO_HOT)) {
             return false;
         }
     }
@@ -2039,6 +1967,7 @@ static void save(uint32_t now_ms) {
         record[n++] = controllers[c].circuit;
         record[n++] = controllers[c].flags;
         record[n++] = controllers[c].at;
+        record[n++] = controllers[c].kind;
     }
     (void)bridge_kvs_set(
         BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_CONTROLLERS_KEY, record, n, now_ms);
@@ -2061,7 +1990,9 @@ static bool controllers_load(void) {
         if (all_are(p, 8, ID_NOT_SET)) {
             continue;
         }
-        if (p[10] > WATER_SEEN_MAX_C || p[12] > FLAGS_ALL
+        const uint8_t kind = p[14];
+        if (p[10] > WATER_SEEN_MAX_C
+            || (kind != 0 && kind != BRIDGE_KIND_WALL && kind != BRIDGE_KIND_RECEIVER)
             || (p[13] >= BRIDGE_DEVICES_MAX && p[13] != BRIDGE_DEVICE_NONE)) {
             return false;
         }
@@ -2071,6 +2002,7 @@ static bool controllers_load(void) {
         controllers[c].circuit   = p[11];
         controllers[c].flags     = p[12];
         controllers[c].at        = p[13];
+        controllers[c].kind      = kind;
     }
     return true;
 }
@@ -2219,7 +2151,7 @@ static void look_for_gone(void) {
 }
 
 /* A zone that this bridge set up with no controller, as there was none, gets the home's first.
- * And one whose thermostat turns out to be wired has that one, whatever was set. */
+ * And one whose thermostat turns out to control the heating has that one, whatever was set. */
 static void look_for_links(void) {
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r = bridge_zone_slot_get(i);
@@ -2234,73 +2166,16 @@ static void look_for_links(void) {
     }
 }
 
-enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effects) {
-    uint8_t iid[8], seen, before[BRIDGE_ZONES_MAX];
-    *effects = 0;
-    if (!snapshot_is_checked()) {
-        return ZONE_CONFIG_NO_NETWORK;
-    }
-    if (!live(dev, iid)) {
-        return ZONE_CONFIG_NO_DEVICE;
-    }
-    begin();
-    const uint8_t zone  = bridge_device_get(dev)->zone;
-    const uint8_t place = place_of(dev);
-    const uint8_t from  = hot >= HOT_FIRST ? (uint8_t)(hot - HOT_FIRST) : CONTROLLERS;
-    /* It is one, or may be. */
-    const bool controls = place < CONTROLLERS
-                              ? may_control(place) || (controllers[place].flags & KEEPS_ZONE)
-                              : is_relay(dev) || is_kind(dev, BRIDGE_KIND_NONE);
-    const bool switches =
-        place < CONTROLLERS
-        && (switches_hot_water(place)
-            || (hot == HOT_NOT_SET && bridge_system_hot_water_device_get(&seen) && seen == dev));
-    /* It says that it is in a zone, and which is not known: one that a controller may heat. */
-    bool unseen = zone == 0 && !system_is_blank(dev) && !is_control(dev) && !is_relay(dev);
-    bool any    = false;
-    for (uint8_t c = 0; c < CONTROLLERS; c++) {
-        any = any || (c != place && may_control(c));
-    }
-    unseen = unseen && any;
-    for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
-        before[k] = bridge_zone_slot_get(k)->used ? zone_link(k) : LINK_NONE;
-    }
-    const size_t slot  = slot_of(zone);
-    const bool   calls = slot < BRIDGE_ZONES_MAX && measures(zone, dev);
-    const bool   goes_on =
-        controls && (place < CONTROLLERS ? can_go_on(place) : !system_is_blank(dev));
-    *effects = (uint8_t)((controls ? BRIDGE_EFFECT_CONTROLLER : 0u)
-                         | (switches ? BRIDGE_EFFECT_HOT_WATER : 0u)
-                         | (goes_on || unseen ? BRIDGE_EFFECT_HEAT_STAYS : 0u)
-                         | (members(zone) == 1u ? BRIDGE_EFFECT_ZONE_EMPTY : 0u));
-    leaving  = dev;
-    if (is_control(dev) && from < CONTROLLERS && needs(from, 0) != 0) {
-        *effects |= BRIDGE_EFFECT_TOLD_LATER; /* its documents name it */
-    }
-    for (size_t k = 0; k < BRIDGE_ZONES_MAX; k++) {
-        const struct bridge_zone *r    = bridge_zone_slot_get(k);
-        const bool                own  = k == slot;
-        const uint8_t             link = before[k];
-        /* One that still calls for heat, or may: not this device. */
-        const bool heated = link == LINK_UNKNOWN ? any : link < CONTROLLERS && link != place;
-        /* A controller hears of a zone that has nobody left too. */
-        if (!r->used || !(own || link == place || (link == LINK_UNKNOWN && controls))
-            || !(members(r->zone) != 0 || (own && heated))) {
-            continue;
-        }
-        if (zone_waits(r->zone)
-            || (own && link < CONTROLLERS && link != place && needs(link, 0) != 0)) {
-            *effects |= BRIDGE_EFFECT_TOLD_LATER;
-            *effects |= own && calls && heated ? BRIDGE_EFFECT_HEAT_STAYS : 0u;
-        }
-    }
-    leaving = BRIDGE_DEVICE_NONE;
-    return ZONE_CONFIG_OK;
-}
-
 /* A wall thermostat or wireless receiver leaves its slot. Removed by its owner, its zones go on
  * by themselves, and no other takes its place in them. Else it is lost: they stay its own, and
  * it is to hear of what it missed. */
+/* A receiver gives up its place: the thermostats do not take over by themselves. */
+static void settle_beside(uint8_t c) {
+    for (uint8_t i = 0; is_receiver(c) && i < CONTROLLERS; i++) {
+        settle(i);
+    }
+}
+
 static void controller_drop(uint8_t c, bool by_owner) {
     const uint8_t dev = controllers[c].at;
     uint16_t      own = 0;
@@ -2324,6 +2199,9 @@ static void controller_drop(uint8_t c, bool by_owner) {
             }
         }
         controllers[c].flags |= (ours | due) & bit(dev) ? OWED : 0u;
+        if (!controls(c) && (controllers[c].interface == INTERFACE_NONE || !may_hold_others(c))) {
+            settle(c); /* else it was only assumed, and what it shows later counts */
+        }
         /* What was seen goes with the slot. */
         controllers[c].water_c =
             controllers[c].water_c != 0 ? controllers[c].water_c : water_seen(dev);
@@ -2331,11 +2209,9 @@ static void controller_drop(uint8_t c, bool by_owner) {
         return;
     }
     if (switches_hot_water(c)) {
-        hot = HOT_NOT_SET;
-        for (uint8_t i = 0; i < CONTROLLERS; i++) { /* none of the others did */
-            controllers[i].flags |= is_used(i) ? NO_HOT : 0u;
-        }
+        hot_water_leaves();
     }
+    settle_beside(c);
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         link_set[i] = link_set[i] == c ? LINK_NONE : link_set[i];
     }
@@ -2405,7 +2281,13 @@ static void look_for_unknown(void) {
 static void look_for_controllers(void) {
     for (uint8_t c = 0; c < CONTROLLERS; c++) {
         const uint8_t dev = controller_dev(c);
-        if (dev == BRIDGE_DEVICE_NONE || wired(c) != WIRED_YES || (ours & bit(dev))) {
+        if (dev == BRIDGE_DEVICE_NONE || (ours & bit(dev))) {
+            continue;
+        }
+        if (!controls(c)) { /* it is to read its zone's documents, in place of a controller's */
+            if (bridge_device_get(dev)->zone != 0 && (controllers[c].flags & OWED)) {
+                edited(bridge_device_get(dev)->zone);
+            }
             continue;
         }
         bool tell_it = controllers[c].flags & (OWED | HAD_OURS);

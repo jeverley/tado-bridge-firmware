@@ -37,14 +37,13 @@ flowchart LR
 | :--- | :--- |
 | Up to date | Nothing to say |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
-| May still switch the boiler | A thermostat that switched the heating, and that the owner says does so no more. Shown with what helps ([`heating-setup.md`](heating-setup.md), "Plan") |
 | Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Set the highest water temperature" |
 
 Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
 
 ## A change
 
-One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning after it, as the states above and the list of rooms show what follows.
+One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning, as the states above and the list of rooms show what follows.
 
 **The page asks "Are you sure?" before two changes,** as they cannot be undone by changing them back. The text is the page's own:
 
@@ -53,7 +52,7 @@ One request, answered with "saved" or with why it was refused. A valid change is
 | Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
 | Move or remove the last device of a room | The room goes, and its schedule too |
 
-The framework's effect functions (`bridge_*_effects_get()`) are not used here. If nothing else uses them once the page is built, they can go. The state "may still switch the boiler" has to be readable without them.
+The framework has no function for this. The page knows it from what it lists: the controllers, and how many devices a room has.
 
 ## The requests
 
@@ -76,7 +75,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `device_room` | Device, and a room or a new room's name. The answer has the room's number | `bridge_device_zone_set()`, after `bridge_zone_create()` for a new one |
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
-| `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_wired_set()` today, to change with the model |
+| `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
 | `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |

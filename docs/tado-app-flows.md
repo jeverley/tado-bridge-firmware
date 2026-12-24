@@ -136,9 +136,9 @@ flowchart TD
 | Heating devices | 25 (help 3752262) | 64 |
 | Devices in a room | 7 (help 3752302) | 16, to become 7 |
 | Thermostats or sensors in a room | 1 (help 3752302) | One wired thermostat, to become one of either |
-| Rooms of one Zone Controller | 10 (help 4689126). The app does not check it | More are allowed, with an effect |
+| Rooms of one Zone Controller | 10 (help 4689126). The app does not check it | More are allowed |
 
-**The last one** may be a limit of the device. A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**, one of them for the hot water **[I]**. Rooms beyond them would call for heat with nobody listening **[I]**. What tado's server does with an 11th room is not known. The bridge allows it, and reports that one of the rooms may not be able to call for heat.
+**The last one** may be a limit of the device. A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**, one of them for the hot water **[I]**. Rooms beyond them would call for heat with nobody listening **[I]**. What tado's server does with an 11th room is not known. The bridge allows it.
 
 ## What this means here
 
@@ -146,7 +146,7 @@ flowchart TD
 
 | Point | The app | This bridge |
 | :--- | :--- | :--- |
-| Effects are asked for before a removal | Yes | Yes |
+| Says what follows before a removal | Yes | The page asks, the framework does not |
 | Rooms of a removed Zone Controller | Independent | Independent |
 | Room with a wired thermostat | Keeps that one | The same |
 | Measuring device | Owner chooses one. Who chooses when it leaves is not known | Owner chooses one, the bridge when it leaves |
@@ -162,9 +162,9 @@ Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coor
 | :--- | :--- | :--- |
 | Devices that drive a boiler or a zone valve | Any number | Up to 8 wall thermostats and receivers in a home |
 | Which device is it? | Never asked: each wired device is one | The same |
-| Is a wall thermostat wired? | The owner says so at installation | Seen from what it does, else the owner says so |
+| Does a wall thermostat control the heating? | The owner says so at installation | Seen from what it does, else the owner says so |
 | A second wired thermostat | A Zone Controller like the first | The same |
-| A thermostat that only measures | Known | Known, but it cannot be moved, and nothing can be put beside it. To become as a sensor (`heating-setup.md`, "Plan") |
+| A thermostat that only measures | Known | Works like a sensor (`heating-setup.md`) |
 | Rooms of one Zone Controller | 10 by the help pages, not checked | More are allowed, and the owner hears what may follow |
 | A room whose Zone Controller is not known | Does not happen, the server knows it | Changes are saved. That room asks, its devices wait for the answer, and the others go on |
 
@@ -197,12 +197,12 @@ Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`. Each 
 
 | Fault | Now |
 | :--- | :--- |
-| Asking what a removal does could itself set the boiler device | Asking changes nothing |
+| Asking what a removal does could itself set the boiler device | There is no such question any more |
 | Removing the receiver or thermostat heard first set "none" for the home, though another was there | Only its own rooms get none |
 | With two of them and none set, the boiler device no longer got its circuit's document | Each gets its own, whatever is not known |
 | A wrong choice could not be taken back once any device had this bridge's documents | It can until that device itself has read one |
 | If the boiler device was missing at a start, the bridge forgot that it still had changes to hear | It hears them when it is back |
-| Choosing another measuring device warned of a boiler that may stay on, also when the boiler device could be told | Only when it cannot be told |
-| Setting the boiler device that was already set could give the same warning | Kept where another device may still drive the boiler, and only there |
+| Choosing another measuring device warned of a boiler that may stay on, also when the boiler device could be told | No warnings any more |
+| Setting the boiler device that was already set could give the same warning | No warnings any more |
 | Correcting the boiler device lost the owner's "none" for an empty room | The choice belongs to the room and stays |
 | Setting "none" and then the first device again lost which rooms a server had left out | What was seen is kept apart from what was set |

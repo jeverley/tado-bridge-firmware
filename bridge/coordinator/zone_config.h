@@ -28,12 +28,14 @@
  * nothing is missing. zone_config_device_needs_get() says what is. A wireless
  * sensor's offset cannot be learned, and is taken as 0.
  *
- * The bridge decides how the home is set up. Each wall thermostat that is wired to a
- * boiler or a zone valve, and each wireless receiver, is a zone controller, with a
- * circuit, an interface and a highest water temperature of its own. A zone has one of
- * them, which calls the boiler for it, or none, and then no document of the zone names
- * one. Which it is, the first that applies:
- *   1. the wired thermostat in the zone;
+ * The bridge decides how the home is set up (docs/heating-setup.md). Each wireless receiver is a
+ * zone controller, and each wall thermostat that controls the heating, with a circuit, an interface
+ * and a highest water temperature of its own. Whether a thermostat does is for the owner to say; it
+ * is taken to unless the home has a receiver, or a server had it otherwise. One that does not is as
+ * a wireless sensor is, with a role of its own (tanoclo docs/coap_tlv.md, 6.1b), and its interface
+ * handed back. A zone has one controller, which calls the boiler for it, or none, and then no
+ * document of the zone names one. Which it is, the first that applies:
+ *   1. the thermostat in the zone that controls the heating;
  *   2. what the owner set, or none;
  *   3. what the documents of a server that ran the home before say, but not of a zone
  *      created here;
@@ -46,13 +48,10 @@
  * boiler, and with a wrong one it stops (PROTOCOL.md:626-645). So while one of its settings
  * is missing it alone is held back.
  *
- * It is made for BRIDGE_CONTROLLER_ZONES_ADVISED zones. More are taken, with an effect.
- *
- * A wireless receiver does the job of a wired thermostat, and gets the same documents, as
+ * A wireless receiver does the job of such a thermostat, and gets the same documents, as
  * tanoclo has it (lib/db-zones/state.js). That is not proven: no capture has its own, nor a
- * home with two circuits. It measures nothing, so it is in no zone and has no offset. Not
- * possible here: to edit a zone with a wall thermostat that only measures, as no capture has
- * the documents of one.
+ * home with two circuits, nor a thermostat that controls nothing. A receiver measures nothing, so
+ * it is in no zone and has no offset.
  *
  * Net task only. Hardware independent; host test
  * tests/host/test_zone_config.c. */
@@ -72,16 +71,14 @@ enum zone_config_rc {
     ZONE_CONFIG_FULL,         /* BRIDGE_ZONES_MAX zones, or ZONE_CONFIG_MEMBERS_MAX devices */
     ZONE_CONFIG_NAME,         /* empty, too long, or with control characters */
     ZONE_CONFIG_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    ZONE_CONFIG_WALL,         /* the zone has a wall thermostat that only measures, or two */
+    ZONE_CONFIG_WALL,         /* the zone would have two thermostats that control */
     ZONE_CONFIG_UNKNOWN_KIND, /* the device to move has not said yet what it is */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
     ZONE_CONFIG_CONTROLLER, /* the device cannot be the zone's, or the zone keeps the one it has */
     ZONE_CONFIG_NOT_FOR_ZONE, /* it is never in one: a receiver, or the hot water's control */
     ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
-    ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's, or whether a device is wired: both can be set
-                                       */
+    ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's, which can be set */
     ZONE_CONFIG_CONTROLLER_NOT_READY, /* it is not in the network */
-    ZONE_CONFIG_CONTROLLER_IN_USE,    /* the device heats by this bridge's documents */
     ZONE_CONFIG_INVALID,              /* a setting of a controller's or the hot water's */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
@@ -100,18 +97,15 @@ enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev);
 /* bridge/include/bridge.h, bridge_zone_controller_set(). */
 enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev);
 enum zone_config_rc zone_config_controller_get(uint8_t zone, uint8_t *dev);
-enum zone_config_rc zone_config_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects);
-enum zone_config_rc zone_config_measuring_effects_get(uint8_t zone, uint8_t *effects);
 /* The device's temperature offset, 0.01 C, where it cannot be learned: a
  * wireless sensor's readings do not tell it. A device that has its documents
  * from here gets it; any other keeps what it has. */
 enum zone_config_rc zone_config_offset_set(uint8_t dev, int16_t c100);
 
 /* The controllers and the hot water: bridge/include/bridge.h. */
-#define ZONE_CONFIG_CONTROLLERS_MAX 8u /* as SYSTEM_RELAYS_MAX: wired or not */
-enum zone_config_rc zone_config_wired_set(uint8_t dev, bool wired);
-enum zone_config_rc zone_config_wired_get(uint8_t dev, bool *wired);
-enum zone_config_rc zone_config_wired_effects_get(uint8_t dev, bool wired, uint8_t *effects);
+#define ZONE_CONFIG_CONTROLLERS_MAX 8u /* as SYSTEM_RELAYS_MAX: controlling or not */
+enum zone_config_rc zone_config_controls_set(uint8_t dev, bool controls);
+enum zone_config_rc zone_config_controls_get(uint8_t dev, bool *controls);
 enum zone_config_rc zone_config_interface_set(uint8_t dev, uint16_t id);
 bool                zone_config_interface_get(uint8_t dev, uint16_t *id);
 enum zone_config_rc zone_config_water_max_set(uint8_t dev, uint8_t c);
@@ -136,10 +130,6 @@ bool zone_config_document_answer(uint8_t                dev,
                                  const struct coap_msg *m,
                                  uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
                                  size_t                *len);
-
-/* What follows if the owner removes the device, BRIDGE_EFFECT_* bits
- * (bridge/include/bridge.h). ZONE_CONFIG_NO_DEVICE or _NO_NETWORK: it cannot. */
-enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effects);
 
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
@@ -173,15 +163,16 @@ uint64_t zone_config_due_get(void);
  * has yet to read that it is | the name's length u8 | the name. The controllers: version u8 | then
  * each place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the
  * highest water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
- * zone_config.c | the slot it was last in u8 (ff: lost). */
+ * zone_config.c | the slot it was last in u8 (ff: lost) |
+ * its kind u8. */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
-#define ZONE_CONFIG_SAVE_VERSION    9u
+#define ZONE_CONFIG_SAVE_VERSION    10u
 #define ZONE_CONFIG_SAVE_HEAD       24u
 #define ZONE_CONFIG_SAVE_ZONE       4u /* and its name */
 #define ZONE_CONFIG_SAVE_MAX \
     (ZONE_CONFIG_SAVE_HEAD + BRIDGE_ZONES_MAX * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
-#define ZONE_CONFIG_CONTROLLER_LEN  14u
+#define ZONE_CONFIG_CONTROLLER_LEN  15u
 #define ZONE_CONFIG_CONTROLLERS_LEN (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
 
 #endif

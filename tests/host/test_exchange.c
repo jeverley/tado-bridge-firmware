@@ -1479,14 +1479,19 @@ static void test_learn(void) {
     CHECK(bridge_device_offset_get(4, &c100) && c100 == 0);
     CHECK(bridge_device_interface_get(4, &id) && id == 71);
 
-    /* Its report changes the interface, but not to one that is none. */
-    static const uint16_t none[] = {0, 112, 200, 0x7FFF};
-    for (unsigned i = 0; i < 4u; i++) {
+    /* Its report changes the interface, but not to one that is none. 200 is one that drives nothing,
+     * and is kept, to be handed back. */
+    static const uint16_t none[] = {0, 112, 0x7FFF};
+    for (unsigned i = 0; i < 3u; i++) {
         tlv(&m, 0x015D, none[i], 2);
         request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
         up(4, &m, 4);
         CHECK(bridge_device_interface_get(4, &id) && id == 71);
     }
+    tlv(&m, 0x015D, 200, 2);
+    request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
+    up(4, &m, 4);
+    CHECK(bridge_device_interface_get(4, &id) && id == 200);
     tlv(&m, 0x015D, 80, 1);
     request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
     up(4, &m, 5);

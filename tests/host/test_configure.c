@@ -35,7 +35,6 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_NOT_FOR_ZONE] = BRIDGE_NOT_FOR_ZONE,
                                       [ZONE_CONFIG_CONTROLLER_NOT_KNOWN] = BRIDGE_CONTROLLER_NOT_KNOWN,
                                       [ZONE_CONFIG_CONTROLLER_NOT_READY] = BRIDGE_CONTROLLER_NOT_READY,
-                                      [ZONE_CONFIG_CONTROLLER_IN_USE] = BRIDGE_CONTROLLER_IN_USE,
                                       [ZONE_CONFIG_INVALID]          = BRIDGE_INVALID};
     for (unsigned i = 0; i < sizeof W / sizeof W[0]; i++) {
         CHECK_EQ(schedule_rc((enum schedule_rc)i), W[i]);
@@ -173,12 +172,11 @@ static void test_wired(void) {
     says(1, "d/VA1234567891/config", 0x01);
     says(2, "d/RU1234567892/sen", 0x03);
     says(2, "d/RU1234567892/config", 0x01);
-    CHECK_EQ(bridge_device_wired_get(2, &wired), BRIDGE_CONTROLLER_NOT_KNOWN);
-    CHECK_EQ(bridge_controller_interface_set(2, 71), BRIDGE_CONTROLLER_NOT_KNOWN);
-    CHECK_EQ(bridge_device_wired_set(1, true), BRIDGE_INVALID);
-    CHECK_EQ(bridge_device_wired_set(9, true), BRIDGE_NO_DEVICE);
-    CHECK_EQ(bridge_device_wired_set(2, true), BRIDGE_OK);
-    CHECK(bridge_device_wired_get(2, &wired) == BRIDGE_OK && wired);
+    CHECK(bridge_device_controls_get(2, &wired) == BRIDGE_OK && wired); /* with no receiver */
+    CHECK_EQ(bridge_device_controls_set(1, true), BRIDGE_INVALID);
+    CHECK_EQ(bridge_device_controls_set(9, true), BRIDGE_NO_DEVICE);
+    CHECK_EQ(bridge_device_controls_set(2, true), BRIDGE_OK);
+    CHECK(bridge_device_controls_get(2, &wired) == BRIDGE_OK && wired);
     CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN
           && bridge_controller_water_max_get(2, &c) == BRIDGE_NOT_KNOWN
           && bridge_hot_water_device_get(&dev) == BRIDGE_NOT_KNOWN);
@@ -271,16 +269,13 @@ int main(void) {
     CHECK_EQ(bridge_zone_measuring_set(1, 1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_device_offset_set(1, 0), BRIDGE_NOT_HERE);
     uint16_t id = 5;
-    CHECK_EQ(bridge_device_wired_set(1, true), BRIDGE_NOT_HERE);
+    CHECK_EQ(bridge_device_controls_set(1, true), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_controller_interface_set(2, 71), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_controller_water_max_set(2, 48), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_device_set(1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_control_set(1), BRIDGE_NOT_HERE);
-    CHECK(bridge_device_wired_effects_get(1, true, &z) == BRIDGE_NOT_HERE && z == 0);
     z = 1;
-    CHECK(bridge_zone_controller_effects_get(1, 1, &z) == BRIDGE_NOT_HERE && z == 0);
-    CHECK(bridge_zone_measuring_effects_get(1, &z) == BRIDGE_NOT_HERE && z == 0);
-    CHECK(bridge_device_wired_get(1, &on) == BRIDGE_NOT_KNOWN && !on);
+    CHECK(bridge_device_controls_get(1, &on) == BRIDGE_NOT_KNOWN && !on);
     CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN && id == 0);
     CHECK(bridge_controller_water_max_get(2, &z) == BRIDGE_NOT_KNOWN && z == 0);
     CHECK(bridge_hot_water_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);

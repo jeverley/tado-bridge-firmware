@@ -716,9 +716,7 @@ static void look_at_document(uint8_t slot, const uint8_t tag[8]) {
  * as good as new for whoever gets it. */
 static void test_remove(void) {
 #if !BRIDGE_COORDINATOR
-    uint8_t e;
     CHECK_EQ(bridge_device_remove(3), BRIDGE_NOT_HERE);
-    CHECK(bridge_device_removal_effects_get(3, &e) == BRIDGE_NOT_HERE && e == 0);
 #else
     /* Three valves with a server's documents, not this bridge's. The offsets of
      * two are not known yet, so no document can be made for them. */
@@ -736,8 +734,6 @@ static void test_remove(void) {
     (void)zone_measuring_set(5, 20);
     CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
     CHECK_EQ(zone_config_due_get(), 0);
-    uint8_t e;
-    CHECK(bridge_device_removal_effects_get(22, &e) == BRIDGE_OK && e == BRIDGE_EFFECT_TOLD_LATER);
     CHECK_EQ(bridge_device_remove(22), BRIDGE_OK);
     list[22].d.removed = true;
     polls(250);
@@ -807,10 +803,6 @@ static void test_remove(void) {
     make(COAP_PUT, "h/424242/c/1/act", NULL, 0x40A0, 10, 0);
     (void)up(7, ms);
     polls(120000);
-    CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
-          && e
-                 == (BRIDGE_EFFECT_CONTROLLER | BRIDGE_EFFECT_HOT_WATER
-                     | BRIDGE_EFFECT_HEAT_STAYS));
     CHECK_EQ(zone_config_due_get(), 0);
     CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
     list[7].d.removed = true;
@@ -1036,7 +1028,7 @@ static void test_no_network(void) {
 /* A zone's controller is not in the device list at a start, whose slot then reads as empty. It
  * is the zone's all the same, and once it is back it hears what it had not read. */
 static void test_controller_missing(void) {
-    uint8_t dev = 0, e = 0;
+    uint8_t dev = 0;
     memset(list, 0, sizeof list);
     polls(120000);
     device(40, 0, false);
@@ -1068,8 +1060,6 @@ static void test_controller_missing(void) {
         polls(120000);
         CHECK_EQ(bridge_zone_controller_get(12, &dev), BRIDGE_CONTROLLER_NOT_READY);
         CHECK(!bridge_device_is_due(40));
-        CHECK(bridge_zone_controller_effects_get(12, BRIDGE_DEVICE_NONE, &e) == BRIDGE_OK
-              && e == BRIDGE_EFFECT_HEAT_STAYS);
         list[40].used = true;
         make(COAP_PUT, "d/BP1234567890/sen", NULL, 0x012D, 2100, 0);
         (void)up(40, ms);

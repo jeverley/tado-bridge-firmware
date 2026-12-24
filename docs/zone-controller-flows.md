@@ -15,7 +15,7 @@ Process flows for a room that calls for heat, and for each change of its Zone Co
 
 - `:N` is a line of `freedo/docs/PROTOCOL.md`. Nothing here has run on our bridge.
 - **What tado's server decides is "not known" unless a capture shows it.** What the tado app shows or asks says nothing of that.
-- **"Controller" is a wired wall thermostat in every [D] below.** That a wireless receiver does the same is **[I]** throughout: no capture has its messages.
+- **"Controller" is a wall thermostat that controls the heating in every [D] below.** That a wireless receiver does the same is **[I]** throughout: no capture has its messages.
 
 ## 1. A room calls for heat
 
@@ -56,7 +56,7 @@ flowchart TB
 | Step | tado's server | This bridge |
 | :--- | :--- | :--- |
 | Saves at once | Not known what it checks | Yes, always, also while a controller cannot be told |
-| Warns the owner | The app saves a new controller or measuring device with no warning. It warns before a removal, and when a room's last device leaves **[D]** | It reports the effects of a change, before and after, for the app or page that asks |
+| Warns the owner | The app saves a new controller or measuring device with no warning. It warns before a removal, and when a room's last device leaves **[D]** | The framework warns of nothing. It reports facts, and the page asks before a removal |
 | Tells the room's devices | Within 1 to 7 s **[D]** | One device a minute, controllers first, 5 times at most |
 | Tells the controller | Not known: the capture names the two valves only | Yes |
 | Tells one again that did not answer | Not known | Yes, see above |
@@ -79,14 +79,14 @@ flowchart LR
 | Missing | Holds back | Who gives it |
 | :--- | :--- | :--- |
 | Boiler interface, highest water temperature, what switches the hot water | That controller | The owner, or a report |
-| Which controller a room has, or whether the thermostat in it is wired | That room's devices, and the room's controller if another device is to measure there | The owner, or a report |
+| Which controller a room has | That room's devices, and the room's controller if another device is to measure there | The owner, or a report |
 | A valve's or thermostat's offset | That device, and the room's controller if it is new as the one that measures there | Its reports, within minutes **[I]**, or the owner |
 | What a device is, or the home's number | The room's devices, or all | Reports. A device that stays silent is removed |
-| What to send beside a thermostat that only measures | That room's devices, for good, and the room's controller if another device is to measure there | Nobody: it was never seen. Remove the thermostat, or give the room no controller |
+| The interface of a thermostat that does not control the heating | That thermostat, and the controller of the room it is to measure | Its reports, or the owner |
 
-**Why the controller waits too:** it would ask a device that does not know yet that it measures there. It waits with all its rooms, as its document names them all. If it is reset meanwhile it gets no document until the wait is over. The owner can end it by setting the offset, choosing another device, or removing that one. Beside a thermostat that only measures, the device that measured before can be chosen again, but not after a restart of the bridge, which can also bring the wait back: then give the room no controller, or remove the thermostat.
+**Why the controller waits too:** it would ask a device that does not know yet that it measures there. It waits with all its rooms, as its document names them all. If it is reset meanwhile it gets no document until the wait is over. The owner can end it by setting the offset, choosing another device, or removing that one.
 
-**What is refused** is what is not valid: a room or a device that is not there, a value out of range, a second wall thermostat in a room, a receiver in a room, or more than there is space for. Five more: a device that has not said what it is cannot be moved, as it may be a receiver. A thermostat that is not known to be wired cannot be moved, made a controller, or given a controller's settings, before the owner says whether it is. One that only measures cannot be moved, nor another device be put beside it or chosen to measure there. One that heats by this bridge's documents cannot be said to only measure: remove it first. And nothing can be changed before the bridge knows its network after a start.
+**What is refused** is what is not valid: a room or a device that is not there, a value out of range, a second wall thermostat that controls the heating in a room, a receiver in a room, or more than there is space for. Two more: a device that has not said what it is cannot be moved, as it may be a receiver. A thermostat can always be said to control nothing, also in no room: that is saved, and it is told once it is in a room. And nothing can be changed before the bridge knows its network after a start.
 
 The app has no check for missing controller settings when a room is changed **[D]**.
 
@@ -94,7 +94,7 @@ The app has no check for missing controller settings when a room is changed **[D
 
 ```mermaid
 flowchart TB
-  A{"Is a wired thermostat in the room?"}
+  A{"Is a thermostat in the room that<br/>controls the heating?"}
   A -->|yes| X["It is the controller,<br/>with no choice"]
   A -->|no| Y["Owner picks a controller, or none"]
   X --> S["Saved"]
@@ -108,17 +108,17 @@ flowchart TB
   K -.-> L
 ```
 
-- **A wired thermostat in the room is always that room's controller** **[D]**. To give the room another one, move the thermostat out.
+- **A thermostat in the room that controls the heating is always that room's controller** **[D]**. To give the room another one, move the thermostat out.
 - **Reading makes a controller start over:** it drops all it asked for and asks each room in its documents (`:106-108`) **[D]**. That a room no longer in them stops counting at once is **[I]**.
 - **An old controller that has not read yet is not stuck.** It still hears the room, so it stops when the room is warm **[I]**, from flow 1.
 - **It matters** if the two drive different circuits, or if the room was set to none: then the old one goes on heating its circuit for that room until it reads **[I]**.
 - **What tado's server sends here** was never captured. tanoclo tells the home's wall thermostats and its devices of type `BU`, and the devices of the room (`ws-server/api/routes/zones/devices.js`). freedo tells each device whose document changed (`tado/reload.go`). Neither refuses it for the old controller's sake **[D]**.
-- **This bridge** does not refuse it either. While the old controller cannot be told, or is not known to be wired, it reports that this one may go on heating (`BRIDGE_EFFECT_HEAT_STAYS`), beside "has not read the change yet".
+- **This bridge** does not refuse it either. While the old controller cannot be told it may go on heating, and shows as "has not read the change yet".
 
 ### An 11th room on one controller
 
 - **tado's help pages give 10 rooms** for one Zone Controller (help 4689126) **[D]**. The app itself has no check **[D]**. What tado's server does with an 11th is not known. tanoclo refuses an 11th linked room in the home (`ws-server/api/routes/zones/devices.js`) **[D]**.
-- **This bridge allows it,** and reports that one of the rooms may not be able to call for heat (`BRIDGE_EFFECT_UNHEARD`), also on the status page.
+- **This bridge allows it** as well.
 - **A wall thermostat has 11 places** (`:81-82`) **[D]**, and the hot water takes one of them **[I]**. What it does with a 12th is not known. The hot water comes first in its document, so it is a room that would be left out **[I]**.
 
 ## 4. The room's measuring device changes
@@ -152,7 +152,7 @@ A device that falls silent stays in its room, and nobody is told anything: flow 
 - **Removed or silent:** nobody answers, and the controller keeps the last demand (`:123-124`) **[D]**. After a removal that ends when it reads, an hour at most if it can be reached **[I]**. A removed device that still has power may go on answering until it is reset **[I]**.
 - **The controller's own document must change too.** If only the room's does, it goes on asking the former device (`:108-110`) **[D]**. Ours changes with both, as its tag covers each room's measuring device.
 
-**Nothing here is refused.** If something is not known yet the controller reads later (flow 2). Until then the boiler may heat for the moved device's new room, or stay on **[I]**. The owner can be told so before the change (`bridge_device_removal_effects_get()`, and `bridge_device_needs_get()` for the moved device itself), and afterwards the controller shows as not having read it, with what is missing. The tado app does not check this when a device is moved **[D]**.
+**Nothing here is refused.** If something is not known yet the controller reads later (flow 2). Until then the boiler may heat for the moved device's new room, or stay on **[I]**. `bridge_device_needs_get()` says what the moved device itself waits for, and the controller shows as not having read it, with what is missing. The tado app does not check this when a device is moved **[D]**.
 
 ## 5. The controller itself goes
 
@@ -198,7 +198,7 @@ flowchart TB
 | :--- | :--- |
 | Changes were refused while something was not known: a controller's setting, a room's controller, an offset, the home's number | Saved, and read once it is known |
 | Only the first thing that is missing was shown, for controllers | All of it, for every device |
-| An 11th room was refused | Allowed, with an effect |
+| An 11th room was refused | Allowed |
 | The first device left measured next | A sensor, then a wall thermostat, then the first left |
 | Nothing was shown of a silent device | "Not heard since" for every device |
 

@@ -47,6 +47,7 @@ static struct {
     struct relay relay[SYSTEM_RELAYS_MAX];
 } got;
 static uint64_t blank;
+static uint64_t measures_only;
 /* The last offset a device's readings gave, 0.1 C, and how often in a row. */
 static struct {
     int8_t  tenths;
@@ -107,6 +108,7 @@ void system_reset(void) {
     }
     got.hot = got.control = SLOT_NONE;
     blank                 = 0;
+    measures_only         = 0;
     memset(seen, 0, sizeof seen);
     look_timed = false;
     looks      = 0;
@@ -155,10 +157,10 @@ static bool is_interface(uint32_t id) {
     return id != 0 && id < 0x7FFFu;
 }
 
-/* 112 and 200 name no boiler with a wall thermostat. What a receiver has is not
- * known, so it is handed back whatever it was seen to be. */
+/* 112 is no thermostat's. 200 is what one has that controls nothing: it is handed back, as what a
+ * receiver has is, whatever it was seen to be. */
 static bool usable(uint8_t dev, uint32_t id) {
-    return is_interface(id) && (kind(dev) == BRIDGE_KIND_RECEIVER || (id != 112u && id != 200u));
+    return is_interface(id) && (kind(dev) == BRIDGE_KIND_RECEIVER || id != 112u);
 }
 
 static void interface_is(uint8_t dev, const uint8_t *tlv, size_t n) {
@@ -173,7 +175,7 @@ static void interface_is(uint8_t dev, const uint8_t *tlv, size_t n) {
 }
 
 /* The records of its document: one for each zone it heats, and one that heats none may say so. */
-static void heated_read(struct relay *r, const uint8_t *tlv, size_t n) {
+static void heated_read(struct relay *r, const uint8_t *tlv, size_t n, bool drives) {
     uint8_t  zones[SYSTEM_HEATED_MAX] = {0};
     unsigned heats                    = 0;
     bool     records                  = false;
@@ -182,7 +184,7 @@ static void heated_read(struct relay *r, const uint8_t *tlv, size_t n) {
             continue;
         }
         records = true;
-        if (tlv[i + 4] != 0 && (tlv[i + 3] & ROLE_HEATS) && heats++ < SYSTEM_HEATED_MAX) {
+        if (tlv[i + 4] != 0 && (tlv[i + 3] & ROLE_HEATS) && drives && heats++ < SYSTEM_HEATED_MAX) {
             zones[heats - 1u] = tlv[i + 4];
         }
     }
@@ -222,7 +224,8 @@ void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     interface_is(dev, tlv, n);
     struct relay *r = is_relay(dev) ? relay_take(dev) : NULL;
     if (r != NULL) {
-        heated_read(r, tlv, n);
+        /* A thermostat with 200 drives nothing, whatever its role. */
+        heated_read(r, tlv, n, kind(dev) != BRIDGE_KIND_WALL || r->interface != 200u);
     }
     bool zones = false, hot = false;
     for (size_t i = 0; i + 3u <= n && i + 3u + tlv[i + 2] <= n; i += 3u + tlv[i + 2]) {
@@ -260,6 +263,13 @@ void system_blank_set(uint8_t dev) {
         if (!(got.offset_known >> dev & 1u)) {
             system_offset_set(dev, 0);
         }
+    }
+}
+
+void system_measures_only_set(uint8_t dev, bool is) {
+    if (dev < BRIDGE_DEVICES_MAX) {
+        const uint64_t b = (uint64_t)1 << dev;
+        measures_only    = is ? measures_only | b : measures_only & ~b;
     }
 }
 
@@ -380,6 +390,7 @@ void system_device_clear(uint8_t dev) {
     got.offset_known &= ~((uint64_t)1 << dev);
     got.offset[dev] = 0;
     blank &= ~((uint64_t)1 << dev);
+    measures_only &= ~((uint64_t)1 << dev);
     seen[dev].n      = 0;
     got.hot          = got.hot == dev ? SLOT_NONE : got.hot;
     got.control      = got.control == dev ? SLOT_NONE : got.control;
@@ -409,11 +420,11 @@ bool bridge_device_drives_get(uint8_t dev) {
     return r != NULL && (r->seen & SEEN_DRIVES);
 }
 
-bool system_wired_get(uint8_t dev, bool *wired) {
+bool system_controls_get(uint8_t dev, bool *controls) {
     const struct relay *r = relay_get(dev);
-    *wired = kind(dev) == BRIDGE_KIND_RECEIVER || (dev != SLOT_NONE && got.hot == dev)
-             || (r != NULL && (r->interface != 0 || (r->seen & (SEEN_DRIVES | SEEN_HEATS))));
-    return *wired || (r != NULL && (r->seen & SEEN_RECORDS));
+    *controls = kind(dev) == BRIDGE_KIND_RECEIVER || (dev != SLOT_NONE && got.hot == dev)
+                || (r != NULL && (r->seen & (SEEN_DRIVES | SEEN_HEATS)));
+    return *controls || (r != NULL && (r->seen & SEEN_RECORDS));
 }
 
 bool system_has_no_hot_water(uint8_t dev) {
@@ -421,12 +432,22 @@ bool system_has_no_hot_water(uint8_t dev) {
     return r != NULL && (r->seen & SEEN_NO_HOT);
 }
 
-/* The device may be wired to a boiler: a relay not known to measure only. */
+/* The device controls the heating, or may: a wall thermostat of which nothing was seen, in a home
+ * with no receiver. */
 static bool may_drive(uint8_t dev) {
     uint8_t iid[8];
-    bool    wired;
-    return is_relay(dev) && dev != got.control && device_slot_iid_get(dev, iid)
-           && (!system_wired_get(dev, &wired) || wired);
+    bool    controls, receiver = false;
+    if (!is_relay(dev) || dev == got.control || (measures_only >> dev & 1u)
+        || !device_slot_iid_get(dev, iid)) {
+        return false;
+    }
+    if (system_controls_get(dev, &controls)) {
+        return controls;
+    }
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        receiver = receiver || (kind(i) == BRIDGE_KIND_RECEIVER && device_slot_iid_get(i, iid));
+    }
+    return !receiver;
 }
 
 bool bridge_system_hot_water_device_get(uint8_t *dev) {
@@ -489,7 +510,10 @@ bool bridge_system_missing_get(struct bridge_system_missing *out) {
             const unsigned at = relay_at(i);
             relay             = true;
             drives            = drives || bridge_device_drives_get(i);
-            out->interface |= bridge_device_interface_get(i, &id) ? 0u : bit;
+            out->interface |= bridge_device_interface_get(i, &id)
+                                      && (id != 200u || d->kind == BRIDGE_KIND_RECEIVER)
+                                  ? 0u
+                                  : bit;
             out->circuit |= bridge_device_circuit_get(i, &doc, &n) != 0 ? 0u : bit;
             out->circuit_long |= at < SYSTEM_RELAYS_MAX && now[at].circuit_long ? bit : 0u;
         }

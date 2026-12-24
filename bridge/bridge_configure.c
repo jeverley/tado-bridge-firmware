@@ -61,8 +61,6 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_CONTROLLER_NOT_KNOWN;
         case ZONE_CONFIG_CONTROLLER_NOT_READY:
             return BRIDGE_CONTROLLER_NOT_READY;
-        case ZONE_CONFIG_CONTROLLER_IN_USE:
-            return BRIDGE_CONTROLLER_IN_USE;
         case ZONE_CONFIG_INVALID:
         case ZONE_CONFIG_NAME:
         case ZONE_CONFIG_OFFSET:
@@ -135,11 +133,11 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
 }
 
-enum bridge_rc bridge_device_wired_set(uint8_t dev, bool wired) {
-    return zones_rc(zone_config_wired_set(dev, wired));
+enum bridge_rc bridge_device_controls_set(uint8_t dev, bool controls) {
+    return zones_rc(zone_config_controls_set(dev, controls));
 }
-enum bridge_rc bridge_device_wired_get(uint8_t dev, bool *wired) {
-    return zones_rc(zone_config_wired_get(dev, wired));
+enum bridge_rc bridge_device_controls_get(uint8_t dev, bool *controls) {
+    return zones_rc(zone_config_controls_get(dev, controls));
 }
 enum bridge_rc bridge_controller_interface_set(uint8_t dev, uint16_t id) {
     return zones_rc(zone_config_interface_set(dev, id));
@@ -175,24 +173,11 @@ bool bridge_device_is_due(uint8_t dev) {
     return dev < BRIDGE_DEVICES_MAX && (zone_config_due_get() >> dev & 1u);
 }
 
-enum bridge_rc bridge_device_wired_effects_get(uint8_t dev, bool wired, uint8_t *effects) {
-    return zones_rc(zone_config_wired_effects_get(dev, wired, effects));
-}
-enum bridge_rc bridge_zone_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects) {
-    return zones_rc(zone_config_controller_effects_get(zone, dev, effects));
-}
-enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects) {
-    return zones_rc(zone_config_measuring_effects_get(zone, effects));
-}
-enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
-    return zones_rc(zone_config_removal_effects_get(dev, effects));
-}
-
 /* What follows from it: bridge/bridge_network.c, once the slot reads as
  * removed, so that a power cut on the way leaves nothing half done. */
 enum bridge_rc bridge_device_remove(uint8_t dev) {
-    uint8_t              iid[8], effects;
-    const enum bridge_rc rc = bridge_device_removal_effects_get(dev, &effects);
+    uint8_t              iid[8];
+    const enum bridge_rc rc = bridge_zones_check();
     if (rc != BRIDGE_OK) {
         return rc;
     }
@@ -296,9 +281,9 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)c100;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_device_wired_set(uint8_t dev, bool wired) {
+enum bridge_rc bridge_device_controls_set(uint8_t dev, bool controls) {
     (void)dev;
-    (void)wired;
+    (void)controls;
     return BRIDGE_NOT_HERE;
 }
 enum bridge_rc bridge_controller_interface_set(uint8_t dev, uint16_t id) {
@@ -319,9 +304,9 @@ enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
     (void)dev;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_device_wired_get(uint8_t dev, bool *wired) {
+enum bridge_rc bridge_device_controls_get(uint8_t dev, bool *controls) {
     (void)dev;
-    *wired = false;
+    *controls = false;
     return BRIDGE_NOT_KNOWN;
 }
 enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id) {
@@ -350,28 +335,6 @@ enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs) {
 bool bridge_device_is_due(uint8_t dev) {
     (void)dev;
     return false;
-}
-enum bridge_rc bridge_device_wired_effects_get(uint8_t dev, bool wired, uint8_t *effects) {
-    (void)dev;
-    (void)wired;
-    *effects = 0;
-    return BRIDGE_NOT_HERE;
-}
-enum bridge_rc bridge_zone_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects) {
-    (void)zone;
-    (void)dev;
-    *effects = 0;
-    return BRIDGE_NOT_HERE;
-}
-enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects) {
-    (void)zone;
-    *effects = 0;
-    return BRIDGE_NOT_HERE;
-}
-enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
-    (void)dev;
-    *effects = 0;
-    return BRIDGE_NOT_HERE;
 }
 enum bridge_rc bridge_device_remove(uint8_t dev) {
     (void)dev;

@@ -120,24 +120,15 @@ static int zone_line(const struct bridge_zone *r, char *out, size_t max) {
     } else if (dev != BRIDGE_DEVICE_NONE) {
         snprintf(what, sizeof what, "device %u", (unsigned)dev);
     }
-    uint8_t e = 0; /* what the owner may have missed when it was set */
-    if (rc == BRIDGE_OK) {
-        (void)bridge_zone_controller_effects_get(r->zone, dev, &e);
-    }
-    return snprintf(out,
-                    max,
-                    "  zone %u: controller %s%s\n",
-                    (unsigned)r->zone,
-                    what,
-                    e & BRIDGE_EFFECT_UNHEARD ? "; it has many zones, one may not get heat" : "");
+    return snprintf(out, max, "  zone %u: controller %s\n", (unsigned)r->zone, what);
 }
 
 static int controller_line(uint8_t dev, char *out, size_t max) {
-    bool    wired;
+    bool    controls;
     uint8_t c;
     char    water[16] = "not set";
-    if (!bridge_device_is_present(dev) || bridge_device_wired_get(dev, &wired) != BRIDGE_OK
-        || !wired) {
+    if (!bridge_device_is_present(dev) || bridge_device_controls_get(dev, &controls) != BRIDGE_OK
+        || !controls) {
         return 0;
     }
     if (bridge_controller_water_max_get(dev, &c) == BRIDGE_OK) {
@@ -156,8 +147,7 @@ static int needs_line(uint8_t dev, char *out, size_t max) {
                {BRIDGE_DEVICE_NEEDS_WATER_MAX, "highest water temperature"},
                {BRIDGE_DEVICE_NEEDS_HOT_WATER, "hot water device"},
                {BRIDGE_DEVICE_NEEDS_CONTROLLER, "a zone's controller"},
-               {BRIDGE_DEVICE_NEEDS_WIRED, "whether its zone's thermostat is wired"},
-               {BRIDGE_DEVICE_NEEDS_SUPPORT, "what to tell a thermostat that only measures"},
+               {BRIDGE_DEVICE_NEEDS_PLACE, "space for its zone's thermostat"},
                {BRIDGE_DEVICE_NEEDS_REPORTS, "a report, or a device that measures"}};
     uint8_t needs;
     if (!bridge_device_is_present(dev) || bridge_device_needs_get(dev, &needs) != BRIDGE_OK
