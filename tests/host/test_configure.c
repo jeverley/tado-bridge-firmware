@@ -29,7 +29,6 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_HAS_DEVICES]  = BRIDGE_HAS_DEVICES,
                                       [ZONE_CONFIG_WALL]         = BRIDGE_WALL,
                                       [ZONE_CONFIG_UNKNOWN_KIND] = BRIDGE_UNKNOWN_KIND,
-                                      [ZONE_CONFIG_NOT_LEARNED]  = BRIDGE_NOT_LEARNED,
                                       [ZONE_CONFIG_OFFSET]       = BRIDGE_INVALID,
                                       [ZONE_CONFIG_NO_NETWORK]   = BRIDGE_NO_NETWORK,
                                       [ZONE_CONFIG_CONTROLLER]   = BRIDGE_INVALID,
@@ -183,10 +182,10 @@ static void test_wired(void) {
     CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN
           && bridge_controller_water_max_get(2, &c) == BRIDGE_NOT_KNOWN
           && bridge_hot_water_device_get(&dev) == BRIDGE_NOT_KNOWN);
-    CHECK(bridge_controller_needs_get(2, &needs) == BRIDGE_OK
+    CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK
           && needs
-                 == (BRIDGE_CONTROLLER_NEEDS_INTERFACE | BRIDGE_CONTROLLER_NEEDS_WATER_MAX
-                     | BRIDGE_CONTROLLER_NEEDS_HOT_WATER | BRIDGE_CONTROLLER_NEEDS_REPORTS));
+                 == (BRIDGE_DEVICE_NEEDS_INTERFACE | BRIDGE_DEVICE_NEEDS_WATER_MAX
+                     | BRIDGE_DEVICE_NEEDS_HOT_WATER | BRIDGE_DEVICE_NEEDS_REPORTS));
     static const uint16_t bad[] = {0, 2, 112, 200, 202, 0x7FFF, 71 + 256};
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK_EQ(bridge_controller_interface_set(2, bad[i]), BRIDGE_INVALID);
@@ -206,7 +205,7 @@ static void test_wired(void) {
     /* The home's number comes with its first zone. */
     uint8_t z = 0;
     CHECK(bridge_zone_create("Hall", &z) == BRIDGE_OK && bridge_device_zone_set(1, z) == BRIDGE_OK);
-    CHECK(bridge_controller_needs_get(2, &needs) == BRIDGE_OK && needs == 0);
+    CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK && needs == 0);
     CHECK(bridge_device_is_due(2) && bridge_device_offset_set(1, 10) == BRIDGE_OK);
 }
 
@@ -286,7 +285,7 @@ int main(void) {
     CHECK(bridge_controller_water_max_get(2, &z) == BRIDGE_NOT_KNOWN && z == 0);
     CHECK(bridge_hot_water_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_hot_water_control_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
-    CHECK(bridge_controller_needs_get(2, &z) == BRIDGE_NOT_HERE && z == 0);
+    CHECK(bridge_device_needs_get(2, &z) == BRIDGE_NOT_HERE && z == 0);
     return TEST_REPORT("test_configure beside a server");
 }
 #endif

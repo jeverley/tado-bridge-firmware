@@ -733,7 +733,6 @@ static void test_remove(void) {
         make(COAP_PUT, "h/424242/z/5/act", NULL, 0x40A0, 10, 0);
         (void)up(d, ms);
     }
-    CHECK_EQ(bridge_zone_measuring_set(5, 20), BRIDGE_NOT_LEARNED);
     (void)zone_measuring_set(5, 20);
     CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
     CHECK_EQ(zone_config_due_get(), 0);
@@ -750,14 +749,16 @@ static void test_remove(void) {
     list_ready = true;
     polls(250);
     CHECK(bridge_zone_get(5)->measuring == 20 && bridge_device_get(22)->zone == 0);
+    uint8_t lacks = 0xFF;
+    CHECK_EQ(zone_config_due_get(), 3u << 20);
+    CHECK(bridge_device_needs_get(20, &lacks) == BRIDGE_OK && lacks == 0);
+    CHECK(bridge_device_needs_get(21, &lacks) == BRIDGE_OK && lacks == BRIDGE_DEVICE_NEEDS_REPORTS);
     for (unsigned i = 0; i < 3u; i++) {
         make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
         (void)up(21, ms);
     }
     static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
-    CHECK_EQ(zone_config_due_get(), 0);
-    polls(250);
-    CHECK_EQ(zone_config_due_get(), 3u << 20); /* now they can be told */
+    CHECK(bridge_device_needs_get(21, &lacks) == BRIDGE_OK && lacks == 0); /* now it can be told */
     look_at_document(21, held);
     CHECK_EQ(bridge_device_remove(20), BRIDGE_OK);
     list[20].d.removed = true;

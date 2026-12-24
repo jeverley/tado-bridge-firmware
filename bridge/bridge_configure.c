@@ -53,8 +53,6 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_WALL;
         case ZONE_CONFIG_UNKNOWN_KIND:
             return BRIDGE_UNKNOWN_KIND;
-        case ZONE_CONFIG_NOT_LEARNED:
-            return BRIDGE_NOT_LEARNED;
         case ZONE_CONFIG_NO_NETWORK:
             return BRIDGE_NO_NETWORK;
         case ZONE_CONFIG_NOT_FOR_ZONE:
@@ -155,8 +153,8 @@ enum bridge_rc bridge_controller_water_max_set(uint8_t dev, uint8_t c) {
 enum bridge_rc bridge_controller_water_max_get(uint8_t dev, uint8_t *c) {
     return zone_config_water_max_get(dev, c) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
 }
-enum bridge_rc bridge_controller_needs_get(uint8_t dev, uint8_t *needs) {
-    *needs = zone_config_controller_needs_get(dev);
+enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs) {
+    *needs = zone_config_device_needs_get(dev);
     return BRIDGE_OK;
 }
 enum bridge_rc bridge_hot_water_device_set(uint8_t dev) {
@@ -344,7 +342,7 @@ enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
     *dev = BRIDGE_DEVICE_NONE;
     return BRIDGE_NOT_KNOWN;
 }
-enum bridge_rc bridge_controller_needs_get(uint8_t dev, uint8_t *needs) {
+enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs) {
     (void)dev;
     *needs = 0;
     return BRIDGE_NOT_HERE;

@@ -26,29 +26,32 @@ flowchart LR
 
 | Setting | Interface | First value | While it is not set |
 | :--- | :--- | :--- | :--- |
-| Whether a wall thermostat is wired to a boiler or a zone valve, or only measures | `bridge_device_wired_set()` | What it was seen to do. A receiver always is | Its own zone cannot be changed |
+| Whether a wall thermostat is wired to a boiler or a zone valve, or only measures | `bridge_device_wired_set()` | What it was seen to do. A receiver always is | The devices of its own zone are held back |
 | Of each controller, its boiler interface, `015d` | `bridge_controller_interface_set()`, from a list | Its own report, or a server's document | That controller is held back, below |
 | Of each controller, the highest water temperature, 30 to 75 °C | `bridge_controller_water_max_set()` | Its circuit's document, `2040` | That controller is held back |
 | What switches the hot water: one of the controllers, or none | `bridge_hot_water_device_set()` | What was seen | Each controller that could is held back |
 | What the hot water is controlled from, or none | `bridge_hot_water_control_set()` | What was seen | None |
-| Each zone's controller, or none | `bridge_zone_controller_set()` | What a server's documents say, else the home's only one | The devices of that zone cannot be changed |
+| Each zone's controller, or none | `bridge_zone_controller_set()` | What a server's documents say, else the home's only one | The devices of that zone are held back |
 | Each zone's devices and measuring device | `bridge_device_zone_set()`, `bridge_zone_measuring_set()` | What was seen | |
-| Each device's temperature offset | `bridge_device_offset_set()` | What was seen | A sensor's is taken as 0. A valve or thermostat soon tells its own |
+| Each device's temperature offset | `bridge_device_offset_set()` | What was seen | A sensor's is taken as 0. A valve or thermostat is held back, and soon tells its own |
 
+- **A valid change is always saved** (fork owner, 2026-12-24), whatever is not known yet. A device that is held back goes on with what it has, and is told nothing until all is known. `bridge_device_needs_get()` says all that is missing for a device, and the status page shows it.
 - **A first value is taken once.** After that the setting stands, and nothing a device reports changes it. One thing goes above it: a thermostat in the zone that turns out to be wired.
 - **Taking over changes nothing by itself.** Devices keep the documents they have until the owner changes something.
 - **Settings name a device by its identifier,** not by its slot. If the device list loses a controller, the zones stay its own. The owner can wait for it, or set another or none.
-- **A wired thermostat or a receiver is a zone controller,** and a home can have up to 8 of these devices. While a setting of one is missing it is held back: it goes on with the set-up it has, and is told nothing. **The zones can still be changed, and the other controllers go on.** `bridge_controller_needs_get()` says all that is missing, and the status page shows it. Reports cannot be asked for, only waited for.
+- **A wired thermostat or a receiver is a zone controller,** and a home can have up to 8 of these devices. While a setting of one is missing it is held back: it goes on with the set-up it has, and is told nothing. **The zones can still be changed, and the other controllers go on.** Reports cannot be asked for, only waited for.
+- **A controller waits for a zone's new measuring device** if that one is held back, so that it does not ask a device that does not know yet that it measures. A device that measured there already holds back only itself.
+- **A zone never changed here whose measuring device is lost** holds its controller back until the owner chooses another, as nobody measures there.
 - **A zone's changes do not wait for it.** They are saved, `bridge_device_is_due()` shows that the controller has not read them yet, and it is told once nothing is missing.
-- **One change is refused** (`BRIDGE_CONTROLLER_NOT_READY`): moving the zone's measuring device out while the zone's controller cannot be told. The controller would go on asking it, and the boiler could stay on **[I]**. If another device was chosen to measure meanwhile, the bridge remembers which one the controller still asks, also over a restart, and that one stays in the zone until the controller has read. A new device with no documents has nothing to go on with, so this is not refused for it. A removal never is. A device that lost its place in the device list and came back is not known to be the one it asks: moving it out can then pass, with the effect that the boiler may stay on.
+- **None is refused for its sake,** also not moving the zone's measuring device out. Until the controller has read, it goes on asking that one, so the boiler may heat for the wrong room or stay on **[I]**. `bridge_device_removal_effects_get()` says so before a move too, and `bridge_device_needs_get()` whether the moved device itself has to wait.
 - **Its interface is a fact, not a choice.** A document without it stops the boiler interface, and a wrong one makes a wall thermostat rewrite its interface chip until it gets a right one (`:635-675`) **[D]**. A wall thermostat reports it in `hvac/codes`, with no server too. One that was reset does so only after it has a document (freedo `docs/PROTOCOL.md`), so then the owner picks it.
 - **The highest water temperature must be set.** freedo sends no document without one, and what a receiver does with none is not known **[I]**. There is no "no limit" here.
 - **That a thermostat is wired can be put right** until it has read a document of this bridge's. After that, remove it first (`BRIDGE_CONTROLLER_IN_USE`): no document takes the job from it.
 - **Another device may go on heating** after a zone got a new controller: one that is lost, or one that is not known to be wired. `bridge_zone_controller_effects_get()` says so, before and after. Reset that one or cut its power. It is said of any controller that lost a zone, has not read so yet, and cannot be told now: it is lost, held back, or not known to be wired. One that can be told gives no warning, and `bridge_device_is_due()` shows that it has yet to read. The status page shows that too, but nothing of a former controller that lost its place in the device list: only the function tells of that one. **Not exact yet [V host]:** the bridge does not keep which rooms a controller has read. So the warning can be needless, when a new room that was never used gets another controller while its first one is lost or held back. It ends once that one has read. And none is given when an emptied room is deleted, its controller is lost before it reads that, and a new room gets the same number. No timer is known that would end it: a wall thermostat keeps a zone's last demand when it no longer hears of it (freedo `docs/PROTOCOL.md:115-126`) **[D]**. What a receiver does is not known.
 - **A change waits for a controller that is lost,** also over a restart, and it is told when it is back.
-- **If a zone's measuring device is lost or removed while its controller is held back,** another measures, and `bridge_zone_measuring_effects_get()` says that the boiler may stay on, until the controller can be told or has read. The same holds if the device left while the zone had no controller, and the zone then got its former one back.
+- **If a zone's measuring device is lost while its controller is held back,** another can be chosen, and `bridge_zone_measuring_effects_get()` says that the boiler may stay on. It does not say so where only the lost device's report was missing, as the controller then hears of the new one.
 - **The hot water can be taken from a controller** that is held back. It goes on with it until it has read, and shows as not having read. A home has one device that switches it.
-- **A wall thermostat that only measures** can be in the home, but its own zone cannot be changed (`BRIDGE_WALL`). tanoclo gives such a one role `09`, or `03` (`lib/db-zones/state.js`) **[D]**, and no capture was seen.
+- **A wall thermostat that only measures** can be in the home, but it cannot be moved, nothing can be put beside it, and no other device can be chosen to measure there (`BRIDGE_WALL`). The other devices of its zone keep what they have until it is removed. tanoclo gives such a one role `09`, or `03` (`lib/db-zones/state.js`) **[D]**, and no capture was seen.
 - **A sensor's offset of 0** clears one that was set in the tado app and never seen here. The owner is to check it. `bridge_device_offset_get()` goes on saying that it is not known.
 - **A receiver that was reset asks for a document with no edit,** and gets this bridge's if nothing is missing. This holds in the images with no server, so the owner must know it before a first run.
 
@@ -247,7 +250,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | `bridge_device_removal_effects_get` | What removing a device does beside it |
 | `bridge_device_remove` | Takes a device out of the home ("Removing a device") |
 
-- **Few edits are refused:** before there is a network, for a zone whose controller is not known, for a device that has not said what it is, while a valve's or thermostat's offset is not known yet, and those in "The bridge decides". A name and a new, empty zone are never refused for any of this.
+- **Few edits are refused:** those that are not valid, any before there is a network, the move of a device that has not said what it is, and those in "The bridge decides". What else is not known holds back the devices, not the edit.
 - **A wired wall thermostat** has a record for every zone it heats, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit of those zones reaches it, and its boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
 - **A wireless receiver is the same to the bridge as a wired wall thermostat** (fork owner, 2026-12-23): both switch the boiler when a zone calls for heat. It gets the same documents, as tanoclo gives it ("The wireless receiver"), but is in no zone and has no offset. **Not proven [I]:** no capture has a receiver's own. If it does not take them, it goes on with the old setup, and the boiler could stay on or a room get no heat. `bridge_device_is_due()` tells whether it has read all it was told, also after a restart, and the status page shows it. That it has read a change does not say that it acts on it. The first change in a home is tried with its owner there.
 - **Each zone needs exactly one measuring device** (role bit 3). With none, the valves fall back to their own sensors, and no device moves the role by itself (`:1680-1685`, `:1819-1832`) **[D]**. The bridge chooses again when that device leaves.
@@ -258,7 +261,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **A new zone** starts on at 20 °C. A device that has just read its documents gets its zone's state from the bridge, until it reports for that zone.
 - **Block sizes:** a wireless sensor asks for 128 bytes at a time but is served 64, and counts its blocks in those (`:2640-2662`) **[D]**. All others get 128.
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
-- **A new home** gets a random home number with its first device.
+- **A new home** gets a random home number with its first device. If a thermostat or receiver has a server's documents, or a device has not said what it is, the bridge waits, as the home may have a number.
 - **A device leaves the network** only by the button on it; nothing sent by radio can do it (`:1251-1252`) **[D]**. The bridge can forget it without that ("Removing a device").
 - **Nothing calls them yet.** The framework's interface offers them as its configure part (`bridge/include/bridge.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
 
@@ -284,9 +287,9 @@ flowchart LR
 2. What the owner set, or none.
 3. What the documents of a server that ran the home before say. Not for a zone that was created here.
 4. The home's only one. With none in the home, none.
-5. Else it is not known. The owner is asked for that zone alone (`BRIDGE_CONTROLLER_NOT_KNOWN`), and until then its devices cannot be changed.
+5. Else it is not known. The owner is asked for that zone alone (`BRIDGE_CONTROLLER_NOT_KNOWN`), and until then its devices are held back.
 
-While it is not known whether a thermostat in the zone is wired, a zone that was set up here keeps its controller, and only changes to its devices wait.
+While it is not known whether a thermostat in the zone is wired, a zone that was set up here keeps its controller, and its devices what they have.
 
 **Who decides:**
 
@@ -384,7 +387,7 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 | :--- | :--- | --: |
 | Each device's zone and kind, each room's slot | The framework's store, `snapshot` | 2 B a device or room |
 | Which device each slot is about, checked after a start | The framework's store, `snapshot` | 5 B a device |
-| The hot water's settings, each zone's name, measuring device and controller, which devices have this bridge's documents, and which have not read the newest | The framework's store, `zone_config` | 24 B, and 28 B a zone at most |
+| The hot water's settings, each zone's name, measuring device and controller, which devices have this bridge's documents, and which have not read the newest | The framework's store, `zone_config` | 24 B, and 27 B a zone at most |
 | Of each zone controller its interface and water temperature, whether it is wired, and its zones | The same, a record of its own | 113 B |
 | Offsets, the home number, and what was seen of each thermostat and receiver: its interface, its circuit and the zones it heats | The framework's store, `system` | 512 B |
 | Each zone's kind | The framework's store, `exchange` | |
@@ -430,7 +433,7 @@ flowchart LR
 ```
 
 - **It shows the present state, not a history.** The facts are kept already, so nothing has to be collected and no log is stored. The text is made as it is sent.
-- **Contents:** the image and its uptime; whether zones can be configured, or why not; each zone's controller, whether its controller still asks a device that has left, and whether that controller has more than 10; each controller's water temperature, and all that is missing before it can be told of a change; whether everything learned is saved, and how often the store was written; what is missing for running with no server; and for each device its kind, zone, offset and boiler interface, when it was last heard, whether it has not read a change yet, and which ones drive a boiler and the hot water.
+- **Contents:** the image and its uptime; whether zones can be configured, or why not; each zone's controller, and whether that one has more than 10; each controller's water temperature; for each device all that is missing before it can be told of a change; whether everything learned is saved, and how often the store was written; what is missing for running with no server; and for each device its kind, zone, offset and boiler interface, when it was last heard, whether it has not read a change yet, and which ones drive a boiler and the hot water.
 - **Read only, and with no sign-in**, so it holds nothing private: no home number, serial, device address, key or room name. Devices are named by kind and number, zones by number.
 - **Crashes** stay on the debug probe.
 - **It gives way.** One connection at a time, 20 s at most, at the lowest priority: when all connections are in use, the server's, a local protocol's or the update's takes the page's.

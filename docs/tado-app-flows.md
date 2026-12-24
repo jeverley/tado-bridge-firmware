@@ -160,9 +160,9 @@ Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coor
 | Which device is it? | Never asked: each wired device is one | The same |
 | Is a wall thermostat wired? | The owner says so at installation | Seen from what it does, else the owner says so |
 | A second wired thermostat | A Zone Controller like the first | The same |
-| A thermostat that only measures | Known | Known, but its own room cannot be changed: what it is to be sent was never seen |
+| A thermostat that only measures | Known | Known, but it cannot be moved, and nothing can be put beside it: what is to be sent then was never seen |
 | Rooms of one Zone Controller | 10 by the help pages, not checked | More are allowed, and the owner hears what may follow |
-| A room whose Zone Controller is not known | Does not happen, the server knows it | That room asks, and the others go on |
+| A room whose Zone Controller is not known | Does not happen, the server knows it | Changes are saved. That room asks, its devices wait for the answer, and the others go on |
 
 ```mermaid
 flowchart TD

@@ -55,7 +55,7 @@ flowchart TB
 
 | Step | tado's server | This bridge |
 | :--- | :--- | :--- |
-| Saves at once | Not known what it checks | Yes, also while a controller cannot be told. One exception, in flow 4 |
+| Saves at once | Not known what it checks | Yes, always, also while a controller cannot be told |
 | Warns the owner | The app saves a new controller or measuring device with no warning. It warns before a removal, and when a room's last device leaves **[D]** | It reports the effects of a change, before and after, for the app or page that asks |
 | Tells the room's devices | Within 1 to 7 s **[D]** | One device a minute, controllers first, 5 times at most |
 | Tells the controller | Not known: the capture names the two valves only | Yes |
@@ -63,12 +63,30 @@ flowchart TB
 | The device looks by itself every hour | Yes (`:145-146`) **[D]** | The same, it is the device that does it |
 | Shows who has not read yet | Not known | Yes, for every device, with when it was last heard |
 
-**When a controller cannot be told.** It gets a document only once all that belongs in it is known. Until then the change is kept, the controller shows as not having read it, and what is missing is named:
+**When something is not known yet.** A valid change is always saved. This is not about being offline: a device that is offline reads the change when it is back. But a new document replaces all that a device has, so it is made only once all that belongs in it is known. Until then the device goes on as before, shows as not having read the change, and what is missing is named (`bridge_device_needs_get()`, and the status page):
 
-| Missing | Can the owner give it? |
-| :--- | :--- |
-| Its boiler interface, its highest water temperature, what switches the hot water, a room's controller | Yes |
-| A report of the controller, or of a room it heats | No. The bridge waits for it |
+```mermaid
+flowchart LR
+  E["Owner changes something"] --> V{"Is it valid?"}
+  V -->|no| X["Refused"]
+  V -->|yes| S["Saved"]
+  S --> K{"Is all known for<br/>the device's document?"}
+  K -->|yes| T["Device is told, and reads"]
+  K -->|no| W["Device goes on as before.<br/>The bridge shows what is missing"]
+  W -->|"it is set, or reported"| T
+```
+
+| Missing | Holds back | Who gives it |
+| :--- | :--- | :--- |
+| Boiler interface, highest water temperature, what switches the hot water | That controller | The owner, or a report |
+| Which controller a room has, or whether the thermostat in it is wired | That room's devices, and the room's controller if another device is to measure there | The owner, or a report |
+| A valve's or thermostat's offset | That device, and the room's controller if it is new as the one that measures there | Its reports, within minutes **[I]**, or the owner |
+| What a device is, or the home's number | The room's devices, or all | Reports. A device that stays silent is removed |
+| What to send beside a thermostat that only measures | That room's devices, for good, and the room's controller if another device is to measure there | Nobody: it was never seen. Remove the thermostat, or give the room no controller |
+
+**Why the controller waits too:** it would ask a device that does not know yet that it measures there. It waits with all its rooms, as its document names them all. If it is reset meanwhile it gets no document until the wait is over. The owner can end it by setting the offset, choosing another device, or removing that one. Beside a thermostat that only measures, the device that measured before can be chosen again, but not after a restart of the bridge, which can also bring the wait back: then give the room no controller, or remove the thermostat.
+
+**What is refused** is what is not valid: a room or a device that is not there, a value out of range, a second wall thermostat in a room, a receiver in a room, or more than there is space for. Five more: a device that has not said what it is cannot be moved, as it may be a receiver. A thermostat that is not known to be wired cannot be moved, made a controller, or given a controller's settings, before the owner says whether it is. One that only measures cannot be moved, nor another device be put beside it or chosen to measure there. One that heats by this bridge's documents cannot be said to only measure: remove it first. And nothing can be changed before the bridge knows its network after a start.
 
 The app has no check for missing controller settings when a room is changed **[D]**.
 
@@ -109,10 +127,9 @@ flowchart TB
 flowchart TB
   A{"What happens?"}
   A -->|"another is chosen"| B["Both devices stay in the room"]
-  A -->|"it is moved to another room"| M{"Can the controller be told?"}
+  A -->|"it is moved to another room"| M["Saved, never refused"]
   A -->|"it is removed, or falls silent"| Q["It answers no more"]
-  M ==>|no| X["Refused, until it can be"]
-  M ==>|yes| E["The next device measures"]
+  M ==> E["The next device measures"]
   M -.->|"until the controller has read"| C2["The moved device may answer it<br/>with its new room's demand"]
   Q --> Q2["The controller keeps the last demand<br/>until it has read"]
   B ==> T["The room's devices and<br/>its controller are told to read"]
@@ -135,7 +152,7 @@ A device that falls silent stays in its room, and nobody is told anything: flow 
 - **Removed or silent:** nobody answers, and the controller keeps the last demand (`:123-124`) **[D]**. After a removal that ends when it reads, an hour at most if it can be reached **[I]**. A removed device that still has power may go on answering until it is reset **[I]**.
 - **The controller's own document must change too.** If only the room's does, it goes on asking the former device (`:108-110`) **[D]**. Ours changes with both, as its tag covers each room's measuring device.
 
-**The one change that is refused:** moving a room's measuring device out while the room's controller cannot be told. The controller would go on asking a device that is not in the room any more, and the boiler could stay on **[I]**. It holds as well for a device that measured before, if another was chosen meanwhile and the controller has not read that yet. If the device left all the same, because it was removed or because the room had no controller for a while, the bridge goes on reporting that the boiler may stay on until the controller has read. A removal is never refused, only explained, as the device may be broken or gone.
+**Nothing here is refused.** If something is not known yet the controller reads later (flow 2). Until then the boiler may heat for the moved device's new room, or stay on **[I]**. The owner can be told so before the change (`bridge_device_removal_effects_get()`, and `bridge_device_needs_get()` for the moved device itself), and afterwards the controller shows as not having read it, with what is missing. The tado app does not check this when a device is moved **[D]**.
 
 ## 5. The controller itself goes
 
@@ -179,8 +196,8 @@ flowchart TB
 
 | Before | Now |
 | :--- | :--- |
-| Three changes of a room were refused while its controller lacked a setting, and so was taking the hot water from it | One is: moving the measuring device out |
-| Only the first thing that is missing was shown | All of it, and whether it is to be set or waited for |
+| Changes were refused while something was not known: a controller's setting, a room's controller, an offset, the home's number | Saved, and read once it is known |
+| Only the first thing that is missing was shown, for controllers | All of it, for every device |
 | An 11th room was refused | Allowed, with an effect |
 | The first device left measured next | A sensor, then a wall thermostat, then the first left |
 | Nothing was shown of a silent device | "Not heard since" for every device |

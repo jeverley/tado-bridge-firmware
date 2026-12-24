@@ -21,10 +21,12 @@
  * a valve homes its motor once, so they are told one a minute; each also
  * looks by itself every hour.
  *
- * A new document first empties the device's store, so it must hold all the
- * device had. An edit is refused until that is known of each device it
- * reaches: its offset (bridge/model/system.h). A wireless sensor's cannot be
- * learned, and is taken as 0.
+ * An edit that is valid is always taken and saved. A new document first empties
+ * the device's store, so it must hold all the device had: while something of
+ * that is not known, as its offset (bridge/model/system.h), or its zone's
+ * controller, the device keeps the documents it has, and hears of the edit once
+ * nothing is missing. zone_config_device_needs_get() says what is. A wireless
+ * sensor's offset cannot be learned, and is taken as 0.
  *
  * The bridge decides how the home is set up. Each wall thermostat that is wired to a
  * boiler or a zone valve, and each wireless receiver, is a zone controller, with a
@@ -42,9 +44,7 @@
  * A controller has a record for every zone it heats, so every edit of those reaches it, and
  * its boiler pauses for the seconds it takes to read. Without its interface it would drive no
  * boiler, and with a wrong one it stops (PROTOCOL.md:626-645). So while one of its settings
- * is missing it alone is held back, with the documents it has, and the zones can still be
- * edited: all but an edit that takes a zone's measuring device out of it, as the controller
- * would go on asking that one.
+ * is missing it alone is held back.
  *
  * It is made for BRIDGE_CONTROLLER_ZONES_ADVISED zones. More are taken, with an effect.
  *
@@ -73,15 +73,14 @@ enum zone_config_rc {
     ZONE_CONFIG_NAME,         /* empty, too long, or with control characters */
     ZONE_CONFIG_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
     ZONE_CONFIG_WALL,         /* the zone has a wall thermostat that only measures, or two */
-    ZONE_CONFIG_UNKNOWN_KIND, /* a device has not said yet what it is */
-    ZONE_CONFIG_NOT_LEARNED,  /* something a device would lose is not known yet */
+    ZONE_CONFIG_UNKNOWN_KIND, /* the device to move has not said yet what it is */
     ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
     ZONE_CONFIG_CONTROLLER, /* the device cannot be the zone's, or the zone keeps the one it has */
     ZONE_CONFIG_NOT_FOR_ZONE, /* it is never in one: a receiver, or the hot water's control */
     ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
-    ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's is to be set, or whether a device is wired */
-    ZONE_CONFIG_CONTROLLER_NOT_READY, /* it cannot be told that the measuring device leaves, or is
-                                       * not in the network */
+    ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's, or whether a device is wired: both can be set
+                                       */
+    ZONE_CONFIG_CONTROLLER_NOT_READY, /* it is not in the network */
     ZONE_CONFIG_CONTROLLER_IN_USE,    /* the device heats by this bridge's documents */
     ZONE_CONFIG_INVALID,              /* a setting of a controller's or the hot water's */
 };
@@ -121,8 +120,8 @@ enum zone_config_rc zone_config_hot_water_set(uint8_t dev);
 bool                zone_config_hot_water_get(uint8_t *dev);
 enum zone_config_rc zone_config_hot_water_control_set(uint8_t dev);
 uint8_t             zone_config_hot_water_control_get(void);
-/* BRIDGE_CONTROLLER_NEEDS_*; 0 also if it is none. */
-uint8_t zone_config_controller_needs_get(uint8_t dev);
+/* BRIDGE_DEVICE_NEEDS_*. */
+uint8_t zone_config_device_needs_get(uint8_t dev);
 
 /* What an edit is refused with whatever its zone, or ZONE_CONFIG_OK. */
 enum zone_config_rc zone_config_check(void);
@@ -144,8 +143,8 @@ enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effect
 
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
- * bridge's documents. by_owner: the owner removed it, so they get them as
- * soon as those can be made, also after a restart. If it was a controller, its zones have
+ * bridge's documents. by_owner: the owner removed it, so they get them in any
+ * case. If it was a controller, its zones have
  * none from now on, and hear of it too; else they stay its own until it is back. Its slot
  * may read as removed already. */
 void zone_config_device_drop(uint8_t dev, bool by_owner);
@@ -170,17 +169,16 @@ uint64_t zone_config_due_get(void);
  * identifier of the one to control it from, 5 bytes (all ff not set, all 00 none) | the slot
  * it was last in u8 | then for each zone: number u8 | measuring device's slot u8 | flags u8:
  * bit 0 its devices are still to hear of a change, bit 1 it was created here, bit 2 its
- * controller is none, bit 3 it is the one at the place in bits 4 to 6 | the slot of a device that
- * measured before and that its controller still asks u8 (fe: one that is gone, ff: none) | the
- * name's length u8 | the name. The controllers: version u8 | then each place: interface identifier,
- * 8 bytes (all ff: free) | interface u16 (0 not known) | the highest water temperature u8, C (0 not
- * set) | its circuit's number u8 (0 none yet) | flags u8, in zone_config.c | the slot it was last
- * in u8 (ff: lost). */
+ * controller is none, bit 3 it is the one at the place in bits 4 to 6, bit 7 its measuring device
+ * has yet to read that it is | the name's length u8 | the name. The controllers: version u8 | then
+ * each place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the
+ * highest water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
+ * zone_config.c | the slot it was last in u8 (ff: lost). */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
-#define ZONE_CONFIG_SAVE_VERSION    8u
+#define ZONE_CONFIG_SAVE_VERSION    9u
 #define ZONE_CONFIG_SAVE_HEAD       24u
-#define ZONE_CONFIG_SAVE_ZONE       5u /* and its name */
+#define ZONE_CONFIG_SAVE_ZONE       4u /* and its name */
 #define ZONE_CONFIG_SAVE_MAX \
     (ZONE_CONFIG_SAVE_HEAD + BRIDGE_ZONES_MAX * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
 #define ZONE_CONFIG_CONTROLLER_LEN  14u

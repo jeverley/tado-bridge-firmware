@@ -629,9 +629,12 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
             if (tag_c100(&m, TAG_TEMP, &c100)) {
                 int16_t raw;
                 device_temp_set(dev, c100);
+                int16_t known;
                 /* Not while the bridge writes its documents: a report may
-                 * still be from before the last one. */
-                if (k != BRIDGE_KIND_SENSOR && !(placed >> dev & 1u)
+                 * still be from before the last one. It writes none before the
+                 * offset is known. */
+                if (k != BRIDGE_KIND_SENSOR
+                    && (!(placed >> dev & 1u) || !bridge_device_offset_get(dev, &known))
                     && tag_c100(&m, TAG_TEMP_RAW, &raw)) {
                     system_readings_read(dev, c100, raw);
                 }
