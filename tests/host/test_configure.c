@@ -37,7 +37,6 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_CONTROLLER_NOT_KNOWN] = BRIDGE_CONTROLLER_NOT_KNOWN,
                                       [ZONE_CONFIG_CONTROLLER_NOT_READY] = BRIDGE_CONTROLLER_NOT_READY,
                                       [ZONE_CONFIG_CONTROLLER_IN_USE] = BRIDGE_CONTROLLER_IN_USE,
-                                      [ZONE_CONFIG_CONTROLLER_FULL] = BRIDGE_CONTROLLER_FULL,
                                       [ZONE_CONFIG_INVALID]          = BRIDGE_INVALID};
     for (unsigned i = 0; i < sizeof W / sizeof W[0]; i++) {
         CHECK_EQ(schedule_rc((enum schedule_rc)i), W[i]);

@@ -163,6 +163,10 @@ bool bridge_zone_is_shown(size_t i);
 const struct bridge_device *bridge_device_get(uint8_t dev);
 /* Its slot is a device of the network, not one that was removed. */
 bool bridge_device_is_present(uint8_t dev);
+/* How long ago the bridge last had a message of the device. False if it had none since it started:
+ * then nothing is known of the time before. A device reports about every half hour and looks for
+ * changes every hour, so one that is silent for longer is out of reach or has no power. */
+bool bridge_device_heard_get(uint8_t dev, uint32_t *ago_s);
 
 /* Whether the device is shown: it has a kind and a known zone. */
 bool bridge_device_is_shown(uint8_t dev);
@@ -286,11 +290,10 @@ enum bridge_rc {
     /* Say first which controller the zone has, bridge_zone_controller_set(), or whether its wall
      * thermostat is wired, bridge_device_wired_set(). */
     BRIDGE_CONTROLLER_NOT_KNOWN,
-    /* It cannot be told now, and would go on heating: bridge_controller_needs_get() says why, or
-     * it is not in the network. */
+    /* The device measures for its zone, whose controller cannot be told now that it leaves: the
+     * boiler could stay on. bridge_controller_needs_get() says why, or it is not in the network. */
     BRIDGE_CONTROLLER_NOT_READY,
     BRIDGE_CONTROLLER_IN_USE, /* it heats by this bridge's documents: remove it first */
-    BRIDGE_CONTROLLER_FULL,   /* it has BRIDGE_CONTROLLER_ZONES_MAX zones */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */
@@ -359,12 +362,15 @@ enum bridge_rc bridge_zones_check(void);
 enum bridge_rc bridge_zone_create(const char *name, uint8_t *zone);
 enum bridge_rc bridge_zone_name_set(uint8_t zone, const char *name);
 enum bridge_rc bridge_zone_delete(uint8_t zone);
-/* Puts the device in the zone, out of the one it is in. */
+/* Puts the device in the zone, out of the one it is in. If it measured there, a wireless sensor
+ * takes over, else a wall thermostat, else the first device. BRIDGE_CONTROLLER_NOT_READY while
+ * that zone's controller cannot be told so: the one change that waits for a controller. */
 enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone);
-/* The device that measures for the zone. */
+/* The device that measures for the zone. While its controller cannot be told, the one before is to
+ * stay in the zone. */
 enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
-/* What choosing another does beside that: 0 or BRIDGE_EFFECT_HEAT_STAYS, as the present one is
- * lost and the zone's controller cannot be told now. */
+/* What choosing another does beside that, also after it was chosen: 0 or BRIDGE_EFFECT_HEAT_STAYS,
+ * as the zone's controller asks one that is lost or has left, and cannot be told now. */
 enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects);
 /* The zone's controller: the device that calls the boiler when the zone wants heat, a wired
  * wall thermostat or a wireless receiver, or BRIDGE_DEVICE_NONE. With none the zone's valves
@@ -376,16 +382,14 @@ enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects)
  * becomes none when the owner removes that device.
  * A wireless receiver is told as a wired thermostat is; that it takes it is not proven, and
  * bridge_device_is_due() says whether it has read what it was told.
- * _set() is refused while the one before cannot be told, and so is moving the zone's measuring
- * device or choosing another: it would go on with the last call for heat. One that is lost
- * can be replaced all the same.
- * One controller takes BRIDGE_CONTROLLER_ZONES_MAX zones with devices: tado's limit, and a
- * thermostat listens to no more. Another is BRIDGE_CONTROLLER_FULL. */
-#define BRIDGE_CONTROLLER_ZONES_MAX 10u
+ * _set() is kept also while the one before cannot be told: it goes on until it has read that.
+ * tado's help gives BRIDGE_CONTROLLER_ZONES_ADVISED zones for one controller. More are taken, with
+ * BRIDGE_EFFECT_UNHEARD. */
+#define BRIDGE_CONTROLLER_ZONES_ADVISED 10u
 enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
-/* What setting it does beside that: 0 or BRIDGE_EFFECT_HEAT_STAYS, as another device may go on
- * heating, which cannot be told, also after it was set. */
+/* What setting it does beside that, also after it was set: BRIDGE_EFFECT_HEAT_STAYS, as another
+ * device may go on heating, which cannot be told, and BRIDGE_EFFECT_UNHEARD. */
 enum bridge_rc bridge_zone_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects);
 /* The device's temperature offset, 0.01 C, at most 10 C either way. A wireless sensor's
  * is taken as 0 while bridge_device_offset_get() knows none: the owner is to check it. */
@@ -420,8 +424,8 @@ enum bridge_rc bridge_controller_water_max_get(uint8_t dev, uint8_t *c);
 #define BRIDGE_CONTROLLER_NEEDS_REPORTS   0x08u /* its own, or those of a zone it heats: wait */
 #define BRIDGE_CONTROLLER_NEEDS_ZONES     0x10u /* a zone's controller is not known: it may be it */
 enum bridge_rc bridge_controller_needs_get(uint8_t dev, uint8_t *needs);
-/* The device that switches the home's hot water, one of the controllers, or none. Not while the
- * one before cannot be told. */
+/* The device that switches the home's hot water, one of the controllers, or none. The one before
+ * goes on with it until it has read that. */
 enum bridge_rc bridge_hot_water_device_set(uint8_t dev);
 enum bridge_rc bridge_hot_water_device_get(uint8_t *dev);
 /* The sensor or wall thermostat, in no zone, to control it from, or none. */
@@ -447,6 +451,9 @@ bool bridge_device_is_due(uint8_t dev);
  * cannot be told that a zone calls no more, or is this device. That one is to be reset,
  * or its power cut. */
 #define BRIDGE_EFFECT_HEAT_STAYS 0x10u
+/* The controller has more zones than BRIDGE_CONTROLLER_ZONES_ADVISED: this one, or another of them,
+ * may not be able to call for heat. */
+#define BRIDGE_EFFECT_UNHEARD 0x20u
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
  * turns false. It still holds the network key until it is reset by its own button, which nothing

@@ -13,7 +13,7 @@
  *
  * Devices are kept by the device list's slot (model/device_slot.h), so no
  * EUI-64 is copied here, nor the serial, which the device list keeps over a
- * restart. Each costs 12 bytes.
+ * restart. Each costs 16 bytes.
  *
  * Nothing here knows the protocol. What one may read is declared in
  * bridge/include/bridge.h; here is what fills it in.
@@ -61,6 +61,11 @@ bool device_zone_set(uint8_t dev, uint8_t zone, enum bridge_device_kind kind);
 /* Forget the device's kind, zone and readings: its slot now holds another
  * device (src/devlist.h, a slot reused). False if dev >= BRIDGE_DEVICES_MAX. */
 bool device_clear(uint8_t dev);
+
+/* A message of the device came, whatever it says. now_s: the framework's task's uptime. */
+void device_heard(uint8_t dev, uint32_t now_s);
+/* How long ago the last was. False if none came since the start. */
+bool device_heard_get(uint8_t dev, uint32_t now_s, uint32_t *ago_s);
 
 /* From the reports. False if dev >= BRIDGE_DEVICES_MAX. */
 bool device_temp_set(uint8_t dev, int16_t c100);

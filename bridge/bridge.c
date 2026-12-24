@@ -2,7 +2,9 @@
  * one part. The others are in the model. */
 #include "bridge.h"
 
+#include "bridge_internal.h"
 #include "messaging/exchange.h"
+#include "model/device.h"
 #include "model/device_slot.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
@@ -10,6 +12,10 @@
 bool bridge_device_is_present(uint8_t dev) {
     uint8_t iid[8];
     return device_slot_iid_get(dev, iid);
+}
+
+bool bridge_device_heard_get(uint8_t dev, uint32_t *ago_s) {
+    return device_heard_get(dev, bridge_seconds_get(), ago_s);
 }
 
 bool bridge_is_saved(void) {

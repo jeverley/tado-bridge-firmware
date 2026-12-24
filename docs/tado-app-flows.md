@@ -133,9 +133,9 @@ flowchart TD
 | Heating devices | 25 (help 3752262) | 64 |
 | Devices in a room | 7 (help 3752302) | 16 |
 | Thermostats or sensors in a room | 1 (help 3752302) | Not checked |
-| Rooms of one Zone Controller | 10 (help 4689126) | 10. One more is refused |
+| Rooms of one Zone Controller | 10 (help 4689126). The app does not check it | More are allowed, with an effect |
 
-**The last one is a limit of the device, not only of the app.** A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**. Rooms beyond them would call for heat with nobody listening **[I]**. So the bridge refuses an 11th room, which can have another Zone Controller or none.
+**The last one** may be a limit of the device. A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**, one of them for the hot water **[I]**. Rooms beyond them would call for heat with nobody listening **[I]**. What tado's server does with an 11th room is not known. The bridge allows it, and reports that one of the rooms may not be able to call for heat.
 
 ## What this means here
 
@@ -146,7 +146,7 @@ flowchart TD
 | Effects are asked for before a removal | Yes | Yes |
 | Rooms of a removed Zone Controller | Independent | Independent |
 | Room with a wired thermostat | Keeps that one | The same |
-| Measuring device | Owner chooses one, server chooses when it leaves | The same, the bridge in the server's place |
+| Measuring device | Owner chooses one. Who chooses when it leaves is not known | Owner chooses one, the bridge when it leaves |
 | Empty room | Deleted | Kept, so its replacement finds name and schedule. On purpose |
 | Boiler that may stay on | Not said | Said. The app has a server that can always reach the device later; here the owner should know |
 
@@ -161,7 +161,7 @@ Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coor
 | Is a wall thermostat wired? | The owner says so at installation | Seen from what it does, else the owner says so |
 | A second wired thermostat | A Zone Controller like the first | The same |
 | A thermostat that only measures | Known | Known, but its own room cannot be changed: what it is to be sent was never seen |
-| Rooms of one Zone Controller | 10 | 10 |
+| Rooms of one Zone Controller | 10 by the help pages, not checked | More are allowed, and the owner hears what may follow |
 | A room whose Zone Controller is not known | Does not happen, the server knows it | That room asks, and the others go on |
 
 ```mermaid

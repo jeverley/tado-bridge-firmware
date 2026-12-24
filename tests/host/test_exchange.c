@@ -18,6 +18,11 @@
 
 #include "test.h"
 
+static uint32_t uptime_s;
+uint32_t        bridge_seconds_get(void) {
+    return uptime_s;
+}
+
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -1378,7 +1383,11 @@ static void test_status(void) {
     up(7, &m, 2);
     system_hot_water_device_set(7);
     (void)page_text(text, sizeof text);
-    CHECK(strstr(text, "  3: valve, zone 5 (measures it), offset -0.50 C\n"));
+    CHECK(strstr(text, "  3: valve, zone 5 (measures it), offset -0.50 C, not heard since the bridge started\n"));
+    device_heard(3, 1000);
+    uptime_s = 1000 + 3600 + 125;
+    (void)page_text(text, sizeof text);
+    CHECK(strstr(text, "  3: valve, zone 5 (measures it), offset -0.50 C, heard 1 h 2 min ago\n"));
     CHECK(strstr(text, "  7: wall thermostat, no zone"));
     CHECK(strstr(text, "Drives the boiler: device 7\n"));
     CHECK(strstr(text, "Drives the hot water: device 7\n"));

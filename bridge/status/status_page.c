@@ -65,16 +65,26 @@ static int device_line(uint8_t dev, char *out, size_t max) {
     if (bridge_device_interface_get(dev, &id)) {
         snprintf(wire, sizeof wire, ", boiler interface %u", (unsigned)id);
     }
+    char     last[40] = "not heard since the bridge started";
+    uint32_t ago;
+    if (bridge_device_heard_get(dev, &ago)) {
+        snprintf(last,
+                 sizeof last,
+                 "heard %lu h %lu min ago",
+                 (unsigned long)(ago / 3600u),
+                 (unsigned long)(ago / 60u % 60u));
+    }
     return snprintf(out,
                     max,
-                    "  %u: %s, %s%s, %s%s%s\n",
+                    "  %u: %s, %s%s, %s%s, %s%s\n",
                     (unsigned)dev,
                     kind_name(d->kind),
                     zone,
                     r && r->measuring == dev ? " (measures it)" : "",
                     offset,
                     wire,
-                    bridge_device_is_due(dev) ? ", still to read a change" : "");
+                    last,
+                    bridge_device_is_due(dev) ? "; has not read the change yet" : "");
 }
 
 /* A device's number, or what stands in its place. */
@@ -97,15 +107,26 @@ static const char *configure(void) {
     }
 }
 
-/* What a controller cannot be told for, or an empty string. */
-static const char *controller_needs(uint8_t dev) {
-    uint8_t n;
-    return bridge_controller_needs_get(dev, &n) != BRIDGE_OK || n == 0 ? ""
-           : n & BRIDGE_CONTROLLER_NEEDS_INTERFACE ? "its boiler interface is not set"
-           : n & BRIDGE_CONTROLLER_NEEDS_WATER_MAX ? "its highest water temperature is not set"
-           : n & BRIDGE_CONTROLLER_NEEDS_HOT_WATER ? "it is not set whether it switches hot water"
-           : n & BRIDGE_CONTROLLER_NEEDS_ZONES     ? "a zone's controller is to be set first"
-                                                   : "it or a zone it heats has yet to report";
+/* All that a controller cannot be told for, after the n bytes that are in out. */
+static size_t controller_needs(uint8_t dev, char *out, size_t max, size_t n) {
+    static const struct {
+        uint8_t     need;
+        const char *what;
+    } all[] = {{BRIDGE_CONTROLLER_NEEDS_INTERFACE, "boiler interface"},
+               {BRIDGE_CONTROLLER_NEEDS_WATER_MAX, "highest water temperature"},
+               {BRIDGE_CONTROLLER_NEEDS_HOT_WATER, "hot water device"},
+               {BRIDGE_CONTROLLER_NEEDS_ZONES, "a zone's controller"},
+               {BRIDGE_CONTROLLER_NEEDS_REPORTS, "a report still to come"}};
+    uint8_t     needs;
+    const char *before = "; no change reaches it, missing: ";
+    (void)bridge_controller_needs_get(dev, &needs);
+    for (size_t i = 0; i < sizeof all / sizeof all[0] && n < max; i++) {
+        if (needs & all[i].need) {
+            n += (size_t)snprintf(out + n, max - n, "%s%s", before, all[i].what);
+            before = ", ";
+        }
+    }
+    return n;
 }
 
 /* The zone's controller, where that is set here. */
@@ -122,7 +143,20 @@ static int zone_line(const struct bridge_zone *r, char *out, size_t max) {
     } else if (dev != BRIDGE_DEVICE_NONE) {
         snprintf(what, sizeof what, "device %u", (unsigned)dev);
     }
-    return snprintf(out, max, "  zone %u: controller %s\n", (unsigned)r->zone, what);
+    /* What the owner may have missed when it was set. A former controller is not named here: it has
+     * its own line while it is in the device list, and none once it has lost its place. */
+    uint8_t e = 0, m = 0;
+    if (rc == BRIDGE_OK) {
+        (void)bridge_zone_controller_effects_get(r->zone, dev, &e);
+        (void)bridge_zone_measuring_effects_get(r->zone, &m);
+    }
+    return snprintf(out,
+                    max,
+                    "  zone %u: controller %s%s%s\n",
+                    (unsigned)r->zone,
+                    what,
+                    m & BRIDGE_EFFECT_HEAT_STAYS ? "; the boiler may stay on for it" : "",
+                    e & BRIDGE_EFFECT_UNHEARD ? "; it has many zones, one may not get heat" : "");
 }
 
 static int controller_line(uint8_t dev, char *out, size_t max) {
@@ -136,14 +170,10 @@ static int controller_line(uint8_t dev, char *out, size_t max) {
     if (bridge_controller_water_max_get(dev, &c) == BRIDGE_OK) {
         snprintf(water, sizeof water, "%u C", (unsigned)c);
     }
-    const char *held = controller_needs(dev);
-    return snprintf(out,
-                    max,
-                    "  controller %u: highest water temperature %s%s%s\n",
-                    (unsigned)dev,
-                    water,
-                    *held != '\0' ? "; no change reaches it: " : "",
-                    held);
+    size_t n = (size_t)snprintf(
+        out, max, "  controller %u: highest water temperature %s", (unsigned)dev, water);
+    n = controller_needs(dev, out, max, n);
+    return (int)(n + (n < max ? (size_t)snprintf(out + n, max - n, "\n") : 0u));
 }
 
 /* The devices seen to drive a boiler. */

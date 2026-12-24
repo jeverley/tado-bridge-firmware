@@ -65,8 +65,6 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_CONTROLLER_NOT_READY;
         case ZONE_CONFIG_CONTROLLER_IN_USE:
             return BRIDGE_CONTROLLER_IN_USE;
-        case ZONE_CONFIG_CONTROLLER_FULL:
-            return BRIDGE_CONTROLLER_FULL;
         case ZONE_CONFIG_INVALID:
         case ZONE_CONFIG_NAME:
         case ZONE_CONFIG_OFFSET:

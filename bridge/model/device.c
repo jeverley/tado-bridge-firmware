@@ -20,10 +20,12 @@
 static struct bridge_device device_list[BRIDGE_DEVICES_MAX];
 static uint32_t             period; /* now_s / DEVICE_BATTERY_PERIOD_S of the last tick */
 static bool                 ticked;
+static uint32_t             heard[BRIDGE_DEVICES_MAX]; /* seconds and 1; 0 not since the start */
 _Static_assert(sizeof device_list == 12u * BRIDGE_DEVICES_MAX, "12 bytes a device");
 
 void device_reset(void) {
     memset(device_list, 0, sizeof device_list);
+    memset(heard, 0, sizeof heard);
     for (size_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         device_list[i].demand = BRIDGE_DEMAND_NONE;
     }
@@ -58,8 +60,21 @@ bool device_clear(uint8_t dev) {
     uint8_t was = device_list[dev].zone;
     memset(&device_list[dev], 0, sizeof device_list[dev]);
     device_list[dev].demand = BRIDGE_DEMAND_NONE;
+    heard[dev]              = 0;
     zone_climate_update(was);
     return true;
+}
+
+void device_heard(uint8_t dev, uint32_t now_s) {
+    if (dev < BRIDGE_DEVICES_MAX) {
+        heard[dev] = now_s + 1u;
+    }
+}
+
+bool device_heard_get(uint8_t dev, uint32_t now_s, uint32_t *ago_s) {
+    const bool known = dev < BRIDGE_DEVICES_MAX && heard[dev] != 0;
+    *ago_s           = known ? now_s + 1u - heard[dev] : 0u;
+    return known;
 }
 
 /* --- Readings ------------------------------------------------------------------- */

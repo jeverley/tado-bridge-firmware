@@ -43,10 +43,10 @@
  * its boiler pauses for the seconds it takes to read. Without its interface it would drive no
  * boiler, and with a wrong one it stops (PROTOCOL.md:626-645). So while one of its settings
  * is missing it alone is held back, with the documents it has, and the zones can still be
- * edited: all but an edit that takes a zone it heats from it, or that one's measuring device,
- * as it would go on with the last call for heat.
+ * edited: all but an edit that takes a zone's measuring device out of it, as the controller
+ * would go on asking that one.
  *
- * It listens to at most BRIDGE_CONTROLLER_ZONES_MAX zones, so one more is refused.
+ * It is made for BRIDGE_CONTROLLER_ZONES_ADVISED zones. More are taken, with an effect.
  *
  * A wireless receiver does the job of a wired thermostat, and gets the same documents, as
  * tanoclo has it (lib/db-zones/state.js). That is not proven: no capture has its own, nor a
@@ -80,9 +80,9 @@ enum zone_config_rc {
     ZONE_CONFIG_NOT_FOR_ZONE, /* it is never in one: a receiver, or the hot water's control */
     ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
     ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's is to be set, or whether a device is wired */
-    ZONE_CONFIG_CONTROLLER_NOT_READY, /* it cannot be told now, and would go on heating */
+    ZONE_CONFIG_CONTROLLER_NOT_READY, /* it cannot be told that the measuring device leaves, or is
+                                       * not in the network */
     ZONE_CONFIG_CONTROLLER_IN_USE,    /* the device heats by this bridge's documents */
-    ZONE_CONFIG_CONTROLLER_FULL,      /* it has BRIDGE_CONTROLLER_ZONES_MAX zones */
     ZONE_CONFIG_INVALID,              /* a setting of a controller's or the hot water's */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
@@ -94,7 +94,8 @@ enum zone_config_rc zone_config_delete(uint8_t zone);
 /* Puts the device in the zone, out of the one it is in. The first device of
  * a zone measures it until it leaves or the owner chooses another, as with
  * the cloud (PROTOCOL.md:1695): a wireless sensor that joins is a member,
- * and its readings do nothing for the zone until it is chosen. */
+ * and its readings do nothing for the zone until it is chosen. When the one that measures leaves,
+ * a sensor takes over, else a wall thermostat, else the first. */
 enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone);
 enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev);
 /* bridge/include/bridge.h, bridge_zone_controller_set(). */
@@ -169,18 +170,19 @@ uint64_t zone_config_due_get(void);
  * identifier of the one to control it from, 5 bytes (all ff not set, all 00 none) | the slot
  * it was last in u8 | then for each zone: number u8 | measuring device's slot u8 | flags u8:
  * bit 0 its devices are still to hear of a change, bit 1 it was created here, bit 2 its
- * controller is none, bit 3 it is the one at the place in bits 4 to 6 | the name's
- * length u8 | the name.
- * The controllers: version u8 | then each place: interface identifier, 8 bytes (all ff:
- * free) | interface u16 (0 not known) | the highest water temperature u8, C (0 not set) |
- * its circuit's number u8 (0 none yet) | flags u8, in zone_config.c | the slot it was last in
- * u8 (ff: lost). */
+ * controller is none, bit 3 it is the one at the place in bits 4 to 6 | the slot of a device that
+ * measured before and that its controller still asks u8 (fe: one that is gone, ff: none) | the
+ * name's length u8 | the name. The controllers: version u8 | then each place: interface identifier,
+ * 8 bytes (all ff: free) | interface u16 (0 not known) | the highest water temperature u8, C (0 not
+ * set) | its circuit's number u8 (0 none yet) | flags u8, in zone_config.c | the slot it was last
+ * in u8 (ff: lost). */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
-#define ZONE_CONFIG_SAVE_VERSION    7u
+#define ZONE_CONFIG_SAVE_VERSION    8u
 #define ZONE_CONFIG_SAVE_HEAD       24u
+#define ZONE_CONFIG_SAVE_ZONE       5u /* and its name */
 #define ZONE_CONFIG_SAVE_MAX \
-    (ZONE_CONFIG_SAVE_HEAD + BRIDGE_ZONES_MAX * (4u + BRIDGE_ZONE_NAME_MAX - 1u))
+    (ZONE_CONFIG_SAVE_HEAD + BRIDGE_ZONES_MAX * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
 #define ZONE_CONFIG_CONTROLLER_LEN  14u
 #define ZONE_CONFIG_CONTROLLERS_LEN (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
 

@@ -5,6 +5,7 @@
 #include "bridge_internal.h"
 
 #include "messaging/exchange.h"
+#include "model/device.h"
 #include "model/device_slot.h"
 #include "model/system.h"
 #include "storage/kvs.h"
@@ -93,9 +94,17 @@ static void devices_check(void) {
     }
 }
 
+static void heard(const uint8_t ipv6[16]) {
+    const int slot = device_slot_find(ipv6 + 8);
+    if (slot >= 0) {
+        device_heard((uint8_t)slot, at_s);
+    }
+}
+
 void bridge_push_receive(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
     devices_check();
+    heard(ipv6);
     exchange_push_receive(ipv6, coap, len, bridge_seconds_get());
 }
 
@@ -173,6 +182,7 @@ bool bridge_clock_get(uint32_t now_ms, uint32_t *unix_s) {
 static bool uplink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms) {
     clock_at(now_ms);
     devices_check();
+    heard(ipv6);
 #if BRIDGE_COORDINATOR
     struct coap_msg m;
     if (!coap_parse(coap, len, &m)) {

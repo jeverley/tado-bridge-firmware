@@ -648,6 +648,29 @@ static void test_older_time(void) {
 #endif
 }
 
+/* When a device was last heard: any message of its own counts, and nothing of the time before a
+ * start is known. */
+static void test_heard(void) {
+    uint32_t ago = 7;
+    device(9, 0, false);
+    CHECK(!bridge_device_heard_get(9, &ago) && ago == 0);
+    make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2153, 0);
+    (void)up(9, ms);
+    CHECK(bridge_device_heard_get(9, &ago) && ago <= 1u);
+    ms += 5400000u;
+    bridge_poll(ms);
+    CHECK(bridge_device_heard_get(9, &ago) && ago >= 5400u && ago <= 5401u);
+    make(COAP_GET, "time", NULL, 0);
+    (void)up(9, ms);
+    CHECK(bridge_device_heard_get(9, &ago) && ago <= 1u);
+    CHECK(!bridge_device_heard_get(BRIDGE_DEVICES_MAX, &ago) && ago == 0);
+    device(9, 1, true); /* its slot is another's */
+    polls(1000);
+    CHECK(!bridge_device_heard_get(9, &ago));
+    bridge_boot();
+    CHECK(!bridge_device_heard_get(3, &ago));
+}
+
 /* The slot of a zone's owner goes to another device: nothing meant for the
  * old one reaches the new one, though it has not spoken yet. */
 static void test_reused_slot(void) {
@@ -1086,6 +1109,7 @@ int main(void) {
 #endif
     test_reset();
     test_older_time();
+    test_heard();
     test_reused_slot();
     return TEST_REPORT("test_bridge");
 }

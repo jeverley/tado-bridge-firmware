@@ -20,7 +20,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define STATUS_PAGE_LINE_MAX 160u /* the longest line, with its NUL */
+#define STATUS_PAGE_LINE_MAX 200u /* the longest line, with its NUL */
 
 /* The page's next line, with its newline, into out (STATUS_PAGE_LINE_MAX
  * bytes). *at starts as 0. Returns its length, 0 at the end. */
