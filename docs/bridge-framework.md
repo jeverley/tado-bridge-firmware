@@ -1,6 +1,6 @@
 # The bridge framework, for this firmware and an ESP32
 
-Design, 2026-12-22. Steps 1 to 4 are built: what the board provides and the calls below are in the code, and the files are in `bridge/` ("Steps"). The aim is one copy of the bridge framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `bridge.md`, `coordinator.md` and `schedules.md`; this note is only about where its files live and what a board gives it.
+Design, 2026-12-22. Steps 1 to 4 are built: what the board provides and the calls below are in the code, and the files are in `bridge/` ("Steps"). The aim is one copy of the bridge framework that both this firmware and a later ESP32 firmware build on. What the framework does is in `bridge.md`, `coordinator.md` and `schedules.md`, and how tado's app sets a home up in `tado-app-flows.md`; this note is only about where its files live and what a board gives it.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. Statements about our own code were read from the code on the day above.
 

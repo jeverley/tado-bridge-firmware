@@ -227,6 +227,8 @@ The repos answer whether that works. The handler for a push tests neither the se
 
 ## Zones and devices
 
+How the tado app does the same is in [`tado-app-flows.md`](tado-app-flows.md), with flow charts.
+
 Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall thermostat that drives the boiler**, not on hardware yet (`bridge/coordinator/zone_config.h`) **[V host]**. Two documents say who is in which zone, and every edit is an edit of these:
 
 | Document | Says |
@@ -277,7 +279,8 @@ flowchart LR
 - **A zone in which a wall thermostat drives the boiler** has that one for good, as in the app.
 - **The setting can be changed** with a wall thermostat and with a wireless receiver: the zone's document names it or not, and its own document has a record for the zone or not.
 - **If what drives the boiler drops out of its slot** and the owner did not remove it, it stays set, and the zones' documents go on naming it.
-- **One device drives the boiler** for the whole home here.
+- **One device drives the boiler** for the whole home here. In the tado app a home can have several, each with rooms of its own **[D]**. Proposed for here too, not built ([`tado-app-flows.md`](tado-app-flows.md), "Proposed, not built").
+- **At most 10 rooms can use one Zone Controller** in tado's homes, and a wall thermostat has places for 11 (`:81-82`) **[D]**. That is not checked here yet.
 
 ### A room temperature from outside
 
