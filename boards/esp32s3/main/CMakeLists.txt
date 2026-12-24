@@ -1,6 +1,6 @@
 set(ib01 ${CMAKE_CURRENT_LIST_DIR}/../../../src/board) # coord_sntp.[ch] alone, and button.[ch] beside it
 set(srcs main.c core.c model.c storage.c
-    network.c time_client.c status_socket.c setup_button.c
+    network.c time_client.c web_socket.c config_button.c
     ${ib01}/../button.c ${ib01}/coord_sntp.c)
 if(CONFIG_BRIDGE_NETWORK_EMULATOR)
     list(APPEND srcs network_emulator.c)

@@ -596,7 +596,7 @@ static void check_own_rooms(void) {
     }
 }
 
-#ifndef ZONE_RANDOM_MAIN /* setup_serve.c has its own */
+#ifndef ZONE_RANDOM_MAIN /* config_serve.c has its own */
 #define ZONE_RANDOM_MAIN main
 #endif
 int ZONE_RANDOM_MAIN(int argc, char **argv) {

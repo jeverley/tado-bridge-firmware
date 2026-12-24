@@ -35,7 +35,7 @@ flowchart LR
 | Each zone's devices and measuring device | `bridge_device_zone_set()`, `bridge_zone_measuring_set()` | What was seen | |
 | Each device's temperature offset | `bridge_device_offset_set()` | What was seen | A sensor's is taken as 0. A valve or thermostat is held back, and soon tells its own |
 
-- **A valid change is always saved** (fork owner, 2026-12-24), whatever is not known yet. A device that is held back goes on with what it has, and is told nothing until all is known. `bridge_device_needs_get()` says all that is missing for a device, and the status page shows it.
+- **A valid change is always saved** (fork owner, 2026-12-24), whatever is not known yet. A device that is held back goes on with what it has, and is told nothing until all is known. `bridge_device_needs_get()` says all that is missing for a device, and the config page shows it.
 - **A first value is taken once.** After that the setting stands, and nothing a device reports changes it. One thing goes above it: a thermostat in the zone that controls the heating.
 - **Taking over changes nothing by itself.** Devices keep the documents they have until the owner changes something.
 - **Settings name a device by its identifier,** not by its slot. If the device list loses a controller, the zones stay its own. The owner can wait for it, or set another or none.
@@ -253,7 +253,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 
 - **Few edits are refused:** those that are not valid, any before there is a network, the move of a device that has not said what it is, and those in "The bridge decides". What else is not known holds back the devices, not the edit.
 - **A wall thermostat that controls the heating** has a record for every zone it heats, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit of those zones reaches it, and its boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
-- **A wireless receiver is the same to the bridge as a wall thermostat that controls the heating** (fork owner, 2026-12-23): both switch the boiler when a zone calls for heat. It gets the same documents, as tanoclo gives it ("The wireless receiver"), but is in no zone and has no offset. **Not proven [I]:** no capture has a receiver's own. If it does not take them, it goes on with the old setup, and the boiler could stay on or a room get no heat. `bridge_device_is_due()` tells whether it has read all it was told, also after a restart, and the status page shows it. That it has read a change does not say that it acts on it. The first change in a home is tried with its owner there.
+- **A wireless receiver is the same to the bridge as a wall thermostat that controls the heating** (fork owner, 2026-12-23): both switch the boiler when a zone calls for heat. It gets the same documents, as tanoclo gives it ("The wireless receiver"), but is in no zone and has no offset. **Not proven [I]:** no capture has a receiver's own. If it does not take them, it goes on with the old setup, and the boiler could stay on or a room get no heat. `bridge_device_is_due()` tells whether it has read all it was told, also after a restart, and the config page shows it. That it has read a change does not say that it acts on it. The first change in a home is tried with its owner there.
 - **Each zone needs exactly one measuring device** (role bit 3). With none, the valves fall back to their own sensors, and no device moves the role by itself (`:1680-1685`, `:1819-1832`) **[D]**. The bridge chooses again when that device leaves.
 - **The device that measures stays the one that does** until it leaves or the owner chooses another. The cloud keeps it too when another device joins (`:1692-1695`) **[D]**. When it leaves, a wireless sensor takes over here, else a wall thermostat, else the first device. That is our choice, after freedo (`:1714-1722`), which calls the part about the sensor and the thermostat an inference. What the cloud does then was never captured (`:1709-1710`). A wireless sensor that joins is only a member, and its readings do nothing for the zone until it is chosen.
 - **Who gets a document:** every device of an edited zone from then on, its controller, and a device with none that is in a zone. All others keep hearing "unchanged".
@@ -410,15 +410,15 @@ The documents are not kept: they are made from this each time. A backup is this 
 | Opening pairing from an app | The bridge's button, later a local protocol |
 | Device firmware updates | None. A device needing one goes back to tado for it |
 | History, energy, geofencing, weather, notifications | Home Assistant |
-| Logs from afar | The status page shows the present state; the log itself needs the debug probe ("Logs and the status page" below) |
+| Logs from afar | The config page, or the status page beside a server, shows the present state; the log itself needs the debug probe ("Logs and the status page" below) |
 
 ## Logs and the status page
 
 **Today every log line goes to the debug probe and nowhere else**, in every image, with a server or without. `log_printf()` writes to a 1 KB buffer in RAM (RTT, `src/rtt.c`), which `tools/rtt.sh` reads through an ST-Link on the SWD pads (`build.md`). With no probe attached the buffer fills after about 2 minutes and new lines are dropped (`build.md`, "Start `tools/rtt.sh` before testing") **[V]**. Nothing is written to flash or sent over the network, and a power cut empties the buffer. So wherever this document says that the bridge logs something, an owner with no probe attached never sees it.
 
-What was **learned** is different: it is kept in the framework's store over restarts and updates ("Adopting a network"). The status page shows it.
+What was **learned** is different: it is kept in the framework's store over restarts and updates ("Adopting a network"). The status page shows it beside a server.
 
-**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with the model, unless built with `STATUS_PAGE=0` (`bridge/include/status_page.h`, `src/status/status_tcp.c`):
+**The status page, built 2026-12-22 [V host].** Plain text, read with a browser at `http://<the bridge's address>/` on the home network, in every image with a server and the model, unless built with `STATUS_PAGE=0` (`bridge/include/status_page.h`, `src/web/web_tcp.c`):
 
 ```mermaid
 flowchart LR
@@ -429,11 +429,12 @@ flowchart LR
 ```
 
 - **It shows the present state, not a history.** The facts are kept already, so nothing has to be collected and no log is stored. The text is made as it is sent.
-- **Contents:** the image and its uptime; whether zones can be configured, or why not; each zone's controller, and whether that one has more than 10; each controller's water temperature; for each device all that is missing before it can be told of a change; whether everything learned is saved, and how often the store was written; what is missing for running with no server; and for each device its kind, zone, offset and boiler interface, when it was last heard, whether it has not read a change yet, and which ones drive a boiler and the hot water.
+- **Contents:** the image and its uptime; whether everything learned is saved, and how often the store was written; what is missing for running with no server; and for each device its kind, zone, offset and boiler interface, when it was last heard, and which ones drive a boiler and the hot water.
+- **With no server the config page is in its place** (fork owner, 2026-12-24), which shows more once it is unlocked ([`config-page.md`](config-page.md)).
 - **Read only, and with no sign-in**, so it holds nothing private: no home number, serial, device address, key or room name. Devices are named by kind and number, zones by number.
 - **Crashes** stay on the debug probe.
 - **It gives way.** One connection at a time, 20 s at most, at the lowest priority: when all connections are in use, the server's, a local protocol's or the update's takes the page's.
-- **Memory.** About 68 B of RAM beside a server and 100 B with none.
+- **Memory.** About 68 B of RAM.
 
 ## The wireless receiver
 
@@ -510,6 +511,6 @@ Each stage that transmits something new needs a `fw-reviewer` verdict, and so do
 | C3 | When does a manual change end, once schedules exist? | **Decided: not the framework's** (fork owner, 2026-12-22). A target stays until something changes it; the functionality above may end it. Proposed as a setting for each room (`schedules.md`, S1) |
 | C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-22): a signed upload on the home network**, no button press; a new image is kept once `upload.py` has signed in to it; only images with no server take it |
 | C5 | How does the live home on channel 26 move over? | Open, and needed for H6e: recording there means running this firmware on channel 26 beside tado's cloud |
-| C6 | How does an owner without a debug probe see what the bridge knows? | **Decided (fork owner, 2026-12-22): a read-only status page** on the home network, with nothing private on it. The log itself stays on the probe |
+| C6 | How does an owner without a debug probe see what the bridge knows? | **Decided (fork owner, 2026-12-22): a read-only status page** on the home network, with nothing private on it. With no server the config page has replaced it (2026-12-24). The log itself stays on the probe |
 
 A later possibility, not planned: the same coordinator could take over while tado's cloud cannot be reached. It would need rules for handing the zones back.

@@ -58,7 +58,7 @@ The code is what an installer picks in the menu on the device (104210, steps 4 a
 
 The app shows a temperature if the server says that the home's hot water can have one, else on and off **[D]**. It needs a digital connection with hot water control **[I]**. For this bridge it comes later: on and off are enough to start with.
 
-## For the set-up page
+## For the config page
 
 1. Show what the device reports. If it reports nothing, or the owner wants to change it, ask "Is it connected to the boiler by OpenTherm?" (fork owner, 2026-12-24). The question is about the wires and not the boiler, as one that knows OpenTherm can also be switched by a relay.
 

@@ -1,5 +1,5 @@
 /* The update's TCP port (src/update_direct/coord_update_port.h), as
- * src/status/status_tcp.c does the page's: lwIP's callbacks only record what
+ * src/web/web_tcp.c does the page's: lwIP's callbacks only record what
  * happened, and the work is done in the net task's pass. */
 #include "coord_update_port.h"
 

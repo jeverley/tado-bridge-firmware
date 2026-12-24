@@ -8,6 +8,8 @@ int feed_main(void);
 #include "test_exchange.c"
 #undef main
 
+#include "config/config_home.h"
+#include "config_page.h"
 #include "coordinator/schedule.h"
 #include "coordinator/zone_config.h"
 #include "storage/schedule_store.h"
@@ -1749,26 +1751,42 @@ static bool circuit_is(uint8_t n) {
     return tlv_find(doc, doc_len, 0x6060, &v, &len) && len == 1u && *v == n;
 }
 
-/* The status page: the rooms' controllers, and what holds one of those back. */
+/* Whether what the config page is told of a room or a device has this in it. */
+static bool page_has(const char *list, unsigned id, const char *what) {
+    static char text[32768];
+    char        start[24];
+    unsigned    at = 0;
+    size_t      n  = 0, k;
+    while ((k = config_home_next(&at, text + n)) != 0) {
+        n += k;
+        CHECK(n + PAGE_PIECE_MAX < sizeof text);
+    }
+    snprintf(start, sizeof start, "{\"id\":%u,", id);
+    char *s = strstr(text, list);
+    s       = s ? strstr(s, start) : NULL;
+    if (s == NULL) {
+        return false;
+    }
+    *(strchr(s, '}') + 1) = '\0';
+    return strstr(s, what) != NULL;
+}
+#define ROOM_HAS(id, what)   page_has("\"rooms\":", id, what)
+#define DEVICE_HAS(id, what) page_has("\"devices\":", id, what)
+
+/* The config page: the rooms' controllers, and what holds one of those back. */
 static void test_page(void) {
-    static char text[16384];
     uint8_t     z = 0;
     start_two();
-    (void)page_text(text, sizeof text);
-    CHECK(strstr(text, "Drives the boiler: device 4, device 5\n"));
-    CHECK(strstr(text, "  zone 2: controller device 4\n")
-          && strstr(text, "  zone 3: controller device 5\n"));
-    CHECK(strstr(text, "  controller 4: highest water temperature 48 C\n"));
+    CHECK(ROOM_HAS(2, "\"controller\":4}") && ROOM_HAS(3, "\"controller\":5}"));
+    CHECK(DEVICE_HAS(4, "\"controls\":true") && DEVICE_HAS(5, "\"controls\":true"));
+    CHECK(DEVICE_HAS(4, "\"water_max\":48}"));
     LIVE(1, 2, 3, 4, 5, 6, 7);
     is_a(7, "BP1234567897");
     CHECK_EQ(zone_config_create("Study", 3, &z), ZONE_CONFIG_OK);
     leaves(4, false);
-    (void)page_text(text, sizeof text);
-    CHECK(z == 1 && strstr(text, "  zone 1: controller not known, to be set\n"));
-    CHECK(strstr(text, "may still switch the boiler") == NULL);
-    CHECK(strstr(text, "  zone 2: controller not in the network\n"));
-    CHECK(strstr(text, "  device 7: no change reaches it, "
-                       "missing: boiler interface, highest water temperature"));
+    CHECK(z == 1 && ROOM_HAS(1, "\"controller\":\"unknown\"}"));
+    CHECK(ROOM_HAS(2, "\"controller\":\"lost\"}"));
+    CHECK(DEVICE_HAS(7, "\"needs\":[\"interface\",\"water_max\""));
 }
 
 static void test_two_controllers(void) {
@@ -2019,10 +2037,8 @@ static void test_eleventh_room(void) {
             CHECK_EQ(controller_of(d), 14);
         }
     }
-    static char text[16384];
     CHECK_EQ(zone_config_check(), ZONE_CONFIG_OK);
-    (void)page_text(text, sizeof text);
-    CHECK(strstr(text, "  zone 11: controller device 14\n"));
+    CHECK(ROOM_HAS(11, "\"controller\":14}"));
     /* Its document has all of them, and the last is no different. */
     CHECK_EQ(zone_config_interface_set(14, 71), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_water_max_set(14, 50), ZONE_CONFIG_OK);
@@ -2093,7 +2109,6 @@ static void test_who_measures_next(void) {
  * is missing or it is lost. That is kept, the owner can hear before what follows, and the controller
  * hears of the next one later. */
 static void test_measuring_moves_out(void) {
-    static char text[16384];
     uint8_t     z = 0;
     for (unsigned lost = 0; lost < 2u; lost++) {
         start_receiver();
@@ -2115,8 +2130,7 @@ static void test_measuring_moves_out(void) {
         }
         zone_config_poll(200000);
         CHECK(bridge_device_is_due(4));
-        (void)page_text(text, sizeof text);
-        CHECK(strstr(text, "; has not read the change yet\n"));
+        CHECK(DEVICE_HAS(4, "\"due\":true"));
         number(4, 0x03, "h/7/hvac/codes", 0x015D, 112);
         CHECK_EQ(zone_config_water_max_set(4, 50), ZONE_CONFIG_OK);
         CHECK_EQ(zone_config_device_needs_get(4), 0);
@@ -2134,7 +2148,6 @@ static void test_measuring_moves_out(void) {
 /* A controller that cannot be told takes no other change with it: each is kept, the page says that
  * it has not read it and what is missing, and once that is known it is told. */
 static void test_kept_for_later(void) {
-    static char text[16384];
     uint8_t     hot = 0;
     start_receiver();
     LIVE(1, 2, 3, 4, 5, 6);
@@ -2150,12 +2163,10 @@ static void test_kept_for_later(void) {
     CHECK(zone_config_hot_water_get(&hot) && hot == BRIDGE_DEVICE_NONE);
     CHECK_EQ(zone_config_device_set(3, 3), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_check(), ZONE_CONFIG_OK);
-    (void)page_text(text, sizeof text);
-    CHECK(strstr(text, "  4: wireless receiver, no zone, no offset, not heard since the bridge started;"
-                       " has not read the change yet\n"));
-    CHECK(strstr(text, "  device 4: no change reaches it, "
-                       "missing: boiler interface, highest water temperature\n"));
-    CHECK(strstr(text, "  zone 3: controller device 6\n"));
+    CHECK(DEVICE_HAS(4, "\"kind\":\"receiver\"") && DEVICE_HAS(4, "\"due\":true"));
+    CHECK(!DEVICE_HAS(4, "\"room\"") && !DEVICE_HAS(4, "\"offset\"") && !DEVICE_HAS(4, "\"heard_s\""));
+    CHECK(DEVICE_HAS(4, "\"needs\":[\"interface\",\"water_max\"]"));
+    CHECK(ROOM_HAS(3, "\"controller\":6}"));
     restart();
     CHECK(controller_of(2) == BRIDGE_DEVICE_NONE && controller_of(3) == 6);
     CHECK(bridge_device_is_due(4));
@@ -2180,16 +2191,12 @@ static void test_kept_for_later(void) {
     CHECK_EQ(bridge_zone_get(2)->measuring, 6);
 }
 
-/* Everything that can be missing at once still fits its line. */
-static void test_page_longest(void) {
-    static char text[16384];
+/* All that is missing is named, and not only the first of it. */
+static void test_all_needs(void) {
     start_receiver();
     LIVE(1, 2, 3, 4, 5, 20);
     is_a(20, "BP1234567820");
-    (void)page_text(text, sizeof text);
-    CHECK(strstr(text, "  device 20: no change reaches it, "
-                       "missing: boiler interface, highest water temperature"));
-    CHECK(strstr(text, "a zone's controller"));
+    CHECK(DEVICE_HAS(20, "\"needs\":[\"interface\",\"water_max\"") && DEVICE_HAS(20, "\"controller\""));
 }
 
 /* A room set up here with no controller there gets the first that comes, and what it has then
@@ -3708,7 +3715,7 @@ int ZONE_CONFIG_MAIN(void) {
     test_too_many_thermostats();
     test_measuring_moves_out();
     test_kept_for_later();
-    test_page_longest();
+    test_all_needs();
     test_links_of_reset();
     test_slot_is_anothers();
     test_hot_circuit();

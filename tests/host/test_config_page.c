@@ -1,9 +1,9 @@
-/* Host test for the set-up page (bridge/include/setup_page.h): who gets in, what a request must
+/* Host test for the config page (bridge/include/config_page.h): who gets in, what a request must
  * have, and the list of a made-up home. */
 #include "bridge.h"
-#include "setup/setup_lock.h"
-#include "setup_page.h"
-#include "status_page.h"
+#include "bridge_manage.h"
+#include "config/config_lock.h"
+#include "config_page.h"
 
 #include "test.h"
 
@@ -26,17 +26,38 @@ void board_random_get(uint8_t *out, size_t n) {
     }
     x++;
 }
-size_t status_page_next(unsigned *at, char *out) {
-    return *at == 3u ? 0 : (size_t)snprintf(out, STATUS_PAGE_LINE_MAX, "line %u\n", (*at)++);
+static unsigned schedules;
+static bool     has_rule, has_time, saved;
+void bridge_info_get(struct bridge_info *out) {
+    *out = (struct bridge_info){.up_s = 90061, .server = "with no server"};
+    memcpy(out->build, "abc1234", sizeof out->build);
 }
-const char *status_page_header(const struct status_page_request *r) {
-    return r->other ? "HTTP/1.1 404\r\n\r\n" : "HTTP/1.1 200\r\n\r\n";
+unsigned bridge_schedule_count_get(void) {
+    return schedules;
+}
+enum bridge_rc bridge_time_zone_get(char out[BRIDGE_TIME_ZONE_MAX]) {
+    out[0] = '\0';
+    return has_rule ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+}
+bool bridge_time_is_known(void) {
+    return has_time;
+}
+bool bridge_is_saved(void) {
+    return saved;
 }
 enum bridge_rc bridge_zones_check(void) {
     return BRIDGE_OK;
 }
 const struct bridge_zone *bridge_zone_slot_get(size_t i) {
     return i < BRIDGE_ZONES_MAX ? &zones[i] : NULL;
+}
+const struct bridge_zone *bridge_zone_get(uint8_t zone) {
+    for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        if (zone != 0 && zones[i].used && zones[i].zone == zone) {
+            return &zones[i];
+        }
+    }
+    return NULL;
 }
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
     *dev = controller;
@@ -146,104 +167,104 @@ enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
 
 /* --- The lock --------------------------------------------------------------------- */
 static uint32_t now = UINT32_MAX - 1000000u; /* the clock wraps in between */
-static uint8_t  one[SETUP_KEY_LEN], two[SETUP_KEY_LEN];
+static uint8_t  one[LOCK_KEY_LEN], two[LOCK_KEY_LEN];
 
 static void pass(uint32_t ms) {
     for (; ms > 1000u; ms -= 1000u) {
         now += 1000u;
-        setup_lock_poll(now);
+        config_lock_poll(now);
     }
     now += ms;
-    setup_lock_poll(now);
+    config_lock_poll(now);
 }
 
 static void unlock(void) {
-    pass(2u * SETUP_LOCK_UNLOCKED_MS);
-    CHECK_EQ(setup_lock_ask(now, one), SETUP_WAITING);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_WAITING);
-    setup_lock_press(now);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_UNLOCKED);
+    pass(2u * LOCK_UNLOCKED_MS);
+    CHECK_EQ(config_lock_ask(now, one), LOCK_WAITING);
+    CHECK_EQ(config_lock_get(now, one), LOCK_WAITING);
+    config_lock_press(now);
+    CHECK_EQ(config_lock_get(now, one), LOCK_UNLOCKED);
 }
 
 static void test_lock(void) {
-    static const uint8_t ZERO[SETUP_KEY_LEN];
+    static const uint8_t ZERO[LOCK_KEY_LEN];
     /* Locked at first, also for the key that nobody got. */
-    CHECK_EQ(setup_lock_get(now, ZERO), SETUP_LOCKED);
-    setup_lock_press(now); /* nobody waits */
-    CHECK_EQ(setup_lock_get(now, ZERO), SETUP_LOCKED);
+    CHECK_EQ(config_lock_get(now, ZERO), LOCK_LOCKED);
+    config_lock_press(now); /* nobody waits */
+    CHECK_EQ(config_lock_get(now, ZERO), LOCK_LOCKED);
 
     unlock();
-    for (unsigned i = 0; i < SETUP_KEY_LEN; i++) { /* the whole key counts */
+    for (unsigned i = 0; i < LOCK_KEY_LEN; i++) { /* the whole key counts */
         memcpy(two, one, sizeof two);
         two[i] ^= 1u;
-        CHECK_EQ(setup_lock_get(now, two), SETUP_LOCKED);
-        setup_lock_close(now, two);
+        CHECK_EQ(config_lock_get(now, two), LOCK_LOCKED);
+        config_lock_close(now, two);
     }
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_IN_USE);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_UNLOCKED);
-    setup_lock_close(now, one);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_LOCKED);
-    CHECK_EQ(setup_lock_get(now, ZERO), SETUP_LOCKED);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_WAITING); /* at once */
+    CHECK_EQ(config_lock_ask(now, two), LOCK_IN_USE);
+    CHECK_EQ(config_lock_get(now, one), LOCK_UNLOCKED);
+    config_lock_close(now, one);
+    CHECK_EQ(config_lock_get(now, one), LOCK_LOCKED);
+    CHECK_EQ(config_lock_get(now, ZERO), LOCK_LOCKED);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_WAITING); /* at once */
     CHECK(memcmp(one, two, sizeof one) != 0);
-    setup_lock_close(now, two); /* gave up, and cannot wait again at once */
-    setup_lock_press(now);
-    CHECK_EQ(setup_lock_get(now, two), SETUP_LOCKED);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_REST);
-    pass(SETUP_LOCK_REST_MS);
+    config_lock_close(now, two); /* gave up, and cannot wait again at once */
+    config_lock_press(now);
+    CHECK_EQ(config_lock_get(now, two), LOCK_LOCKED);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_REST);
+    pass(LOCK_REST_MS);
 }
 
 static void test_lock_ends(void) {
     /* 10 minutes without a change. */
     unlock();
-    pass(SETUP_LOCK_IDLE_MS - 1u);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_UNLOCKED);
-    setup_lock_changed(now);
-    pass(SETUP_LOCK_IDLE_MS - 1u);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_UNLOCKED);
+    pass(LOCK_IDLE_MS - 1u);
+    CHECK_EQ(config_lock_get(now, one), LOCK_UNLOCKED);
+    config_lock_changed(now);
+    pass(LOCK_IDLE_MS - 1u);
+    CHECK_EQ(config_lock_get(now, one), LOCK_UNLOCKED);
     pass(1);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_LOCKED);
+    CHECK_EQ(config_lock_get(now, one), LOCK_LOCKED);
     /* An hour, whatever is changed. */
     unlock();
     for (unsigned i = 0; i < 59u; i++) {
         pass(60000u);
-        setup_lock_changed(now);
-        CHECK_EQ(setup_lock_get(now, one), SETUP_UNLOCKED);
+        config_lock_changed(now);
+        CHECK_EQ(config_lock_get(now, one), LOCK_UNLOCKED);
     }
     pass(60000u);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_LOCKED);
+    CHECK_EQ(config_lock_get(now, one), LOCK_LOCKED);
 }
 
 /* No press meant for one browser lets another in. */
 static void test_lock_rests(void) {
-    pass(SETUP_LOCK_REST_MS);
+    pass(LOCK_REST_MS);
     /* Nobody pressed. */
-    CHECK_EQ(setup_lock_ask(now, one), SETUP_WAITING);
-    pass(SETUP_LOCK_WAIT_MS - 1u);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_WAITING);
+    CHECK_EQ(config_lock_ask(now, one), LOCK_WAITING);
+    pass(LOCK_WAIT_MS - 1u);
+    CHECK_EQ(config_lock_get(now, one), LOCK_WAITING);
     pass(1);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_LOCKED);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_REST);
-    setup_lock_press(now); /* too late */
-    CHECK_EQ(setup_lock_get(now, one), SETUP_LOCKED);
-    pass(SETUP_LOCK_REST_MS);
+    CHECK_EQ(config_lock_get(now, one), LOCK_LOCKED);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_REST);
+    config_lock_press(now); /* too late */
+    CHECK_EQ(config_lock_get(now, one), LOCK_LOCKED);
+    pass(LOCK_REST_MS);
 
     /* A second one asks, and then asks again. */
-    CHECK_EQ(setup_lock_ask(now, one), SETUP_WAITING);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_CLASH);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_CLASH);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_REST);
-    CHECK(!setup_lock_is_waiting());
-    setup_lock_press(now);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_CLASH);
-    setup_lock_close(now, one); /* does not end the rest */
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_REST);
-    pass(SETUP_LOCK_REST_MS - 1u);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_REST);
+    CHECK_EQ(config_lock_ask(now, one), LOCK_WAITING);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_CLASH);
+    CHECK_EQ(config_lock_get(now, one), LOCK_CLASH);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_REST);
+    CHECK(!config_lock_is_waiting());
+    config_lock_press(now);
+    CHECK_EQ(config_lock_get(now, one), LOCK_CLASH);
+    config_lock_close(now, one); /* does not end the rest */
+    CHECK_EQ(config_lock_ask(now, two), LOCK_REST);
+    pass(LOCK_REST_MS - 1u);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_REST);
     pass(1);
-    CHECK_EQ(setup_lock_get(now, one), SETUP_LOCKED);
-    CHECK_EQ(setup_lock_ask(now, two), SETUP_WAITING);
-    setup_lock_close(now, two);
+    CHECK_EQ(config_lock_get(now, one), LOCK_LOCKED);
+    CHECK_EQ(config_lock_ask(now, two), LOCK_WAITING);
+    config_lock_close(now, two);
 }
 
 /* --- Requests ------------------------------------------------------------------------ */
@@ -251,21 +272,21 @@ static char answer[65536];
 
 /* Taken in one by one byte or whole, as `step`. */
 static const char *ask_in(const char *text, size_t step) {
-    struct setup_page_request r = {0};
+    struct config_page_request r = {0};
     const size_t              n = strlen(text);
     bool                      done = false;
     for (size_t i = 0; i < n; i += step) {
         CHECK(!done);
-        done = setup_page_input(&r, (const uint8_t *)text + i, n - i < step ? n - i : step);
+        done = config_page_input(&r, (const uint8_t *)text + i, n - i < step ? n - i : step);
     }
     CHECK(done && made[0] == '\0');
     unsigned at = 0;
     size_t   len = 0, k;
-    char     piece[SETUP_PAGE_PIECE_MAX], again[SETUP_PAGE_PIECE_MAX];
+    char     piece[PAGE_PIECE_MAX], again[PAGE_PIECE_MAX];
     do {
         unsigned same = at;
-        k             = setup_page_next(&r, &same, again);
-        CHECK_EQ(setup_page_next(&r, &at, piece), k); /* what is sent again is the same */
+        k             = config_page_next(&r, &same, again);
+        CHECK_EQ(config_page_next(&r, &at, piece), k); /* what is sent again is the same */
         CHECK(same == at && k < sizeof piece - 1u && (k == 0 || memcmp(piece, again, k) == 0));
         memcpy(answer + len, piece, k);
         len += k;
@@ -278,7 +299,7 @@ static const char *ask(const char *what, const char *host, const char *key) {
     snprintf(text,
              sizeof text,
              "%s HTTP/1.1\r\nHost: %s\r\nUser-Agent: a browser with a very long name, longer than a "
-             "line that is kept 0123456789\r\nX-Setup-Key: %s\r\nAccept: */*\r\n\r\n",
+             "line that is kept 0123456789\r\nX-Config-Key: %s\r\nAccept: */*\r\n\r\n",
              what,
              host,
              key);
@@ -290,9 +311,9 @@ static bool has(const char *s) {
 }
 static void step(uint32_t ms) {
     for (; ms > 1000u; ms -= 1000u) {
-        setup_page_poll(now += 1000u);
+        config_page_poll(now += 1000u);
     }
-    setup_page_poll(now += ms);
+    config_page_poll(now += ms);
 }
 static void key_take(char key[33]) {
     const char *k = strstr(answer, "\"key\":\"");
@@ -301,21 +322,20 @@ static void key_take(char key[33]) {
     key[32] = '\0';
 }
 
+#define NOT_THERE "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 static void test_requests(void) {
     char key[33], other[33];
-    step(SETUP_LOCK_REST_MS);
-    CHECK(strcmp(ask_in("GET / HTTP/1.1\r\nHost: bridge.example\r\n\r\n", 7),
-                 "HTTP/1.1 200\r\n\r\nline 0\nline 1\nline 2\n") == 0);
-    const char *page = strstr(ask_in("GET /setup HTTP/1.1\r\nHost: bridge.example\r\n\r\n", 9), "\r\n\r\n");
-    FILE       *f    = fopen("../../bridge/setup/setup.html", "rb");
+    step(LOCK_REST_MS);
+    const char *page = strstr(ask_in("GET / HTTP/1.1\r\nHost: bridge.example\r\n\r\n", 9), "\r\n\r\n");
+    FILE       *f    = fopen("../../bridge/config/config.html", "rb");
     static char html[65536];
     CHECK(page != NULL && f != NULL && has("200 OK") && has("frame-ancestors 'none'"));
     html[fread(html, 1, sizeof html - 1u, f)] = '\0';
     fclose(f);
     CHECK(strlen(html) > 1000u && strcmp(page + 4, html) == 0);
-    CHECK(strcmp(ask_in("GET /setups HTTP/1.1\r\n\r\n", 100), "HTTP/1.1 404\r\n\r\n") == 0);
-    CHECK(strcmp(ask_in("OPTIONS /api/home HTTP/1.1\r\n\r\n", 3), "HTTP/1.1 404\r\n\r\n") == 0);
-    CHECK(strcmp(ask_in("GET /api/home?a HTTP/1.1\r\n\r\n", 3), "HTTP/1.1 404\r\n\r\n") == 0);
+    CHECK(strcmp(ask_in("GET /setup HTTP/1.1\r\n\r\n", 100), NOT_THERE) == 0);
+    CHECK(strcmp(ask_in("OPTIONS /api/home HTTP/1.1\r\n\r\n", 3), NOT_THERE) == 0);
+    CHECK(strcmp(ask_in("GET /api/home?a HTTP/1.1\r\n\r\n", 3), NOT_THERE) == 0);
 
     /* Only by its own address, and with the header that no other website can send. */
     static const char *const HOSTS[] = {"evil.example", "192.168.1", "192.168.1.256", "1.2.3.4.5", "1.2.3.4.example",
@@ -326,13 +346,13 @@ static void test_requests(void) {
     }
     static const char *const BAD[] = {
         "POST /api/unlock HTTP/1.1\r\nHost: " HOST "\r\n\r\n",
-        "POST /api/unlock HTTP/1.1\r\nX-Setup-Key: none\r\n\r\n",
-        "POST /api/unlock HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: \r\n\r\n",
-        "POST /api/unlock HTTP/1.1\r\nHost: evil.example\r\nHost: " HOST "\r\nX-Setup-Key: none\r\n\r\n",
-        "POST /api/unlock HTTP/1.1\r\nHost: " HOST "\r\nHost: evil.example\r\nX-Setup-Key: none\r\n\r\n",
-        "GET /api/home HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: none\r\n\r\n",
-        "GET /api/home HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: 00\r\n\r\n",
-        "GET /api/home HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: 000000000000000000000000000000000\r\n\r\n",
+        "POST /api/unlock HTTP/1.1\r\nX-Config-Key: none\r\n\r\n",
+        "POST /api/unlock HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: \r\n\r\n",
+        "POST /api/unlock HTTP/1.1\r\nHost: evil.example\r\nHost: " HOST "\r\nX-Config-Key: none\r\n\r\n",
+        "POST /api/unlock HTTP/1.1\r\nHost: " HOST "\r\nHost: evil.example\r\nX-Config-Key: none\r\n\r\n",
+        "GET /api/home HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: none\r\n\r\n",
+        "GET /api/home HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: 00\r\n\r\n",
+        "GET /api/home HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: 000000000000000000000000000000000\r\n\r\n",
     };
     for (unsigned i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
         ask_in(BAD[i], 5);
@@ -340,7 +360,7 @@ static void test_requests(void) {
     }
 
     /* A press from before it asked does not count. */
-    setup_page_press();
+    config_page_press();
     ask("POST /api/unlock", HOST, "none");
     CHECK(has("200 OK") && has("{\"state\":\"waiting\",\"key\":\""));
     key_take(key);
@@ -352,14 +372,14 @@ static void test_requests(void) {
     /* The light, two flashes in 2 s. */
     unsigned lit = 0, starts = 0;
     for (uint32_t t = 0; t < 2000u; t++) {
-        lit += setup_page_light_is_on(t);
-        starts += setup_page_light_is_on(t) && !setup_page_light_is_on(t + 1999u);
+        lit += config_page_light_is_on(t);
+        starts += config_page_light_is_on(t) && !config_page_light_is_on(t + 1999u);
     }
     CHECK(lit == 400u && starts == 2u);
 
-    setup_page_press();
+    config_page_press();
     step(10);
-    CHECK(!setup_page_light_is_on(0));
+    CHECK(!config_page_light_is_on(0));
     ask("GET /api/unlock", HOST, key);
     CHECK(has("{\"state\":\"unlocked\"}"));
     ask("GET /api/home", HOST, key);
@@ -383,12 +403,12 @@ static void test_requests(void) {
     key_take(key);
     ask("POST /api/unlock", HOST, "none");
     CHECK(has("409") && has("clash") && !has("key"));
-    CHECK(!setup_page_light_is_on(0));
+    CHECK(!config_page_light_is_on(0));
     ask("GET /api/unlock", HOST, key);
     CHECK(has("clash"));
     ask("POST /api/unlock", HOST, "none");
     CHECK(has("409") && has("rest"));
-    step(SETUP_LOCK_REST_MS);
+    step(LOCK_REST_MS);
 }
 
 /* --- The home ---------------------------------------------------------------------------- */
@@ -397,7 +417,7 @@ static const char *home(void) {
     char key[33];
     ask("POST /api/unlock", HOST, "none");
     key_take(key);
-    setup_page_press();
+    config_page_press();
     step(10);
     ask("GET /api/home", HOST, key);
     const char *s = strstr(answer, "\r\n\r\n");
@@ -462,6 +482,31 @@ static void test_home(void) {
     CHECK(strstr(home(), "\"controller\":\"lost\"") != NULL);
 }
 
+/* How the bridge is doing, for anyone: no key, and no device's serial or room's name. */
+static const char *status(void) {
+    const char *s = strstr(ask_in("GET /api/status HTTP/1.1\r\n\r\n", 5), "\r\n\r\n");
+    CHECK(s != NULL && has("200 OK"));
+    return s != NULL ? s + 4 : "";
+}
+static void test_status(void) {
+    memset(present, 0, sizeof present);
+    needs = 0;
+    CHECK(strcmp(status(), "{\"firmware\":\"abc1234\",\"up_s\":90061,\"devices\":0,\"incomplete\":0,"
+                           "\"due\":0,\"schedules\":\"none\",\"saved\":false}\n") == 0);
+    /* In a room, a receiver, in no room, and one that has a change to read. */
+    present[5] = present[6] = present[7] = present[63] = true;
+    devices[7]  = (struct bridge_device){.kind = BRIDGE_KIND_VALVE};
+    devices[63] = (struct bridge_device){.zone = 9, .kind = BRIDGE_KIND_WALL};
+    saved = has_rule = true;
+    schedules        = 2;
+    CHECK(strstr(status(), "\"devices\":4,\"incomplete\":1,\"due\":1,\"schedules\":\"no_time\",\"saved\":true}"));
+    has_rule = false;
+    CHECK(strstr(status(), "\"no_time_zone\""));
+    has_rule = has_time = true;
+    needs               = BRIDGE_DEVICE_NEEDS_REPORTS;
+    CHECK(strstr(status(), "\"incomplete\":4,\"due\":1,\"schedules\":\"running\""));
+}
+
 /* A full home with the longest of everything: no piece is cut short, which ask_in() checks. */
 static void test_full(void) {
     told          = true;
@@ -490,7 +535,7 @@ static void test_full(void) {
 static char change_key[33];
 static const char *change_len(const char *text, size_t n) {
     char all[600];
-    snprintf(all, sizeof all, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: %s\r\n"
+    snprintf(all, sizeof all, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\n"
              "Content-Length: %zu\r\n\r\n%s", change_key, n, text);
     made[0] = '\0';
     ask_in(all, 11);
@@ -549,7 +594,7 @@ static void test_changes(void) {
     ask("POST /api/unlock", HOST, "none");
     key_take(change_key);
     CHECK(change("hot_water_device\nnone")[0] == '\0' && has("403")); /* only waiting */
-    setup_page_press();
+    config_page_press();
     step(10);
     for (unsigned i = 0; i < sizeof GOOD / sizeof GOOD[0]; i++) {
         CHECK(strcmp(change(GOOD[i].text), GOOD[i].made) == 0);
@@ -588,17 +633,17 @@ static void test_changes(void) {
 
     /* Only a change that was made keeps the page unlocked. */
     says = BRIDGE_INVALID;
-    step(SETUP_LOCK_IDLE_MS - 20u);
+    step(LOCK_IDLE_MS - 20u);
     change("hot_water_device\nnone");
     says = BRIDGE_OK;
     step(30);
     CHECK(change("hot_water_device\nnone")[0] == '\0' && has("403") && has("locked"));
     ask("POST /api/unlock", HOST, "none");
     key_take(change_key);
-    setup_page_press();
-    step(SETUP_LOCK_IDLE_MS - 20u);
+    config_page_press();
+    step(LOCK_IDLE_MS - 20u);
     CHECK(change("hot_water_device\nnone")[0] != '\0');
-    step(SETUP_LOCK_IDLE_MS - 20u);
+    step(LOCK_IDLE_MS - 20u);
     CHECK(change("hot_water_device\nnone")[0] != '\0');
 
     /* Its length must be there, right and not too long. */
@@ -608,18 +653,18 @@ static void test_changes(void) {
                                           "Content-Length: 22\r\nContent-Length: 96\r\n",
                                           "Content-Length: -1\r\n"};
     for (unsigned i = 0; i < sizeof LENGTHS / sizeof LENGTHS[0]; i++) {
-        snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: %s\r\n%s\r\n",
+        snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\n%s\r\n",
                  change_key, LENGTHS[i]);
         ask_in(head, 9);
         CHECK(has("409") && has("not_a_change"));
     }
-    struct setup_page_request r = {0};
-    snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: %s\r\n"
+    struct config_page_request r = {0};
+    snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\n"
              "Content-Length: 24\r\n\r\nhot_water_device\nnone%cxx", change_key, 0);
     unsigned at = 0;
-    CHECK(setup_page_input(&r, (const uint8_t *)head, strlen(head) + 3u));
+    CHECK(config_page_input(&r, (const uint8_t *)head, strlen(head) + 3u));
     made[0] = '\0';
-    CHECK(setup_page_next(&r, &at, answer) != 0 && made[0] == '\0');
+    CHECK(config_page_next(&r, &at, answer) != 0 && made[0] == '\0');
     ask("POST /api/lock", HOST, change_key);
 }
 
@@ -629,7 +674,8 @@ int main(void) {
     test_lock_rests();
     test_requests();
     test_home();
+    test_status();
     test_full();
     test_changes();
-    return TEST_REPORT("test_setup_page");
+    return TEST_REPORT("test_config_page");
 }

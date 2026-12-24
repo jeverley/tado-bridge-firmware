@@ -423,21 +423,20 @@ else()
     message(FATAL_ERROR "BRIDGE_MODEL '${BRIDGE_MODEL}' must be ON or OFF (1 or 0)")
 endif()
 # The status page shows the model on port 80. It comes with the model;
-# `make STATUS_PAGE=0` leaves it out.
-set(STATUS_PAGE ${BRIDGE_MODEL_DEF} CACHE STRING "The status page on port 80 (0 or 1)")
+# `make STATUS_PAGE=0` leaves it out. With no server the config page is there.
+if(SERVER_MODE_NONE_DEF)
+    set(STATUS_PAGE 0 CACHE STRING "The status page on port 80 (0 or 1)")
+else()
+    set(STATUS_PAGE ${BRIDGE_MODEL_DEF} CACHE STRING "The status page on port 80 (0 or 1)")
+endif()
 if(NOT STATUS_PAGE MATCHES "^[01]$")
     message(FATAL_ERROR "STATUS_PAGE '${STATUS_PAGE}' must be 0 or 1")
 endif()
 if(STATUS_PAGE AND NOT BRIDGE_MODEL_DEF)
     message(FATAL_ERROR "STATUS_PAGE=1 needs BRIDGE_MODEL=1: the page shows the model")
 endif()
-# Setting up the rooms in a browser (docs/setup-page.md), on the same port.
-set(SETUP_PAGE 0 CACHE STRING "Setting up the rooms in a browser (0 or 1)")
-if(NOT SETUP_PAGE MATCHES "^[01]$")
-    message(FATAL_ERROR "SETUP_PAGE '${SETUP_PAGE}' must be 0 or 1")
-endif()
-if(SETUP_PAGE AND NOT (STATUS_PAGE AND SERVER_MODE_NONE_DEF))
-    message(FATAL_ERROR "SETUP_PAGE=1 needs SERVER_MODE=none and STATUS_PAGE=1")
+if(STATUS_PAGE AND SERVER_MODE_NONE_DEF)
+    message(FATAL_ERROR "STATUS_PAGE=1 needs a server: with none the config page is in its place")
 endif()
 if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_MODEL_DEF)
     message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_MODEL=1")
@@ -720,23 +719,25 @@ if(BRIDGE_MODEL_DEF)
         target_sources(${BINARY} PRIVATE ../src/board/no_protocol.c)
     endif()
 endif()
-# The status page's text, and its port on this board.
+# The page on port 80, and that port on this board.
 if(STATUS_PAGE)
     target_sources(${BINARY} PRIVATE
         ../bridge/status/status_page.c
-        ../src/status/status_tcp.c
+        ../src/web/web_tcp.c
     )
 endif()
-if(SETUP_PAGE)
+if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
-        ../bridge/setup/setup_change.c
-        ../bridge/setup/setup_home.c
-        ../bridge/setup/setup_html.S
-        ../bridge/setup/setup_lock.c
-        ../bridge/setup/setup_page.c
+        ../src/web/web_tcp.c
+        ../bridge/config/config_change.c
+        ../bridge/config/config_home.c
+        ../bridge/config/config_html.S
+        ../bridge/config/config_lock.c
+        ../bridge/config/config_page.c
+        ../bridge/config/config_status.c
     )
-    set_source_files_properties(../bridge/setup/setup_html.S PROPERTIES OBJECT_DEPENDS
-        ${CMAKE_CURRENT_LIST_DIR}/../bridge/setup/setup.html)
+    set_source_files_properties(../bridge/config/config_html.S PROPERTIES OBJECT_DEPENDS
+        ${CMAKE_CURRENT_LIST_DIR}/../bridge/config/config.html)
 endif()
 
 # HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE
@@ -846,7 +847,6 @@ target_compile_definitions(${BINARY} PRIVATE
     HOMEKIT=${HOMEKIT_DEF}
     BRIDGE_MODEL=${BRIDGE_MODEL_DEF}
     STATUS_PAGE=${STATUS_PAGE}
-    SETUP_PAGE=${SETUP_PAGE}
     BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
     BRIDGE_SEND=${BRIDGE_SEND}
     MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"

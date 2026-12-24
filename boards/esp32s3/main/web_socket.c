@@ -1,8 +1,8 @@
-/* The status page and the set-up page on port 80 (bridge/include/setup_page.h). They are served by
- * the bridge's task, which alone may read the framework, so no call here waits. One client at a
- * time, as on the IB01 (src/status/status_tcp.c); the next one waits in line. */
+/* The config page on port 80 (bridge/include/config_page.h). It is served by the bridge's task,
+ * which alone may read the framework, so no call here waits. One client at a time, as on the IB01
+ * (src/web/web_tcp.c); the next one waits in line. */
+#include "config_page.h"
 #include "network.h"
-#include "setup_page.h"
 
 #include "esp_log.h"
 #include "lwip/sockets.h"
@@ -10,23 +10,23 @@
 #include <errno.h>
 #include <string.h>
 
-#define TAG        "status"
+#define TAG        "web"
 #define PORT       80u
 #define PAGE_MS    20000u /* for the request and the whole answer */
 #define PAGE_CHUNK 400u
 #define AGAIN_MS   10000u /* until the port is tried again */
-_Static_assert(PAGE_CHUNK >= SETUP_PAGE_PIECE_MAX, "a piece always fits");
+_Static_assert(PAGE_CHUNK >= PAGE_PIECE_MAX, "a piece always fits");
 
 static int listener = -1;
 
 static struct {
-    int                       s; /* -1: no client */
-    struct setup_page_request req;
-    unsigned                  at; /* the next piece */
-    uint32_t                  since_ms;
-    size_t                    n, sent; /* of b */
-    char                      b[PAGE_CHUNK];
-    bool                      heard, asked, end;
+    int                        s; /* -1: no client */
+    struct config_page_request req;
+    unsigned                   at; /* the next piece */
+    uint32_t                   since_ms;
+    size_t                     n, sent; /* of b */
+    char                       b[PAGE_CHUNK];
+    bool                       heard, asked, end;
 } page = {.s = -1};
 
 static bool would_wait(void) {
@@ -52,7 +52,7 @@ static void open_port(uint32_t now_ms) {
         listener = s;
         return;
     }
-    ESP_LOGW(TAG, "port %u not opened: no status page yet", PORT);
+    ESP_LOGW(TAG, "port %u not opened: no config page yet", PORT);
     if (s >= 0) {
         close(s);
     }
@@ -75,14 +75,14 @@ static bool receive(void) {
         return page.asked; /* it may close its side once it asked */
     }
     page.heard = true;
-    page.asked = page.asked || setup_page_input(&page.req, b, (size_t)n);
+    page.asked = page.asked || config_page_input(&page.req, b, (size_t)n);
     return true;
 }
 
 static void fill(void) {
     page.n = page.sent = 0;
-    while (!page.end && sizeof page.b - page.n >= SETUP_PAGE_PIECE_MAX) {
-        const size_t k = setup_page_next(&page.req, &page.at, page.b + page.n);
+    while (!page.end && sizeof page.b - page.n >= PAGE_PIECE_MAX) {
+        const size_t k = config_page_next(&page.req, &page.at, page.b + page.n);
         page.n += k;
         page.end = k == 0;
     }
@@ -107,7 +107,7 @@ static bool send_some(void) {
     return true;
 }
 
-void status_socket_poll(uint32_t now_ms) {
+void web_socket_poll(uint32_t now_ms) {
     if (listener < 0) {
         open_port(now_ms);
         return;

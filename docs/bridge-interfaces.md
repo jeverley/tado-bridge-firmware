@@ -7,7 +7,7 @@
 Pairing, updates and a restart are not a server's business alone. HomeKit, Matter or the bridge with no server can want them too. So they move into the bridge framework, and the framework is in every image, with only the parts that the image needs.
 
 - **One core in every image.** It relays messages and manages the bridge: the pairing window, new devices, updates, versions, restart.
-- **Three parts to add:** the model, the coordinator and the status page.
+- **Three parts to add:** the model, the coordinator and a page in the browser.
 - **One interface to the board**, `board_interface.h`, which only the framework uses.
 - **Nothing changes** for a server or a device: the same messages in the same order. Flash is laid out as today.
 
@@ -67,7 +67,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | The manage interface for more than one caller, with HomeKit, the status page and the update tool on it | Built, step 4 |
 | A separate safety review, before anything is flashed | Done, step 5 |
 | A first run on a bridge | Next |
-| An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the status page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi and the wires to a real CC1101 are built and not tried ([`esp32-radio.md`](esp32-radio.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
+| An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the config page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi and the wires to a real CC1101 are built and not tried ([`esp32-radio.md`](esp32-radio.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
 | Removing a device, and its slot for the next one | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
 | Each room's controller, or none | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
 | Changing rooms in a home with a wireless receiver | Built 2026-12-23, as with a wall thermostat; not proven with a receiver |
@@ -83,7 +83,8 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | Core | Passes messages between devices and the server. Knows which devices are the home's. Manages the bridge | `core/` |
 | Model | Zones, devices, readings and commands, and what is kept of them | `model/`, `messaging/`, `storage/` |
 | Coordinator | Runs the home with no server: schedules, the time, setting up zones | `coordinator/` |
-| Status page | Shows the model in a browser | `status/` |
+| Status page | Shows the model in a browser, beside a server | `status/` |
+| Config page | Sets up rooms and devices in a browser, with no server | `config/` |
 
 Four parts and no finer, as each switch doubles the images to test. Commands and storage stay with the model, as HomeKit needs both.
 
@@ -91,21 +92,20 @@ Four parts and no finer, as each switch doubles the images to test. Commands and
 
 Built 2026-12-23 **[V host]**.
 
-| Chosen | Core | Model | Coordinator | Status page |
-| :--- | :---: | :---: | :---: | :---: |
-| `SERVER_MODE=tanoclo` or `tado` | Yes | | | |
-| `SERVER_MODE=none` | Yes | Yes | Yes | Yes |
-| `HOMEKIT=1` | Yes | Yes | | Yes |
-| `BRIDGE_MODEL=1` | Yes | Yes | | Yes |
+| Chosen | Core | Model | Coordinator | Status page | Config page |
+| :--- | :---: | :---: | :---: | :---: | :---: |
+| `SERVER_MODE=tanoclo` or `tado` | Yes | | | | |
+| `SERVER_MODE=none` | Yes | Yes | Yes | | Yes |
+| `HOMEKIT=1` with a server | Yes | Yes | | Yes | |
+| `BRIDGE_MODEL=1` with a server | Yes | Yes | | Yes | |
 
-- The rows add up: `SERVER_MODE=none HOMEKIT=1` has all four.
-- `SETUP_PAGE=1` adds the set-up page to one with no server ([`setup-page.md`](setup-page.md)). It is off until the fork owner turns it on.
-- `STATUS_PAGE=0` leaves the page out of any of them. `STATUS_PAGE=1` without the model is refused, as there is nothing to show.
+- **One page, not two** (fork owner, 2026-12-24). An image with no server always has the config page ([`config-page.md`](config-page.md)), which also shows how the bridge is doing.
+- `STATUS_PAGE=0` leaves the status page out of an image with a server. `STATUS_PAGE=1` is refused without the model, as there is nothing to show, and with no server.
 - `BRIDGE_SEND=1` needs the model, as today. It stays off by default.
 - `BRIDGE_FRAMEWORK` is gone. The build stops and names `BRIDGE_MODEL` if it is still given.
-- **A part never asks which others are built.** The build files choose. `check_layers.sh` checks that, and that nothing in the framework uses the status page. `check_parts.sh` compiles each choice and checks that it needs the board and nothing else.
+- **A part never asks which others are built.** The build files choose. `check_layers.sh` checks that, and that nothing in the framework uses either page. `check_parts.sh` compiles each choice and checks that it needs the board and nothing else.
 
-**Size** after step 5's fixes, in bytes **[V build]**:
+**Size** after step 5's fixes, in bytes **[V build]**. The two rows with no server are from before the config page took the status page's place ([`config-page.md`](config-page.md), "How it is built"):
 
 | Image | Flash | Without the status page | Memory | Without the status page |
 | :--- | ---: | ---: | ---: | ---: |

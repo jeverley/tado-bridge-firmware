@@ -1,5 +1,5 @@
-/* The status page's TCP port on the bridge
- * (bridge/include/status_page.h). As src/update_direct/coord_update_port.c, lwIP's
+/* The TCP port of the status page or the config page
+ * (bridge/include/status_page.h, config_page.h). As src/update_direct/coord_update_port.c, lwIP's
  * callbacks only record what happened, and the net task's pass does the
  * work.
  *
@@ -7,11 +7,12 @@
  * priority, which its connections take over. So one can never push another
  * out when all are in use, and gives way to the server's, the local protocol's or the
  * update's. */
-#include "status_tcp.h"
+#include "web_tcp.h"
 
+#if SERVER_MODE_NONE
+#include "config_page.h"
+#else
 #include "status_page.h"
-#if SETUP_PAGE
-#include "setup_page.h"
 #endif
 
 #include "log.h"
@@ -24,12 +25,12 @@
 #define PAGE_MS    20000u /* for the request and the whole answer */
 #define PAGE_CHUNK 400u
 
-/* What answers a request: the set-up page, which has the status page too, or that one alone. */
-#if SETUP_PAGE
-#define PIECE_MAX SETUP_PAGE_PIECE_MAX
-typedef struct setup_page_request request_t;
-#define request_input setup_page_input
-#define request_next  setup_page_next
+/* What answers a request: the config page with no server, else the status page. */
+#if SERVER_MODE_NONE
+#define PIECE_MAX PAGE_PIECE_MAX
+typedef struct config_page_request request_t;
+#define request_input config_page_input
+#define request_next  config_page_next
 #else
 #define PIECE_MAX     STATUS_PAGE_LINE_MAX
 typedef struct status_page_request request_t;
@@ -110,7 +111,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
 static void open_port(void) {
     struct tcp_pcb *pcb = tcp_new_ip_type(IPADDR_TYPE_V4);
     struct tcp_pcb *l   = NULL;
-    if (pcb && tcp_bind(pcb, IP_ANY_TYPE, STATUS_PAGE_TCP_PORT) == ERR_OK) {
+    if (pcb && tcp_bind(pcb, IP_ANY_TYPE, WEB_TCP_PORT) == ERR_OK) {
         tcp_setprio(pcb, TCP_PRIO_MIN);
         l = tcp_listen_with_backlog(pcb, 1);
     }
@@ -118,7 +119,7 @@ static void open_port(void) {
         if (pcb) {
             tcp_abort(pcb);
         }
-        LOG("status: port %u not opened: no status page", (unsigned)STATUS_PAGE_TCP_PORT);
+        LOG("status: port %u not opened: no page", (unsigned)WEB_TCP_PORT);
         return;
     }
     tcp_accept(l, on_accept);
@@ -149,14 +150,14 @@ static bool send_some(void) {
     return end;
 }
 
-void status_page_poll(uint32_t now_ms) {
+void web_poll(uint32_t now_ms) {
     static bool started;
     if (!started) {
         started = true;
         open_port();
     }
-#if SETUP_PAGE
-    setup_page_poll(now_ms);
+#if SERVER_MODE_NONE
+    config_page_poll(now_ms);
 #endif
     if (!page.used) {
         return;

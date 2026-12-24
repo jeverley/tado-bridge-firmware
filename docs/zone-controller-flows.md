@@ -63,7 +63,7 @@ flowchart TB
 | The device looks by itself every hour | Yes (`:145-146`) **[D]** | The same, it is the device that does it |
 | Shows who has not read yet | Not known | Yes, for every device, with when it was last heard |
 
-**When something is not known yet.** A valid change is always saved. This is not about being offline: a device that is offline reads the change when it is back. But a new document replaces all that a device has, so it is made only once all that belongs in it is known. Until then the device goes on as before, shows as not having read the change, and what is missing is named (`bridge_device_needs_get()`, and the status page):
+**When something is not known yet.** A valid change is always saved. This is not about being offline: a device that is offline reads the change when it is back. But a new document replaces all that a device has, so it is made only once all that belongs in it is known. Until then the device goes on as before, shows as not having read the change, and what is missing is named (`bridge_device_needs_get()`, and the config page):
 
 ```mermaid
 flowchart LR

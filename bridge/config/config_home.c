@@ -1,7 +1,7 @@
-#include "setup/setup_home.h"
+#include "config/config_home.h"
 
 #include "bridge.h"
-#include "setup_page.h"
+#include "config_page.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -15,11 +15,11 @@ struct text {
 static void add(struct text *t, const char *fmt, ...) {
     va_list args;
     va_start(args, fmt);
-    const int k = vsnprintf(t->at + t->n, SETUP_PAGE_PIECE_MAX - t->n, fmt, args);
+    const int k = vsnprintf(t->at + t->n, PAGE_PIECE_MAX - t->n, fmt, args);
     va_end(args);
     if (k > 0) {
         t->n += (size_t)k;
-        t->n = t->n < SETUP_PAGE_PIECE_MAX ? t->n : SETUP_PAGE_PIECE_MAX - 1u;
+        t->n = t->n < PAGE_PIECE_MAX ? t->n : PAGE_PIECE_MAX - 1u;
     }
 }
 
@@ -150,7 +150,7 @@ static void hot_water(struct text *t) {
 #define LAST    (DEVICES + BRIDGE_DEVICES_MAX)
 #define MORE    0x8000u /* in *at: the list has something already */
 
-size_t setup_home_next(unsigned *at, char *out) {
+size_t config_home_next(unsigned *at, char *out) {
     while ((*at & ~MORE) <= LAST) {
         const unsigned i    = *at & ~MORE;
         struct text    t    = {out, 0};

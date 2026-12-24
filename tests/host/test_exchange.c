@@ -1364,8 +1364,6 @@ static void test_status(void) {
     memset(&kvs, 0, sizeof kvs);
     CHECK(page_text(text, sizeof text) > 0);
     CHECK(strstr(text, "Firmware: abc1234, beside its own server\n"));
-    CHECK(strstr(text, "Configuring zones: done through the server\n"));
-    CHECK(!strstr(text, "Schedules:"));
     CHECK(strstr(text, "not the latest changes yet") || strstr(text, "flash: everything"));
     CHECK(strstr(text, "Running for: 2 days 3 h 6 min\n"));
     CHECK(strstr(text, "no device has reported yet"));

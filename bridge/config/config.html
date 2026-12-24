@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Set up the bridge</title>
+<title>Bridge configuration</title>
 <link rel="icon" href="data:,">
 <style>
 :root{color-scheme:light dark;--bg:#f3f5f7;--card:#fff;--text:#1b2530;--soft:#5a6876;--line:#d5dbe1;--main:#1f5f99;--on:#fff;--bad:#a33a1c}
@@ -16,7 +16,7 @@ header{display:flex;justify-content:space-between;align-items:center;padding-bot
 h1{font-size:1.3rem;margin:0}
 h2{font-size:1.1rem;margin:0;overflow-wrap:anywhere}
 p{margin:.5rem 0}
-nav{display:flex;gap:.25rem;border-bottom:1px solid var(--line);margin-bottom:1rem}
+nav{display:flex;flex-wrap:wrap;gap:.25rem;border-bottom:1px solid var(--line);margin-bottom:1rem}
 nav button{border:0;border-bottom:3px solid transparent;border-radius:0;background:none;color:var(--soft)}
 nav button[aria-pressed=true]{border-color:var(--main);color:var(--text);font-weight:600}
 button,select,input{font:inherit;min-height:2.75rem;padding:.4rem .8rem;border:1px solid var(--line);border-radius:.4rem;background:var(--card);color:var(--text);max-width:100%}
@@ -39,11 +39,12 @@ dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 </style>
 </head>
 <body>
-<header><h1>Set up the bridge</h1><button id="done" hidden>Done</button></header>
+<header><h1>Bridge configuration</h1><button id="done" hidden>Done</button></header>
 <main>
 <section id="door"><p id="how"></p><button id="ask" class="main">Unlock</button></section>
+<section id="brief" hidden></section>
 <div id="home" hidden>
-<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="heating">Heating</button></nav>
+<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="heating">Heating</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
 </main>
@@ -80,21 +81,22 @@ const WHY = {
   controller_not_ready: "The Zone Controller of the room is not there. Choose another one."
 };
 const DOOR = {
+  checking: "One moment.",
   locked: "Someone at the bridge has to let you in. Select Unlock, then press the button on the bridge.",
   waiting: "Now press the button on the bridge briefly. Its light flashes twice every 2 seconds. You have 2 minutes.",
   clash: "Another browser asked too, so neither was let in. Do not press the button now. Wait half a minute, make sure that nobody else has this page open, and try again.",
   rest: "Wait half a minute, then try again.",
   in_use: "Another browser is using this page. It is free once that one selects Done, or after 10 minutes without a change.",
   lost: "The bridge does not answer. Trying again.",
-  name: "Open this page by the bridge's address, such as http://192.168.1.20/setup, and not by a name."
+  name: "Open this page by the bridge's address, such as http://192.168.1.20, and not by a name."
 };
-let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", home = null, shown = "", busy = false;
+let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", home = null, shown = "", busy = false, status = null, statusAt = 0;
 
 /* One at a time, as the bridge answers one at a time. What only reads is asked for again. */
 let last = Promise.resolve();
 function call(method, path, body) {
   const once = async () => {
-    const r = await fetch("/api/" + path, {method, body, headers: {"X-Setup-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(20000)});
+    const r = await fetch("/api/" + path, {method, body, headers: {"X-Config-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(20000)});
     return JSON.parse(await r.text() || "{}");
   };
   const now = last.then(once).catch(e => {
@@ -127,7 +129,8 @@ function door(now) {
   $("door").hidden = open;
   $("home").hidden = $("done").hidden = !open;
   $("how").textContent = DOOR[now] || DOOR.locked;
-  $("ask").hidden = now === "waiting" || now === "lost" || now === "name";
+  $("brief").hidden = open || !status || now === "lost";
+  $("ask").hidden = now === "checking" || now === "waiting" || now === "lost" || now === "name";
 }
 function forget() {
   key = "";
@@ -312,10 +315,31 @@ function drawHeating() {
     pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "The bridge alone"), v => change("hot_water_control", v)));
   return [...cards, el("section", {}, ...water)];
 }
+function runs(s) {
+  const count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
+  const min = Math.floor(s / 60), h = Math.floor(min / 60), days = Math.floor(h / 24);
+  return days ? count(days, "day") + ", " + count(h % 24, "hour") : h ? count(h, "hour") + ", " + count(min % 60, "minute") : count(min, "minute");
+}
+/* How the bridge is doing. Anyone may read it, so it names no device. */
+function brief() {
+  const s = status, them = n => n === 1 ? "1 device" : n + " devices";
+  const devices = [];
+  if (s.incomplete) devices.push(them(s.incomplete) + (s.incomplete === 1 ? " needs" : " need") + " something");
+  if (s.due) devices.push(them(s.due) + (s.due === 1 ? " has" : " have") + " not read the last change yet");
+  return [["Firmware", s.firmware], ["Running for", runs(s.up_s)],
+    ["Devices", !s.devices ? "None paired yet" : devices.length ? devices.join(", ") : "All up to date"]];
+}
+const rows = list => list.map(([words, text]) => row(words, text));
+function drawBridge() {
+  if (!status) return [soft("The bridge has not said yet how it is doing.")];
+  return [el("section", {}, ...rows([...brief(),
+    ["Schedules", {none: "None set", no_time_zone: "Waiting for the time zone", no_time: "Waiting for the time", running: "Running"}[status.schedules]],
+    ["Changes", status.saved ? "All saved" : "The latest are not saved yet"]]))];
+}
 function draw() {
   if (!home) return;
   document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
-  const parts = {rooms: drawRooms, devices: drawDevices, heating: drawHeating}[tab]();
+  const parts = {rooms: drawRooms, devices: drawDevices, heating: drawHeating, bridge: drawBridge}[tab]();
   if (!home.ready && home.devices.length) parts.unshift(soft("The bridge is starting. Nothing can be changed yet.", "needs"));
   $("list").replaceChildren(...parts);
 }
@@ -331,27 +355,33 @@ async function look() {
   }
   if (state !== "unlocked") door("unlocked");
   home = now;
-  const all = JSON.stringify(now, (k, v) => k === "heard_s" ? ago(v) : v);
+  const all = JSON.stringify([now, tab === "bridge" && status], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();
   }
 }
+async function news() {
+  status = await call("GET", "status");
+  statusAt = Date.now();
+  if (state !== "unlocked") $("brief").replaceChildren(...rows(brief()));
+  if (state === "lost" && !key) state = "locked";
+  if (state !== "unlocked") door(state);
+}
 async function pass() {
   try {
-    if (key && !busy) {
-      if (state === "unlocked") {
-        await look();
-      } else {
-        const now = (await call("GET", "unlock")).state || "locked";
-        if (now === "unlocked") await look();
-        else {
-          if (now !== "waiting") forget();
-          door(now);
-        }
+    let now = state;
+    if (key && !busy && state !== "unlocked") {
+      now = (await call("GET", "unlock")).state || "locked";
+      if (now !== "unlocked") {
+        if (now !== "waiting") forget();
+        door(now);
       }
     }
+    if (Date.now() - statusAt > 9000) await news();
+    if (key && !busy && now === "unlocked") await look();
   } catch (e) {
+    statusAt = 0;
     if (state === "unlocked") say("The bridge does not answer. Trying again.");
     else door("lost");
   }
@@ -379,7 +409,7 @@ $("done").onclick = async () => {
 };
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
 if (/^[\d.]+$/.test(location.hostname)) {
-  door("locked");
+  door(key ? "checking" : "locked"); /* asking again would give up a key that is still good */
   pass();
 } else door("name");
 </script>

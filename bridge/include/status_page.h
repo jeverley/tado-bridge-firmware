@@ -13,7 +13,7 @@
  *
  * Net task only. Hardware independent: what it shows of the image comes through
  * bridge_info_get() (bridge/include/bridge_manage.h), the connection is
- * src/status/status_tcp.c. Host test
+ * src/web/web_tcp.c. Host test
  * tests/host/test_exchange.c. */
 
 #include <stdbool.h>

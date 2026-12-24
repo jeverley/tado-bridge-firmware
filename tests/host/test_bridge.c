@@ -7,6 +7,8 @@
 #include "board_interface.h"
 #include "bridge_server.h"
 #include "bridge.h"
+#include "config/config_status.h"
+#include "config_page.h"
 #include "core/core.h"
 #include "model/device_slot.h"
 #include "model/system.h"
@@ -14,7 +16,6 @@
 #if BRIDGE_COORDINATOR
 #include "coordinator/zone_config.h"
 #endif
-#include "status_page.h"
 #if BRIDGE_COORDINATOR
 #include "messaging/exchange.h"
 #endif
@@ -585,14 +586,9 @@ static void test_schedule(void) {
     CHECK(
         lines(BRIDGE_SEND ? "0.01 C 1800: written to the zone's owner" : "0.01 C 1800: not sent")
         >= 1);
-    char     text[8192];
-    unsigned at = 0;
-    size_t   n  = 0, k;
-    while (n + STATUS_PAGE_LINE_MAX < sizeof text && (k = status_page_next(&at, text + n)) != 0) {
-        n += k;
-    }
-    CHECK(strstr(text, "abc1234, in a test") && strstr(text, "Schedules: running\n"));
-    CHECK(strstr(text, "Configuring zones: ") && !strstr(text, "through the server"));
+    char text[PAGE_PIECE_MAX];
+    CHECK_EQ(config_status_text(text), strlen(text));
+    CHECK(strstr(text, "\"firmware\":\"abc1234\"") && strstr(text, "\"schedules\":\"running\""));
 }
 #endif
 

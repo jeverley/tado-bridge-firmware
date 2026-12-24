@@ -88,8 +88,8 @@ stamp "-model1-page1-" BRIDGE_MODEL=1
 stamp "-model1-page0-" BRIDGE_MODEL=1 STATUS_PAGE=0
 stamp "-model1-page1-" HOMEKIT=1
 stamp "-model1-page0-" HOMEKIT=1 STATUS_PAGE=0
-stamp "-model1-page1-" SERVER_MODE=none
-stamp "-model1-page0-" SERVER_MODE=none STATUS_PAGE=0
+stamp "-model1-page0-" SERVER_MODE=none
+mk fail "with none the config page is in its place" SERVER_MODE=none STATUS_PAGE=1
 mk fail "STATUS_PAGE must be 0 or 1" BRIDGE_MODEL=1 STATUS_PAGE=yes
 mk fail "STATUS_PAGE=1 needs BRIDGE_MODEL=1" STATUS_PAGE=1
 mk fail "BRIDGE_FRAMEWORK is now BRIDGE_MODEL" BRIDGE_FRAMEWORK=1
@@ -138,6 +138,7 @@ cm "HOMEKIT=1 needs BRIDGE_MODEL=1" -DHOMEKIT=1
 cm "BRIDGE_SEND=1 needs BRIDGE_MODEL=1" -DBRIDGE_SEND=1
 cm "STATUS_PAGE=1 needs BRIDGE_MODEL=1" -DSTATUS_PAGE=1
 cm "must be 0 or 1" -DBRIDGE_MODEL=1 -DSTATUS_PAGE=yes
+cm "with none the config page is in its place" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1
 cm "BRIDGE_FRAMEWORK is now BRIDGE_MODEL" -DBRIDGE_FRAMEWORK=1
 cm "UPDATE_KEY is only for SERVER_MODE=none" -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
 cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=5a5a

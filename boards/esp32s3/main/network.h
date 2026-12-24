@@ -25,11 +25,11 @@ void time_client_start(void);
 void time_client_poll(uint32_t now_ms);
 void time_client_ask(void); /* now, as there is a network. From any task */
 
-/* status_socket.c: the status page and the set-up page on port 80. */
-void status_socket_poll(uint32_t now_ms);
+/* web_socket.c: the config page on port 80. */
+void web_socket_poll(uint32_t now_ms);
 
-/* setup_button.c: the set-up page's button and light. */
-void setup_button_start(void);
-void setup_button_poll(uint32_t now_ms);
+/* config_button.c: the config page's button and light. */
+void config_button_start(void);
+void config_button_poll(uint32_t now_ms);
 
 #endif

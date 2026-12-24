@@ -5,8 +5,8 @@
 
 #include "board.h"
 #include "button.h"
-#if SETUP_PAGE
-#include "setup_page.h"
+#if SERVER_MODE_NONE
+#include "config_page.h"
 #endif
 #include "fwupd_task.h"
 #include "log.h"
@@ -81,7 +81,7 @@ static void button_log(const char *name, unsigned ev) {
 static void housekeeping_task(void *arg) {
     (void)arg;
     struct button reset, pair;
-#if SETUP_PAGE
+#if SERVER_MODE_NONE
     bool pair_held = false;
 #endif
     bool       warn_shown = false;
@@ -141,9 +141,9 @@ static void housekeeping_task(void *arg) {
             LOG("button: pair held %u ms: pairing window requested", PAIR_HOLD_MS);
             radio_request_pairing();
         }
-#if SETUP_PAGE
+#if SERVER_MODE_NONE
         if (button_is_short(ev, &pair_held)) {
-            setup_page_press();
+            config_page_press();
         }
 #endif
 

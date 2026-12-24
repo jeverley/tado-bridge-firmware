@@ -1,6 +1,6 @@
-# Setting up rooms and devices in a browser
+# The config page: rooms and devices in a browser
 
-Design, 2026-12-24. **Built: steps S1 to S3,** so all but schedules. It is in an image only with `SETUP_PAGE=1`, and has run in a browser on a computer, not on hardware. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework makes all of these changes (`bridge.h`, "Configure").
+Design, 2026-12-24. **Built: steps S1 to S3,** so all but schedules. Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -13,7 +13,7 @@ Marks as in the other notes: **[D]** read in this repository's source, **[I]** o
 
 ```mermaid
 flowchart LR
-  B["Browser"] --> P["Set-up page"]
+  B["Browser"] --> P["Config page"]
   K["Button on the bridge"] --> P
   P --> F["Bridge framework"]
   F --> D["Devices"]
@@ -26,6 +26,9 @@ flowchart LR
 | Rooms | Rename a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room or in a new one, set its temperature offset, remove it |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
+| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved |
+
+**The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no room and no device.
 
 **The heating is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, the room rules, and what of it is built.
 
@@ -60,7 +63,8 @@ The page is one user of these. A script or Home Assistant could be another.
 
 | Request | Does | Needs the key |
 | :--- | :--- | :--- |
-| `GET /setup` | The page itself, with nothing of the home in it | No |
+| `GET /` | The page itself, with nothing of the home in it | No |
+| `GET /api/status` | How the bridge is doing, as counts and with no names | No |
 | `POST /api/unlock` | Asks for access. The answer is the key, which counts from the press | No |
 | `GET /api/unlock` | Waiting, unlocked, or locked | Yes |
 | `POST /api/lock` | Locks again | Yes |
@@ -77,7 +81,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
 | `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
-| `boiler_interface` | Zone Controller, how it is wired: the page asks whether that is by OpenTherm ([`boiler-connection.md`](boiler-connection.md), "For the set-up page") | `bridge_controller_interface_set()` |
+| `boiler_interface` | Zone Controller, how it is wired: the page asks whether that is by OpenTherm ([`boiler-connection.md`](boiler-connection.md), "For the config page") | `bridge_controller_interface_set()` |
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C, or none | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
@@ -88,7 +92,7 @@ The page is one user of these. A script or Home Assistant could be another.
 
 ### How to ask
 
-Each request but `GET /` and `GET /setup` has the header `X-Setup-Key`, with the key or, to ask for one, `none`.
+Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, with the key or, to ask for one, `none`.
 
 | Answer | Code | When |
 | :--- | :--- | :--- |
@@ -98,6 +102,18 @@ Each request but `GET /` and `GET /setup` has the header `X-Setup-Key`, with the
 | `{"state":"locked"}` | 200 | To `POST /api/lock` |
 | `{"state":...}` | 403 | The home was asked for with a key that is not unlocked |
 | Nothing | 403 | No such header, or not called by an address |
+
+### How the bridge is doing
+
+`{"firmware":"1a2b3c4","up_s":90061,"devices":9,"incomplete":1,"due":2,"schedules":"running","saved":true}`
+
+| Name | Is |
+| :--- | :--- |
+| `up_s` | Seconds since the bridge started |
+| `incomplete` | Devices that miss something, or are in no room and should be |
+| `due` | Devices that have not read the last change yet |
+| `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
+| `saved` | All changes are in flash |
 
 ### The home
 
@@ -131,7 +147,7 @@ boiler_interface
 | `{"result":"ok"}`, for a new room also `"room":12` | 200 | It is saved |
 | `{"result":"not_a_change"}` | 409 | It could not be read. Nothing was done |
 | `{"result":"no_device"}` | 409 | The device is gone, or another one has its place |
-| `{"result":"full"}` and so on | 409 | The framework refused it, a word for each reason (`setup_change.c`) |
+| `{"result":"full"}` and so on | 409 | The framework refused it, a word for each reason (`config_change.c`) |
 | `{"state":...}` | 403 | The key is not unlocked |
 
 ## Unlocking
@@ -151,7 +167,7 @@ stateDiagram-v2
 - **Then nobody can ask for 30 seconds, and a press does nothing.** The same goes after a wait that nobody answered, or that the browser ended itself. Without this rest, a stranger's browser that asks twice would wait alone, and get the press that the owner meant for their own.
 - **While one is unlocked,** others are told that the page is in use.
 - **A press with nobody waiting does nothing.**
-- **A short press alone unlocks.** Holding the same button for 1 s opens the pairing window (`src/app.c`) **[D]**, and that must not unlock anything, as somebody else may be waiting. A short press has no use today **[D]**.
+- **A short press alone unlocks.** Holding the same button for 1 s opens the pairing window (`src/app.c`) **[D]**, and that must not unlock anything, as somebody else may be waiting. In an image with a server a short press does nothing **[D]**.
 - **The pairing LED shows that a browser waits,** with two short flashes every 2 seconds, so that the owner does not press for a stranger.
 
 ## What protects it
@@ -159,39 +175,39 @@ stateDiagram-v2
 | Against | How |
 | :--- | :--- |
 | Anyone on the home network | The home and each change need the key. The bridge checks it, not only the page |
-| A website open in the owner's browser | All requests but the page itself need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
-| A website that points its own name at the bridge | The bridge answers only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20/setup` and never by a name from the router |
+| A website open in the owner's browser | All requests but the page itself and `GET /api/status` need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
+| A website that points its own name at the bridge | The bridge gives the home and takes changes only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20` and never by a name from the router |
 | A room name with code in it | Names are shown as text, never as part of the page |
-| Being kept busy | One connection at a time with a time limit, at the lowest priority, as the status page has **[D]** |
+| Being kept busy | One connection at a time with a time limit, at the lowest priority |
 
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
 
 **What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
 
-**Names stay private.** The status page shows no room names, serials or addresses, as anyone on the network can read it (`status_page.h`) **[D]**. It stays as it is. The set-up page shows names only once it is unlocked.
+**Names stay private.** Room names and serials show only once the page is unlocked. What shows before that has none, as anyone on the network can read it.
 
 ## How it is built
 
 | Part | Where |
 | :--- | :--- |
-| The page, its requests and the lock | The framework, `bridge/setup/`. It uses `bridge.h` alone and knows no board |
-| The connection on port 80 | Each board, shared with the status page: `src/status/status_tcp.c` on the IB01, `status_socket.c` on the ESP32 |
+| The page, its requests and the lock | The framework, `bridge/config/`. It uses `bridge.h` alone and knows no board |
+| The connection on port 80 | Each board: `src/web/web_tcp.c` on the IB01, which images with a server use for the status page, and `web_socket.c` on the ESP32 |
 | The button and the light | Each board |
 
-- **An option of the image,** `SETUP_PAGE`, off until the fork owner turns it on, and refused with a server. The status page must be in it too. The ESP32 image always has it.
-- **The page is one fixed file in flash,** `bridge/setup/setup.html`, which `setup_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
-- **To try it on a computer:** `make -C tests/host setup-serve`, then `build/host-tests-psa/setup_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button.
+- **It is no option.** An image with no server always has it, as nothing else there sets up rooms. `STATUS_PAGE=1` is refused in one. The ESP32 image has no server, so it has it too.
+- **The page is one fixed file in flash,** `bridge/config/config.html`, which `config_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
+- **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button.
 - **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
-- **In memory it is never whole.** What it shows comes in small pieces, made as they are sent, as the status page's lines are. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** 28 KB of flash, 19 KB of it the page, and 220 bytes of memory. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
+- **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
+- **Cost:** about 28 KB of flash, 21 KB of it the page, and 220 bytes of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
 | | IB01 | ESP32-S3 |
 | :--- | :--- | :--- |
-| Button | The pair button | The BOOT button that most development boards have, on GPIO0 **[I]**. It is a setting (`BRIDGE_SETUP_BUTTON`), as a board may have none |
-| Light | The pairing LED | A pin that is set (`BRIDGE_SETUP_LIGHT`), or none. Without one the page alone shows that somebody waits |
+| Button | The pair button | The BOOT button that most development boards have, on GPIO0 **[I]**. It is a setting (`BRIDGE_CONFIG_BUTTON`), as a board may have none |
+| Light | The pairing LED | A pin that is set (`BRIDGE_CONFIG_LIGHT`), or none. Without one the page alone shows that somebody waits |
 
 The BOOT button can be used like any other once the board runs. Held while the power comes on, it starts the board's loader instead of the bridge **[I]**.
 

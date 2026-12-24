@@ -12,24 +12,23 @@ set(srcs
     bridge.c bridge_configure.c bridge_network.c command.c
     model/device.c model/device_slot.c model/system.c model/zone.c
     messaging/exchange.c
-    storage/kvs.c storage/snapshot.c
-    status/status_page.c)
+    storage/kvs.c storage/snapshot.c)
 if(coordinator)
     list(APPEND srcs
         coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
         coordinator/utc_clock.c coordinator/zone_config.c
         storage/schedule_store.c
-        setup/setup_change.c setup/setup_home.c setup/setup_html.S setup/setup_lock.c
-        setup/setup_page.c)
+        config/config_change.c config/config_home.c config/config_html.S config/config_lock.c
+        config/config_page.c config/config_status.c)
 else()
-    list(APPEND srcs core/uplink_hold.c)
+    list(APPEND srcs core/uplink_hold.c status/status_page.c)
 endif()
 
 idf_component_register(SRCS ${srcs} INCLUDE_DIRS include PRIV_INCLUDE_DIRS .)
 target_compile_definitions(${COMPONENT_LIB} PUBLIC
     BRIDGE_COORDINATOR=${coordinator} BRIDGE_SEND=${send})
 if(coordinator) # after the registration: a component's file is first read as a script
-    set_source_files_properties(setup/setup_html.S PROPERTIES
-        OBJECT_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/setup/setup.html
+    set_source_files_properties(config/config_html.S PROPERTIES
+        OBJECT_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/config/config.html
         COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_LIST_DIR}") # Xtensa's gcc does not pass -I on
 endif()

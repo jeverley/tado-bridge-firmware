@@ -328,7 +328,7 @@ FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
-    status/status_page.c $(addprefix setup/,setup_change.c setup_home.c setup_lock.c setup_page.c)
+    status/status_page.c $(addprefix config/,config_change.c config_home.c config_lock.c config_page.c config_status.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
 $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh check_parts.sh | $(OUT)
 	./check_layers.sh $(ROOT)
@@ -343,7 +343,7 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_setup_page $(OUT)/test_status_tcp $(OUT)/test_setup_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
@@ -363,9 +363,9 @@ run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tl
 	$(OUT)/test_hk_events || fail=1; \
 	$(OUT)/test_hk_accessories || fail=1; \
 	for t in $(HK_SEND_TESTS); do $$t || fail=1; done; \
-	$(OUT)/test_setup_page || fail=1; \
-	$(OUT)/test_status_tcp || fail=1; \
-	$(OUT)/test_setup_tcp || fail=1; \
+	$(OUT)/test_config_page || fail=1; \
+	$(OUT)/test_web_tcp || fail=1; \
+	$(OUT)/test_config_tcp || fail=1; \
 	$(OUT)/test_hk_tcp || fail=1; \
 	$(OUT)/test_hk_mfi || fail=1; \
 	$(OUT)/test_coord_update || fail=1; \
@@ -472,36 +472,36 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 # and nothing else. Built as test_command is.
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
 # Managing the bridge (core/manage.c) has test_manage.
-FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) setup/setup_html.S)
+FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
 $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
-# The set-up page's requests and lock (bridge/include/setup_page.h) over a made-up home.
-SETUP_SRCS := $(addprefix $(FW)/setup/,setup_change.c setup_home.c setup_html.S setup_lock.c setup_page.c)
-$(OUT)/test_setup_page: test_setup_page.c test.h $(SETUP_SRCS) $(FW)/setup/setup.html $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(SETUP_SRCS) -o $@
+# The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
+CONFIG_SRCS := $(addprefix $(FW)/config/,config_change.c config_home.c config_html.S config_lock.c config_page.c config_status.c)
+$(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
 SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/schedule_store.c
-# What the status page asks of it, beside the schedules themselves.
+# What changes the home, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
-$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
+$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The page itself, in a browser over the real framework and a made-up home. Not a test:
-#   make setup-serve && ../../build/host-tests-psa/setup_serve
-.PHONY: setup-serve
-setup-serve: $(OUT)/setup_serve
-$(OUT)/setup_serve: setup_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(SETUP_SRCS) $(FW)/setup/setup.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(SETUP_SRCS) $(EXCHANGE_SRCS) \
+#   make config-serve && ../../build/host-tests-psa/config_serve
+.PHONY: config-serve
+config-serve: $(OUT)/config_serve
+$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The same with changes at random. More of them: test_zone_random <first seed> <seeds>.
-$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
+$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The zones' schedules, over the real exchange and a flash that can lose power.
@@ -520,26 +520,26 @@ $(OUT)/test_configure_server: test_configure.c test_exchange.c test.h $(EXCHANGE
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
-# The status page's TCP port (src/status/status_tcp.c), over the real lwIP
+# The status page's port (src/web/web_tcp.c), over the real lwIP
 # with the options of a BRIDGE_MODEL=1 image, and room for the test's
 # clients beside the page's connection.
 LWIP          := $(ROOT)/vendor/lwip/src
-STATUS_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c memp.c netif.c \
+WEB_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c memp.c netif.c \
     pbuf.c stats.c sys.c tcp.c tcp_in.c tcp_out.c timeouts.c udp.c dns.c \
     ipv4/acd.c ipv4/dhcp.c ipv4/etharp.c ipv4/icmp.c ipv4/igmp.c ipv4/ip4.c ipv4/ip4_addr.c) \
     $(LWIP)/netif/ethernet.c
-$(OUT)/test_status_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(FW)/include/status_page.h $(SRC)/lwipopts.h | $(OUT)
+$(OUT)/test_web_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(FW)/include/status_page.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DMEMP_NUM_TCP_PCB=4 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
-	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c $(STATUS_LWIP) -o $@
-# The same port with the set-up page in the image.
-$(OUT)/test_setup_tcp: test_status_tcp.c test.h $(SRC)/status/status_tcp.c $(SETUP_SRCS) $(FRAMEWORK_HDRS) $(SRC)/lwipopts.h | $(OUT)
+	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c $(WEB_LWIP) -o $@
+# The same port with the config page in the image.
+$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(FRAMEWORK_HDRS) $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DSETUP_PAGE=1 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
-	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/status/status_tcp.c \
-	    $(FW)/setup/setup_html.S $(FW)/setup/setup_lock.c $(FW)/setup/setup_page.c $(STATUS_LWIP) -o $@
+	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
+	    $(FW)/config/config_html.S $(FW)/config/config_lock.c $(FW)/config/config_page.c $(WEB_LWIP) -o $@
 
 # The update with no server (src/update_direct/coord_update.h): with the
 # firmware's signature check, and the update logic, bootloader and flash
@@ -550,7 +550,7 @@ COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     boot/bootctl.c ../bridge/core/coap.c ../bridge/core/manage.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(FRAMEWORK_HDRS) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
 # (src/homekit/hap_crypto_mbedtls3.c, docs/homekit.md): Apple's crypto test
@@ -624,7 +624,7 @@ $(OUT)/test_hk_tcp: test_hk_tcp.c test.h $(SRC)/homekit/hk_tcp.c $(SRC)/homekit/
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DHK_IP_SESSIONS=2u -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -DHAP_LOG_LEVEL=0 -ffunction-sections -Wl,--gc-sections \
 	    -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -isystem $(HK_ADK)/PAL -isystem $(HK_ADK)/HAP -I$(LWIP)/include \
-	    $< $(HK_ADK)/PAL/HAPAssert.c $(STATUS_LWIP) -o $@
+	    $< $(HK_ADK)/PAL/HAPAssert.c $(WEB_LWIP) -o $@
 
 # The MFi coprocessor (src/homekit/hk_mfi.h): the probe and the
 # read-and-sign rule, over a fake chip.

@@ -1,22 +1,22 @@
-/* The button and the light of the set-up page (bridge/include/setup_page.h): a pin
+/* The button and the light of the config page (bridge/include/config_page.h): a pin
  * each, or none (Kconfig.projbuild). */
+#include "config_page.h"
 #include "network.h"
-#include "setup_page.h"
 
 #include "../../../src/button.h"
 
 #include "driver/gpio.h"
 #include "sdkconfig.h"
 
-#define BUTTON CONFIG_BRIDGE_SETUP_BUTTON
-#define LIGHT  CONFIG_BRIDGE_SETUP_LIGHT
+#define BUTTON CONFIG_BRIDGE_CONFIG_BUTTON
+#define LIGHT  CONFIG_BRIDGE_CONFIG_LIGHT
 
 #define POLL_MS 10u
 #define HOLD_MS 1000u /* a longer press is none, as on the IB01 */
 
 static struct button button;
 
-void setup_button_start(void) {
+void config_button_start(void) {
     button_init(&button, true);
 #if BUTTON >= 0
     const gpio_config_t in = {
@@ -29,7 +29,7 @@ void setup_button_start(void) {
 #endif
 }
 
-void setup_button_poll(uint32_t now_ms) {
+void config_button_poll(uint32_t now_ms) {
 #if BUTTON >= 0
     static bool     held;
     static uint32_t last_ms;
@@ -37,11 +37,11 @@ void setup_button_poll(uint32_t now_ms) {
         last_ms           = now_ms;
         const unsigned ev = button_poll(&button, gpio_get_level(BUTTON) == 0, HOLD_MS / POLL_MS);
         if (button_is_short(ev, &held)) {
-            setup_page_press();
+            config_page_press();
         }
     }
 #endif
 #if LIGHT >= 0
-    (void)gpio_set_level(LIGHT, setup_page_light_is_on(now_ms));
+    (void)gpio_set_level(LIGHT, config_page_light_is_on(now_ms));
 #endif
 }

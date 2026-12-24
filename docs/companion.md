@@ -1,6 +1,6 @@
 # Entering schedules from Home Assistant
 
-**An early draft, not a decision** (fork owner, 2026-12-24). Setting up rooms is now planned as a page on the bridge ([`setup-page.md`](setup-page.md)), and schedules may follow it there.
+**An early draft, not a decision** (fork owner, 2026-12-24). Setting up rooms is now planned as a page on the bridge ([`config-page.md`](config-page.md)), and schedules may follow it there.
 
 Design, 2026-12-22, step H7c of `schedules.md`. **Nothing here is built.** It answers question Q6 of `homekit.md`: a companion integration can share the pairing Home Assistant already has. It is for `SERVER_MODE=none` alone, as only then does the bridge own the weeks.
 

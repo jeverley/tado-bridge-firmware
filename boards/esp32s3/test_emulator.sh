@@ -95,7 +95,7 @@ done
 {
     start radio radio.log -nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$radio_page_port-:80"
     until_line radio.log 'air: all is received'
-    get / radio_page.txt $radio_page_port
+    get /api/status radio_status.txt $radio_page_port
     stop
 } &
 side_runs=$(jobs -p)
@@ -106,13 +106,13 @@ start board first.log "${net[@]}"
 until_line first.log 'all is set' || { echo "test_emulator: the board did not get far, see $out/first.log"; exit 1; }
 get / page.txt
 get /other other.txt
-get /setup setup.txt
-curl --noproxy '*' -s --max-time 40 -X POST -H 'X-Setup-Key: none' \
+get /api/status status.txt
+curl --noproxy '*' -s --max-time 40 -X POST -H 'X-Config-Key: none' \
     "http://127.0.0.1:$page_port/api/unlock" > "$out/unlock.txt"
 # A client that says nothing gives way.
 exec 3<> "/dev/tcp/127.0.0.1/$page_port"
 sleep 0.5
-get / after.txt
+get /api/status after.txt
 exec 3>&-
 # What the framework learned is written after a minute (snapshot.h).
 until_line first.log 'all is saved'
@@ -134,12 +134,11 @@ want first.log "time zone 0, schedule 0"
 want first.log "pairing refused 1"
 want first.log "all is saved"
 want page.txt "HTTP/1.1 200"
-want page.txt "Schedules: running"
-want page.txt "3: valve, zone 1"
-want after.txt "3: valve, zone 1"
+want status.txt '"schedules":"running"'
+want after.txt '"schedules":"running"'
 want other.txt "HTTP/1.1 404"
-want setup.txt "frame-ancestors 'none'"
-sed '1,/^\r$/d' "$out/setup.txt" | cmp - "$here/../../bridge/setup/setup.html" || fail=1
+want page.txt "frame-ancestors 'none'"
+sed '1,/^\r$/d' "$out/page.txt" | cmp - "$here/../../bridge/config/config.html" || fail=1
 want unlock.txt '{"state":"waiting","key":"'
 # Three frames of ours, of them one twice, one spoilt, one for another bridge, one
 # with another key. Nothing may be sent.
@@ -150,7 +149,8 @@ want radio.log "air: taken 2, again 1, bad crc 1, not for us 1, wrong key 1, byt
 want radio.log "wake train seq 04: 10 frames (10 crc ok)"
 want radio.log "air: pairing refused 1"
 want radio.log "air: transmit commands 0, bytes to send 0, misuse 0"
-want radio_page.txt "0: valve, zone 1"
+want radio.log "air: device 0 is a valve, in zone 1"
+want radio_status.txt '"devices":1'
 want second.log "kept from the last run: value yes, schedule yes, zone yes"
 for log in first.log second.log radio.log; do
     [ $log = radio.log ] || want $log "all is set"

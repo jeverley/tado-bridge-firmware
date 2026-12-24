@@ -12,8 +12,8 @@
 #include "devlist.h"
 #include "local_protocol.h"
 #endif
-#if STATUS_PAGE
-#include "status/status_tcp.h"
+#if STATUS_PAGE || SERVER_MODE_NONE
+#include "web/web_tcp.h"
 #endif
 
 #include "board.h"
@@ -639,8 +639,8 @@ void net_task_run(void) {
         more |= local_protocol_poll(&eth, link_up && have_addr);
         bridge_pass();
 #endif
-#if STATUS_PAGE
-        status_page_poll(xTaskGetTickCount());
+#if STATUS_PAGE || SERVER_MODE_NONE
+        web_poll(xTaskGetTickCount());
 #endif
 
         TickType_t now = xTaskGetTickCount();

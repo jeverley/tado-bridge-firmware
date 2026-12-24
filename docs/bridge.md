@@ -2,7 +2,7 @@
 
 Status: built and tested on the host, 2026-12-22. **It has not run on a bridge yet.** It is off by default, and an image without it has none of what this page describes.
 
-With the bridge framework the bridge keeps what its devices report: each room's target, temperature, humidity and demand, each device's readings and battery, and the hot water. It can show that on a status page and take commands from code on the bridge. With `SERVER_MODE=none` it also runs the home without a server ([`coordinator.md`](coordinator.md)).
+With the bridge framework the bridge keeps what its devices report: each room's target, temperature, humidity and demand, each device's readings and battery, and the hot water. It can show that in a browser and take commands from code on the bridge. With `SERVER_MODE=none` it also runs the home without a server ([`coordinator.md`](coordinator.md)).
 
 Citations follow `README.md`, "Conventions".
 
@@ -12,7 +12,7 @@ Three options, because they answer different questions:
 
 - `SERVER_MODE` says where the logic lives: tanoclo, tado's cloud, or with `none` the bridge itself.
 - `BRIDGE_MODEL` (default 0) adds the zones and devices to an image with a server. With no server and under HomeKit they are always there. The framework's core is in every image (`bridge-interfaces.md`).
-- `STATUS_PAGE` (default 1 with the model) is the page that shows them. 0 leaves it out.
+- `STATUS_PAGE` (default 1 with the model and a server) is the page that shows them. 0 leaves it out. With no server the config page is always there in its place ([`config-page.md`](config-page.md)).
 
 | `SERVER_MODE` | `BRIDGE_MODEL` | Use |
 | :--- | :--- | :--- |
@@ -30,7 +30,7 @@ A local protocol is how controllers on the home network would reach the bridge, 
 ```mermaid
 flowchart TB
   LP[A local protocol, later] -.-> I
-  SP[Status page, read only] --> I
+  SP[Status page or config page] --> I
   subgraph framework [Bridge framework]
     I[One interface, bridge.h: read, command, configure]
     I -->|read, command| F[Model, messaging and storage: with or without a server]
@@ -85,7 +85,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | The port's storage and lock |
 | Bridge: `board/coord_port.c`, `board/coord_sntp.c`, `update_direct/` | With no server: what stands in for the session, the time server and updates | FreeRTOS, lwIP, mbedTLS |
 
-The status page is `bridge/status/status_page.c`, its text, and `src/status/status_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface.
+The status page is `bridge/status/status_page.c`, its text, and `src/web/web_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface. With no server the config page is on that port instead, `bridge/config/` ([`config-page.md`](config-page.md)).
 
 The core (`src/net.c`, `src/server/session.c`, `src/radio.c`, `src/radio_flash.c`, the reset button) calls the model under `BRIDGE_MODEL`, and the status page under `STATUS_PAGE`. The host tests check that the portable files build with the C library and `bridge/` alone, with no FreeRTOS or libopencm3 on the include path (`tests/host/Makefile`, `framework-neutral`), and run them as a whole on a board of plain RAM (`test_bridge.c`) **[V host]**.
 

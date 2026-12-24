@@ -1,11 +1,11 @@
-#include "setup/setup_change.h"
+#include "config/config_change.h"
 
 #include "bridge.h"
 
 #include <string.h>
 
 /* The longest is a new room: "room_new", a device with its serial and a name of 40 bytes. */
-_Static_assert(SETUP_CHANGE_MAX > 9u + 3u + BRIDGE_SERIAL_MAX + BRIDGE_ZONE_NAME_MAX, "it fits");
+_Static_assert(CHANGE_TEXT_MAX > 9u + 3u + BRIDGE_SERIAL_MAX + BRIDGE_ZONE_NAME_MAX, "it fits");
 
 static const char *word(enum bridge_rc rc) {
     static const char *const WORDS[] = {
@@ -183,7 +183,7 @@ static char *line_next(char **rest) {
     return line;
 }
 
-bool setup_change_make(char *text, struct setup_result *out) {
+bool config_change_make(char *text, struct config_result *out) {
     char       *rest = text;
     const char *name = line_next(&rest);
     struct with w    = {.dev = BRIDGE_DEVICE_NONE};

@@ -39,17 +39,17 @@ menu "Bridge"
         int "Its port"
         default 123
 
-    config BRIDGE_SETUP_BUTTON
-        int "The set-up page's button, a pin"
+    config BRIDGE_CONFIG_BUTTON
+        int "The config page's button, a pin"
         range -1 48
         default 0
         help
-            Unlocks the page for the browser that asks (docs/setup-page.md). It
+            Unlocks the page for the browser that asks (docs/config-page.md). It
             joins the pin to ground. 0 is the BOOT button that most development
             boards have. -1: none, and the page stays locked.
 
-    config BRIDGE_SETUP_LIGHT
-        int "The set-up page's light, a pin"
+    config BRIDGE_CONFIG_LIGHT
+        int "The config page's light, a pin"
         range -1 48
         default -1
         help

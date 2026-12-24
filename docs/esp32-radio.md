@@ -18,7 +18,7 @@ Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a
 flowchart TB
   subgraph S3["ESP32-S3"]
     subgraph C0["Core 0"]
-      W["Wi-Fi, time, status page"] --> F["Bridge framework"]
+      W["Wi-Fi, time, config page"] --> F["Bridge framework"]
     end
     subgraph C1["Core 1: the radio alone"]
       T["Radio task: protocol, pairing, wake-up of devices"]
@@ -35,7 +35,7 @@ flowchart TB
 
 | Part | State |
 | :--- | :--- |
-| Framework, storage, time, status page | Run in the emulator |
+| Framework, storage, time, config page | Run in the emulator |
 | Wi-Fi | Built, not tried |
 | Radio task, protocol, driver | Run in the emulator, on a pretend chip that receives made-up frames |
 | SPI, pins and the real interrupt | Built, not tried |
@@ -191,7 +191,7 @@ It listens on a channel with tado traffic, such as the one a home's own bridge u
 | From there to "the answer could go now", the longest | Below 0.65 ms, with the listening | Keeps the total under 1 ms |
 | Frequency error | Centred on the devices heard, after a correction | freedo's module needed one. It is found by listening, and kept for the board |
 
-Each is taken three times: at rest, with the status page loading all the time over Wi-Fi, and with a flash unit erased every second. **If the last two are as good as the first, the design holds.** If not, we know before anything was sent.
+Each is taken three times: at rest, with the config page loading all the time over Wi-Fi, and with a flash unit erased every second. **If the last two are as good as the first, the design holds.** If not, we know before anything was sent.
 
 The time to answer is measured without answering: everything runs up to the command that would send.
 

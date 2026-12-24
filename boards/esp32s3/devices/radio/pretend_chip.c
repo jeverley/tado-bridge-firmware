@@ -6,6 +6,7 @@
 #include "pretend_chip.h"
 
 #include "board_interface.h"
+#include "bridge.h"
 #include "bridge_manage.h"
 #include "ccm.h"
 #include "coap.h"
@@ -253,5 +254,9 @@ void pretend_chip_poll(void) {
         chip.stx_count,
         chip.tx_fifo_writes,
         chip.misuse + chip.forbidden);
+    const struct bridge_device *d = bridge_device_get(0); /* it told so in the last frame */
+    LOG("air: device 0 is %s, in zone %u",
+        d->kind == BRIDGE_KIND_VALVE ? "a valve" : "not known",
+        (unsigned)d->zone);
     LOG("air: all is received");
 }

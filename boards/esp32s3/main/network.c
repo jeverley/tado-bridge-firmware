@@ -36,6 +36,6 @@ void network_poll(uint32_t now_ms) {
     if (started) {
         network_link_poll(now_ms);
         time_client_poll(now_ms);
-        status_socket_poll(now_ms);
+        web_socket_poll(now_ms);
     }
 }

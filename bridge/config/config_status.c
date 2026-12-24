@@ -1,0 +1,50 @@
+#include "config/config_status.h"
+
+#include "bridge.h"
+#include "bridge_manage.h"
+#include "config_page.h"
+
+#include <stdio.h>
+
+/* Whether the bridge can run the rooms' schedules. */
+static const char *schedules(void) {
+    char rule[BRIDGE_TIME_ZONE_MAX];
+    return bridge_schedule_count_get() == 0          ? "none"
+           : bridge_time_zone_get(rule) != BRIDGE_OK ? "no_time_zone"
+           : !bridge_time_is_known()                 ? "no_time"
+                                                     : "running";
+}
+
+/* Something is missing that the owner can give, or that it has yet to report. */
+static bool is_incomplete(uint8_t dev) {
+    const struct bridge_device *d     = bridge_device_get(dev);
+    uint8_t                     needs = 0;
+    (void)bridge_device_needs_get(dev, &needs);
+    return needs != 0 || (d->kind != BRIDGE_KIND_RECEIVER && bridge_zone_get(d->zone) == NULL);
+}
+
+size_t config_status_text(char *out) {
+    struct bridge_info info;
+    unsigned           devices = 0, incomplete = 0, due = 0;
+    bridge_info_get(&info);
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        if (bridge_device_is_present(i)) {
+            devices++;
+            incomplete += is_incomplete(i);
+            due += bridge_device_is_due(i);
+        }
+    }
+    const int n = snprintf(out,
+                           PAGE_PIECE_MAX,
+                           "{\"firmware\":\"%.*s\",\"up_s\":%lu,\"devices\":%u,\"incomplete\":%u,"
+                           "\"due\":%u,\"schedules\":\"%s\",\"saved\":%s}\n",
+                           (int)sizeof info.build,
+                           info.build,
+                           (unsigned long)info.up_s,
+                           devices,
+                           incomplete,
+                           due,
+                           schedules(),
+                           bridge_is_saved() ? "true" : "false");
+    return (size_t)n;
+}

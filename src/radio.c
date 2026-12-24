@@ -107,8 +107,8 @@
 #include "network.h"
 #include "pair.h"
 #include "pair_led.h"
-#if SETUP_PAGE
-#include "setup_page.h"
+#if SERVER_MODE_NONE
+#include "config_page.h"
 #endif
 #include "pair_remote.h"
 #include "rng.h"
@@ -849,8 +849,8 @@ void radio_task_run(void) {
         bool     engaged = open && link_pair_engaged(t);
         pairing_publish(open); /* the net task's act report (#59) */
         bool lit = pair_led_level(&pled, open, engaged, pair_stats()->paired, t);
-#if SETUP_PAGE
-        lit = lit || (!open && setup_page_light_is_on(t));
+#if SERVER_MODE_NONE
+        lit = lit || (!open && config_page_light_is_on(t));
 #endif
         board_led(LED_PAIRING, lit);
         /* Their log lines wait for a quiet moment, as everything that logs

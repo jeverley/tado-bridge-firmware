@@ -1,4 +1,4 @@
-/* The set-up page in a browser on this computer, over the real framework and a made-up home. Not a
+/* The config page in a browser on this computer, over the real framework and a made-up home. Not a
  * test. It listens on 127.0.0.1 alone, on the port in its argument, else 8080. A line each on stdin:
  *   (nothing)  the bridge's button, pressed briefly
  *   new        the same devices, none of them in a room yet
@@ -11,7 +11,7 @@ int zone_random_main(int argc, char **argv);
 #include "test_zone_random.c"
 #undef board_device_remove
 
-#include "setup_page.h"
+#include "config_page.h"
 
 #include <arpa/inet.h>
 #include <poll.h>
@@ -66,17 +66,17 @@ static uint32_t ms(void) {
 }
 
 static void serve(int s) {
-    struct setup_page_request r = {0};
+    struct config_page_request r = {0};
     uint8_t                   b[512];
-    char                      piece[SETUP_PAGE_PIECE_MAX];
+    char                      piece[PAGE_PIECE_MAX];
     unsigned                  at = 0;
     ssize_t                   n;
     size_t                    k;
     const struct timeval      wait = {.tv_sec = 1};
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     while ((n = recv(s, b, sizeof b, 0)) > 0) {
-        if (setup_page_input(&r, b, (size_t)n)) {
-            while ((k = setup_page_next(&r, &at, piece)) != 0
+        if (config_page_input(&r, b, (size_t)n)) {
+            while ((k = config_page_next(&r, &at, piece)) != 0
                    && send(s, piece, k, MSG_NOSIGNAL) == (ssize_t)k) {
             }
             break;
@@ -97,16 +97,16 @@ int main(int argc, char **argv) {
     state = 1;
     setsockopt(l, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
     if (bind(l, (const struct sockaddr *)&at, sizeof at) != 0 || listen(l, 8) != 0) {
-        perror("setup_serve");
+        perror("config_serve");
         return 1;
     }
     home_make(true);
-    printf("http://127.0.0.1:%u/setup\n", ntohs(at.sin_port));
+    printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
     fflush(stdout);
     for (;;) {
         struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}};
         (void)poll(p, 2, 100);
-        setup_page_poll(ms());
+        config_page_poll(ms());
         if (p[1].revents) {
             if (fgets(line, sizeof line, stdin) == NULL) {
                 return t_failed != 0;
@@ -119,8 +119,8 @@ int main(int argc, char **argv) {
             } else if (strcmp(line, "deaf\n") == 0) {
                 deaf = !deaf;
             } else {
-                setup_page_press();
-                setup_page_poll(ms());
+                config_page_press();
+                config_page_poll(ms());
             }
         }
         if (p[0].revents) {

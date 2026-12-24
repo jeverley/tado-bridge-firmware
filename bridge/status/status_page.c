@@ -11,8 +11,6 @@ enum {
     L_TITLE,
     L_IMAGE,
     L_UP,
-    L_SETUP,
-    L_SCHEDULES,
     L_STORE,
     L_MISSING,
     L_HOME,
@@ -21,11 +19,7 @@ enum {
     L_HOT_CONTROL,
     L_DEVICES,
     L_DEVICE,
-    L_ZONES = L_DEVICE + BRIDGE_DEVICES_MAX,
-    L_ZONE,
-    L_CONTROLLER = L_ZONE + BRIDGE_ZONES_MAX,         /* a line for each device that is one */
-    L_NEEDS      = L_CONTROLLER + BRIDGE_DEVICES_MAX, /* a line for each that lacks something */
-    L_END        = L_NEEDS + BRIDGE_DEVICES_MAX
+    L_END = L_DEVICE + BRIDGE_DEVICES_MAX
 };
 
 static const char *kind_name(uint8_t kind) {
@@ -77,97 +71,20 @@ static int device_line(uint8_t dev, char *out, size_t max) {
     }
     return snprintf(out,
                     max,
-                    "  %u: %s, %s%s, %s%s, %s%s\n",
+                    "  %u: %s, %s%s, %s%s, %s\n",
                     (unsigned)dev,
                     kind_name(d->kind),
                     zone,
                     r && r->measuring == dev ? " (measures it)" : "",
                     offset,
                     wire,
-                    last,
-                    bridge_device_is_due(dev) ? "; has not read the change yet" : "");
+                    last);
 }
 
 /* A device's number, or what stands in its place. */
 static int device_or(char *out, size_t max, const char *what, uint8_t dev, const char *none) {
     return dev < BRIDGE_DEVICES_MAX ? snprintf(out, max, "%s: device %u\n", what, (unsigned)dev)
                                     : snprintf(out, max, "%s: %s\n", what, none);
-}
-
-/* Whether zones can be configured here, or why not. */
-static const char *configure(void) {
-    switch (bridge_zones_check()) {
-        case BRIDGE_NOT_HERE:
-            return "done through the server";
-        case BRIDGE_OK:
-            return "possible";
-        default:
-            return "refused, the bridge has no network";
-    }
-}
-
-/* The zone's controller, where that is set here. */
-static int zone_line(const struct bridge_zone *r, char *out, size_t max) {
-    uint8_t              dev;
-    char                 what[32] = "none";
-    const enum bridge_rc rc = r->used ? bridge_zone_controller_get(r->zone, &dev) : BRIDGE_NO_ZONE;
-    if (rc == BRIDGE_CONTROLLER_NOT_KNOWN) {
-        snprintf(what, sizeof what, "not known, to be set");
-    } else if (rc == BRIDGE_CONTROLLER_NOT_READY) {
-        snprintf(what, sizeof what, "not in the network");
-    } else if (rc != BRIDGE_OK) {
-        return 0;
-    } else if (dev != BRIDGE_DEVICE_NONE) {
-        snprintf(what, sizeof what, "device %u", (unsigned)dev);
-    }
-    return snprintf(out, max, "  zone %u: controller %s\n", (unsigned)r->zone, what);
-}
-
-static int controller_line(uint8_t dev, char *out, size_t max) {
-    bool    controls;
-    uint8_t c;
-    char    water[16] = "not known";
-    if (!bridge_device_is_present(dev) || bridge_device_controls_get(dev, &controls) != BRIDGE_OK
-        || !controls) {
-        return 0;
-    }
-    if (bridge_controller_water_max_get(dev, &c) == BRIDGE_OK) {
-        snprintf(water, sizeof water, "%u C", (unsigned)c);
-        if (c == BRIDGE_WATER_MAX_NONE) {
-            snprintf(water, sizeof water, "none");
-        }
-    }
-    return snprintf(
-        out, max, "  controller %u: highest water temperature %s\n", (unsigned)dev, water);
-}
-
-/* All that is missing before the device can be told of a change. */
-static int needs_line(uint8_t dev, char *out, size_t max) {
-    static const struct {
-        uint8_t     need;
-        const char *what;
-    } all[] = {{BRIDGE_DEVICE_NEEDS_INTERFACE, "boiler interface"},
-               {BRIDGE_DEVICE_NEEDS_WATER_MAX, "highest water temperature"},
-               {BRIDGE_DEVICE_NEEDS_HOT_WATER, "hot water device"},
-               {BRIDGE_DEVICE_NEEDS_CONTROLLER, "a zone's controller"},
-               {BRIDGE_DEVICE_NEEDS_PLACE, "space for its zone's thermostat"},
-               {BRIDGE_DEVICE_NEEDS_REPORTS, "a report, or a device that measures"}};
-    uint8_t needs;
-    if (!bridge_device_is_present(dev) || bridge_device_needs_get(dev, &needs) != BRIDGE_OK
-        || needs == 0) {
-        return 0;
-    }
-    size_t n =
-        (size_t)snprintf(out, max, "  device %u: no change reaches it, missing: ", (unsigned)dev);
-    const char *before = "";
-    for (size_t i = 0; i < sizeof all / sizeof all[0] && n < max; i++) {
-        if (needs & all[i].need) {
-            n += (size_t)snprintf(out + n, max - n, "%s%s", before, all[i].what);
-            before = ", ";
-        }
-    }
-    n = n < max - 1u ? n : max - 2u;
-    return (int)n + snprintf(out + n, max - n, "\n");
 }
 
 /* The devices seen to drive a boiler. */
@@ -189,31 +106,10 @@ static int drivers(char *out, size_t max, bool missing) {
                                 : " none heard of");
 }
 
-/* Whether the bridge can run the zones' schedules. */
-static const char *schedules(void) {
-    char rule[BRIDGE_TIME_ZONE_MAX];
-    return bridge_schedule_count_get() == 0          ? "none set"
-           : bridge_time_zone_get(rule) != BRIDGE_OK ? "waiting for the time zone"
-           : !bridge_time_is_known()                 ? "waiting for the time"
-                                                     : "running";
-}
-
 static int line(unsigned at, char *out, size_t max) {
     struct bridge_info           info;
     struct bridge_system_missing m;
     uint8_t                      hot = BRIDGE_DEVICE_NONE;
-    if (at >= L_NEEDS) {
-        return needs_line((uint8_t)(at - L_NEEDS), out, max);
-    }
-    if (at >= L_CONTROLLER) {
-        return controller_line((uint8_t)(at - L_CONTROLLER), out, max);
-    }
-    if (at >= L_ZONE) {
-        return BRIDGE_CONFIGURABLE ? zone_line(bridge_zone_slot_get(at - L_ZONE), out, max) : 0;
-    }
-    if (at == L_ZONES) {
-        return BRIDGE_CONFIGURABLE ? snprintf(out, max, "\nZone controllers:\n") : 0;
-    }
     if (at >= L_DEVICE) {
         return device_line((uint8_t)(at - L_DEVICE), out, max);
     }
@@ -233,10 +129,6 @@ static int line(unsigned at, char *out, size_t max) {
                             (unsigned long)(info.up_s / 86400u),
                             (unsigned long)(info.up_s / 3600u % 24u),
                             (unsigned long)(info.up_s / 60u % 60u));
-        case L_SETUP:
-            return snprintf(out, max, "Configuring zones: %s\n", configure());
-        case L_SCHEDULES:
-            return BRIDGE_CONFIGURABLE ? snprintf(out, max, "Schedules: %s\n", schedules()) : 0;
         case L_STORE:
             return snprintf(out,
                             max,
@@ -254,23 +146,14 @@ static int line(unsigned at, char *out, size_t max) {
             return snprintf(out, max, "Home number: %s\n", m.home ? "missing" : "known");
         case L_SOURCE:
             return drivers(out, max, m.source);
-        case L_HOT: {
-            enum bridge_rc rc = bridge_hot_water_device_get(&hot);
-            const bool     known =
-                BRIDGE_CONFIGURABLE ? rc == BRIDGE_OK : bridge_system_hot_water_device_get(&hot);
+        case L_HOT:
             return device_or(out,
                              max,
                              "Drives the hot water",
-                             known ? hot : BRIDGE_DEVICE_NONE,
-                             known                 ? "none"
-                             : BRIDGE_CONFIGURABLE ? "not set"
-                             : m.hot_water         ? "missing"
-                                                   : "none heard of");
-        }
+                             bridge_system_hot_water_device_get(&hot) ? hot : BRIDGE_DEVICE_NONE,
+                             m.hot_water ? "missing" : "none heard of");
         case L_HOT_CONTROL:
-            if (bridge_hot_water_control_get(&hot) != BRIDGE_OK) {
-                hot = bridge_system_hot_water_control_get();
-            }
+            hot = bridge_system_hot_water_control_get();
             return hot == BRIDGE_DEVICE_NONE
                        ? 0
                        : device_or(out, max, "Controls the hot water", hot, "none");

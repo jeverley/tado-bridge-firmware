@@ -21,7 +21,7 @@ flowchart TB
     C["Coordinator: what is decided"]
     CO["Core: carries every message, manages the bridge"]
     K["Storage: what is kept"]
-    ST["Status page text"]
+    ST["Status page or config page"]
     BI["board_interface.h"]
   end
   subgraph bridge["Bridge firmware"]
@@ -62,7 +62,8 @@ bridge/
     board_interface.h   what the board provides
     bridge_manage.h     pairing, updates and a restart
     members.h           the table of the home's devices
-    status_page.h       the page's text, for the board to serve
+    status_page.h       the page's text, for the board to serve, beside a server
+    config_page.h       the config page and its requests, with no server
     coap.h              the CoAP codec, which the firmware uses too
   bridge_network.c, command.c, bridge.c, bridge_configure.c, bridge_internal.h, bridge_crc32.h
   core/                 in every image
@@ -88,7 +89,8 @@ bridge/
     kvs                 the key-value store
     snapshot            saving and restoring the model
     schedule_store      weekly schedules
-  status/               status_page
+  status/               status_page, beside a server
+  config/               the config page, with no server only
   tests/                step 5: the host tests, with a board made of plain RAM
   docs/                 step 5: bridge.md, schedules.md, the shared part of coordinator.md
 ```
@@ -128,7 +130,7 @@ The left column is the code before step 1.
 | `src/local/model/kvs_flash.c`, `src/local/coordinator/schedule_flash.c` | One file in the firmware, behind the five storage functions |
 | `src/local/coordinator/coord_update*` | Stays in the firmware, in `src/update_direct/` |
 | `src/status/status_page.*` | `bridge/status/` |
-| `src/status/status_tcp.c`, `src/homekit/` | Stay in the firmware |
+| `src/web/web_tcp.c`, `src/homekit/` | Stay in the firmware |
 | `src/coap.[ch]` | `bridge/core/`, its header in `bridge/include/`; the rest of the firmware includes it from there |
 
 **Updates stay out [I].** `coord_update.c` builds without the board, but it is written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the framework.
@@ -229,7 +231,7 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 
 ## On an ESP32
 
-A first board is in [`boards/esp32s3/`](../boards/esp32s3/README.md), with storage, the time, the status page and the shared radio code, run in Espressif's emulator (2026-12-23).
+A first board is in [`boards/esp32s3/`](../boards/esp32s3/README.md), with storage, the time, the config page and the shared radio code, run in Espressif's emulator (2026-12-23).
 
 - **Storage.** A raw data partition of 144 KB (36 units), not NVS: the records already survive a power cut, and the partition calls match the five functions one for one. What was kept is there after a restart in the emulator. The partition must not be encrypted, as an erased byte would then not read 0xFF **[I]**. The schedules hold no secret.
 - **Radio.** freedo runs an ESP32 with a CC1101, near relative of our CC110L, against tado devices **[D]** (`freedo/firmware/cc1101_bridge/cc1101_bridge.ino`; `radio-runtime.md`). There the ESP32 is only the radio and a computer runs the logic, on two cores with the radio on one. All of it on one ESP32, beside Wi-Fi, is not shown by any repository we have. The plan is in [`esp32-radio.md`](esp32-radio.md).

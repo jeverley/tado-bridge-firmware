@@ -1,13 +1,16 @@
-/* The status page's TCP port (src/status/status_tcp.c) over the real lwIP
+/* The status page's port (src/web/web_tcp.c) over the real lwIP
  * with the firmware's options (src/lwipopts.h), against a client in the same
- * stack: what one interface sends comes back to it. Built a second time with the set-up page
- * (bridge/include/setup_page.h) behind the port. */
+ * stack: what one interface sends comes back to it. Built a second time with no server, so with
+ * the config page (bridge/include/config_page.h) behind the port. */
+#include "web/web_tcp.h"
+#if SERVER_MODE_NONE
+#include "bridge.h"
+#include "config/config_change.h"
+#include "config/config_home.h"
+#include "config/config_status.h"
+#include "config_page.h"
+#else
 #include "status_page.h"
-#include "status/status_tcp.h"
-#if SETUP_PAGE
-#include "setup/setup_change.h"
-#include "setup/setup_home.h"
-#include "setup_page.h"
 #endif
 
 #include "test.h"
@@ -43,23 +46,13 @@ void fw_panic(const char *what, const char *file, int line) {
     abort();
 }
 
-#if SETUP_PAGE
-#define SETUP_NAME "test_setup_tcp"
+#if SERVER_MODE_NONE
+#define TEST_NAME "test_config_tcp"
 #else
-#define SETUP_NAME "test_status_tcp"
+#define TEST_NAME "test_web_tcp"
 #endif
-#define LINES 60u
-size_t status_page_next(unsigned *at, char *out) {
-    if (*at == LINES) {
-        return 0;
-    }
-    return (size_t)snprintf(
-        out, STATUS_PAGE_LINE_MAX, "line %03u ........................\n", (*at)++);
-}
-
-#if SETUP_PAGE
-#define GOOD "HTTP/1.1 200 OK\r\n\r\n"
-#define OTHER "HTTP/1.1 404 Not Found\r\n\r\n"
+#if SERVER_MODE_NONE
+#define OTHER "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
 void dhcp_set_ntp_servers(u8_t n, const ip4_addr_t *servers) {
     (void)n, (void)servers;
 }
@@ -68,20 +61,37 @@ void board_random_get(uint8_t *out, size_t n) {
     memset(out, ++x, n);
 }
 static unsigned changes;
-bool setup_change_make(char *text, struct setup_result *out) {
+bool config_change_make(char *text, struct config_result *out) {
     CHECK(strcmp(text, "a change") == 0);
     changes++;
-    *out = (struct setup_result){"ok", 7};
+    *out = (struct config_result){"ok", 7};
     return true;
 }
 #define PIECES 80u
-size_t setup_home_next(unsigned *at, char *out) {
-    return *at == PIECES ? 0 : (size_t)snprintf(out, SETUP_PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
+size_t config_home_next(unsigned *at, char *out) {
+    return *at == PIECES ? 0 : (size_t)snprintf(out, PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
+}
+size_t config_status_text(char *out) {
+    return (size_t)snprintf(out, PAGE_PIECE_MAX, "how it is\n");
+}
+extern const char config_html[], config_html_end[];
+static void page_check(const char *text, size_t n) {
+    const char  *body = strstr(text, "\r\n\r\n");
+    const size_t all  = (size_t)(config_html_end - config_html);
+    CHECK(strncmp(text, "HTTP/1.1 200 OK\r\n", 17) == 0 && body != NULL);
+    CHECK(body != NULL && n - (size_t)(body + 4 - text) == all && memcmp(body + 4, config_html, all) == 0);
 }
 #else
 #define GOOD "200\r\n\r\n"
 #define OTHER "404\r\n\r\n"
-#endif
+#define LINES 60u
+size_t status_page_next(unsigned *at, char *out) {
+    if (*at == LINES) {
+        return 0;
+    }
+    return (size_t)snprintf(
+        out, STATUS_PAGE_LINE_MAX, "line %03u ........................\n", (*at)++);
+}
 
 bool status_page_input(struct status_page_request *r, const uint8_t *p, size_t n) {
     r->other = r->n == 0 ? p[0] != 'G' : r->other;
@@ -92,6 +102,14 @@ bool status_page_input(struct status_page_request *r, const uint8_t *p, size_t n
 const char *status_page_header(const struct status_page_request *r) {
     return r->other ? OTHER : GOOD;
 }
+static void page_check(const char *text, size_t n) {
+    char last[16];
+    CHECK(strncmp(text, GOOD "line 000 ", sizeof GOOD - 1u + 9u) == 0);
+    snprintf(last, sizeof last, "line %03u ", LINES - 1u);
+    CHECK(strstr(text, last) != NULL);
+    CHECK_EQ(n, sizeof GOOD - 1u + LINES * 34u);
+}
+#endif
 
 /* --- An interface that hands back what it is given ---------------------------------- */
 static struct pbuf *wire[64];
@@ -121,7 +139,7 @@ static void turn(unsigned ms) {
             (void)nif.input(p, &nif);
         }
         sys_check_timeouts();
-        status_page_poll(now_ms);
+        web_poll(now_ms);
         now_ms += 50u;
     }
 }
@@ -172,7 +190,7 @@ static void c_open(struct client *c) {
     tcp_arg(c->pcb, c);
     tcp_recv(c->pcb, c_recv);
     tcp_err(c->pcb, c_err);
-    CHECK(tcp_connect(c->pcb, netif_ip_addr4(&nif), STATUS_PAGE_TCP_PORT, c_up) == ERR_OK);
+    CHECK(tcp_connect(c->pcb, netif_ip_addr4(&nif), WEB_TCP_PORT, c_up) == ERR_OK);
     turn(500);
 }
 
@@ -201,13 +219,9 @@ static void test_page(void) {
         CHECK(a.up);
         c_ask(&a, "GET / HTTP/1.1\r\n");
         c_ask(&a, "\r\n");
-        turn(5000);
+        turn(8000); /* much less than the 20 s that an answer may take */
         CHECK(a.end && !a.lost);
-        CHECK(strncmp(a.text, GOOD "line 000 ", sizeof GOOD - 1u + 9u) == 0);
-        char last[16];
-        snprintf(last, sizeof last, "line %03u ", LINES - 1u);
-        CHECK(strstr(a.text, last) != NULL);
-        CHECK_EQ(a.n, sizeof GOOD - 1u + LINES * 34u);
+        page_check(a.text, a.n);
         c_close(&a);
     }
     CHECK(tcp_active_pcbs == NULL);
@@ -241,7 +255,7 @@ static void test_slow(void) {
     c_close(&a);
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(5000);
+    turn(8000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -270,15 +284,15 @@ static void test_gives_way(u8_t prio) {
     /* And with room again it answers. */
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(5000);
+    turn(8000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
 
-#if SETUP_PAGE
+#if SERVER_MODE_NONE
 static void ask(const char *what, const char *key) {
     char text[200];
-    snprintf(text, sizeof text, "%s HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Setup-Key: %s\r\n\r\n", what, key);
+    snprintf(text, sizeof text, "%s HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n\r\n", what, key);
     c_open(&a);
     c_ask(&a, text);
     turn(12000);
@@ -286,27 +300,23 @@ static void ask(const char *what, const char *key) {
     c_close(&a);
 }
 
-static void test_setup(void) {
+static void test_config(void) {
     char key[33] = {0};
-    /* The page, in much less than the 20 s that an answer may take. */
-    c_open(&a);
-    c_ask(&a, "GET /setup HTTP/1.1\r\n\r\n");
-    turn(8000);
-    CHECK(a.end && !a.lost && strstr(a.text, "</html>") != NULL);
-    c_close(&a);
+    ask("GET /api/status", "none");
+    CHECK(strstr(a.text, "how it is") != NULL);
     ask("POST /api/unlock", "none");
     const char *k = strstr(a.text, "\"key\":\"");
     CHECK(k != NULL && strstr(a.text, "waiting") != NULL);
     memcpy(key, k + 7, 32);
     ask("GET /api/home", key);
     CHECK(strstr(a.text, "403") != NULL && strstr(a.text, "piece") == NULL);
-    setup_page_press();
+    config_page_press();
     ask("GET /api/home", key);
     CHECK(strstr(a.text, "piece 000") != NULL && strstr(a.text, "piece 079") != NULL);
     CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 310u);
     /* A change, its text in a packet of its own, is made once. */
     char text[200];
-    snprintf(text, sizeof text, "POST /api/change HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Setup-Key: %s\r\n"
+    snprintf(text, sizeof text, "POST /api/change HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
              "Content-Length: 8\r\n\r\n", key);
     c_open(&a);
     c_ask(&a, text);
@@ -333,10 +343,10 @@ int main(void) {
     test_page();
     test_refused();
     test_slow();
-#if SETUP_PAGE
-    test_setup();
+#if SERVER_MODE_NONE
+    test_config();
 #endif
     test_gives_way(TCP_PRIO_NORMAL);
     test_gives_way(LOCAL_TCP_PRIO);
-    return TEST_REPORT(SETUP_NAME);
+    return TEST_REPORT(TEST_NAME);
 }
