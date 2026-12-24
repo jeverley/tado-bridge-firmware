@@ -24,8 +24,9 @@ Before changing code, read the docs for that part, found through `docs/README.md
 ## How much to check
 
 - **While working:** the tests of the files that changed.
-- **Before each push of code:** all host tests (`make -C tests/host run`), `tests/host/check_layers.sh`, `tests/host/check_parts.sh`, and the default and `SERVER_MODE=none` images. Add a test for each change of behaviour.
-- **Before flashing, or when storage, radio or what a device is sent has changed:** all six images (default, `BRIDGE_MODEL=1`, `RADIO_PSA=0`, `HOMEKIT=1`, `SERVER_MODE=none`, and that with `HOMEKIT=1`), `tools/ack-path-diff.sh` for each, both ESP32-S3 builds with the emulator test, breaking the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
+- **Before each push of code:** all host tests (`make -C tests/host run`), `tests/host/check_layers.sh`, `tests/host/check_parts.sh`, and the images that the change can affect (fork owner, 2026-12-24), a `HOMEKIT=1` one among them when memory use grows. Add a test for each change of behaviour.
+- **When storage, radio or what a device is sent has changed:** also `tools/ack-path-diff.sh` for each of those images, breaking the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
+- **Before flashing:** all six images (default, `BRIDGE_MODEL=1`, `RADIO_PSA=0`, `HOMEKIT=1`, `SERVER_MODE=none`, and that with `HOMEKIT=1`), `tools/ack-path-diff.sh` for each, and both ESP32-S3 builds with the emulator test.
 - **Docs only:** nothing more than `tools/check-no-firmware.sh`, which every push needs.
 
 ## Docs conventions

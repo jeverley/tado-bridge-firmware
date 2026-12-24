@@ -60,8 +60,15 @@ The app shows a temperature if the server says that the home's hot water can hav
 
 ## For the set-up page
 
-1. Ask "How is it connected to the boiler?" by name, with the code beside it, never for a number. Show what the device has.
-2. Offer OpenTherm alone as a change, until the numbers of the others are known. For the rest, keep what the device reports.
+1. Show what the device reports. If it reports nothing, or the owner wants to change it, ask "Is it connected to the boiler by OpenTherm?" (fork owner, 2026-12-24). The question is about the wires and not the boiler, as one that knows OpenTherm can also be switched by a relay.
+
+   | Answer | Set |
+   | :--- | :--- |
+   | Yes, by OpenTherm | 71 |
+   | No, it switches the boiler on and off | 1, a relay |
+   | Something else, or not sure | Nothing. What the device reports is kept, and tado's names are shown to compare |
+
+2. A receiver with hot water control has relays alone, by its manual, so it is not asked.
 3. Ask for a confirmation. A thermostat loads other software for another number, and stops the heating with a wrong one.
 4. Offer the highest water temperature for OpenTherm alone, with tado's ranges beside it: 50 to 60 °C for a boiler, 35 to 45 °C for underfloor heating.
 5. For OpenTherm with no readings, say "No data from the boiler. Check the wiring and the connection."
@@ -69,5 +76,5 @@ The app shows a temperature if the server says that the home's hot water can hav
 ## Not known
 
 - What number a receiver has for each code, and what it does with no limit or a lost connection.
-- Which of the five relay numbers goes with which device. So **a new relay device that reports no number cannot be set up with no server.**
+- Whether a receiver takes 1 for a relay. **For a wall thermostat it is known well enough:** 1 is what one falls back to when its number is 0, as from the factory (one hardware type excepted), and 1, 5, 6, 7 and 9 all start the same relay (`freedo/docs/PROTOCOL.md:654-658, 680`) **[D]**. For a receiver it is **[I]**.
 - Whether the installer menu opens with no server.

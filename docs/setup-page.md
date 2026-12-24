@@ -76,7 +76,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
 | `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
-| `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
+| `boiler_interface` | Zone Controller, how it is wired: the page asks whether that is by OpenTherm ([`boiler-connection.md`](boiler-connection.md), "For the set-up page") | `bridge_controller_interface_set()` |
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C, or none | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
