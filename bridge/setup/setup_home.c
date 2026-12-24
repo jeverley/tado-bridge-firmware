@@ -1,0 +1,186 @@
+#include "setup/setup_home.h"
+
+#include "bridge.h"
+#include "setup_page.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+
+struct text {
+    char  *at;
+    size_t n;
+};
+
+static void add(struct text *t, const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    const int k = vsnprintf(t->at + t->n, SETUP_PAGE_PIECE_MAX - t->n, fmt, args);
+    va_end(args);
+    if (k > 0) {
+        t->n += (size_t)k;
+        t->n = t->n < SETUP_PAGE_PIECE_MAX ? t->n : SETUP_PAGE_PIECE_MAX - 1u;
+    }
+}
+
+/* A name has no control characters (bridge_zone_name_set()), but one from a server may. */
+static void add_text(struct text *t, const char *s) {
+    add(t, "\"");
+    for (; *s; s++) {
+        const unsigned char c = (unsigned char)*s;
+        add(t, c == '"' || c == '\\' ? "\\%c" : "%c", c < 0x20u || c == 0x7Fu ? ' ' : c);
+    }
+    add(t, "\"");
+}
+
+static const char *yes_no(bool is) {
+    return is ? "true" : "false";
+}
+
+static void add_device(struct text *t, const char *name, uint8_t dev) {
+    if (dev == BRIDGE_DEVICE_NONE) {
+        add(t, ",\"%s\":null", name);
+    } else {
+        add(t, ",\"%s\":%u", name, dev);
+    }
+}
+
+static void room(struct text *t, const struct bridge_zone *z) {
+    uint8_t              dev = BRIDGE_DEVICE_NONE;
+    const enum bridge_rc rc  = bridge_zone_controller_get(z->zone, &dev);
+    add(t, "{\"id\":%u,\"name\":", z->zone);
+    add_text(t, z->name);
+    add_device(t, "measuring", z->measuring);
+    if (rc == BRIDGE_OK) {
+        add_device(t, "controller", dev);
+    } else {
+        add(t, ",\"controller\":\"%s\"", rc == BRIDGE_CONTROLLER_NOT_READY ? "lost" : "unknown");
+    }
+    add(t, "}");
+}
+
+static void needs(struct text *t, uint8_t dev) {
+    static const struct {
+        uint8_t     bit;
+        const char *name;
+    } NEEDS[] = {
+        {BRIDGE_DEVICE_NEEDS_INTERFACE, "interface"},
+        {BRIDGE_DEVICE_NEEDS_WATER_MAX, "water_max"},
+        {BRIDGE_DEVICE_NEEDS_HOT_WATER, "hot_water"},
+        {BRIDGE_DEVICE_NEEDS_REPORTS, "reports"},
+        {BRIDGE_DEVICE_NEEDS_CONTROLLER, "controller"},
+        {BRIDGE_DEVICE_NEEDS_PLACE, "place"},
+    };
+    uint8_t     bits  = 0;
+    const char *comma = "";
+    (void)bridge_device_needs_get(dev, &bits);
+    add(t, ",\"needs\":[");
+    for (unsigned i = 0; i < sizeof NEEDS / sizeof NEEDS[0]; i++) {
+        if (bits & NEEDS[i].bit) {
+            add(t, "%s\"%s\"", comma, NEEDS[i].name);
+            comma = ",";
+        }
+    }
+    add(t, "]");
+}
+
+static void device(struct text *t, uint8_t dev) {
+    static const char *const KINDS[] = {
+        [BRIDGE_KIND_NONE]     = "unknown",
+        [BRIDGE_KIND_VALVE]    = "valve",
+        [BRIDGE_KIND_WALL]     = "thermostat",
+        [BRIDGE_KIND_SENSOR]   = "sensor",
+        [BRIDGE_KIND_RECEIVER] = "receiver",
+    };
+    const struct bridge_device *d = bridge_device_get(dev);
+    char                        serial[BRIDGE_SERIAL_MAX];
+    int16_t                     offset;
+    uint32_t                    ago_s;
+    bool                        controls;
+    uint16_t                    interface;
+    uint8_t                     water_c;
+    add(t, "{\"id\":%u,\"kind\":\"%s\"", dev, KINDS[d->kind]);
+    if (bridge_device_serial_get(dev, serial, sizeof serial)) {
+        add(t, ",\"serial\":");
+        add_text(t, serial);
+    }
+    if (d->zone != 0) {
+        add(t, ",\"room\":%u", d->zone);
+    }
+    if (bridge_device_offset_get(dev, &offset)) {
+        add(t, ",\"offset\":%d", offset);
+    }
+    if (bridge_device_heard_get(dev, &ago_s)) {
+        add(t, ",\"heard_s\":%lu", (unsigned long)ago_s);
+    }
+    add(t, ",\"low\":%s", yes_no(d->flags & BRIDGE_DEVICE_LOW));
+    add(t, ",\"due\":%s", yes_no(bridge_device_is_due(dev)));
+    needs(t, dev);
+    if (d->kind == BRIDGE_KIND_WALL || d->kind == BRIDGE_KIND_RECEIVER) {
+        if (bridge_device_controls_get(dev, &controls) == BRIDGE_OK) {
+            add(t, ",\"controls\":%s", yes_no(controls));
+        }
+        if (bridge_controller_interface_get(dev, &interface) == BRIDGE_OK) {
+            add(t, ",\"interface\":%u", interface);
+        }
+        if (bridge_controller_water_max_get(dev, &water_c) == BRIDGE_OK) {
+            add(t, ",\"water_max\":%u", water_c);
+        }
+    }
+    add(t, "}");
+}
+
+static void hot_water(struct text *t) {
+    uint8_t dev = BRIDGE_DEVICE_NONE;
+    add(t, "],\"hot_water\":{\"name\":");
+    add_text(t, bridge_hot_water_name_get());
+    if (bridge_hot_water_device_get(&dev) == BRIDGE_OK) {
+        add_device(t, "device", dev);
+    }
+    if (bridge_hot_water_control_get(&dev) == BRIDGE_OK) {
+        add_device(t, "control", dev);
+    }
+    add(t, "}}\n");
+}
+
+/* The pieces: the start, each room, the join, each device, the end. */
+#define ROOMS   1u
+#define JOIN    (ROOMS + BRIDGE_ZONES_MAX)
+#define DEVICES (JOIN + 1u)
+#define LAST    (DEVICES + BRIDGE_DEVICES_MAX)
+#define MORE    0x8000u /* in *at: the list has something already */
+
+size_t setup_home_next(unsigned *at, char *out) {
+    while ((*at & ~MORE) <= LAST) {
+        const unsigned i    = *at & ~MORE;
+        struct text    t    = {out, 0};
+        bool           more = *at & MORE;
+        if (i == 0) {
+            add(&t, "{\"ready\":%s,\"rooms\":[", yes_no(bridge_zones_check() == BRIDGE_OK));
+            more = false;
+        } else if (i < JOIN) {
+            const struct bridge_zone *z = bridge_zone_slot_get(i - ROOMS);
+            if (z != NULL && z->used) {
+                add(&t, "%s", more ? "," : "");
+                room(&t, z);
+                more = true;
+            }
+        } else if (i == JOIN) {
+            add(&t, "],\"devices\":[");
+            more = false;
+        } else if (i < LAST) {
+            if (bridge_device_is_present((uint8_t)(i - DEVICES))) {
+                add(&t, "%s", more ? "," : "");
+                device(&t, (uint8_t)(i - DEVICES));
+                more = true;
+            }
+        } else {
+            hot_water(&t);
+        }
+        *at = (i + 1u) | (more ? MORE : 0u);
+        if (t.n != 0) {
+            return t.n;
+        }
+    }
+    return 0;
+}

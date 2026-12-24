@@ -99,6 +99,7 @@ Built 2026-12-23 **[V host]**.
 | `BRIDGE_MODEL=1` | Yes | Yes | | Yes |
 
 - The rows add up: `SERVER_MODE=none HOMEKIT=1` has all four.
+- `SETUP_PAGE=1` adds the set-up page to one with no server ([`setup-page.md`](setup-page.md)). It is off until it is finished.
 - `STATUS_PAGE=0` leaves the page out of any of them. `STATUS_PAGE=1` without the model is refused, as there is nothing to show.
 - `BRIDGE_SEND=1` needs the model, as today. It stays off by default.
 - `BRIDGE_FRAMEWORK` is gone. The build stops and names `BRIDGE_MODEL` if it is still given.

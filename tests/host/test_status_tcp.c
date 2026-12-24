@@ -1,8 +1,13 @@
 /* The status page's TCP port (src/status/status_tcp.c) over the real lwIP
  * with the firmware's options (src/lwipopts.h), against a client in the same
- * stack: what one interface sends comes back to it. */
+ * stack: what one interface sends comes back to it. Built a second time with the set-up page
+ * (bridge/include/setup_page.h) behind the port. */
 #include "status_page.h"
 #include "status/status_tcp.h"
+#if SETUP_PAGE
+#include "setup/setup_home.h"
+#include "setup_page.h"
+#endif
 
 #include "test.h"
 
@@ -37,6 +42,11 @@ void fw_panic(const char *what, const char *file, int line) {
     abort();
 }
 
+#if SETUP_PAGE
+#define SETUP_NAME "test_setup_tcp"
+#else
+#define SETUP_NAME "test_status_tcp"
+#endif
 #define LINES 60u
 size_t status_page_next(unsigned *at, char *out) {
     if (*at == LINES) {
@@ -46,6 +56,25 @@ size_t status_page_next(unsigned *at, char *out) {
         out, STATUS_PAGE_LINE_MAX, "line %03u ........................\n", (*at)++);
 }
 
+#if SETUP_PAGE
+#define GOOD "HTTP/1.1 200 OK\r\n\r\n"
+#define OTHER "HTTP/1.1 404 Not Found\r\n\r\n"
+void dhcp_set_ntp_servers(u8_t n, const ip4_addr_t *servers) {
+    (void)n, (void)servers;
+}
+void board_random_get(uint8_t *out, size_t n) {
+    static uint8_t x;
+    memset(out, ++x, n);
+}
+#define PIECES 80u
+size_t setup_home_next(unsigned *at, char *out) {
+    return *at == PIECES ? 0 : (size_t)snprintf(out, SETUP_PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
+}
+#else
+#define GOOD "200\r\n\r\n"
+#define OTHER "404\r\n\r\n"
+#endif
+
 bool status_page_input(struct status_page_request *r, const uint8_t *p, size_t n) {
     r->other = r->n == 0 ? p[0] != 'G' : r->other;
     r->n     = 1;
@@ -53,7 +82,7 @@ bool status_page_input(struct status_page_request *r, const uint8_t *p, size_t n
 }
 
 const char *status_page_header(const struct status_page_request *r) {
-    return r->other ? "404\r\n\r\n" : "200\r\n\r\n";
+    return r->other ? OTHER : GOOD;
 }
 
 /* --- An interface that hands back what it is given ---------------------------------- */
@@ -92,7 +121,7 @@ static void turn(unsigned ms) {
 /* --- A client ------------------------------------------------------------------------ */
 struct client {
     struct tcp_pcb *pcb;
-    char            text[8192];
+    char            text[32768];
     size_t          n;
     bool            up, end, lost, deaf;
 };
@@ -166,11 +195,11 @@ static void test_page(void) {
         c_ask(&a, "\r\n");
         turn(5000);
         CHECK(a.end && !a.lost);
-        CHECK(strncmp(a.text, "200\r\n\r\nline 000 ", 16) == 0);
+        CHECK(strncmp(a.text, GOOD "line 000 ", sizeof GOOD - 1u + 9u) == 0);
         char last[16];
         snprintf(last, sizeof last, "line %03u ", LINES - 1u);
         CHECK(strstr(a.text, last) != NULL);
-        CHECK_EQ(a.n, 7u + LINES * 34u);
+        CHECK_EQ(a.n, sizeof GOOD - 1u + LINES * 34u);
         c_close(&a);
     }
     CHECK(tcp_active_pcbs == NULL);
@@ -180,7 +209,7 @@ static void test_refused(void) {
     c_open(&a);
     c_ask(&a, "POST / HTTP/1.1\r\n\r\n");
     turn(1000);
-    CHECK(a.end && strcmp(a.text, "404\r\n\r\n") == 0);
+    CHECK(a.end && strcmp(a.text, OTHER) == 0);
     c_close(&a);
 }
 
@@ -234,6 +263,32 @@ static void test_gives_way(u8_t prio) {
     c_close(&a);
 }
 
+#if SETUP_PAGE
+static void ask(const char *what, const char *key) {
+    char text[200];
+    snprintf(text, sizeof text, "%s HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Setup-Key: %s\r\n\r\n", what, key);
+    c_open(&a);
+    c_ask(&a, text);
+    turn(12000);
+    CHECK(a.end && !a.lost);
+    c_close(&a);
+}
+
+static void test_setup(void) {
+    char key[33] = {0};
+    ask("POST /api/unlock", "none");
+    const char *k = strstr(a.text, "\"key\":\"");
+    CHECK(k != NULL && strstr(a.text, "waiting") != NULL);
+    memcpy(key, k + 7, 32);
+    ask("GET /api/home", key);
+    CHECK(strstr(a.text, "403") != NULL && strstr(a.text, "piece") == NULL);
+    setup_page_press();
+    ask("GET /api/home", key);
+    CHECK(strstr(a.text, "piece 000") != NULL && strstr(a.text, "piece 079") != NULL);
+    CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 310u);
+}
+#endif
+
 int main(void) {
     ip4_addr_t ip, mask, gw;
     IP4_ADDR(&ip, 10, 0, 0, 1);
@@ -248,7 +303,10 @@ int main(void) {
     test_page();
     test_refused();
     test_slow();
+#if SETUP_PAGE
+    test_setup();
+#endif
     test_gives_way(TCP_PRIO_NORMAL);
     test_gives_way(LOCAL_TCP_PRIO);
-    return TEST_REPORT("test_status_tcp");
+    return TEST_REPORT(SETUP_NAME);
 }

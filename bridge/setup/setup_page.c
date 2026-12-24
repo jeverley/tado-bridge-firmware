@@ -1,0 +1,248 @@
+#include "setup_page.h"
+
+#include "setup/setup_home.h"
+#include "setup/setup_lock.h"
+#include "status_page.h"
+
+#include <stdio.h>
+#include <string.h>
+
+_Static_assert(SETUP_KEY_LEN == sizeof((struct setup_page_request *)0)->key, "setup_page.h");
+_Static_assert(SETUP_PAGE_PIECE_MAX >= STATUS_PAGE_LINE_MAX, "it answers the status page too");
+
+static uint32_t      clock_ms; /* the last pass's */
+static volatile bool pressed, waiting;
+
+enum asks { ASKS_OTHER, ASKS_STATUS, ASKS_UNLOCK, ASKS_LOCK_STATE, ASKS_LOCK, ASKS_HOME };
+enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME };
+enum header { NOT_SEEN, GOOD, BAD };
+
+/* --- The request ------------------------------------------------------------- */
+static uint8_t asks_for(const char *line) {
+    static const struct {
+        const char *start;
+        uint8_t     asks;
+    } ALL[] = {
+        {"GET / ", ASKS_STATUS},
+        {"POST /api/unlock ", ASKS_UNLOCK},
+        {"GET /api/unlock ", ASKS_LOCK_STATE},
+        {"POST /api/lock ", ASKS_LOCK},
+        {"GET /api/home ", ASKS_HOME},
+    };
+    for (unsigned i = 0; i < sizeof ALL / sizeof ALL[0]; i++) {
+        if (strncmp(line, ALL[i].start, strlen(ALL[i].start)) == 0) {
+            return ALL[i].asks;
+        }
+    }
+    return ASKS_OTHER;
+}
+
+/* The value of a header of this name, or NULL. Its case does not matter. */
+static const char *value_of(const char *line, const char *name) {
+    for (; *name; name++, line++) {
+        const char c = *line >= 'A' && *line <= 'Z' ? (char)(*line + 'a' - 'A') : *line;
+        if (c != *name) {
+            return NULL;
+        }
+    }
+    if (*line++ != ':') {
+        return NULL;
+    }
+    while (*line == ' ' || *line == '\t') {
+        line++;
+    }
+    return line;
+}
+
+/* The bridge is called by its address, four numbers, and maybe a port. A website that points its
+ * own name at the bridge has the browser send that name. */
+static bool is_address(const char *s) {
+    for (unsigned part = 0; part < 4u; part++) {
+        unsigned v = 0, digits = 0;
+        for (; *s >= '0' && *s <= '9' && digits < 4u; s++, digits++) {
+            v = v * 10u + (unsigned)(*s - '0');
+        }
+        if (digits == 0 || v > 255u || (part < 3u && *s++ != '.')) {
+            return false;
+        }
+    }
+    if (*s == ':') {
+        s++;
+        while (*s >= '0' && *s <= '9') {
+            s++;
+        }
+    }
+    return *s == '\0';
+}
+
+static int hex(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* False if it is no key. */
+static bool key_read(uint8_t key[SETUP_KEY_LEN], const char *s) {
+    for (unsigned i = 0; i < SETUP_KEY_LEN; i++, s += 2) {
+        const int a = hex(s[0]);
+        const int b = a < 0 ? -1 : hex(s[1]);
+        if (b < 0) {
+            return false;
+        }
+        key[i] = (uint8_t)(a << 4 | b);
+    }
+    return *s == '\0';
+}
+
+static void line_take(struct setup_page_request *r) {
+    const char *v;
+    if (!r->started) {
+        r->started = true;
+        r->asks    = asks_for(r->line);
+    } else if ((v = value_of(r->line, "host")) != NULL) {
+        r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
+    } else if ((v = value_of(r->line, "x-setup-key")) != NULL) {
+        r->has_key = !r->is_cut && key_read(r->key, v);
+        r->header  = r->header == NOT_SEEN && (r->has_key || strcmp(v, "none") == 0) ? GOOD : BAD;
+    }
+}
+
+/* A browser sends a header of ours for another website only if the bridge agrees to it, when asked
+ * with OPTIONS. It never does: that is answered with 404. */
+static void act(struct setup_page_request *r) {
+    if (r->asks == ASKS_OTHER || r->asks == ASKS_STATUS) {
+        r->answer = r->asks == ASKS_STATUS ? STATUS : NOT_FOUND;
+        return;
+    }
+    r->answer = REFUSED;
+    if (r->host != GOOD || r->header != GOOD || r->has_key != (r->asks != ASKS_UNLOCK)) {
+        return;
+    }
+    r->answer = STATE;
+    if (r->asks == ASKS_UNLOCK) {
+        r->state = setup_lock_ask(clock_ms, r->key);
+        if (r->state == SETUP_WAITING) {
+            pressed = false; /* one from before it asked */
+        }
+    } else {
+        r->state = setup_lock_get(clock_ms, r->key);
+        if (r->asks == ASKS_LOCK) {
+            setup_lock_close(clock_ms, r->key);
+            r->state = SETUP_LOCKED;
+        } else if (r->asks == ASKS_HOME && r->state == SETUP_UNLOCKED) {
+            r->answer = HOME;
+        }
+    }
+    waiting = setup_lock_is_waiting();
+}
+
+bool setup_page_input(struct setup_page_request *r, const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] == '\n') {
+            if (r->n != 0 && r->line[r->n - 1u] == '\r') {
+                r->n--;
+            }
+            if (r->n == 0 && r->started) {
+                act(r);
+                return true;
+            }
+            r->line[r->n] = '\0';
+            line_take(r);
+            r->n      = 0;
+            r->is_cut = false;
+        } else if (r->n < sizeof r->line - 1u) {
+            r->line[r->n++] = (char)p[i];
+        } else {
+            r->is_cut = true;
+        }
+    }
+    return false;
+}
+
+/* --- The answer --------------------------------------------------------------- */
+static size_t text(char *out, const char *s) {
+    return (size_t)snprintf(out, SETUP_PAGE_PIECE_MAX, "%s", s);
+}
+
+#define JSON(code)                                                                       \
+    "HTTP/1.1 " code "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" \
+    "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
+
+static size_t head(const struct setup_page_request *r, char *out) {
+    static const struct status_page_request STATUS_GOOD = {0}, STATUS_OTHER = {.other = true};
+    const bool ok = r->asks == ASKS_UNLOCK ? r->state == SETUP_WAITING : r->asks != ASKS_HOME;
+    switch (r->answer) {
+        case STATUS:
+            return text(out, status_page_header(&STATUS_GOOD));
+        case HOME:
+            return text(out, JSON("200 OK"));
+        case STATE:
+            return text(out,
+                        ok                       ? JSON("200 OK")
+                        : r->asks == ASKS_UNLOCK ? JSON("409 Conflict")
+                                                 : JSON("403 Forbidden"));
+        case REFUSED:
+            return text(out,
+                        "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        default:
+            return text(out, status_page_header(&STATUS_OTHER));
+    }
+}
+
+static size_t state(const struct setup_page_request *r, char *out) {
+    static const char *const NAMES[] = {
+        [SETUP_LOCKED]   = "locked",
+        [SETUP_WAITING]  = "waiting",
+        [SETUP_UNLOCKED] = "unlocked",
+        [SETUP_IN_USE]   = "in_use",
+        [SETUP_CLASH]    = "clash",
+        [SETUP_REST]     = "rest",
+    };
+    int n = snprintf(out, SETUP_PAGE_PIECE_MAX, "{\"state\":\"%s\"", NAMES[r->state]);
+    if (r->asks == ASKS_UNLOCK && r->state == SETUP_WAITING) {
+        n += snprintf(out + n, SETUP_PAGE_PIECE_MAX - (size_t)n, ",\"key\":\"");
+        for (unsigned i = 0; i < SETUP_KEY_LEN; i++) {
+            n += snprintf(out + n, SETUP_PAGE_PIECE_MAX - (size_t)n, "%02x", r->key[i]);
+        }
+        n += snprintf(out + n, SETUP_PAGE_PIECE_MAX - (size_t)n, "\"");
+    }
+    n += snprintf(out + n, SETUP_PAGE_PIECE_MAX - (size_t)n, "}\n");
+    return (size_t)n;
+}
+
+size_t setup_page_next(const struct setup_page_request *r, unsigned *at, char *out) {
+    if (*at == 0) {
+        *at = 1;
+        return head(r, out);
+    }
+    unsigned in = *at - 1u; /* of the part's own */
+    size_t   n  = 0;
+    if (r->answer == STATUS) {
+        n = status_page_next(&in, out);
+    } else if (r->answer == HOME) {
+        n = setup_home_next(&in, out);
+    } else if (r->answer == STATE && in == 0) {
+        n  = state(r, out);
+        in = 1;
+    }
+    *at = in + 1u;
+    return n;
+}
+
+/* --- The board's side ---------------------------------------------------------- */
+void setup_page_poll(uint32_t now_ms) {
+    clock_ms = now_ms;
+    setup_lock_poll(now_ms);
+    if (pressed) {
+        pressed = false;
+        setup_lock_press(now_ms);
+    }
+    waiting = setup_lock_is_waiting();
+}
+
+void setup_page_press(void) {
+    pressed = true;
+}
+
+bool setup_page_light_is_on(uint32_t now_ms) {
+    const uint32_t t = now_ms % 2000u;
+    return waiting && (t < 200u || (t >= 400u && t < 600u));
+}

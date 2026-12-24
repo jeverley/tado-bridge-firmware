@@ -1,6 +1,6 @@
 # Setting up rooms and devices in a browser
 
-Design, 2026-12-24. **Nothing here is built.** It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework can already make all of these changes (`bridge.h`, "Configure"), but nothing offers them to the owner yet.
+Design, 2026-12-24. **Built so far: step S1,** the lock and the list of the home. It is in an image only with `SETUP_PAGE=1`, and has not run on hardware. The page and the changes are not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework can already make all of these changes (`bridge.h`, "Configure"), but nothing offers them to the owner yet.
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -85,6 +85,32 @@ The page is one user of these. A script or Home Assistant could be another.
 - **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
 - **After a lost answer** the page reads the home again before it repeats anything, as moving a device to a new room twice would give two rooms, the first of which goes again with its schedule.
 
+### How to ask
+
+Each request but `GET /` and `GET /setup` has the header `X-Setup-Key`, with the key or, to ask for one, `none`.
+
+| Answer | Code | When |
+| :--- | :--- | :--- |
+| `{"state":"waiting","key":"..."}` | 200 | It may wait for the press. Only this answer has the key |
+| `{"state":"in_use"}`, `"clash"` or `"rest"` | 409 | Another browser has it, two asked at once, or ask again in half a minute |
+| `{"state":"waiting"}`, `"unlocked"`, `"clash"` or `"locked"` | 200 | To `GET /api/unlock` |
+| `{"state":"locked"}` | 200 | To `POST /api/lock` |
+| `{"state":...}` | 403 | The home was asked for with a key that is not unlocked |
+| Nothing | 403 | No such header, or not called by an address |
+
+### The home
+
+`{"ready":true,"rooms":[...],"devices":[...],"hot_water":{...}}`. What is not known is left out, unless the table says otherwise. `ready` is false while no change could be made (`bridge_zones_check()`).
+
+| Of | Has |
+| :--- | :--- |
+| A room | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"` |
+| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `room`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
+| A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
+| The hot water | `name`, `device` that switches it and `control`, each a device or null |
+
+A device's `id` is its place in the bridge's list. Another device can get it once the first is removed, so a change will name the device by its serial too **[I]**.
+
 ## Unlocking
 
 ```mermaid
@@ -92,16 +118,18 @@ stateDiagram-v2
   [*] --> Locked
   Locked --> Waiting: a browser asks
   Waiting --> Unlocked: short press
-  Waiting --> Locked: 2 minutes, or a second browser asks
+  Waiting --> Rest: 2 minutes, or a second browser asks
+  Rest --> Locked: 30 s
   Unlocked --> Locked: Done, 10 minutes without a change, 1 hour, or a restart
 ```
 
 - **Only the browser that asked is unlocked.** The bridge gives it a random key of 128 bits, which starts to count with the press. The key is kept in RAM alone.
 - **If a second browser asks while one waits, neither is unlocked,** and both are told. So a device on the network cannot wait for the owner's press in secret.
+- **Then nobody can ask for 30 seconds, and a press does nothing.** The same goes after a wait that nobody answered. Without this rest, a stranger's browser that asks twice would wait alone, and get the press that the owner meant for their own.
 - **While one is unlocked,** others are told that the page is in use.
 - **A press with nobody waiting does nothing.**
 - **A short press alone unlocks.** Holding the same button for 1 s opens the pairing window (`src/app.c`) **[D]**, and that must not unlock anything, as somebody else may be waiting. A short press has no use today **[D]**.
-- **The pairing LED shows that a browser waits,** in a pattern of its own, so that the owner does not press for a stranger.
+- **The pairing LED shows that a browser waits,** with two short flashes every 2 seconds, so that the owner does not press for a stranger.
 
 ## What protects it
 
@@ -109,11 +137,13 @@ stateDiagram-v2
 | :--- | :--- |
 | Anyone on the home network | The home and each change need the key. The bridge checks it, not only the page |
 | A website open in the owner's browser | All requests but the page itself need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
-| A website that points its own name at the bridge | The bridge answers only if it is called by its own address |
+| A website that points its own name at the bridge | The bridge answers only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20/setup` and never by a name from the router |
 | A room name with code in it | Names are shown as text, never as part of the page |
 | Being kept busy | One connection at a time with a time limit, at the lowest priority, as the status page has **[D]** |
 
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
+
+**What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
 
 **Names stay private.** The status page shows no room names, serials or addresses, as anyone on the network can read it (`status_page.h`) **[D]**. It stays as it is. The set-up page shows names only once it is unlocked.
 
@@ -125,17 +155,16 @@ stateDiagram-v2
 | The connection on port 80 | Each board, shared with the status page: `src/status/status_tcp.c` on the IB01, `status_socket.c` on the ESP32 |
 | The button and the light | Each board |
 
-- **An option of the image,** `SETUP_PAGE`, refused with a server. The status page must be in it too.
+- **An option of the image,** `SETUP_PAGE`, off until the page is finished, and refused with a server. The status page must be in it too. The ESP32 image always has it.
 - **The page is one fixed file in flash.** What it shows comes in small pieces, made as they are sent, as the status page's lines are. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** not known. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve. It is measured before it goes into an image with HomeKit.
+- **Cost of S1:** 3.8 KB of flash and 120 bytes of memory. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
 | | IB01 | ESP32-S3 |
 | :--- | :--- | :--- |
-| Button | The pair button | The BOOT button that most development boards have, on GPIO0 **[I]**. It is a setting, as a board may have none |
-| Light | The pairing LED | A pin that is set, or none. Without one the page alone shows that somebody waits |
-| Not yet there | Telling a short press from a hold | Reading a button at all, and the light |
+| Button | The pair button | The BOOT button that most development boards have, on GPIO0 **[I]**. It is a setting (`BRIDGE_SETUP_BUTTON`), as a board may have none |
+| Light | The pairing LED | A pin that is set (`BRIDGE_SETUP_LIGHT`), or none. Without one the page alone shows that somebody waits |
 
 The BOOT button can be used like any other once the board runs. Held while the power comes on, it starts the board's loader instead of the bridge **[I]**.
 
@@ -149,7 +178,7 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 
 | Step | Content | Exit |
 | :--- | :--- | :--- |
-| S1 | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
+| S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2 | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3 | The page | Tried in a browser against the framework on a computer |
 | Later | Schedules | Its own design |

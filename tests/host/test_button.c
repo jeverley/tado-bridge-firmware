@@ -215,7 +215,26 @@ static void test_two_leds(void) {
     CHECK_EQ(button_two_poll(&b, 10, FIRST, SECOND), BUTTON_LED_NORMAL);
 }
 
+/* A short press is one released before its hold fired, however it bounced. */
+static void test_short(void) {
+    struct button b;
+    bool          held = false;
+    unsigned      shorts;
+    static const struct {
+        unsigned polls, want;
+    } T[] = {{1, 0}, {5, 1}, {90, 1}, {200, 0}, {5, 1}, {2000, 0}, {10, 1}};
+    button_init(&b, false);
+    for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
+        shorts = 0;
+        for (unsigned k = 0; k < T[i].polls + 20u; k++) {
+            shorts += button_is_short(button_poll(&b, k < T[i].polls, 100), &held);
+        }
+        CHECK_EQ(shorts, T[i].want);
+    }
+}
+
 int main(void) {
+    test_short();
     test_debounce();
     test_hold();
     test_held_at_boot();

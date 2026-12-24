@@ -5,6 +5,9 @@
 
 #include "board.h"
 #include "button.h"
+#if SETUP_PAGE
+#include "setup_page.h"
+#endif
 #include "fwupd_task.h"
 #include "log.h"
 #include "net.h"
@@ -78,9 +81,12 @@ static void button_log(const char *name, unsigned ev) {
 static void housekeeping_task(void *arg) {
     (void)arg;
     struct button reset, pair;
-    bool          warn_shown = false;
-    uint32_t      loops      = 0;
-    TickType_t    next_kick  = xTaskGetTickCount() + pdMS_TO_TICKS(KICK_MS);
+#if SETUP_PAGE
+    bool pair_held = false;
+#endif
+    bool       warn_shown = false;
+    uint32_t   loops      = 0;
+    TickType_t next_kick  = xTaskGetTickCount() + pdMS_TO_TICKS(KICK_MS);
     /* The factory reset needs a release first: held from power-on (or PB10
      * stuck low) it never fires (src/button.h). */
     button_init(&reset, true);
@@ -135,6 +141,11 @@ static void housekeeping_task(void *arg) {
             LOG("button: pair held %u ms: pairing window requested", PAIR_HOLD_MS);
             radio_request_pairing();
         }
+#if SETUP_PAGE
+        if (button_is_short(ev, &pair_held)) {
+            setup_page_press();
+        }
+#endif
 
         /* Every 500 ms by the clock, not by loop count: after the net task's
          * P-256 steps have held this task off for a few hundred ms (#15),

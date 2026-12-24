@@ -83,3 +83,8 @@ enum button_led button_two_poll(const struct button *b,
     }
     return button_two_led(b->held * poll_ms, first_polls * poll_ms, second_polls * poll_ms);
 }
+
+bool button_is_short(unsigned ev, bool *held) {
+    *held = (*held && !(ev & BUTTON_PRESS)) || (ev & BUTTON_HOLD);
+    return (ev & BUTTON_RELEASE) && !*held;
+}

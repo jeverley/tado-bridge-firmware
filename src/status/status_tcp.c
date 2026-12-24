@@ -10,23 +10,49 @@
 #include "status_tcp.h"
 
 #include "status_page.h"
+#if SETUP_PAGE
+#include "setup_page.h"
+#endif
 
 #include "log.h"
 
 #include "lwip/tcp.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define PAGE_MS    20000u /* for the request and the whole answer */
 #define PAGE_CHUNK 400u
-_Static_assert(PAGE_CHUNK >= 2u * STATUS_PAGE_LINE_MAX, "a header or a line always fits");
+
+/* What answers a request: the set-up page, which has the status page too, or that one alone. */
+#if SETUP_PAGE
+#define PIECE_MAX SETUP_PAGE_PIECE_MAX
+typedef struct setup_page_request request_t;
+#define request_input setup_page_input
+#define request_next  setup_page_next
+#else
+#define PIECE_MAX     STATUS_PAGE_LINE_MAX
+typedef struct status_page_request request_t;
+#define request_input status_page_input
+static size_t                      request_next(const request_t *r, unsigned *at, char *out) {
+    if (*at == 0) {
+        *at = 1;
+        return (size_t)snprintf(out, PIECE_MAX, "%s", status_page_header(r));
+    }
+    unsigned     line = *at - 1u;
+    const size_t n    = r->other ? 0 : status_page_next(&line, out);
+    *at               = line + 1u;
+    return n;
+}
+#endif
+_Static_assert(PAGE_CHUNK >= PIECE_MAX, "a piece always fits");
 
 static struct {
-    struct tcp_pcb            *pcb;
-    struct status_page_request req;
-    unsigned                   at; /* the next line */
-    uint32_t                   since_ms;
-    bool                       used, timed, asked, header, gone;
+    struct tcp_pcb *pcb;
+    request_t       req;
+    unsigned        at; /* the next piece */
+    uint32_t        since_ms;
+    bool            used, timed, asked, gone;
 } page;
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
@@ -36,7 +62,7 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) 
         return ERR_OK;
     }
     for (const struct pbuf *q = p; q && err == ERR_OK && !page.asked; q = q->next) {
-        page.asked = status_page_input(&page.req, q->payload, q->len);
+        page.asked = request_input(&page.req, q->payload, q->len);
     }
     tcp_recved(pcb, p->tot_len);
     pbuf_free(p);
@@ -61,6 +87,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     }
     page.used = true;
     page.pcb  = pcb;
+    tcp_nagle_disable(pcb); /* else the second piece waits for the first, send_some() */
     tcp_recv(pcb, on_recv);
     tcp_err(pcb, on_err);
     return ERR_OK;
@@ -94,22 +121,18 @@ static void close_page(bool abort) {
     memset(&page, 0, sizeof page);
 }
 
-/* The next piece, once the one before it has arrived. True at the end. */
+/* The next piece, once at most one is on its way. With two, the client answers at once, and need
+ * not be waited for up to 0.2 s for each. True at the end. */
 static bool send_some(void) {
     char     b[PAGE_CHUNK];
     size_t   n  = 0, k;
     unsigned at = page.at;
-    if (tcp_sndqueuelen(page.pcb) != 0) {
+    if (tcp_sndqueuelen(page.pcb) > 1u) {
         return false;
     }
-    if (!page.header) {
-        const char *h = status_page_header(&page.req);
-        n             = strlen(h);
-        memcpy(b, h, n);
-    }
-    bool end = page.req.other;
-    while (!end && sizeof b - n >= STATUS_PAGE_LINE_MAX) {
-        k = status_page_next(&at, b + n);
+    bool end = false;
+    while (!end && sizeof b - n >= PIECE_MAX) {
+        k = request_next(&page.req, &at, b + n);
         n += k;
         end = k == 0;
     }
@@ -119,8 +142,7 @@ static bool send_some(void) {
         }
         (void)tcp_output(page.pcb);
     }
-    page.header = true;
-    page.at     = at;
+    page.at = at;
     return end;
 }
 
@@ -130,6 +152,9 @@ void status_page_poll(uint32_t now_ms) {
         started = true;
         open_port();
     }
+#if SETUP_PAGE
+    setup_page_poll(now_ms);
+#endif
     if (!page.used) {
         return;
     }

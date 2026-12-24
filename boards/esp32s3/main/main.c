@@ -6,6 +6,7 @@
 #include "bridge_network.h"
 #include "devices.h"
 #include "network.h"
+#include "setup_page.h"
 
 #include "bootloader_random.h"
 #include "esp_log.h"
@@ -32,6 +33,7 @@ void app_main(void) {
     bridge_boot();
     devices_start();
     network_start();
+    setup_button_start();
     ESP_LOGI("bridge", "started");
 
     uint32_t minute = now_ms();
@@ -39,6 +41,8 @@ void app_main(void) {
         uint32_t now = now_ms();
         devices_poll(now);
         network_poll(now);
+        setup_page_poll(now);
+        setup_button_poll(now);
         bridge_uplink_poll(now);
         if (board_devices_is_ready()) {
             bridge_poll(now);

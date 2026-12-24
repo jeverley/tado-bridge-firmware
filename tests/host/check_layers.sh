@@ -16,19 +16,20 @@ refuse() {
 inside='(model|messaging|coordinator|storage)/|bridge_(internal|crc32)\.h'
 coordinator='coordinator/'
 refuse "the firmware may use only bridge/include" "$root/src" "$inside|bridge/"
-refuse "the status page may use only bridge/include" "$root/bridge/status" "$inside"
+refuse "the status page may use only bridge/include" "$root/bridge/status" "$inside|setup"
+refuse "the set-up page may use only bridge/include" "$root/bridge/setup" "$inside"
 for part in model messaging storage; do
     refuse "$part may not use the coordinator" "$root/bridge/$part" "$coordinator"
 done
 refuse "the core may not use the parts above it" "$root/bridge/core" \
-    '(model|messaging|coordinator|storage|status)/|(bridge|bridge_internal|bridge_crc32|status_page)\.h'
+    '(model|messaging|coordinator|storage|status|setup)/|(bridge|bridge_internal|bridge_crc32|status_page|setup_page)\.h'
 for part in model messaging storage coordinator; do
-    refuse "$part may not use the status page, which an image may leave out" "$root/bridge/$part" \
-        'status/|status_page\.h'
+    refuse "$part may not use the pages, which an image may leave out" "$root/bridge/$part" \
+        '(status|setup)/|(status|setup)_page\.h'
 done
 # What an image has is chosen by which files are built (cmake/CMakeLists.txt),
 # so the framework and the server's connection never ask.
-found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*(el)?if.*(BRIDGE_MODEL|STATUS_PAGE([^_]|$))' \
+found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*(el)?if.*(BRIDGE_MODEL|(STATUS|SETUP)_PAGE([^_]|$))' \
     "$root/bridge" "$root/src/server")
 [ -z "$found" ] || { echo "check_layers: a part may not ask which others are built:"; echo "$found"; fail=1; }
 # Every message to a device passes the core's check that it is one of the home's.

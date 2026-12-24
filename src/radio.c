@@ -107,6 +107,9 @@
 #include "network.h"
 #include "pair.h"
 #include "pair_led.h"
+#if SETUP_PAGE
+#include "setup_page.h"
+#endif
 #include "pair_remote.h"
 #include "rng.h"
 #include "spi1.h"
@@ -845,7 +848,11 @@ void radio_task_run(void) {
         bool     open    = link_pair_active(t);
         bool     engaged = open && link_pair_engaged(t);
         pairing_publish(open); /* the net task's act report (#59) */
-        board_led(LED_PAIRING, pair_led_level(&pled, open, engaged, pair_stats()->paired, t));
+        bool lit = pair_led_level(&pled, open, engaged, pair_stats()->paired, t);
+#if SETUP_PAGE
+        lit = lit || (!open && setup_page_light_is_on(t));
+#endif
+        board_led(LED_PAIRING, lit);
         /* Their log lines wait for a quiet moment, as everything that logs
          * in this loop: an exchange starts on a frame of a joiner, and the
          * next frame's Enhanced ACK must not wait behind the log mutex. */

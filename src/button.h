@@ -54,6 +54,10 @@ enum button_led button_warn_led(uint32_t held_ms, uint32_t hold_ms);
  * return as soon as the button reads released. */
 enum button_led button_warn_poll(const struct button *b, uint32_t poll_ms, uint32_t hold_polls);
 
+/* A short press: true when a press is released that fired no hold. ev is a poll's, held what it
+ * keeps between two, false at first. */
+bool button_is_short(unsigned ev, bool *held);
+
 /* Two holds on one button (the reset button of a HOMEKIT=1 image,
  * docs/homekit.md "Setup code and QR code"). A press released after
  * first_polls and before second_polls fires BUTTON_FIRST on its release; a

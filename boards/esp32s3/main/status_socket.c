@@ -1,9 +1,8 @@
-/* The status page on port 80 (bridge/include/status_page.h). It is served by the
- * bridge's task, which alone may read the framework, so no call here waits.
- * One client at a time, as on the IB01 (src/status/status_tcp.c); the next one
- * waits in line. */
+/* The status page and the set-up page on port 80 (bridge/include/setup_page.h). They are served by
+ * the bridge's task, which alone may read the framework, so no call here waits. One client at a
+ * time, as on the IB01 (src/status/status_tcp.c); the next one waits in line. */
 #include "network.h"
-#include "status_page.h"
+#include "setup_page.h"
 
 #include "esp_log.h"
 #include "lwip/sockets.h"
@@ -16,18 +15,18 @@
 #define PAGE_MS    20000u /* for the request and the whole answer */
 #define PAGE_CHUNK 400u
 #define AGAIN_MS   10000u /* until the port is tried again */
-_Static_assert(PAGE_CHUNK >= 2u * STATUS_PAGE_LINE_MAX, "a header or a line always fits");
+_Static_assert(PAGE_CHUNK >= SETUP_PAGE_PIECE_MAX, "a piece always fits");
 
 static int listener = -1;
 
 static struct {
-    int                        s; /* -1: no client */
-    struct status_page_request req;
-    unsigned                   at; /* the next line */
-    uint32_t                   since_ms;
-    size_t                     n, sent; /* of b */
-    char                       b[PAGE_CHUNK];
-    bool                       asked, header, end;
+    int                       s; /* -1: no client */
+    struct setup_page_request req;
+    unsigned                  at; /* the next piece */
+    uint32_t                  since_ms;
+    size_t                    n, sent; /* of b */
+    char                      b[PAGE_CHUNK];
+    bool                      asked, end;
 } page = {.s = -1};
 
 static bool would_wait(void) {
@@ -75,21 +74,14 @@ static bool receive(void) {
     if (n == 0) {
         return page.asked; /* it may close its side once it asked */
     }
-    page.asked = page.asked || status_page_input(&page.req, b, (size_t)n);
+    page.asked = page.asked || setup_page_input(&page.req, b, (size_t)n);
     return true;
 }
 
 static void fill(void) {
     page.n = page.sent = 0;
-    if (!page.header) {
-        const char *h = status_page_header(&page.req);
-        page.n        = strlen(h);
-        memcpy(page.b, h, page.n);
-        page.header = true;
-        page.end    = page.req.other;
-    }
-    while (!page.end && sizeof page.b - page.n >= STATUS_PAGE_LINE_MAX) {
-        const size_t k = status_page_next(&page.at, page.b + page.n);
+    while (!page.end && sizeof page.b - page.n >= SETUP_PAGE_PIECE_MAX) {
+        const size_t k = setup_page_next(&page.req, &page.at, page.b + page.n);
         page.n += k;
         page.end = k == 0;
     }

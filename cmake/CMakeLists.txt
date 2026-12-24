@@ -431,6 +431,14 @@ endif()
 if(STATUS_PAGE AND NOT BRIDGE_MODEL_DEF)
     message(FATAL_ERROR "STATUS_PAGE=1 needs BRIDGE_MODEL=1: the page shows the model")
 endif()
+# Setting up the rooms in a browser (docs/setup-page.md), on the same port.
+set(SETUP_PAGE 0 CACHE STRING "Setting up the rooms in a browser (0 or 1)")
+if(NOT SETUP_PAGE MATCHES "^[01]$")
+    message(FATAL_ERROR "SETUP_PAGE '${SETUP_PAGE}' must be 0 or 1")
+endif()
+if(SETUP_PAGE AND NOT (STATUS_PAGE AND SERVER_MODE_NONE_DEF))
+    message(FATAL_ERROR "SETUP_PAGE=1 needs SERVER_MODE=none and STATUS_PAGE=1")
+endif()
 if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_MODEL_DEF)
     message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_MODEL=1")
 endif()
@@ -719,6 +727,13 @@ if(STATUS_PAGE)
         ../src/status/status_tcp.c
     )
 endif()
+if(SETUP_PAGE)
+    target_sources(${BINARY} PRIVATE
+        ../bridge/setup/setup_home.c
+        ../bridge/setup/setup_lock.c
+        ../bridge/setup/setup_page.c
+    )
+endif()
 
 # HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE
 # transport), its HTTP, JSON and Base64 helpers, our platform layer
@@ -827,6 +842,7 @@ target_compile_definitions(${BINARY} PRIVATE
     HOMEKIT=${HOMEKIT_DEF}
     BRIDGE_MODEL=${BRIDGE_MODEL_DEF}
     STATUS_PAGE=${STATUS_PAGE}
+    SETUP_PAGE=${SETUP_PAGE}
     BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
     BRIDGE_SEND=${BRIDGE_SEND}
     MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"

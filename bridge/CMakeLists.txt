@@ -18,7 +18,8 @@ if(coordinator)
     list(APPEND srcs
         coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
         coordinator/utc_clock.c coordinator/zone_config.c
-        storage/schedule_store.c)
+        storage/schedule_store.c
+        setup/setup_home.c setup/setup_lock.c setup/setup_page.c)
 else()
     list(APPEND srcs core/uplink_hold.c)
 endif()
