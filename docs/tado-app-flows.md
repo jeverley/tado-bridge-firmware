@@ -59,7 +59,8 @@ flowchart TD
 
 - **The app asks only when it is the last device of its room.** If the owner agrees, the room is deleted with the move (help 3746222) **[D]**.
 - **Nothing is said of the measuring device,** also when the moved device was it. The server chooses **[I]**.
-- **A room is only ever made by a move** into a new one on these pages, and only goes with its last device. There is no "delete room" **[D]**.
+- **A room is only ever made by a move** into a new one on these pages, and only goes with its last device. There is no "delete room" **[D]**. No empty room can be made first (help 3392828) **[D]**.
+- **A move is described for valves and wireless sensors** (help 3746222) **[D]**.
 - **A room's name** has 3 to 39 characters on this page **[D]**.
 
 ## A room's measuring device
@@ -96,9 +97,11 @@ flowchart TD
 | One wired thermostat, valves in the rooms | The thermostat, for all rooms |
 | A receiver at the boiler and a wireless sensor | The receiver, for all rooms |
 | Radiators, and underfloor heating with its own thermostat | The thermostat for its own circuit; the radiator rooms may have none |
+| The same with a receiver at the boiler, which tado recommends | The receiver for the boiler. The thermostat opens its own valve as well |
 | Two floors, each with a wired thermostat and a zone valve | Each floor's thermostat, for the rooms of that floor |
 
 - **A room has one at most.** It cannot call both a floor's thermostat and a receiver with V3+ devices (help 4689126) **[D]**.
+- **tado's pages do not agree on underfloor heating.** Beside a receiver a wired thermostat opens its own valve, and its room calls the receiver too (help 3482224, 3487152) **[D]**. How that goes with the point above, and with a wired thermostat being its room's fixed Zone Controller, was not seen (`heating-setup.md`, H3).
 
 ## Hot water
 
@@ -129,10 +132,10 @@ flowchart TD
 | Limit | tado **[D]** | This bridge |
 | :--- | :--- | :--- |
 | Bridges in a home | 1 (help 3752262) | 1 |
-| Receivers or extension kits | 1 (help 3403673, 3752262) | Not checked |
+| Receivers or extension kits | 1 (help 3403673, 3752262) | Not checked: more are taken as more Zone Controllers |
 | Heating devices | 25 (help 3752262) | 64 |
-| Devices in a room | 7 (help 3752302) | 16 |
-| Thermostats or sensors in a room | 1 (help 3752302) | Not checked |
+| Devices in a room | 7 (help 3752302) | 16, to become 7 |
+| Thermostats or sensors in a room | 1 (help 3752302) | One wired thermostat, to become one of either |
 | Rooms of one Zone Controller | 10 (help 4689126). The app does not check it | More are allowed, with an effect |
 
 **The last one** may be a limit of the device. A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**, one of them for the hot water **[I]**. Rooms beyond them would call for heat with nobody listening **[I]**. What tado's server does with an 11th room is not known. The bridge allows it, and reports that one of the rooms may not be able to call for heat.
@@ -147,7 +150,8 @@ flowchart TD
 | Rooms of a removed Zone Controller | Independent | Independent |
 | Room with a wired thermostat | Keeps that one | The same |
 | Measuring device | Owner chooses one. Who chooses when it leaves is not known | Owner chooses one, the bridge when it leaves |
-| Empty room | Deleted | Kept, so its replacement finds name and schedule. On purpose |
+| Empty room | Deleted | Kept today. To be deleted as in the app (fork owner, 2026-12-24; `heating-setup.md`, "Room rules") |
+| Moving a wired thermostat | Not offered | Allowed, on purpose |
 | Boiler that may stay on | Not said | Said. The app has a server that can always reach the device later; here the owner should know |
 
 ### Zone Controllers, built 2026-12-24
@@ -160,7 +164,7 @@ Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coor
 | Which device is it? | Never asked: each wired device is one | The same |
 | Is a wall thermostat wired? | The owner says so at installation | Seen from what it does, else the owner says so |
 | A second wired thermostat | A Zone Controller like the first | The same |
-| A thermostat that only measures | Known | Known, but it cannot be moved, and nothing can be put beside it: what is to be sent then was never seen |
+| A thermostat that only measures | Known | Known, but it cannot be moved, and nothing can be put beside it. To become as a sensor (`heating-setup.md`, "Plan") |
 | Rooms of one Zone Controller | 10 by the help pages, not checked | More are allowed, and the owner hears what may follow |
 | A room whose Zone Controller is not known | Does not happen, the server knows it | Changes are saved. That room asks, its devices wait for the answer, and the others go on |
 
@@ -185,7 +189,7 @@ flowchart TD
 **Not settled:**
 
 1. Two circuits were never captured. The path names the circuit (`h/<home>/c/<N>/config`) and `6060` binds a room to it (`:33`, `:1980`) **[D]**, so the protocol provides for it. That a second one runs with our documents is **[I]**.
-2. What a wall thermostat that only measures is to be sent. tanoclo gives it role `09`, or `03`, and no capture was seen (`coordinator.md`, "The bridge decides").
+2. Whether a wall thermostat that only measures takes role `09` or `03`, as tanoclo gives it. No capture was seen (`heating-setup.md`, H1).
 
 ### Faults fixed with it
 

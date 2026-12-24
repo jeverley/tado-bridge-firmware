@@ -23,34 +23,37 @@ flowchart LR
 
 | Place | The owner can |
 | :--- | :--- |
-| Rooms | Create, rename and delete a room. Choose its measuring device and its Zone Controller |
-| Devices | Put a device in a room, set its temperature offset, remove it |
-| Heating | Say which devices control the heating, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and the highest water temperature |
+| Rooms | Rename a room. Choose its measuring device and its Zone Controller |
+| Devices | Put a device in a room or in a new one, set its temperature offset, remove it |
+| Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and the highest water temperature |
 
-**The heating is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, which the code does not follow yet.
+**The heating is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, the room rules, and what of it is built.
 
-**Each device shows one of three states:**
+**Rooms follow the tado app** (fork owner, 2026-12-24): a room is made with its first device and goes with its last. So there is no empty room, and no button to delete one.
+
+**Each device shows one of four states:**
 
 | State | Meaning |
 | :--- | :--- |
 | Up to date | Nothing to say |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
+| May still switch the boiler | A thermostat that switched the heating, and that the owner says does so no more. Shown with what helps ([`heating-setup.md`](heating-setup.md), "Plan") |
 | Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Set the highest water temperature" |
 
 Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
 
 ## A change
 
-One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). There is no preview and no warning after it, as the states above and the list of rooms show what follows.
+One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning after it, as the states above and the list of rooms show what follows.
 
-**The page asks "Are you sure?" for two changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks "Are you sure?" before two changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
 | Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
-| Delete a room | Its schedule goes too |
+| Move or remove the last device of a room | The room goes, and its schedule too |
 
-The framework's effect functions (`bridge_*_effects_get()`) are not used here. If nothing else uses them once the page is built, they can go.
+The framework's effect functions (`bridge_*_effects_get()`) are not used here. If nothing else uses them once the page is built, they can go. The state "may still switch the boiler" has to be readable without them.
 
 ## The requests
 
@@ -67,15 +70,13 @@ The page is one user of these. A script or Home Assistant could be another.
 
 | Change | With | Function |
 | :--- | :--- | :--- |
-| `room_create` | Name. The answer has the room's number | `bridge_zone_create()` |
 | `room_name` | Room, name | `bridge_zone_name_set()` |
-| `room_delete` | Room, which is empty | `bridge_zone_delete()` |
 | `room_measuring` | Room, device | `bridge_zone_measuring_set()` |
 | `room_controller` | Room, device or none | `bridge_zone_controller_set()` |
-| `device_room` | Device, room | `bridge_device_zone_set()` |
+| `device_room` | Device, and a room or a new room's name. The answer has the room's number | `bridge_device_zone_set()`, after `bridge_zone_create()` for a new one |
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
-| `device_controls` | Wall thermostat: controls the heating, yes or no | `bridge_device_wired_set()` today, to change with the model |
+| `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_wired_set()` today, to change with the model |
 | `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
@@ -83,7 +84,7 @@ The page is one user of these. A script or Home Assistant could be another.
 
 - **Answers are JSON,** made in small pieces as they are sent. A change is sent as a short form, which is easy to read in little memory.
 - **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
-- **After a lost answer** the page reads the home again before it repeats anything, as creating a room twice would give two rooms.
+- **After a lost answer** the page reads the home again before it repeats anything, as moving a device to a new room twice would give two rooms, the first of which goes again with its schedule.
 
 ## Unlocking
 
@@ -154,7 +155,7 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 | S3 | The page | Tried in a browser against the framework on a computer |
 | Later | Schedules | Its own design |
 
-S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored.
+S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The room rules do, and come before it as a change of their own.
 
 ## For the owner to decide
 
