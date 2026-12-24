@@ -10,6 +10,8 @@ Replacement firmware for the tado Internet Bridge (IB01): STM32F411 + CC110L rad
 - `docs/prototype-plan.md`: stages P0-P8. Each stage is a GitHub milestone, and its tasks are issues (`gh issue list`).
 - Source citations such as `freedo/...`, `tanoclo/...`, `Tado_Hardware_Teardown.wiki/...` refer to sibling folders of this repo (`../freedo`, `../tanoclo`, ...).
 
+Before changing code, read the docs for that part, found through `docs/README.md`. For anything in `bridge/`, start with `docs/bridge-framework.md` and `docs/bridge-interfaces.md`, and add `docs/coordinator.md` for rooms, schedules and `SERVER_MODE=none`. If the docs and the code disagree, say so before building on either.
+
 ## Hard rules
 
 - **Never commit firmware, flash dumps, captures or keys.** A dump of a real bridge holds its network key. `.gitignore`, `tools/check-no-firmware.sh` and the `no-firmware` CI job enforce this. The pre-commit hook needs `git config core.hooksPath .githooks` once per clone. Never use `git add -f` or `--no-verify` to get around them.
@@ -19,10 +21,18 @@ Replacement firmware for the tado Internet Bridge (IB01): STM32F411 + CC110L rad
 - **HomeKit coprocessor (MFI337S3959, probably PB6/PB7): read and sign only** (fork owner, 2026-12-21; was: never drive its I2C bus). Only an image built with `HOMEKIT=1` may drive the bus, and only to read the chip (versions, device ID, certificate, status), write a challenge, read the signature and put it to sleep, as the stock firmware does at every HomeKit pairing. Nothing else is written to it, and its contents stay as shipped. Every other image never touches the bus. Design: `docs/homekit.md`.
 - **IB01 safety:** power over USB with the ST-Link's 3V3 wire disconnected (owner decision, 2026-11-14: the ST-Link 3V3 sagged below the ENC28J60's minimum; never feed the board from two sources at once); never reconfigure PA13 or PA14 (SWD); no NRST on the test points, so flash with OpenOCD, not `st-flash --connect-under-reset`. Details: `docs/hardware.md`, `docs/prototype-plan.md`.
 
+## How much to check
+
+- **While working:** the tests of the files that changed.
+- **Before each push of code:** all host tests (`make -C tests/host run`), `tests/host/check_layers.sh`, `tests/host/check_parts.sh`, and the default and `SERVER_MODE=none` images. Add a test for each change of behaviour.
+- **Before flashing, or when storage, radio or what a device is sent has changed:** all six images (default, `BRIDGE_MODEL=1`, `RADIO_PSA=0`, `HOMEKIT=1`, `SERVER_MODE=none`, and that with `HOMEKIT=1`), `tools/ack-path-diff.sh` for each, both ESP32-S3 builds with the emulator test, breaking the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
+- **Docs only:** nothing more than `tools/check-no-firmware.sh`, which every push needs.
+
 ## Docs conventions
 
 - One Markdown file per topic in `docs/`, listed in `docs/README.md`.
 - Cite every factual claim with a path and line number. Tag claims **[V]** measured on hardware, **[D]** documented, **[I]** our inference.
+- Change the docs in the same commit as the code, including the target drawing in `docs/bridge-interfaces.md` when the design changes. Draw diagrams in Mermaid.
 - Record conflicts between sources instead of silently picking one. Record owner decisions in `docs/README.md` under "Project decisions".
 - Update docs as findings arrive. Keep the stage table in the root `README.md` current.
 - Close issues from commits (`Closes #N`) when a task is done.

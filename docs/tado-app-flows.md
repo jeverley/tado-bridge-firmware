@@ -189,7 +189,7 @@ flowchart TD
 
 ### Faults fixed with it
 
-Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`. Each has a host test in `tests/host/test_zone_config.c`.
+Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`. Each has a host test in `tests/host/test_zone_config.c`. `tests/host/test_zone_random.c` changes a home at random and looks for a controller that goes on heating with nobody told.
 
 | Fault | Now |
 | :--- | :--- |

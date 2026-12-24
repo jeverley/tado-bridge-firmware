@@ -343,7 +343,7 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_status_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
@@ -353,6 +353,7 @@ run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tl
 	$(OUT)/test_exchange || fail=1; \
 	for t in $(COMMAND_TESTS) $(BRIDGE_TESTS); do $$t || fail=1; done; \
 	$(OUT)/test_zone_config || fail=1; \
+	$(OUT)/test_zone_random || fail=1; \
 	$(OUT)/test_schedule || fail=1; \
 	$(OUT)/test_configure || fail=1; \
 	$(OUT)/test_configure_server || fail=1; \
@@ -480,6 +481,11 @@ SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW
 # What the status page asks of it, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
 $(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+
+# The same with changes at random. More of them: test_zone_random <first seed> <seeds>.
+$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 

@@ -117,6 +117,7 @@ static void restart(void) {
 /* One GET, with an ETag and a Block2 value if given. */
 static uint8_t         out[ZONE_CONFIG_ANSWER_MAX];
 static struct coap_msg ans;
+static bool            relayed; /* the model sees what is asked and answered, as on the bridge */
 static bool            get(uint8_t slot, const char *path, const uint8_t *tag, int block) {
     uint8_t            b[128], v = (uint8_t)block;
     struct coap_writer w;
@@ -135,11 +136,18 @@ static bool            get(uint8_t slot, const char *path, const uint8_t *tag, i
         coap_option(&w, 23, &v, 1);
     }
     CHECK(!w.overflow && coap_parse(b, w.len, &m));
+    uint8_t ip[16] = {0xFE, 0x80};
+    if (relayed && device_slot_iid_get(slot, ip + 8)) {
+        exchange_uplink_receive(ip, b, w.len, 100);
+    }
     if (!zone_config_document_answer(slot, &m, out, &len)) {
         CHECK(len == 0);
         return false;
     }
     CHECK(len <= sizeof out && coap_parse(out, len, &ans));
+    if (relayed) {
+        exchange_downlink_receive(ip, out, len);
+    }
     CHECK(ans.type == 2 && ans.mid == 0x4321 && ans.tkl == 2
           && memcmp(ans.token, "\x01\x02", 2) == 0);
     return true;
@@ -2230,6 +2238,45 @@ static void test_given_back(void) {
     CHECK(zone_config_controller_effects_get(z, 5, &e) == ZONE_CONFIG_OK && e == 0);
 }
 
+/* A wired thermostat goes to a new room that a receiver was chosen for, but never had: the receiver
+ * has nothing to hear, and nobody is warned. */
+static void test_wall_in_unused_room(void) {
+    uint8_t z = 0, e = 0;
+    start_relay();
+    wall_joins(0);
+    CHECK_EQ(zone_config_wired_set(6, true), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_interface_set(6, 71), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("New", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 4), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(6, z), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    CHECK_EQ(controller_of(z), 6);
+    CHECK(!bridge_device_is_due(4));
+    leaves(4, false);
+    CHECK(zone_config_controller_effects_get(z, 6, &e) == ZONE_CONFIG_OK && e == 0);
+}
+
+/* A room made here loses its last valve, and the receiver is lost before it reads that. Another is
+ * chosen for the room: the first may go on with the room's last call for heat, and it is said. */
+static void test_emptied_then_lost(void) {
+    uint8_t z = 0, e = 0;
+    start_pair();
+    CHECK_EQ(zone_config_controller_set(2, 4), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(3, 4), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("New", &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 4), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    CHECK(read_doc(4, "d/BP1234567894/config", NULL));
+    CHECK_EQ(zone_config_device_set(1, 2), ZONE_CONFIG_OK);
+    zone_config_poll(2000);
+    CHECK(bridge_device_is_due(4));
+    leaves(4, false);
+    CHECK_EQ(zone_config_controller_set(z, 5), ZONE_CONFIG_OK);
+    CHECK(zone_config_controller_effects_get(z, 5, &e) == ZONE_CONFIG_OK
+          && e == BRIDGE_EFFECT_HEAT_STAYS);
+}
+
 /* A thermostat that was not heard before reports from a room in use. Until it is known whether it
  * is wired the room keeps its controller, and only its edits wait. */
 static void test_late_thermostat(void) {
@@ -2414,7 +2461,10 @@ static void test_records(void) {
     }
 }
 
-int main(void) {
+#ifndef ZONE_CONFIG_MAIN /* test_zone_random.c has its own */
+#define ZONE_CONFIG_MAIN main
+#endif
+int ZONE_CONFIG_MAIN(void) {
     test_links_of_reset();
     test_slot_is_anothers();
     test_hot_circuit();
@@ -2423,6 +2473,8 @@ int main(void) {
     test_wall_goes_again();
     test_empty_room_changes_hands();
     test_given_back();
+    test_wall_in_unused_room();
+    test_emptied_then_lost();
     test_late_thermostat();
     test_hot_water_of_sensor();
     test_circuit_numbers();

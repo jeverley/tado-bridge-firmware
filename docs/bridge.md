@@ -168,3 +168,5 @@ Static RAM counts what the linker places; an image must stay at or under 126976 
 | Default | 232660 B | 105624 B |
 | `BRIDGE_MODEL=1` | 254920 B | 112812 B |
 | `SERVER_MODE=none` | 213852 B | 108452 B |
+
+Nothing calls the functions that set up the home yet (`bridge_configure.c`), so the linker leaves them out of these images. With them, `SERVER_MODE=none` is 220284 B of flash, 6.4 KB more, and the RAM stays about the same.

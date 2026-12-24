@@ -11,9 +11,50 @@ Pairing, updates and a restart are not a server's business alone. HomeKit, Matte
 - **One interface to the board**, `board_interface.h`, which only the framework uses.
 - **Nothing changes** for a server or a device: the same messages in the same order. Flash is laid out as today.
 
-![The target: HomeKit, Matter and a server's connection use the framework's three interfaces. Inside are the model, coordinator, storage and messaging, on a core that carries every message. Below are the board interface, the firmware and the devices](img/bridge-target.svg)
+```mermaid
+flowchart TB
+  HK["HomeKit<br/>optional"]
+  MA["Matter<br/>later"]
+  SV["tado or tanoclo<br/>sign-in, TLS; or none"]
+  subgraph FW["Bridge framework"]
+    PI["Protocol interface<br/>bridge.h"]
+    MI["Manage interface<br/>bridge_manage.h"]
+    SI["Server interface<br/>bridge_server.h"]
+    CO["Coordinator<br/>what is decided,<br/>only with no server"]
+    MO["Model<br/>what is known,<br/>with or without server"]
+    ST["Storage<br/>what is kept"]
+    ME["Messaging<br/>what messages mean"]
+    CR["Core<br/>carries every message, manages the bridge"]
+    BI["Board interface<br/>board_interface.h"]
+  end
+  FI["Firmware<br/>radio, pairing, flash, network<br/>on this bridge or an ESP32-S3"]
+  DE["tado devices<br/>valves, sensors, thermostat"]
+  HK --> PI
+  HK --> MI
+  MA -.-> PI
+  MA -.-> MI
+  SV --> MI
+  SV <--> SI
+  PI -->|read, command| MO
+  PI -->|configure| CO
+  CO --> MO
+  CO <-->|answers| ME
+  MO <--> ST
+  MO <--> ME
+  MI -->|pairing, updates, restart| CR
+  SI <-->|raw messages| CR
+  ME <--> CR
+  ST <--> BI
+  CR <-->|every message| BI
+  BI <-->|messages, time, storage, sending| FI
+  FI <-->|radio| DE
+  classDef default fill:none,stroke:#888888
+  classDef interface fill:none,stroke:#1f6feb,stroke-width:3px
+  style FW fill:none,stroke:#888888,stroke-dasharray:6 4
+  class PI,MI,SI,BI interface
+```
 
-The blue boxes are the interfaces. HomeKit uses the manage interface for its serial and version alone so far, as nothing new shows in it. The status page is not drawn: it reads through `bridge.h`.
+The boxes with a blue edge are the interfaces. HomeKit uses the manage interface for its serial and version alone so far, as nothing new shows in it. The status page is not drawn: it reads through `bridge.h`.
 
 **The core carries messages, and messaging understands them.** The core passes on the bytes unchanged. Messaging works out what they say, for the model, and sends commands until they are answered. So the core never uses the parts above it, and the model never uses the coordinator, which `check_layers.sh` checks. That is what makes a part optional. Messaging is told of each message through a small table of functions that it gives the core, and an image without a model has none.
 

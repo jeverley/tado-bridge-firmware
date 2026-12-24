@@ -1319,6 +1319,17 @@ static void take(size_t slot, uint8_t c) {
     hand_over(slot, c, c);
 }
 
+/* An empty zone made here that no controller can go on heating: no document has it, or the one that
+ * had it has read that nobody is left. Choosing another is nobody's business then. */
+static bool is_unused(size_t slot) {
+    const uint8_t had = link_base(slot);
+    return members(bridge_zone_slot_get(slot)->zone) == 0 && ((here & ~untold) >> slot & 1u)
+           && (had >= CONTROLLERS
+               || !((controllers[had].flags & OWED)
+                    || (controller_dev(had) != BRIDGE_DEVICE_NONE
+                        && (due & bit(controller_dev(had))))));
+}
+
 /* The zone was edited: its measuring device is settled, and its devices' documents are
  * this file's from now on, as are its controller's. */
 static void edited(uint8_t zone) {
@@ -1473,11 +1484,16 @@ enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone) {
         snprintf(t, sizeof t, "%lu", (unsigned long)(1u + r % 9999999u));
         system_home_read(t);
     }
-    if (c < CONTROLLERS) { /* it goes on heating the zone it leaves */
+    if (c < CONTROLLERS) {                            /* it goes on heating the zone it leaves */
+        const bool unused = is_unused(slot_of(zone)); /* before the other has something to hear */
         if (was != 0) {
             take(slot_of(was), c);
         }
-        take(slot_of(zone), c);
+        if (unused) {
+            choose(slot_of(zone), c);
+        } else {
+            take(slot_of(zone), c);
+        }
     }
     device_zone_set(dev, zone, (enum bridge_device_kind)d->kind);
     if (was != 0) {
@@ -1600,8 +1616,8 @@ enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev) {
         return ZONE_CONFIG_CONTROLLER_FULL;
     }
     if (members(zone) == 0) {
-        if ((here & ~untold) >> slot & 1u) {
-            choose(slot, want); /* no document has the zone yet, or those that had it know */
+        if (is_unused(slot)) {
+            choose(slot, want);
         } else {
             take(slot, want);
         }
