@@ -660,8 +660,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
         && strcmp(p.seg[4], "config") == 0) {
         uint8_t c = zone_num(p.seg[3]);
         if (c != 0 && c <= BRIDGE_ZONE_NUMBER_MAX) {
-            system_heat_source_set(dev);
-            system_circuit_seen(c);
+            system_heats_set(dev, c);
             get_note(GET_CIRCUIT, dev, c, &m);
         }
         return;
@@ -669,8 +668,7 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
     if (p.n == 5u && m.code == CODE_PUT && strcmp(p.seg[2], "c") == 0
         && strcmp(p.seg[4], "act") == 0) {
         const uint8_t c = zone_num(p.seg[3]);
-        system_heat_source_set(dev);
-        system_circuit_seen(c <= BRIDGE_ZONE_NUMBER_MAX ? c : 0);
+        system_heats_set(dev, c <= BRIDGE_ZONE_NUMBER_MAX ? c : 0);
         return;
     }
     if (p.n != 5u || strcmp(p.seg[2], "z") != 0) {
@@ -757,8 +755,11 @@ void exchange_downlink_receive(const uint8_t ipv6[16], const uint8_t *coap, size
                 } else if (g->what == GET_CIRCUIT) {
                     uint32_t b = block_value(&m, OPT_BLOCK2);
                     if (b >> 4 == 0u) {
-                        system_circuit_read(
-                            g->zone, m.payload, m.payload ? m.payload_len : 0u, (b & 8u) != 0u);
+                        system_circuit_read(dev,
+                                            g->zone,
+                                            m.payload,
+                                            m.payload ? m.payload_len : 0u,
+                                            (b & 8u) != 0u);
                     }
                 } else {
                     owner_is(g->zone, dev);

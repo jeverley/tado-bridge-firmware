@@ -53,7 +53,7 @@ The model holds three things:
 
 - **Devices** (`model/device`): what each one reports, kept as reported, with nothing worked out from it but the battery level, which needs memory of past readings. Temperature, humidity, its own heating demand, battery (the level, the raw peaks it comes from, low), fault word, kind and serial.
 - **Zones** (`model/zone`): owner, the owner's `4060`, target and mode, and the hot water's state. Also what a zone shows of its devices, each value from the zone's owner first ("Zones and devices"): temperature, humidity, demand and heating. These are kept in the zone, so a read costs nothing (fork owner, 2026-12-21). Here too are which zones are shown, and the layout kept over a restart.
-- **The system** (`model/system`): the boiler's interface, the circuit and the devices' offsets, which running with no server needs.
+- **The system** (`model/system`): of each device that drives a boiler its interface, circuit and zones, and the devices' offsets, which running with no server needs.
 
 A protocol may use the zones, the devices, or both. They could also be sent on to a server of the owner's.
 
@@ -127,9 +127,9 @@ Open until tried on the air, on tanoclo first: whether the owner takes a `lid=` 
 - **Kept over a restart.** The bridge framework keeps, in its own domain of the store (domain 1, `bridge/storage/snapshot.h`), and a local protocol's own reset leaves it:
   - the layout (key 1, 482 bytes): each room slot's zone, generation and use, each device's zone and kind, the hot water, and the id of the device in each slot (5 bytes: a tado interface identifier without its first three, which are the same for all). All that is kept names a device by its slot, and the device list is written at other times, up to 10 minutes later for a device first heard. So once the network and its list are there after a start, whatever was kept for a slot that no longer holds the same device is dropped, and learned again from its next reports (`snapshot_devices_check()`, `tests/host/test_bridge.c` with a power cut between the two writes). A start that cannot use its network has an empty list, which says nothing: nothing is dropped or written then. It is looked at every 30 s and written once it differs from the store at two looks in a row (`coordinator.md`, "Wear"), so a start shows the last run's rooms and devices before their reports come in again;
   - each zone's kind and the hot water's zone number (key 0, 36 bytes);
-  - what was learned for running with no server (key 2, 216 bytes), loaded only with the layout.
+  - what was learned for running with no server (key 2, 512 bytes), loaded only with the layout.
 
-  With the kinds, after a restart the hot water's owner stays out of the rooms and the hot water has its zone before the cloud's next write. The zones' blocks and owners are not kept: a block from before a restart may be stale, and a push must restate the zone as it is. The owner's next report or the cloud's next write brings both again, and until then a command is refused. All three entries are new storage and need a `fw-reviewer` verdict. With no server, key 3 holds the zones set up here (`coordinator.md`, "What is kept"; 441 bytes at most). The store holds 2944 B; the rest is a local protocol's.
+  With the kinds, after a restart the hot water's owner stays out of the rooms and the hot water has its zone before the cloud's next write. The zones' blocks and owners are not kept: a block from before a restart may be stale, and a push must restate the zone as it is. The owner's next report or the cloud's next write brings both again, and until then a command is refused. All three entries are new storage and need a `fw-reviewer` verdict. With no server, key 3 holds the zones set up here (`coordinator.md`, "What is kept"; 456 bytes at most), key 4 the time zone and key 5 the zone controllers (113 bytes). The store holds 3360 B, 26 more than all of it at its fullest; the rest is a local protocol's.
 - A slot that went to another device (`src/devlist.h`) is cleared in the model at the next pass, before any message of the new device is read, as is the slot of a device that was removed. It then owns no zone either, so no command for the old one's zone reaches the new one.
 
 ## Schedules
@@ -165,6 +165,6 @@ Static RAM counts what the linker places; an image must stay at or under 126976 
 
 | Image | Flash | Static RAM |
 | :--- | :--- | :--- |
-| Default | 231200 B | 105592 B |
-| `BRIDGE_MODEL=1` | 251336 B | 111620 B |
-| `SERVER_MODE=none` | 202796 B | 107036 B |
+| Default | 232660 B | 105624 B |
+| `BRIDGE_MODEL=1` | 254920 B | 112812 B |
+| `SERVER_MODE=none` | 213852 B | 108452 B |

@@ -70,19 +70,21 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
 /* Slot 61's device was removed after the exchange heard it: no address to
  * send to. */
 static uint64_t port_gone; /* other slots with no device */
+static uint8_t  alt[BRIDGE_DEVICES_MAX]; /* not 0: another device is in the slot */
 bool            device_slot_iid_get(uint8_t slot, uint8_t iid[8]) {
     static const uint8_t pre[7] = {0x02, 0x1B, 0xC5, 0xFF, 0xFE, 0x00, 0x00};
     if (slot >= 61u || (port_gone >> slot & 1u)) {
         return false;
     }
     memcpy(iid, pre, 7);
+    iid[6] = alt[slot];
     iid[7] = slot;
     return true;
 }
 
 /* The key-value store (bridge/storage/kvs.h) for bridge/storage/snapshot.c:
  * a few entries, and a count of writes. */
-#define KVS_MAX 4u
+#define KVS_MAX 8u
 static struct {
     struct {
         bool    used;
@@ -165,6 +167,7 @@ void device_slot_watch(uint8_t dev) {
 void device_slot_clear(uint8_t dev) {
     slots_cleared |= (uint64_t)1 << dev;
     device_clear(dev);
+    system_device_clear(dev);
 }
 bool board_devices_is_ready(void) {
     return list_is_ready;
@@ -1295,12 +1298,12 @@ static void test_first_start(void) {
     struct bridge_system_missing w;
     uint8_t                    hot;
     memset(&kvs, 0, sizeof kvs);
-    system_heat_source_set(0);
+    system_heats_set(0, 0);
     system_hot_water_device_set(0);
     device_demand_set(0, 0);
     CHECK_EQ(snapshot_load(), 0);
     check_devices();
-    CHECK(bridge_system_heat_source_get() == BRIDGE_DEVICE_NONE && !bridge_system_hot_water_device_get(&hot));
+    CHECK(!bridge_device_drives_get(0) && !bridge_system_hot_water_device_get(&hot));
     CHECK_EQ(bridge_device_get(0)->demand, BRIDGE_DEMAND_NONE);
     CHECK(bridge_system_missing_get(&w) && w.home && w.devices == 0);
     snapshot_save(1);
@@ -1370,7 +1373,7 @@ static void test_status(void) {
     (void)zone_add(5, "Nursery");
     (void)zone_measuring_set(5, 3);
     system_offset_set(3, -50);
-    system_heat_source_set(7);
+    system_heats_set(7, 0);
     request(&m, 0x03, "d/RU1234567890/sen", NULL, NULL, 0);
     up(7, &m, 2);
     system_hot_water_device_set(7);
@@ -1489,10 +1492,10 @@ static void test_learn(void) {
     tlv(&m, 0x2040, 4800, 2);
     opt(&m, 23, 0x03);
     device_document(4, "h/1234/c/1/config", &m);
-    /* Reading it, the thermostat is what drives the boiler. Whether it
-     * drives the hot water too is not known: its document did not say. */
-    CHECK(bridge_system_missing_get(&w) && w.devices == 2 && !w.circuit && !w.circuit_long);
-    CHECK(!w.source && w.hot_water && bridge_system_heat_source_get() == 4);
+    /* Reading it, the thermostat drives a boiler. Its document had no record of the
+     * hot water, so it switches none. */
+    CHECK(!bridge_system_missing_get(&w) && w.devices == 2 && !w.circuit && !w.circuit_long);
+    CHECK(!w.source && !w.hot_water && bridge_device_drives_get(4));
     tlv(&m, 0x0143, 0, 1);
     tlv(&m, 0x015D, 80, 2);
     tlv(&m, 0x015E, 0x0305, 2);
@@ -1502,21 +1505,27 @@ static void test_learn(void) {
     CHECK(bridge_system_hot_water_device_get(&hot) && hot == BRIDGE_DEVICE_NONE);
     CHECK(!bridge_system_missing_get(&w));
     system_save(s);
-    CHECK(s[6] == 1 && s[7] == 5 && s[8] == 0x20 && s[9] == 0x40 && s[11] == 0x12);
-    /* A higher numbered circuit leaves it. */
-    tlv(&m, 0x2040, 3000, 2);
-    device_document(4, "h/1234/c/2/config", &m);
-    uint8_t s2[SYSTEM_SAVE_LEN];
-    system_save(s2);
-    CHECK(memcmp(s, s2, sizeof s) == 0);
+    const uint8_t *r = s + SYSTEM_SAVE_HEAD; /* the thermostat's */
+    CHECK(r[0] == 4 && r[1] == 80 && r[4] == 5 && r[20] == 1 && r[21] == 5 && r[22] == 0x20
+          && r[25] == 0x12);
 
     /* A record that does not hold together changes nothing. */
-    memcpy(s2, s, sizeof s);
-    s2[7] = SYSTEM_CIRCUIT_MAX + 1u;
-    CHECK(!system_load(s2, sizeof s2));
-    memcpy(s2, s, sizeof s);
-    s2[8u + SYSTEM_CIRCUIT_MAX + 1u] = 0; /* the thermostat's 015d */
-    CHECK(!system_load(s2, sizeof s2) && !system_load(s, sizeof s - 1u));
+    uint8_t s2[SYSTEM_SAVE_LEN];
+    static const struct {
+        size_t  at;
+        uint8_t v;
+    } bad[] = {{7, BRIDGE_DEVICES_MAX}, /* controls the hot water */
+               {SYSTEM_SAVE_HEAD, BRIDGE_DEVICES_MAX},
+               {SYSTEM_SAVE_HEAD + 2u, 0x7F + 1}, /* the interface */
+               {SYSTEM_SAVE_HEAD + 3u, 0xFF},
+               {SYSTEM_SAVE_HEAD + 20u, 0}, /* a document of no circuit */
+               {SYSTEM_SAVE_HEAD + 21u, SYSTEM_CIRCUIT_MAX + 1u}};
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        memcpy(s2, s, sizeof s);
+        s2[bad[i].at] = bad[i].v;
+        CHECK(!system_load(s2, sizeof s2));
+    }
+    CHECK(!system_load(s, sizeof s - 1u));
     CHECK(bridge_device_interface_get(4, &id) && id == 80);
 
     /* The slot goes to another device. */
@@ -1598,7 +1607,7 @@ static void test_learn_hot_water(void) {
     up(4, &m, 1);
     request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
     up(4, &m, 1);
-    CHECK(bridge_system_heat_source_get() == 4 && bridge_device_get(4)->zone == 0);
+    CHECK(bridge_device_drives_get(4) && bridge_device_get(4)->zone == 0);
     opt(&m, 4, 1);
     request(&m, 0x01, "d/RU1234567890/config", NULL, NULL, 0);
     up(4, &m, 10);
@@ -1676,7 +1685,21 @@ static void test_hot_water_roles(void) {
           && bridge_device_get(5)->zone == 3);
 }
 
-/* A document of the heat source: a record for each zone: its role, then its number. */
+/* Whether its document says that it heats the zone. False if not all of that is known. */
+static bool heated_by(uint8_t dev, uint8_t zone, bool *heated) {
+    uint32_t   slots;
+    const bool known = bridge_device_zones_heated_get(dev, &slots);
+    size_t     i     = 0;
+    while (i < BRIDGE_ZONES_MAX
+           && (!bridge_zone_slot_get(i)->used || bridge_zone_slot_get(i)->zone != zone)) {
+        i++;
+    }
+    CHECK(i < BRIDGE_ZONES_MAX);
+    *heated = slots >> i & 1u;
+    return known || *heated;
+}
+
+/* A document of a heat source: a record for each zone: its role, then its number. */
 static void source_document(uint8_t slot, const uint8_t *roles, size_t n) {
     struct msg m = {0};
     tlv(&m, 0x0143, 0, 1);
@@ -1705,30 +1728,42 @@ static void test_learn_heated(void) {
     request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
     up(4, &m, 1);
     CHECK(bridge_system_missing_get(&w) && !w.source);
-    CHECK(!bridge_system_zone_heated_get(2, &heated) && !heated);
+    CHECK(!heated_by(4, 2, &heated) && !heated);
     SOURCE_DOCUMENT(4, 0x0D, 0, 0x02, 2);
-    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
-    CHECK(bridge_system_zone_heated_get(3, &heated) && !heated);
+    CHECK(heated_by(4, 2, &heated) && heated);
+    CHECK(heated_by(4, 3, &heated) && !heated);
     CHECK_EQ(bridge_device_get(4)->zone, 0);
     system_save(s);
-    /* A valve's says nothing of it, nor one that heats none. */
+    /* A valve's says nothing of it. */
     SOURCE_DOCUMENT(2, 0x0D, 3);
+    CHECK(heated_by(4, 2, &heated) && heated);
+    /* The server has it heat none now, and that is known. */
     SOURCE_DOCUMENT(4, 0x0D, 0);
-    CHECK(bridge_system_zone_heated_get(2, &heated) && heated);
+    CHECK(heated_by(4, 2, &heated) && !heated);
     /* The server has it heat the other one instead. */
     SOURCE_DOCUMENT(4, 0x02, 3);
-    CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
-    CHECK(bridge_system_zone_heated_get(2, &heated) && !heated);
-    /* A second thermostat has the same records for its own zone: they say nothing of it. */
+    CHECK(heated_by(4, 3, &heated) && heated);
+    CHECK(heated_by(4, 2, &heated) && !heated);
+    /* A second thermostat heats its own zone: that says nothing of the first one's. */
     request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
     up(5, &m, 2);
     SOURCE_DOCUMENT(5, 0x03, 2);
-    CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
-    CHECK(bridge_system_zone_heated_get(2, &heated) && !heated);
-    /* A zone the model does not have: not all is known. */
+    CHECK(heated_by(4, 3, &heated) && heated);
+    CHECK(heated_by(4, 2, &heated) && !heated);
+    /* A zone that the model gets later. */
     SOURCE_DOCUMENT(4, 0x02, 3, 0x02, 9);
-    CHECK(!bridge_system_zone_heated_get(2, &heated));
-    CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
+    CHECK(heated_by(4, 2, &heated) && !heated);
+    CHECK(heated_by(4, 3, &heated) && heated);
+    zone_add(9, "Attic");
+    CHECK(heated_by(4, 9, &heated) && heated);
+    /* More than can be kept: what it does not heat is not known. */
+    uint8_t many[2u * (SYSTEM_HEATED_MAX + 1u)];
+    for (unsigned i = 0; i < sizeof many; i++) {
+        many[i] = i & 1u ? (uint8_t)(20u + i / 2u) : 0x02;
+    }
+    many[1] = 3;
+    source_document(4, many, sizeof many);
+    CHECK(heated_by(4, 3, &heated) && heated && !heated_by(4, 2, &heated));
     /* What it asks and tells of a room it heats puts it in none. */
     request(&m, 0x01, "h/7/z/2/s", NULL, NULL, 0);
     up(4, &m, 2);
@@ -1736,28 +1771,26 @@ static void test_learn_heated(void) {
     up(4, &m, 2);
     CHECK(bridge_device_get(4)->zone == 0 && bridge_zone_get(2)->measuring != 4);
     /* Kept over a restart, and gone with the device. */
-    CHECK(system_load(s, sizeof s) && bridge_system_zone_heated_get(2, &heated) && heated
-          && bridge_system_zone_heated_get(3, &heated) && !heated);
+    CHECK(system_load(s, sizeof s) && heated_by(4, 2, &heated) && heated
+          && heated_by(4, 3, &heated) && !heated);
     system_save(s2);
     CHECK(memcmp(s, s2, sizeof s) == 0);
-    memcpy(s2, s, sizeof s);
-    s2[sizeof s2 - 3u] = BRIDGE_DEVICES_MAX; /* controls the hot water */
-    CHECK(!system_load(s2, sizeof s2));
-    /* Another that speaks of the boiler does not take its place while it is there. */
+    /* Another drives a boiler too, with a circuit of its own. */
     request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
     up(5, &m, 3);
     request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0);
     up(5, &m, 3);
-    CHECK_EQ(bridge_system_heat_source_get(), 4);
+    CHECK(bridge_device_drives_get(4) && bridge_device_drives_get(5));
     system_device_clear(4);
-    CHECK(!bridge_system_zone_heated_get(2, &heated) && !heated);
+    CHECK(!heated_by(4, 2, &heated) && !heated);
     up(5, &m, 4);
     request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0);
     up(5, &m, 4);
-    CHECK(bridge_system_heat_source_get() == 5 && system_circuit_number_get() == 1);
+    CHECK(bridge_device_drives_get(5) && system_circuit_number_get(5) == 2);
 }
 
-/* The last document before the heat source is known is another one's: nothing is learned. */
+/* Its zones are learned also from a document seen before it spoke of a circuit, and apart from
+ * another's. */
 static void test_learn_heated_order(void) {
     struct msg m = {0};
     bool       heated;
@@ -1769,11 +1802,12 @@ static void test_learn_heated_order(void) {
         up(4, &m, 1);
         request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
         up(5, &m, 1);
-        SOURCE_DOCUMENT(last == 5 ? 4 : 5, 0x02, 2);
-        SOURCE_DOCUMENT(last, 0x02, 2);
+        SOURCE_DOCUMENT(last == 5 ? 4 : 5, 0x02, last == 5 ? 2 : 3);
+        SOURCE_DOCUMENT(last, 0x02, last == 5 ? 3 : 2);
         request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
         up(4, &m, 2);
-        CHECK(bridge_system_zone_heated_get(3, &heated) == (last == 4) && !heated);
+        CHECK(heated_by(4, 2, &heated) && heated && heated_by(4, 3, &heated) && !heated);
+        CHECK(heated_by(5, 3, &heated) && heated && heated_by(5, 2, &heated) && !heated);
     }
 }
 
@@ -1784,18 +1818,18 @@ static void test_learn_circuit(void) {
     uint8_t        s[SYSTEM_SAVE_LEN];
     struct msg     m = {0};
     fresh();
-    CHECK_EQ(system_circuit_number_get(), 1);
+    CHECK_EQ(system_circuit_number_get(4), 0);
     request(&m, 0x03, "h/7/c/3/act", NULL, NULL, 0);
     up(4, &m, 1);
-    CHECK(system_circuit_number_get() == 3 && bridge_system_circuit_get(&doc, &n) == 0 && n == 0);
+    CHECK(system_circuit_number_get(4) == 3 && bridge_device_circuit_get(4, &doc, &n) == 0 && n == 0);
     system_save(s);
-    CHECK(system_load(s, sizeof s) && system_circuit_number_get() == 3);
+    CHECK(system_load(s, sizeof s) && system_circuit_number_get(4) == 3);
     tlv(&m, 0x2040, 4800, 2);
     device_document(4, "h/7/c/3/config", &m);
-    CHECK(bridge_system_circuit_get(&doc, &n) == 3 && n == 5u);
+    CHECK(bridge_device_circuit_get(4, &doc, &n) == 3 && n == 5u);
     request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0); /* a lower one: the document is not its */
     up(4, &m, 2);
-    CHECK(system_circuit_number_get() == 2 && bridge_system_circuit_get(&doc, &n) == 0);
+    CHECK(system_circuit_number_get(4) == 2 && bridge_device_circuit_get(4, &doc, &n) == 0);
 }
 
 /* When it is logged, and the lists in it. */

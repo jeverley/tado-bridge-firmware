@@ -34,9 +34,10 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_NO_NETWORK]   = BRIDGE_NO_NETWORK,
                                       [ZONE_CONFIG_CONTROLLER]   = BRIDGE_INVALID,
                                       [ZONE_CONFIG_NOT_FOR_ZONE] = BRIDGE_NOT_FOR_ZONE,
-                                      [ZONE_CONFIG_BOILER_NOT_SET]   = BRIDGE_BOILER_NOT_SET,
-                                      [ZONE_CONFIG_BOILER_NOT_READY] = BRIDGE_BOILER_NOT_READY,
-                                      [ZONE_CONFIG_BOILER_IN_USE]    = BRIDGE_BOILER_IN_USE,
+                                      [ZONE_CONFIG_CONTROLLER_NOT_KNOWN] = BRIDGE_CONTROLLER_NOT_KNOWN,
+                                      [ZONE_CONFIG_CONTROLLER_NOT_READY] = BRIDGE_CONTROLLER_NOT_READY,
+                                      [ZONE_CONFIG_CONTROLLER_IN_USE] = BRIDGE_CONTROLLER_IN_USE,
+                                      [ZONE_CONFIG_CONTROLLER_FULL] = BRIDGE_CONTROLLER_FULL,
                                       [ZONE_CONFIG_INVALID]          = BRIDGE_INVALID};
     for (unsigned i = 0; i < sizeof W / sizeof W[0]; i++) {
         CHECK_EQ(schedule_rc((enum schedule_rc)i), W[i]);
@@ -126,7 +127,7 @@ static void test_zones(void) {
     device_reset();
     zone_config_boot();
     port_gone = ~(uint64_t)0x06u; /* slots 1 and 2 alone */
-    CHECK_EQ(bridge_zones_check(), BRIDGE_BOILER_NOT_SET); /* it may be that one */
+    CHECK_EQ(bridge_zones_check(), BRIDGE_OK);
     /* Two valves that hold no document. */
     says(1, "d/VA1234567891/sen", 0x03);
     says(1, "d/VA1234567891/config", 0x01);
@@ -157,11 +158,12 @@ static void test_zones(void) {
     CHECK(bridge_zone_get(other) == NULL);
 }
 
-/* A wall thermostat that the owner says drives the boiler, in a home that never had a
+/* A wall thermostat that the owner says is wired, in a home that never had a
  * server: all of it comes from the owner. */
-static void test_boiler(void) {
+static void test_wired(void) {
     uint8_t  dev = 0, c = 0, needs = 0;
-    uint16_t id = 0;
+    uint16_t id    = 0;
+    bool     wired = false;
     start(MONDAY);
     zone_reset();
     device_reset();
@@ -171,33 +173,32 @@ static void test_boiler(void) {
     port_gone = ~(uint64_t)0x06u;
     says(1, "d/VA1234567891/sen", 0x03);
     says(1, "d/VA1234567891/config", 0x01);
-    CHECK_EQ(bridge_boiler_device_get(&dev), BRIDGE_BOILER_NOT_SET); /* slot 2 may be it */
     says(2, "d/RU1234567892/sen", 0x03);
     says(2, "d/RU1234567892/config", 0x01);
-    CHECK_EQ(bridge_zones_check(), BRIDGE_BOILER_NOT_SET);
-    CHECK_EQ(bridge_boiler_interface_set(71), BRIDGE_BOILER_NOT_SET);
-    CHECK_EQ(bridge_boiler_device_set(1), BRIDGE_INVALID);
-    CHECK_EQ(bridge_boiler_device_set(9), BRIDGE_NO_DEVICE);
-    CHECK_EQ(bridge_boiler_device_set(2), BRIDGE_OK);
-    CHECK(bridge_boiler_device_get(&dev) == BRIDGE_OK && dev == 2);
-    CHECK(bridge_boiler_interface_get(&id) == BRIDGE_NOT_KNOWN
-          && bridge_boiler_water_max_get(&c) == BRIDGE_NOT_KNOWN
+    CHECK_EQ(bridge_device_wired_get(2, &wired), BRIDGE_CONTROLLER_NOT_KNOWN);
+    CHECK_EQ(bridge_controller_interface_set(2, 71), BRIDGE_CONTROLLER_NOT_KNOWN);
+    CHECK_EQ(bridge_device_wired_set(1, true), BRIDGE_INVALID);
+    CHECK_EQ(bridge_device_wired_set(9, true), BRIDGE_NO_DEVICE);
+    CHECK_EQ(bridge_device_wired_set(2, true), BRIDGE_OK);
+    CHECK(bridge_device_wired_get(2, &wired) == BRIDGE_OK && wired);
+    CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN
+          && bridge_controller_water_max_get(2, &c) == BRIDGE_NOT_KNOWN
           && bridge_hot_water_device_get(&dev) == BRIDGE_NOT_KNOWN);
-    CHECK(bridge_boiler_needs_get(&needs) == BRIDGE_OK
+    CHECK(bridge_controller_needs_get(2, &needs) == BRIDGE_OK
           && needs
-                 == (BRIDGE_BOILER_NEEDS_INTERFACE | BRIDGE_BOILER_NEEDS_WATER_MAX
-                     | BRIDGE_BOILER_NEEDS_HOT_WATER | BRIDGE_BOILER_NEEDS_REPORTS));
+                 == (BRIDGE_CONTROLLER_NEEDS_INTERFACE | BRIDGE_CONTROLLER_NEEDS_WATER_MAX
+                     | BRIDGE_CONTROLLER_NEEDS_HOT_WATER | BRIDGE_CONTROLLER_NEEDS_REPORTS));
     static const uint16_t bad[] = {0, 2, 112, 200, 202, 0x7FFF, 71 + 256};
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
-        CHECK_EQ(bridge_boiler_interface_set(bad[i]), BRIDGE_INVALID);
+        CHECK_EQ(bridge_controller_interface_set(2, bad[i]), BRIDGE_INVALID);
     }
-    CHECK_EQ(bridge_boiler_interface_set(71), BRIDGE_OK);
-    CHECK(bridge_boiler_interface_get(&id) == BRIDGE_OK && id == 71);
-    CHECK(bridge_boiler_water_max_set(29) == BRIDGE_INVALID
-          && bridge_boiler_water_max_set(76) == BRIDGE_INVALID);
-    CHECK(bridge_boiler_water_max_set(75) == BRIDGE_OK
-          && bridge_boiler_water_max_set(30) == BRIDGE_OK);
-    CHECK(bridge_boiler_water_max_get(&c) == BRIDGE_OK && c == 30);
+    CHECK_EQ(bridge_controller_interface_set(2, 71), BRIDGE_OK);
+    CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_OK && id == 71);
+    CHECK(bridge_controller_water_max_set(2, 29) == BRIDGE_INVALID
+          && bridge_controller_water_max_set(2, 76) == BRIDGE_INVALID);
+    CHECK(bridge_controller_water_max_set(2, 75) == BRIDGE_OK
+          && bridge_controller_water_max_set(2, 30) == BRIDGE_OK);
+    CHECK(bridge_controller_water_max_get(2, &c) == BRIDGE_OK && c == 30);
     CHECK_EQ(bridge_hot_water_device_set(1), BRIDGE_INVALID);
     CHECK_EQ(bridge_hot_water_control_set(1), BRIDGE_INVALID);
     CHECK_EQ(bridge_hot_water_device_set(2), BRIDGE_OK);
@@ -206,13 +207,13 @@ static void test_boiler(void) {
     /* The home's number comes with its first zone. */
     uint8_t z = 0;
     CHECK(bridge_zone_create("Hall", &z) == BRIDGE_OK && bridge_device_zone_set(1, z) == BRIDGE_OK);
-    CHECK(bridge_boiler_needs_get(&needs) == BRIDGE_OK && needs == 0);
+    CHECK(bridge_controller_needs_get(2, &needs) == BRIDGE_OK && needs == 0);
     CHECK(bridge_device_is_due(2) && bridge_device_offset_set(1, 10) == BRIDGE_OK);
 }
 
 int main(void) {
     test_reasons();
-    test_boiler();
+    test_wired();
     test_schedule();
     test_schedule_now();
     test_time_zone();
@@ -272,19 +273,21 @@ int main(void) {
     CHECK_EQ(bridge_zone_measuring_set(1, 1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_device_offset_set(1, 0), BRIDGE_NOT_HERE);
     uint16_t id = 5;
-    CHECK_EQ(bridge_boiler_device_set(1), BRIDGE_NOT_HERE);
-    CHECK_EQ(bridge_boiler_interface_set(71), BRIDGE_NOT_HERE);
-    CHECK_EQ(bridge_boiler_water_max_set(48), BRIDGE_NOT_HERE);
+    CHECK_EQ(bridge_device_wired_set(1, true), BRIDGE_NOT_HERE);
+    CHECK_EQ(bridge_controller_interface_set(2, 71), BRIDGE_NOT_HERE);
+    CHECK_EQ(bridge_controller_water_max_set(2, 48), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_device_set(1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_control_set(1), BRIDGE_NOT_HERE);
-    CHECK(bridge_boiler_device_effects_get(1, &z) == BRIDGE_NOT_HERE && z == 0);
+    CHECK(bridge_device_wired_effects_get(1, true, &z) == BRIDGE_NOT_HERE && z == 0);
+    z = 1;
+    CHECK(bridge_zone_controller_effects_get(1, 1, &z) == BRIDGE_NOT_HERE && z == 0);
     CHECK(bridge_zone_measuring_effects_get(1, &z) == BRIDGE_NOT_HERE && z == 0);
-    CHECK(bridge_boiler_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
-    CHECK(bridge_boiler_interface_get(&id) == BRIDGE_NOT_KNOWN && id == 0);
-    CHECK(bridge_boiler_water_max_get(&z) == BRIDGE_NOT_KNOWN && z == 0);
+    CHECK(bridge_device_wired_get(1, &on) == BRIDGE_NOT_KNOWN && !on);
+    CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN && id == 0);
+    CHECK(bridge_controller_water_max_get(2, &z) == BRIDGE_NOT_KNOWN && z == 0);
     CHECK(bridge_hot_water_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_hot_water_control_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
-    CHECK(bridge_boiler_needs_get(&z) == BRIDGE_NOT_HERE && z == 0);
+    CHECK(bridge_controller_needs_get(2, &z) == BRIDGE_NOT_HERE && z == 0);
     return TEST_REPORT("test_configure beside a server");
 }
 #endif

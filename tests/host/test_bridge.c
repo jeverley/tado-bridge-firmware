@@ -359,7 +359,7 @@ static void test_boot(void) {
     CHECK(bridge_kvs_is_ready() && lines("no record in the flash") == 1);
     bridge_boot();
     CHECK_EQ(lines("the last run loaded"), 0);
-    CHECK_EQ(bridge_system_heat_source_get(), BRIDGE_DEVICE_NONE);
+    CHECK(!bridge_device_drives_get(0));
 }
 
 #if !BRIDGE_COORDINATOR
@@ -785,7 +785,7 @@ static void test_remove(void) {
     polls(120000);
     CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
           && e
-                 == (BRIDGE_EFFECT_BOILER | BRIDGE_EFFECT_HOT_WATER
+                 == (BRIDGE_EFFECT_CONTROLLER | BRIDGE_EFFECT_HOT_WATER
                      | BRIDGE_EFFECT_HEAT_STAYS));
     CHECK_EQ(zone_config_due_get(), 0);
     CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
@@ -809,7 +809,7 @@ static void test_remove(void) {
     list[30].d.removed = list[31].d.removed = true;
     polls(120000);
     CHECK(bridge_schedule_get(0, held_week, &held_n) != BRIDGE_OK);
-    CHECK(bridge_boiler_device_get(&hot) == BRIDGE_OK && hot == BRIDGE_DEVICE_NONE);
+    CHECK(bridge_zone_controller_get(8, &hot) == BRIDGE_OK && hot == BRIDGE_DEVICE_NONE);
     CHECK(bridge_zone_delete(8) == BRIDGE_OK && bridge_zone_delete(9) == BRIDGE_OK);
     CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1));
@@ -1008,6 +1008,62 @@ static void test_no_network(void) {
 #endif
 }
 
+#if BRIDGE_COORDINATOR
+/* A zone's controller is not in the device list at a start, whose slot then reads as empty. It
+ * is the zone's all the same, and once it is back it hears what it had not read. */
+static void test_controller_missing(void) {
+    uint8_t dev = 0, e = 0;
+    memset(list, 0, sizeof list);
+    polls(120000);
+    device(40, 0, false);
+    device(41, 0, false);
+    make(COAP_PUT, "d/BP1234567890/sen", NULL, 0x012D, 2100, 0);
+    (void)up(40, ms);
+    make(COAP_PUT, "h/424242/c/1/act", NULL, 0x40A0, 10, 0);
+    (void)up(40, ms);
+    for (unsigned i = 0; i < 3u; i++) {
+        make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0x012E, 2100, 0);
+        (void)up(41, ms);
+    }
+    make(COAP_PUT, "h/424242/z/12/act", NULL, 0x40A0, 10, 0);
+    (void)up(41, ms);
+    polls(1000);
+    CHECK(bridge_zone_controller_get(12, &dev) == BRIDGE_OK && dev == 40);
+    CHECK_EQ(bridge_controller_water_max_set(40, 50), BRIDGE_OK);
+    CHECK(bridge_device_is_due(40));
+    polls(120000);
+    CHECK(bridge_is_saved());
+    for (unsigned started = 0; started < 2u; started++) {
+        list[40].used = false;
+        if (started) {
+            list_ready = false;
+            bridge_flash_boot(true);
+            bridge_boot();
+            list_ready = true;
+        }
+        polls(120000);
+        CHECK_EQ(bridge_zone_controller_get(12, &dev), BRIDGE_CONTROLLER_NOT_READY);
+        CHECK(!bridge_device_is_due(40));
+        CHECK(bridge_zone_controller_effects_get(12, BRIDGE_DEVICE_NONE, &e) == BRIDGE_OK
+              && e == BRIDGE_EFFECT_HEAT_STAYS);
+        list[40].used = true;
+        make(COAP_PUT, "d/BP1234567890/sen", NULL, 0x012D, 2100, 0);
+        (void)up(40, ms);
+        polls(1000);
+        CHECK(bridge_zone_controller_get(12, &dev) == BRIDGE_OK && dev == 40);
+        CHECK(bridge_device_is_due(40));
+        polls(120000);
+    }
+    /* Its owner removes it: the zone has none. */
+    CHECK_EQ(bridge_device_remove(40), BRIDGE_OK);
+    list[40].d.removed = true;
+    polls(1000);
+    CHECK(bridge_zone_controller_get(12, &dev) == BRIDGE_OK && dev == BRIDGE_DEVICE_NONE);
+    list[41].d.removed = true;
+    polls(120000);
+}
+#endif
+
 int main(void) {
     test_boot();
 #if !BRIDGE_COORDINATOR
@@ -1025,6 +1081,9 @@ int main(void) {
     test_power_cut();
     test_no_network();
     test_remove();
+#if BRIDGE_COORDINATOR
+    test_controller_missing();
+#endif
     test_reset();
     test_older_time();
     test_reused_slot();

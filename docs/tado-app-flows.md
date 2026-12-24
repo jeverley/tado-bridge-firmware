@@ -12,7 +12,7 @@ What the tado app does when a device is added or removed, and for rooms, the mea
 - **There is no "boiler device" in the app.** Each device wired to the heating drives a heating circuit of its own, and each room is linked to one of them, its Zone Controller, or to none. A home can have several.
 - **The app never guesses which device is wired.** The owner says so once, for that device, when installing it.
 - **Hardly anything is refused.** The app tells what follows and lets the owner go on. What cannot be chosen is mostly not offered.
-- **Our bridge allows one boiler device for the whole home.** That is why it has to ask which one, and why it stops rooms from being changed until it knows. See "What this means here".
+- **Our bridge does the same** since 2026-12-24, with no server: a Zone Controller for each room, or none. See "What this means here".
 
 ## Adding a device
 
@@ -133,9 +133,9 @@ flowchart TD
 | Heating devices | 25 (help 3752262) | 64 |
 | Devices in a room | 7 (help 3752302) | 16 |
 | Thermostats or sensors in a room | 1 (help 3752302) | Not checked |
-| Rooms of one Zone Controller | 10 (help 4689126) | **Not checked, up to 16** |
+| Rooms of one Zone Controller | 10 (help 4689126) | 10. One more is refused |
 
-**The last one is a limit of the device, not only of the app.** A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**. Rooms beyond them would call for heat with nobody listening **[I]**.
+**The last one is a limit of the device, not only of the app.** A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**. Rooms beyond them would call for heat with nobody listening **[I]**. So the bridge refuses an 11th room, which can have another Zone Controller or none.
 
 ## What this means here
 
@@ -150,26 +150,19 @@ flowchart TD
 | Empty room | Deleted | Kept, so its replacement finds name and schedule. On purpose |
 | Boiler that may stay on | Not said | Said. The app has a server that can always reach the device later; here the owner should know |
 
-### What does not fit
+### Zone Controllers, built 2026-12-24
 
-| Point | The app | This bridge today | Better |
-| :--- | :--- | :--- | :--- |
-| Devices that drive a boiler or a zone valve | Any number | One in the home | Any number, up to a small limit |
-| Which device is it? | Never asked: each wired device is one | Asked when more than one could be | Not needed |
-| Rooms while that is open | Always changeable | None can be changed | Always changeable |
-| A second wired thermostat | A Zone Controller like the first | Its room cannot be changed | As the first |
-| A thermostat that only measures | The owner said so at installation | Not told apart from an unknown one | A setting of that thermostat: wired, or a sensor |
-| Rooms of one Zone Controller | 10 | Not checked | At most 10 |
+Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coordinator.md`](coordinator.md), "Each zone's controller".
 
-### Why choosing one device for the home is the wrong question
-
-With two wired thermostats, a floor each, there is no right answer. If the bridge took the first one and linked all rooms to it, the upper floor's valves would call the ground floor's zone valve. The upper floor would stay cold while the ground floor was heated.
-
-So neither "ask, and block until then" nor "take the best guess for the home" is right there. **The question belongs to the room, not to the home**, and mostly answers itself.
-
-### Proposed, not built
-
-**Zone Controllers in place of the one boiler device.** Each device that is wired is one. Each room has one of them, or none.
+| Point | The app | This bridge |
+| :--- | :--- | :--- |
+| Devices that drive a boiler or a zone valve | Any number | Up to 8 wall thermostats and receivers in a home |
+| Which device is it? | Never asked: each wired device is one | The same |
+| Is a wall thermostat wired? | The owner says so at installation | Seen from what it does, else the owner says so |
+| A second wired thermostat | A Zone Controller like the first | The same |
+| A thermostat that only measures | Known | Known, but its own room cannot be changed: what it is to be sent was never seen |
+| Rooms of one Zone Controller | 10 | 10 |
+| A room whose Zone Controller is not known | Does not happen, the server knows it | That room asks, and the others go on |
 
 ```mermaid
 flowchart TD
@@ -177,39 +170,35 @@ flowchart TD
   C -->|yes| Z2[That thermostat, fixed]
   C -->|no| B{Did the owner<br/>choose one, or none?}
   B -->|yes| Z[That one]
-  B -->|no| D{Was one seen<br/>listening to the room?}
+  B -->|no| D{Did a server have it so,<br/>and is the room its own?}
   D -->|yes| Z
   D -->|no| E{How many does<br/>the home have?}
   E -->|one| Z
   E -->|none| N[None]
-  E -->|several| Q[Not known: shown for this room only.<br/>The owner picks. Until then the room's<br/>link stays as its devices have it]
+  E -->|several| Q[Not known: asked for this room only.<br/>Until then its devices<br/>keep what they have]
 ```
 
-- **"Seen listening" [I]:** a thermostat registers with each of its rooms' measuring devices for their heat demand (`:47-53`, `:76-84`) **[D]**, and the bridge carries those messages. So the traffic itself tells which rooms belong to which thermostat. That a receiver does the same is not seen.
-- **Is a wall thermostat wired?** It reports its boiler interface in `hvac/codes`. If it reports none, the owner says whether it is wired or a sensor, as in the app.
-- **Each has its own** interface, water limit and state "held back". One that is held back holds back nothing of the others.
-- **What stays refused:** taking a room's measuring device or its link away from a Zone Controller that cannot be told now. That one would go on with the room's last call for heat **[I]**.
-- **What is left as "not known"** is refused only where the bridge would have to write that room's link: one room, one question, and the message names it.
-- **For a home with one receiver or one wired thermostat** nothing is asked and nothing changes.
+**Why the question belongs to the room, not to the home.** With two wired thermostats, a floor each, there is no right answer for the home. One device for all rooms would have the upper floor's valves call the ground floor's zone valve: the upper floor would stay cold while the ground floor was heated.
+
+**For a home with one receiver or one wired thermostat** nothing is asked.
 
 **Not settled:**
 
 1. Two circuits were never captured. The path names the circuit (`h/<home>/c/<N>/config`) and `6060` binds a room to it (`:33`, `:1980`) **[D]**, so the protocol provides for it. That a second one runs with our documents is **[I]**.
-2. The store has 7 bytes left at its fullest. Settings for each Zone Controller need room, about 60 bytes each if its circuit's document is kept as now, so the store has to grow or keep less.
-3. What a wall thermostat that only measures is to be sent. tanoclo gives it role `09`, or `03`, and no capture was seen (`coordinator.md`, "The bridge decides").
+2. What a wall thermostat that only measures is to be sent. tanoclo gives it role `09`, or `03`, and no capture was seen (`coordinator.md`, "The bridge decides").
 
-### Open faults this touches
+### Faults fixed with it
 
-Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`, none fixed yet. The first three come from having to pick one device for the home, so the proposal removes their cause. The other six need a fix either way.
+Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`. Each has a host test in `tests/host/test_zone_config.c`.
 
-| Fault | Goes with the proposal |
+| Fault | Now |
 | :--- | :--- |
-| Asking what a removal does can itself set the boiler device | Yes |
-| Removing the receiver or thermostat heard first sets "none", though another is there | Yes |
-| With two of them and none set, the boiler device no longer gets its circuit's document | Yes |
-| A wrong choice cannot be taken back once any device has this bridge's documents, even if the boiler device has read none | No |
-| If the boiler device is missing at a start, the bridge forgets that it still has changes to hear | No |
-| Choosing another measuring device warns of a boiler that may stay on, also when the boiler device can be told | No |
-| Setting the boiler device that is already set can give the same warning | No |
-| Correcting the boiler device loses the owner's "none" for an empty room | No |
-| Setting "none" and then the first device again loses which rooms a server had left out | No |
+| Asking what a removal does could itself set the boiler device | Asking changes nothing |
+| Removing the receiver or thermostat heard first set "none" for the home, though another was there | Only its own rooms get none |
+| With two of them and none set, the boiler device no longer got its circuit's document | Each gets its own, whatever is not known |
+| A wrong choice could not be taken back once any device had this bridge's documents | It can until that device itself has read one |
+| If the boiler device was missing at a start, the bridge forgot that it still had changes to hear | It hears them when it is back |
+| Choosing another measuring device warned of a boiler that may stay on, also when the boiler device could be told | Only when it cannot be told |
+| Setting the boiler device that was already set could give the same warning | Kept where another device may still drive the boiler, and only there |
+| Correcting the boiler device lost the owner's "none" for an empty room | The choice belongs to the room and stays |
+| Setting "none" and then the first device again lost which rooms a server had left out | What was seen is kept apart from what was set |

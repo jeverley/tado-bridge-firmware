@@ -75,7 +75,7 @@ bridge/
     device              readings, battery, serial, name
     device_slot         which device is in which slot of the board's list
     zone                target, mode, climate, owner, name, hot water
-    system              boiler interface, circuit, offsets
+    system              controllers seen, circuits, offsets
   messaging/            what messages mean
     exchange            reading messages, sending commands until answered
   coordinator/          what is decided, with no server only

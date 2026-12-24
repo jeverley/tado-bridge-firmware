@@ -11,7 +11,7 @@
 #include <string.h>
 
 /* The longest value kept. */
-#define KEEP_MAX SNAPSHOT_LAYOUT_LEN
+#define KEEP_MAX (SNAPSHOT_LAYOUT_LEN > SYSTEM_SAVE_LEN ? SNAPSHOT_LAYOUT_LEN : SYSTEM_SAVE_LEN)
 _Static_assert(KEEP_MAX >= SYSTEM_SAVE_LEN && KEEP_MAX >= EXCHANGE_SAVE_LEN, "every value");
 _Static_assert(KEEP_MAX <= KVS_VALUE_MAX, "the store takes it");
 

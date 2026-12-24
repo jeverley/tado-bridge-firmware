@@ -64,7 +64,7 @@ static void device_forget(uint8_t dev, bool by_owner) {
 static bool is_forgotten(uint8_t dev) {
     const struct bridge_device *d = bridge_device_get(dev);
     uint8_t                     hot;
-    return d->kind == BRIDGE_KIND_NONE && d->zone == 0 && bridge_system_heat_source_get() != dev
+    return d->kind == BRIDGE_KIND_NONE && d->zone == 0 && !bridge_device_drives_get(dev)
            && !(bridge_system_hot_water_device_get(&hot) && hot == dev);
 }
 
@@ -228,12 +228,9 @@ static void system_log(uint32_t now_ms) {
         return;
     }
     /* The home's number itself is not logged: it names the owner's home. */
-    bridge_log("system: %u devices; missing: home %s, circuit %s, heat source %s, hot water %s",
+    bridge_log("system: %u devices; missing: home %s, what drives the boiler %s, hot water %s",
                m.devices,
                m.home ? "yes" : "no",
-               m.circuit_long ? "yes (longer than can be kept)"
-               : m.circuit    ? "yes"
-                              : "no",
                m.source ? "yes" : "no",
                m.hot_water ? "yes" : "no");
     system_slots_format(m.zone, a, sizeof a);
@@ -242,6 +239,10 @@ static void system_log(uint32_t now_ms) {
     system_slots_format(m.offset, a, sizeof a);
     system_slots_format(m.interface, b, sizeof b);
     bridge_log("system: missing: offset of devices %s; boiler interface of devices %s", a, b);
+    system_slots_format(m.circuit, a, sizeof a);
+    bridge_log("system: missing: circuit of devices %s%s",
+               a,
+               m.circuit_long != 0 ? " (one is longer than can be kept)" : "");
 }
 
 void bridge_poll(uint32_t now_ms) {
@@ -349,7 +350,7 @@ bool bridge_flash_is_due(uint32_t now_ms) {
     return kvs_is_due(now_ms);
 }
 
-/* The key-value store: one sector erase and a record of at most 3 KB. */
+/* The key-value store: one sector erase and a record of at most 3.4 KB. */
 static void record_run(uint32_t now_ms) {
     uint32_t              seq = 0;
     const enum kvs_run_rc rc  = kvs_run(now_ms, &seq);

@@ -24,21 +24,22 @@
  *     h/<home>/hvac/codes report. A document with a wrong one stops the
  *     boiler (PROTOCOL.md:635-690), so 0, 112, 200 and 7fff, which name no
  *     boiler, are not learned (freedo refuses them too).
- *   The circuit's document, h/<home>/c/<N>/config, as it is, since not all
- *     its tags are known, and the circuit's number, which its device asks with.
- *     The lowest numbered circuit only.
- *   The heat source, which drives the boiler: the device that reads the
- *     circuit's document or reports h/<home>/c/<N>/act. The first one
- *     seen, until it leaves.
+ *   Which devices drive a boiler or a zone valve: each that reads a circuit's
+ *     document or reports h/<home>/c/<N>/act. A home can have several, each with a
+ *     circuit of its own.
+ *   Of each of those its circuit's number, which it asks with, and that circuit's
+ *     document, h/<home>/c/<N>/config, as it is, since not all its tags are known.
+ *     The one captured has 5 bytes.
+ *   The zones each of them heats: its own document has a record for each. A wall
+ *     thermostat whose document has records, and none that heats, only measures.
  *   The device that switches the hot water, zone 0: a document that names the
- *     zone, or the device's own requests for it. None, if the heat source's
- *     document does not name it, or the heat source has read its documents
+ *     zone, or the device's own requests for it. None, if of each device that
+ *     could the document does not name it, or it has read its documents
  *     again, as it does each hour (:2004), and never the hot water's.
  *     A home can have a second device in that zone, to control it from. A
  *     wireless sensor switches
  *     nothing, so it is only ever that one, and so is a wall thermostat
  *     beside a wireless receiver.
- *   The zones the heat source heats: its own document has a record for each.
  *
  * With no server these are first values and no more: the owner's settings stand
  * over them (bridge/coordinator/zone_config.h).
@@ -54,8 +55,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SYSTEM_WALLS_MAX   8u
-#define SYSTEM_CIRCUIT_MAX 48u
+#define SYSTEM_RELAYS_MAX  8u /* wall thermostats and wireless receivers */
+#define SYSTEM_CIRCUIT_MAX 24u
+#define SYSTEM_HEATED_MAX  BRIDGE_ZONES_MAX
 
 void system_reset(void);
 
@@ -69,30 +71,31 @@ void system_blank_set(uint8_t dev);
 void system_readings_read(uint8_t dev, int16_t with_c100, int16_t without_c100);
 /* Set here, not learned. */
 void system_offset_set(uint8_t dev, int16_t c100);
-/* The device drives the boiler; the device drives the hot water; the device
- * has read its own document with nothing else to tell. */
+/* The device drives a boiler, with this circuit's number (0: not told); the device
+ * drives the hot water; the device has read its own document with nothing else to tell. */
 #define SYSTEM_CYCLE_S 3000u
-void system_heat_source_set(uint8_t dev);
+void system_heats_set(uint8_t dev, uint8_t circuit);
 void system_hot_water_device_set(uint8_t dev);
 /* Its device was removed: known to have none, until one reports it. */
 void system_hot_water_none(void);
-/* Another device drives the boiler: whether it switches hot water is to be seen anew. */
-void system_hot_water_forget(void);
 void system_cycle_read(uint8_t dev, uint32_t now_s);
 /* The device's hvac/codes report. */
 void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n);
-/* The heat source asks for this circuit's document, or reports for it. */
-void system_circuit_seen(uint8_t circuit);
-/* The first block of a circuit's document; more: others follow it. */
-void system_circuit_read(uint8_t circuit, const uint8_t *tlv, size_t n, bool more);
+/* The first block of the document of the device's circuit; more: others follow it. */
+void system_circuit_read(uint8_t dev, uint8_t circuit, const uint8_t *tlv, size_t n, bool more);
 /* The slot now holds another device. */
 void system_device_clear(uint8_t dev);
 
 /* False if not learned. */
 bool system_home_get(uint32_t *home); /* home may be NULL */
 bool system_is_blank(uint8_t dev);
-/* 1 if none was seen, which is the number of a home's only one. */
-uint8_t system_circuit_number_get(void);
+/* The number of the circuit it drives, 0 if none was seen. */
+uint8_t system_circuit_number_get(uint8_t dev);
+/* Whether the device is wired to a boiler or a zone valve, as a wall thermostat that only
+ * measures is not. False if not known. */
+bool system_wired_get(uint8_t dev, bool *wired);
+/* It was seen to switch no hot water. */
+bool system_has_no_hot_water(uint8_t dev);
 /* The others, and what is still missing: bridge/include/bridge.h. */
 
 /* Every pass of the net task's loop. True when *out should be logged: a
@@ -106,17 +109,17 @@ bool system_missing_is_due(uint32_t now_ms, struct bridge_system_missing *out);
 void system_slots_format(uint64_t bits, char *out, size_t n);
 
 /* --- Kept over a restart ----------------------------------------------------
- * version u8 | bit 0 home known, bit 1 from a document, bit 2 the zones the heat
- * source heats known | home u32 | circuit
- * u8 (0 none) | its length u8 (0 not seen) | its document | SYSTEM_WALLS_MAX times
- * slot u8 (ff unused) and interface u16 | offsets known, a bit per slot,
- * u64 | offset i16 per slot | the heat source's slot u8 (ff unknown) | the
- * hot water's (ff unknown, fe none) | the one to control the hot water from
- * (ff none) | the zones the heat source heats, a bit per zone slot, u16.
- * Little endian. */
-#define SYSTEM_SAVE_VERSION 3u
-#define SYSTEM_SAVE_LEN \
-    (8u + SYSTEM_CIRCUIT_MAX + 3u * SYSTEM_WALLS_MAX + 8u + 2u * BRIDGE_DEVICES_MAX + 5u)
+ * version u8 | bit 0 home known, bit 1 from a document | home u32 | the hot water's
+ * slot u8 (ff unknown, fe none) | the one to control the hot water from (ff none) |
+ * offsets known, a bit per slot, u64 | offset i16 per slot | then SYSTEM_RELAYS_MAX
+ * times: slot u8 (ff unused) | interface u16 (0 not seen) | what was seen of it u8,
+ * SEEN_* in system.c | the numbers of the zones it heats, SYSTEM_HEATED_MAX bytes, 0 for
+ * none | its circuit u8 (0 none) | the length of that one's document u8 (0 not seen) | the
+ * document. Little endian. */
+#define SYSTEM_SAVE_VERSION 4u
+#define SYSTEM_SAVE_HEAD    (1u + 1u + 4u + 2u + 8u + 2u * BRIDGE_DEVICES_MAX)
+#define SYSTEM_SAVE_RELAY   (6u + SYSTEM_HEATED_MAX + SYSTEM_CIRCUIT_MAX)
+#define SYSTEM_SAVE_LEN     (SYSTEM_SAVE_HEAD + SYSTEM_RELAYS_MAX * SYSTEM_SAVE_RELAY)
 void system_save(uint8_t out[SYSTEM_SAVE_LEN]);
 /* False, changing nothing, if it is not a record of this version or does
  * not hold together. */

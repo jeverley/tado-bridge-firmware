@@ -59,12 +59,14 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_NO_NETWORK;
         case ZONE_CONFIG_NOT_FOR_ZONE:
             return BRIDGE_NOT_FOR_ZONE;
-        case ZONE_CONFIG_BOILER_NOT_SET:
-            return BRIDGE_BOILER_NOT_SET;
-        case ZONE_CONFIG_BOILER_NOT_READY:
-            return BRIDGE_BOILER_NOT_READY;
-        case ZONE_CONFIG_BOILER_IN_USE:
-            return BRIDGE_BOILER_IN_USE;
+        case ZONE_CONFIG_CONTROLLER_NOT_KNOWN:
+            return BRIDGE_CONTROLLER_NOT_KNOWN;
+        case ZONE_CONFIG_CONTROLLER_NOT_READY:
+            return BRIDGE_CONTROLLER_NOT_READY;
+        case ZONE_CONFIG_CONTROLLER_IN_USE:
+            return BRIDGE_CONTROLLER_IN_USE;
+        case ZONE_CONFIG_CONTROLLER_FULL:
+            return BRIDGE_CONTROLLER_FULL;
         case ZONE_CONFIG_INVALID:
         case ZONE_CONFIG_NAME:
         case ZONE_CONFIG_OFFSET:
@@ -137,23 +139,27 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
 }
 
-enum bridge_rc bridge_boiler_device_set(uint8_t dev) {
-    return zones_rc(zone_config_boiler_set(dev));
+enum bridge_rc bridge_device_wired_set(uint8_t dev, bool wired) {
+    return zones_rc(zone_config_wired_set(dev, wired));
 }
-enum bridge_rc bridge_boiler_device_get(uint8_t *dev) {
-    return zones_rc(zone_config_boiler_get(dev));
+enum bridge_rc bridge_device_wired_get(uint8_t dev, bool *wired) {
+    return zones_rc(zone_config_wired_get(dev, wired));
 }
-enum bridge_rc bridge_boiler_interface_set(uint16_t id) {
-    return zones_rc(zone_config_interface_set(id));
+enum bridge_rc bridge_controller_interface_set(uint8_t dev, uint16_t id) {
+    return zones_rc(zone_config_interface_set(dev, id));
 }
-enum bridge_rc bridge_boiler_interface_get(uint16_t *id) {
-    return zone_config_interface_get(id) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id) {
+    return zone_config_interface_get(dev, id) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
 }
-enum bridge_rc bridge_boiler_water_max_set(uint8_t c) {
-    return zones_rc(zone_config_water_max_set(c));
+enum bridge_rc bridge_controller_water_max_set(uint8_t dev, uint8_t c) {
+    return zones_rc(zone_config_water_max_set(dev, c));
 }
-enum bridge_rc bridge_boiler_water_max_get(uint8_t *c) {
-    return zone_config_water_max_get(c) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+enum bridge_rc bridge_controller_water_max_get(uint8_t dev, uint8_t *c) {
+    return zone_config_water_max_get(dev, c) ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
+}
+enum bridge_rc bridge_controller_needs_get(uint8_t dev, uint8_t *needs) {
+    *needs = zone_config_controller_needs_get(dev);
+    return BRIDGE_OK;
 }
 enum bridge_rc bridge_hot_water_device_set(uint8_t dev) {
     return zones_rc(zone_config_hot_water_set(dev));
@@ -168,17 +174,16 @@ enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
     *dev = zone_config_hot_water_control_get();
     return BRIDGE_OK;
 }
-enum bridge_rc bridge_boiler_needs_get(uint8_t *needs) {
-    *needs = zone_config_boiler_needs_get();
-    return BRIDGE_OK;
-}
 
 bool bridge_device_is_due(uint8_t dev) {
     return dev < BRIDGE_DEVICES_MAX && (zone_config_due_get() >> dev & 1u);
 }
 
-enum bridge_rc bridge_boiler_device_effects_get(uint8_t dev, uint8_t *effects) {
-    return zones_rc(zone_config_boiler_effects_get(dev, effects));
+enum bridge_rc bridge_device_wired_effects_get(uint8_t dev, bool wired, uint8_t *effects) {
+    return zones_rc(zone_config_wired_effects_get(dev, wired, effects));
+}
+enum bridge_rc bridge_zone_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects) {
+    return zones_rc(zone_config_controller_effects_get(zone, dev, effects));
 }
 enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects) {
     return zones_rc(zone_config_measuring_effects_get(zone, effects));
@@ -295,15 +300,18 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)c100;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_boiler_device_set(uint8_t dev) {
+enum bridge_rc bridge_device_wired_set(uint8_t dev, bool wired) {
     (void)dev;
+    (void)wired;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_boiler_interface_set(uint16_t id) {
+enum bridge_rc bridge_controller_interface_set(uint8_t dev, uint16_t id) {
+    (void)dev;
     (void)id;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_boiler_water_max_set(uint8_t c) {
+enum bridge_rc bridge_controller_water_max_set(uint8_t dev, uint8_t c) {
+    (void)dev;
     (void)c;
     return BRIDGE_NOT_HERE;
 }
@@ -315,15 +323,18 @@ enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
     (void)dev;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_boiler_device_get(uint8_t *dev) {
-    *dev = BRIDGE_DEVICE_NONE;
+enum bridge_rc bridge_device_wired_get(uint8_t dev, bool *wired) {
+    (void)dev;
+    *wired = false;
     return BRIDGE_NOT_KNOWN;
 }
-enum bridge_rc bridge_boiler_interface_get(uint16_t *id) {
+enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id) {
+    (void)dev;
     *id = 0;
     return BRIDGE_NOT_KNOWN;
 }
-enum bridge_rc bridge_boiler_water_max_get(uint8_t *c) {
+enum bridge_rc bridge_controller_water_max_get(uint8_t dev, uint8_t *c) {
+    (void)dev;
     *c = 0;
     return BRIDGE_NOT_KNOWN;
 }
@@ -335,7 +346,8 @@ enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
     *dev = BRIDGE_DEVICE_NONE;
     return BRIDGE_NOT_KNOWN;
 }
-enum bridge_rc bridge_boiler_needs_get(uint8_t *needs) {
+enum bridge_rc bridge_controller_needs_get(uint8_t dev, uint8_t *needs) {
+    (void)dev;
     *needs = 0;
     return BRIDGE_NOT_HERE;
 }
@@ -343,7 +355,14 @@ bool bridge_device_is_due(uint8_t dev) {
     (void)dev;
     return false;
 }
-enum bridge_rc bridge_boiler_device_effects_get(uint8_t dev, uint8_t *effects) {
+enum bridge_rc bridge_device_wired_effects_get(uint8_t dev, bool wired, uint8_t *effects) {
+    (void)dev;
+    (void)wired;
+    *effects = 0;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_zone_controller_effects_get(uint8_t zone, uint8_t dev, uint8_t *effects) {
+    (void)zone;
     (void)dev;
     *effects = 0;
     return BRIDGE_NOT_HERE;

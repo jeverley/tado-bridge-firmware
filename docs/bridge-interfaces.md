@@ -31,7 +31,7 @@ The blue boxes are the interfaces. HomeKit uses the manage interface for its ser
 | Each room's controller, or none | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
 | Changing rooms in a home with a wireless receiver | Built 2026-12-23, as with a wall thermostat; not proven with a receiver |
 | The bridge decides the home's set-up, and no longer waits to learn it from a server | Built 2026-12-23 for the bridge with no server; no protocol offers it yet ([`coordinator.md`](coordinator.md), "The bridge decides") |
-| Several Zone Controllers in a home, each with its rooms, in place of one boiler device | Proposed 2026-12-24 ([`tado-app-flows.md`](tado-app-flows.md)) |
+| Several Zone Controllers in a home, each with its rooms, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
 | A room temperature from outside, such as a Home Assistant sensor | Planned, after the first run on a bridge ([`coordinator.md`](coordinator.md), "A room temperature from outside") |
 | Matter | Later |
 
