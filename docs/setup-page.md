@@ -21,34 +21,69 @@ flowchart LR
 
 ## What it offers
 
-| Screen | The owner can |
+| Place | The owner can |
 | :--- | :--- |
 | Rooms | Create, rename and delete a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room, set its temperature offset, remove it |
-| Boiler | Say whether a wall thermostat is wired, how it is wired, the highest water temperature, and what switches the hot water |
+| Boiler | For each Zone Controller: how it is wired, and the highest water temperature. For the home: what switches the hot water |
 
-Each device shows whether it has read its last change, and what is missing if it cannot be told yet (`bridge_device_is_due()`, `bridge_device_needs_get()`).
+**The boiler is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding a device or moving one never leads through it. Whether a wall thermostat is wired is said here too. While something is missing, the device says so and links here.
+
+**Each device shows one of three states:**
+
+| State | Meaning |
+| :--- | :--- |
+| Up to date | Nothing to say |
+| Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
+| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Set the highest water temperature" |
 
 Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
 
 ## A change
 
-```mermaid
-flowchart TD
-  A["Owner chooses a change"] --> E["The page asks what it does"]
-  E --> Q{"Any effect?"}
-  Q -->|yes| W["It says so. Go on?"]
-  Q -->|no| S["Sent"]
-  W -->|yes| S
-  W -->|no| X["Nothing happens"]
-  S --> V{"Valid, and are the<br/>effects still the same?"}
-  V -->|yes| K["Saved"]
-  V -->|no| R["Refused, with the reason"]
-```
+One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). There is no preview and no warning after it, as the states above and the list of rooms show what follows.
 
-- **The change carries the effects that the owner saw.** If they are others by then, the bridge refuses and the page asks again.
-- **A valid change is always saved**, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2).
-- **After a lost answer** the page reads the set-up again before it repeats anything, as creating a room twice would give two rooms.
+**The page asks "Are you sure?" for two changes,** as they cannot be undone by changing them back. The text is the page's own:
+
+| Change | It says |
+| :--- | :--- |
+| Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
+| Delete a room | Its schedule goes too |
+
+The framework's effect functions (`bridge_*_effects_get()`) are not used here. If nothing else uses them once the page is built, they can go.
+
+## The requests
+
+The page is one user of these. A script or Home Assistant could be another.
+
+| Request | Does | Needs the key |
+| :--- | :--- | :--- |
+| `GET /setup` | The page itself, with nothing of the home in it | No |
+| `POST /api/unlock` | Asks for access. The answer is the key, which counts from the press | No |
+| `GET /api/unlock` | Waiting, unlocked, or locked | Yes |
+| `POST /api/lock` | Locks again | Yes |
+| `GET /api/home` | All rooms and devices with their settings and states | Yes |
+| `POST /api/change` | One change from the list below | Yes |
+
+| Change | With | Function |
+| :--- | :--- | :--- |
+| `room_create` | Name. The answer has the room's number | `bridge_zone_create()` |
+| `room_name` | Room, name | `bridge_zone_name_set()` |
+| `room_delete` | Room, which is empty | `bridge_zone_delete()` |
+| `room_measuring` | Room, device | `bridge_zone_measuring_set()` |
+| `room_controller` | Room, device or none | `bridge_zone_controller_set()` |
+| `device_room` | Device, room | `bridge_device_zone_set()` |
+| `device_offset` | Device, offset | `bridge_device_offset_set()` |
+| `device_remove` | Device | `bridge_device_remove()` |
+| `device_wired` | Wall thermostat, yes or no | `bridge_device_wired_set()` |
+| `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
+| `boiler_water_max` | Zone Controller, 30 to 75 degrees C | `bridge_controller_water_max_set()` |
+| `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
+| `hot_water_control` | Sensor or wall thermostat in no room, or none | `bridge_hot_water_control_set()` |
+
+- **Answers are JSON,** made in small pieces as they are sent. A change is sent as a short form, which is easy to read in little memory.
+- **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
+- **After a lost answer** the page reads the home again before it repeats anything, as creating a room twice would give two rooms.
 
 ## Unlocking
 
@@ -72,7 +107,7 @@ stateDiagram-v2
 
 | Against | How |
 | :--- | :--- |
-| Anyone on the home network | Each change needs the key. The bridge checks it, not only the page |
+| Anyone on the home network | The home and each change need the key. The bridge checks it, not only the page |
 | A website open in the owner's browser | All requests but the page itself need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
 | A website that points its own name at the bridge | The bridge answers only if it is called by its own address |
 | A room name with code in it | Names are shown as text, never as part of the page |
@@ -114,12 +149,12 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 
 | Step | Content | Exit |
 | :--- | :--- | :--- |
-| S1 | The lock, the button and the light, on both boards | Host tests of every way in and out of the lock |
-| S2 | Rooms and devices | Every refusal and effect shown, against the framework's own tests. Memory measured |
-| S3 | The boiler's settings | As S2 |
+| S1 | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
+| S2 | The changes, all of them | Host tests of each change and each refusal. Memory measured |
+| S3 | The page | Tried in a browser against the framework on a computer |
 | Later | Schedules | Its own design |
 
-S2 and S3 let the owner start changes that are sent to the devices, so they need a safety review before a flash. Nothing in them changes what is sent or how it is stored.
+S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored.
 
 ## For the owner to decide
 
