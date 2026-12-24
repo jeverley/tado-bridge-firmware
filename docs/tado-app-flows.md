@@ -159,7 +159,7 @@ flowchart TD
 | Rooms while that is open | Always changeable | None can be changed | Always changeable |
 | A second wired thermostat | A Zone Controller like the first | Its room cannot be changed | As the first |
 | A thermostat that only measures | The owner said so at installation | Not told apart from an unknown one | A setting of that thermostat: wired, or a sensor |
-| Rooms of one Zone Controller | 10 | No limit | Refuse the 11th link |
+| Rooms of one Zone Controller | 10 | Not checked | At most 10 |
 
 ### Why choosing one device for the home is the wrong question
 
@@ -197,3 +197,19 @@ flowchart TD
 1. Two circuits were never captured. The path names the circuit (`h/<home>/c/<N>/config`) and `6060` binds a room to it (`:33`, `:1980`) **[D]**, so the protocol provides for it. That a second one runs with our documents is **[I]**.
 2. The store has 7 bytes left at its fullest. Settings for each Zone Controller need room, about 60 bytes each if its circuit's document is kept as now, so the store has to grow or keep less.
 3. What a wall thermostat that only measures is to be sent. tanoclo gives it role `09`, or `03`, and no capture was seen (`coordinator.md`, "The bridge decides").
+
+### Open faults this touches
+
+Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`, none fixed yet. The first three come from having to pick one device for the home, so the proposal removes their cause. The other six need a fix either way.
+
+| Fault | Goes with the proposal |
+| :--- | :--- |
+| Asking what a removal does can itself set the boiler device | Yes |
+| Removing the receiver or thermostat heard first sets "none", though another is there | Yes |
+| With two of them and none set, the boiler device no longer gets its circuit's document | Yes |
+| A wrong choice cannot be taken back once any device has this bridge's documents, even if the boiler device has read none | No |
+| If the boiler device is missing at a start, the bridge forgets that it still has changes to hear | No |
+| Choosing another measuring device warns of a boiler that may stay on, also when the boiler device can be told | No |
+| Setting the boiler device that is already set can give the same warning | No |
+| Correcting the boiler device loses the owner's "none" for an empty room | No |
+| Setting "none" and then the first device again loses which rooms a server had left out | No |
