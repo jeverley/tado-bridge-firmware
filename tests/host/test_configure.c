@@ -27,7 +27,8 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_FULL]         = BRIDGE_FULL,
                                       [ZONE_CONFIG_NAME]         = BRIDGE_INVALID,
                                       [ZONE_CONFIG_HAS_DEVICES]  = BRIDGE_HAS_DEVICES,
-                                      [ZONE_CONFIG_WALL]         = BRIDGE_WALL,
+                                      [ZONE_CONFIG_HAS_THERMOSTAT] = BRIDGE_HAS_THERMOSTAT,
+                                      [ZONE_CONFIG_NEEDS_ZONE]   = BRIDGE_NEEDS_ZONE,
                                       [ZONE_CONFIG_UNKNOWN_KIND] = BRIDGE_UNKNOWN_KIND,
                                       [ZONE_CONFIG_OFFSET]       = BRIDGE_INVALID,
                                       [ZONE_CONFIG_NO_NETWORK]   = BRIDGE_NO_NETWORK,
@@ -133,9 +134,11 @@ static void test_zones(void) {
     CHECK_EQ(bridge_zones_check(), BRIDGE_OK);
     uint8_t        z    = 0;
     const uint32_t hash = bridge_layout_hash_get();
-    CHECK_EQ(bridge_zone_create("", &z), BRIDGE_INVALID);
-    CHECK(bridge_zone_create("Study", &z) == BRIDGE_OK && z == 1);
-    CHECK_EQ(bridge_zone_measuring_set(z, 1), BRIDGE_NOT_IN_ZONE);
+    CHECK_EQ(bridge_zone_create("", 1, &z), BRIDGE_INVALID);
+    CHECK_EQ(bridge_device_offset_set(1, -150), BRIDGE_NEEDS_ZONE);
+    CHECK_EQ(bridge_zone_create("Study", 40, &z), BRIDGE_NO_DEVICE);
+    CHECK(bridge_zone_create("Study", 1, &z) == BRIDGE_OK && z == 1);
+    CHECK_EQ(bridge_zone_measuring_set(z, 2), BRIDGE_NOT_IN_ZONE);
     CHECK_EQ(bridge_device_zone_set(40, z), BRIDGE_NO_DEVICE);
     CHECK_EQ(bridge_device_zone_set(1, 7), BRIDGE_NO_ZONE);
     CHECK(bridge_device_zone_set(1, z) == BRIDGE_OK && bridge_device_zone_set(2, z) == BRIDGE_OK);
@@ -151,7 +154,8 @@ static void test_zones(void) {
     CHECK_EQ(bridge_device_offset_set(1, -150), BRIDGE_OK);
     CHECK(bridge_device_offset_get(1, &c100) && c100 == -150);
     uint8_t other = 0;
-    CHECK(bridge_zone_create("Hall", &other) == BRIDGE_OK && bridge_zone_delete(other) == BRIDGE_OK);
+    CHECK_EQ(bridge_zone_create("Hall", 2, &other), BRIDGE_OK);
+    CHECK_EQ(bridge_device_zone_set(2, z), BRIDGE_OK);
     CHECK(bridge_zone_get(other) == NULL);
 }
 
@@ -175,6 +179,11 @@ static void test_wired(void) {
     CHECK(bridge_device_controls_get(2, &wired) == BRIDGE_OK && wired); /* with no receiver */
     CHECK_EQ(bridge_device_controls_set(1, true), BRIDGE_INVALID);
     CHECK_EQ(bridge_device_controls_set(9, true), BRIDGE_NO_DEVICE);
+    CHECK(bridge_device_controls_set(2, true) == BRIDGE_NEEDS_ZONE
+          && bridge_controller_interface_set(2, 71) == BRIDGE_NEEDS_ZONE);
+    /* The home's number comes with its first zone. */
+    uint8_t z = 0, y = 0;
+    CHECK_EQ(bridge_zone_create("Hall", 2, &z), BRIDGE_OK);
     CHECK_EQ(bridge_device_controls_set(2, true), BRIDGE_OK);
     CHECK(bridge_device_controls_get(2, &wired) == BRIDGE_OK && wired);
     CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN
@@ -183,7 +192,7 @@ static void test_wired(void) {
     CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK
           && needs
                  == (BRIDGE_DEVICE_NEEDS_INTERFACE | BRIDGE_DEVICE_NEEDS_WATER_MAX
-                     | BRIDGE_DEVICE_NEEDS_HOT_WATER | BRIDGE_DEVICE_NEEDS_REPORTS));
+                     | BRIDGE_DEVICE_NEEDS_HOT_WATER));
     static const uint16_t bad[] = {0, 2, 112, 200, 202, 0x7FFF, 71 + 256};
     for (unsigned i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         CHECK_EQ(bridge_controller_interface_set(2, bad[i]), BRIDGE_INVALID);
@@ -200,9 +209,11 @@ static void test_wired(void) {
     CHECK_EQ(bridge_hot_water_device_set(2), BRIDGE_OK);
     CHECK(bridge_hot_water_device_get(&dev) == BRIDGE_OK && dev == 2);
     CHECK(bridge_hot_water_control_get(&dev) == BRIDGE_OK && dev == BRIDGE_DEVICE_NONE);
-    /* The home's number comes with its first zone. */
-    uint8_t z = 0;
-    CHECK(bridge_zone_create("Hall", &z) == BRIDGE_OK && bridge_device_zone_set(1, z) == BRIDGE_OK);
+    CHECK(strcmp(bridge_hot_water_name_get(), "Hot water") == 0);
+    CHECK(bridge_hot_water_name_set("") == BRIDGE_INVALID
+          && bridge_hot_water_name_set("Tank") == BRIDGE_OK);
+    CHECK(strcmp(bridge_hot_water_name_get(), "Tank") == 0);
+    CHECK_EQ(bridge_zone_create("Loft", 1, &y), BRIDGE_OK);
     CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK && needs == 0);
     CHECK(bridge_device_is_due(2) && bridge_device_offset_set(1, 10) == BRIDGE_OK);
 }
@@ -262,7 +273,7 @@ int main(void) {
     CHECK_EQ(bridge_time_zone_set("GMT0", 1), BRIDGE_NOT_HERE);
     CHECK(bridge_time_zone_get(rule) == BRIDGE_NOT_KNOWN && rule[0] == '\0');
     CHECK_EQ(bridge_zones_check(), BRIDGE_NOT_HERE);
-    CHECK(bridge_zone_create("Study", &z) == BRIDGE_NOT_HERE && z == 77);
+    CHECK(bridge_zone_create("Study", 1, &z) == BRIDGE_NOT_HERE && z == 77);
     CHECK_EQ(bridge_zone_name_set(1, "Study"), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_zone_delete(1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_device_zone_set(1, 1), BRIDGE_NOT_HERE);
@@ -274,6 +285,8 @@ int main(void) {
     CHECK_EQ(bridge_controller_water_max_set(2, 48), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_device_set(1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_control_set(1), BRIDGE_NOT_HERE);
+    CHECK_EQ(bridge_hot_water_name_set("Tank"), BRIDGE_NOT_HERE);
+    CHECK(strcmp(bridge_hot_water_name_get(), "Hot water") == 0);
     z = 1;
     CHECK(bridge_device_controls_get(1, &on) == BRIDGE_NOT_KNOWN && !on);
     CHECK(bridge_controller_interface_get(2, &id) == BRIDGE_NOT_KNOWN && id == 0);

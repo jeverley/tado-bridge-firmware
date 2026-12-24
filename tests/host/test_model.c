@@ -55,7 +55,7 @@ static void test_rooms(void) {
     CHECK(r->measuring == BRIDGE_DEVICE_NONE && r->demand == 0 && !r->heating && r->gen == 0);
     CHECK(zone_add(3, "Lounge") == r && strcmp(r->name, "Lounge") == 0);
     /* A long name is cut to BRIDGE_ZONE_NAME_MAX - 1 characters. */
-    r = zone_add(4, "A room with a far too long name");
+    r = zone_add(4, "A room with a name far too long for the tado app");
     CHECK(r && strlen(r->name) == BRIDGE_ZONE_NAME_MAX - 1u);
     for (uint8_t z = 5; z < 5 + BRIDGE_ZONES_MAX - 2u; z++) {
         CHECK(zone_add(z, "Room") != NULL);
@@ -292,7 +292,7 @@ static void test_names(void) {
     zone_reset();
     device_reset();
     zone_add(4, "Lounge");
-    zone_add(5, "A room with a far too long name");
+    zone_add(5, "A room with a name far too long for the tado app");
     device_zone_set(0, 4, BRIDGE_KIND_VALVE);
     device_zone_set(1, 5, BRIDGE_KIND_VALVE);
     device_zone_set(2, 4, BRIDGE_KIND_WALL);
@@ -314,7 +314,7 @@ static void test_names(void) {
     CHECK(strcmp(name, "Lounge sensor") == 0);
     /* The longest room name with the longest label and a number fits. */
     bridge_device_name_get(1, name, sizeof name);
-    CHECK(strcmp(name, "A room with a far too l valve") == 0);
+    CHECK(strcmp(name, "A room with a name far too long for the  valve") == 0);
     CHECK(BRIDGE_ZONE_NAME_MAX - 1u + strlen(" wall thermostat 99") < sizeof name);
     /* Not shown: no name. */
     bridge_device_name_get(6, name, sizeof name);

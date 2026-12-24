@@ -72,14 +72,14 @@ The page is one user of these. A script or Home Assistant could be another.
 | `room_name` | Room, name | `bridge_zone_name_set()` |
 | `room_measuring` | Room, device | `bridge_zone_measuring_set()` |
 | `room_controller` | Room, device or none | `bridge_zone_controller_set()` |
-| `device_room` | Device, and a room or a new room's name. The answer has the room's number | `bridge_device_zone_set()`, after `bridge_zone_create()` for a new one |
+| `device_room` | Device, and a room or a new room's name. The answer has the room's number | `bridge_device_zone_set()`, or `bridge_zone_create()` for a new one |
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
 | `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
 | `boiler_interface` | Zone Controller, how it is wired | `bridge_controller_interface_set()` |
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
-| `hot_water_control` | Sensor or wall thermostat in no room, or none | `bridge_hot_water_control_set()` |
+| `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
 
 - **Answers are JSON,** made in small pieces as they are sent. A change is sent as a short form, which is easy to read in little memory.
 - **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.

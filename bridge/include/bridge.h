@@ -50,7 +50,7 @@
 #define BRIDGE_ZONES_MAX       16u
 #define BRIDGE_DEVICES_MAX     64u
 #define BRIDGE_ZONE_NUMBER_MAX 99u /* tado numbers a home's zones from 1 */
-#define BRIDGE_ZONE_NAME_MAX   24u /* a zone's name with its NUL */
+#define BRIDGE_ZONE_NAME_MAX   41u /* a zone's name with its NUL: 40, as in the tado app */
 
 /* Change bits, one per value the local protocol can be told about. A
  * zone's and a device's are kept apart: a zone's go to its thermostat, a
@@ -278,14 +278,15 @@ enum bridge_rc {
     BRIDGE_INVALID,  /* not a schedule, a rule, a name, an offset or a controller that can be taken
                       */
     BRIDGE_NOT_KEPT, /* the flash refused it, or cannot be read */
-    BRIDGE_NOT_IN_ZONE,  /* the measuring device must be of the zone */
-    BRIDGE_FULL,         /* no room for another zone, or another device in it */
-    BRIDGE_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    BRIDGE_WALL,         /* two wall thermostats that control the heating in one zone */
+    BRIDGE_NOT_IN_ZONE, /* the measuring device must be of the zone */
+    BRIDGE_FULL,        /* no room for another zone, or another device in it */
+    BRIDGE_HAS_DEVICES, /* move them first: a device cannot be told to have no zone */
+    /* The zone has a wall thermostat or a wireless sensor already, and takes one. */
+    BRIDGE_HAS_THERMOSTAT,
+    BRIDGE_NEEDS_ZONE,   /* the device's zone comes first, then its settings */
     BRIDGE_UNKNOWN_KIND, /* the device to move has not said yet what it is */
     BRIDGE_NO_NETWORK,   /* zones and devices: none since the start, so the devices are not known */
-    BRIDGE_NOT_FOR_ZONE, /* it is never in one: a receiver, or what the hot water is controlled from
-                          */
+    BRIDGE_NOT_FOR_ZONE, /* it is never in one: a receiver */
     /* Which controller the zone has is not known, and can be set: bridge_zone_controller_set(). */
     BRIDGE_CONTROLLER_NOT_KNOWN,
     /* The zone has one, and it is not in the network. */
@@ -358,13 +359,17 @@ bool bridge_time_is_known(void);
  * devices hear of it once nothing is missing for them (bridge_device_needs_get()), and until they
  * have read it bridge_device_is_due() says so. */
 enum bridge_rc bridge_zones_check(void);
-enum bridge_rc bridge_zone_create(const char *name, uint8_t *zone);
+/* A zone is made with its first device. Once its last is moved or removed the zone goes, and its
+ * schedule with it: ask the owner before. A device that is silent stays in it. */
+enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone);
 enum bridge_rc bridge_zone_name_set(uint8_t zone, const char *name);
+/* Only one with no devices left, as the home's list lost them. */
 enum bridge_rc bridge_zone_delete(uint8_t zone);
-/* Puts the device in the zone, out of the one it is in. If it measured there, a wireless sensor
- * takes over, else a wall thermostat, else the first device. If something is missing for the
- * device itself (bridge_device_needs_get()), its old zone's controller goes on asking it until
- * nothing is. */
+/* Puts the device in the zone, out of the one it is in. A zone takes 7 devices, and one wall
+ * thermostat or wireless sensor; what a server had set up beyond that stays. If it measured there,
+ * a wireless sensor takes over, else a wall thermostat, else the first device. If something is
+ * missing for the device itself (bridge_device_needs_get()), its old zone's controller goes on
+ * asking it until nothing is. */
 enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone);
 /* The device that measures for the zone. */
 enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
@@ -410,9 +415,12 @@ enum bridge_rc bridge_controller_water_max_get(uint8_t dev, uint8_t *c);
  * goes on with it until it has read that. */
 enum bridge_rc bridge_hot_water_device_set(uint8_t dev);
 enum bridge_rc bridge_hot_water_device_get(uint8_t *dev);
-/* The sensor or wall thermostat, in no zone, to control it from, or none. */
+/* The sensor or wall thermostat to control it from, which is in a zone as any other, or none. */
 enum bridge_rc bridge_hot_water_control_set(uint8_t dev);
 enum bridge_rc bridge_hot_water_control_get(uint8_t *dev);
+/* It is shown as a zone of its own: "Hot water" until its owner names it. */
+enum bridge_rc bridge_hot_water_name_set(const char *name);
+const char    *bridge_hot_water_name_get(void);
 
 /* --- Configure: devices ---------------------------------------------------- */
 /* A change concerns the device, and it has not read all of its new documents yet: until it

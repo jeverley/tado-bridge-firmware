@@ -95,7 +95,7 @@ tado's compatibility guide for the Smart Thermostat V3+ (UK and Ireland, Novembe
 
 ## Room rules
 
-As the tado app has them (fork owner, 2026-12-24) **[owner]**. They replace the earlier choice to keep empty rooms. **None is built yet.**
+As the tado app has them (fork owner, 2026-12-24) **[owner]**. They replace the earlier choice to keep empty rooms. Built 2026-12-24 for a home with no server, host-tested, not tried on hardware **[V host]**.
 
 | Rule | Evidence |
 | :--- | :--- |
@@ -103,14 +103,14 @@ As the tado app has them (fork owner, 2026-12-24) **[owner]**. They replace the 
 | When the last device is moved or removed, the room goes, and its schedule too. The owner is asked first | Help 3746222 **[D]**, for the schedule **[I]** |
 | A device is in no room only between pairing and its first room. After that it can be moved to another room or removed from the home, never just taken out | The tado app's room page **[D]**, fork owner, 2026-12-24 **[owner]** |
 | It gets its room first, then its settings: until then the bridge refuses them and says why. A wall thermostat always has a room. The bridge and a wireless receiver never have one. | Fork owner, 2026-12-24 **[owner]** |
-| What the hot water is controlled from is in a room as well: one sensor can do both. The hot water is shown as a room of its own, with a name that can be changed | The live home's sensor, in the tado app, 2026-12-24 **[D]**. **The bridge has this wrong today:** it takes a device for one or the other |
+| What the hot water is controlled from is in a room as well: one sensor can do both. The hot water is shown as a room of its own, with a name that can be changed | The live home's sensor, in the tado app, 2026-12-24 **[D]**. What such a device is sent is our inference (H4) |
 | 7 devices at most in a room, and one of them at most a wall thermostat or a wireless sensor | Help 3752302 **[D]** |
 | 10 rooms call one Zone Controller | Help 4689126 **[D]**. The app does not check it, and neither does this bridge: more are allowed |
 
-- **A silent device keeps its room,** for example one with flat batteries, or one that lost its place in the device list. Only the owner's move or removal deletes a room **[I]**.
+- **A silent device keeps its room,** for example one with flat batteries, or one that lost its place in the device list. Only the owner's move or removal takes a room with it **[I]**. A room whose devices were all lost can be deleted.
 - **To replace the only device of a room,** put the new one in first, then take the old one out. A sensor or thermostat that replaces another cannot be put in first, as the room takes one. If no TRV is there, the room and its schedule are lost then **[I]**.
 - **What a server had is kept,** also if it breaks a rule. The rules are for changes made on the bridge **[I]**.
-- **Still different from the app, on purpose:** any device can be moved, also a wired thermostat, which the app does not offer.
+- **Still different from the app, on purpose:** any device can be moved, also a wired thermostat, which the app does not offer ([`tado-app-flows.md`](tado-app-flows.md), "Changing a device's room"). It may have been put in the wrong room, and a move does not change what it is wired to. It goes on controlling the rooms it had.
 
 ## What a device is told
 
@@ -139,8 +139,8 @@ Only for a home with no server. With one, the server decides and the bridge rela
 | 2 | The review's findings, each with a test | Done, see below |
 | 3 | No refusal where a thermostat is said to switch nothing, and no warnings in the framework | Done, see below |
 | 4 | Another safety review, then commit | Done |
-| 5 | The room rules above | Next: a change of its own, with its own review |
-| 6 | The set-up page ([`setup-page.md`](setup-page.md)) | After that |
+| 5 | The room rules above | Done, host-tested. Nothing of it has run on hardware |
+| 6 | The set-up page ([`setup-page.md`](setup-page.md)) | Next |
 | Later | A thermostat with its own valve beside a receiver | Needs a capture, H3 |
 
 **What the review of 2026-12-24 found, and what was done:**
@@ -156,7 +156,7 @@ Only for a home with no server. With one, the server decides and the bridge rela
 
 **The framework gives no warnings** (fork owner, 2026-12-24) **[owner]**. It saves what is valid, tells the devices, and reports facts: who is in a room, what measures there, what controls it, what is still missing, and which device has yet to read a change. The tado app keeps no such warning either. What to ask before a change is for the page.
 
-**A thermostat that is said to switch nothing** is told so by its room's documents. The answer is saved in any case, also in no room. With the room rules above that case goes: the room comes first.
+**A thermostat that is said to switch nothing** is told so by its room's documents. A thermostat in no room has no such answer: the room comes first.
 
 ## Open
 
@@ -164,5 +164,5 @@ Only for a home with no server. With one, the server decides and the bridge rela
 | :--- | :--- | :--- |
 | H1 | Does a real thermostat take `09`, and `03` when it switches nothing? | Hardware, or a capture of a home with such a one. The first try is with the owner there |
 | H2 | Does one that switched a boiler open its contact when it reads `09` or `03` with its old interface? | Hardware, with the boiler's own switch in reach |
-| H3 | How does tado set up a wired thermostat that opens its own valve while its room also calls a receiver? Its help pages recommend it (3482224, 3487152), and also say that V3+ devices talk to one Zone Controller only (4689126). `09` with the receiver's circuit would fit both **[I]** | A capture of such a home |
-| H4 | What document does a sensor get that measures a room and also controls the hot water? A record for each would fit **[I]** | A capture of the live home's sensor |
+| H3 | How does tado set up a wired thermostat that opens its own valve while its room also calls a receiver? Its help pages recommend it (3482224, 3487152), and also say that V3+ devices talk to one Zone Controller only (4689126). In the app the thermostat is always its room's Zone Controller, so whether the room's call reaches the receiver too is up to the server **[D]**. `09` with the receiver's circuit would fit both **[I]** | A capture of such a home |
+| H4 | What document does a sensor get that measures a room and also controls the hot water? The bridge sends a record for each, the hot water's first, and lets it read both documents **[I]** | A capture of the live home's sensor |

@@ -66,25 +66,28 @@
 enum zone_config_rc {
     ZONE_CONFIG_OK,
     ZONE_CONFIG_NO_ZONE,
-    ZONE_CONFIG_NO_DEVICE,    /* not in the network, or not of a known kind */
-    ZONE_CONFIG_NOT_IN_ZONE,  /* the measuring device must be of the zone */
-    ZONE_CONFIG_FULL,         /* BRIDGE_ZONES_MAX zones, or ZONE_CONFIG_MEMBERS_MAX devices */
-    ZONE_CONFIG_NAME,         /* empty, too long, or with control characters */
-    ZONE_CONFIG_HAS_DEVICES,  /* move them first: a device cannot be told to have no zone */
-    ZONE_CONFIG_WALL,         /* the zone would have two thermostats that control */
-    ZONE_CONFIG_UNKNOWN_KIND, /* the device to move has not said yet what it is */
-    ZONE_CONFIG_OFFSET,       /* more than 10 C either way */
+    ZONE_CONFIG_NO_DEVICE,      /* not in the network, or not of a known kind */
+    ZONE_CONFIG_NOT_IN_ZONE,    /* the measuring device must be of the zone */
+    ZONE_CONFIG_FULL,           /* BRIDGE_ZONES_MAX zones, or ZONE_CONFIG_MEMBERS_MAX devices */
+    ZONE_CONFIG_NAME,           /* empty, too long, or with control characters */
+    ZONE_CONFIG_HAS_DEVICES,    /* move them first: a device cannot be told to have no zone */
+    ZONE_CONFIG_HAS_THERMOSTAT, /* the zone has a wall thermostat or a wireless sensor already */
+    ZONE_CONFIG_NEEDS_ZONE,     /* the device has no zone yet, which comes before its settings */
+    ZONE_CONFIG_UNKNOWN_KIND,   /* the device to move has not said yet what it is */
+    ZONE_CONFIG_OFFSET,         /* more than 10 C either way */
     ZONE_CONFIG_CONTROLLER, /* the device cannot be the zone's, or the zone keeps the one it has */
-    ZONE_CONFIG_NOT_FOR_ZONE, /* it is never in one: a receiver, or the hot water's control */
+    ZONE_CONFIG_NOT_FOR_ZONE, /* it is never in one: a receiver */
     ZONE_CONFIG_NO_NETWORK,   /* no network since the start: which devices are left is not known */
     ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's, which can be set */
     ZONE_CONFIG_CONTROLLER_NOT_READY, /* it is not in the network */
     ZONE_CONFIG_INVALID,              /* a setting of a controller's or the hot water's */
 };
-#define ZONE_CONFIG_MEMBERS_MAX 16u /* a device keeps 16 addresses (PROTOCOL.md:1440) */
+#define ZONE_CONFIG_MEMBERS_MAX 7u /* as the tado app has it. A server's zone can have more */
 
 /* --- Commands: what a local protocol reaches through bridge/include/bridge.h -------- */
-enum zone_config_rc zone_config_create(const char *name, uint8_t *zone);
+/* A zone is made with its first device, and goes with its schedule once its last is moved or
+ * removed. One whose devices are all lost stays, and can be deleted. */
+enum zone_config_rc zone_config_create(const char *name, uint8_t dev, uint8_t *zone);
 enum zone_config_rc zone_config_name_set(uint8_t zone, const char *name);
 enum zone_config_rc zone_config_delete(uint8_t zone);
 /* Puts the device in the zone, out of the one it is in. The first device of
@@ -114,6 +117,8 @@ enum zone_config_rc zone_config_hot_water_set(uint8_t dev);
 bool                zone_config_hot_water_get(uint8_t *dev);
 enum zone_config_rc zone_config_hot_water_control_set(uint8_t dev);
 uint8_t             zone_config_hot_water_control_get(void);
+enum zone_config_rc zone_config_hot_water_name_set(const char *name);
+const char         *zone_config_hot_water_name_get(void);
 /* BRIDGE_DEVICE_NEEDS_*. */
 uint8_t zone_config_device_needs_get(uint8_t dev);
 
@@ -157,21 +162,23 @@ uint64_t zone_config_due_get(void);
  * u64 little endian | those that have not read the newest, the same | the hot
  * water u8: 0 not set, 1 none, 2 and up that controller's place | the end of the interface
  * identifier of the one to control it from, 5 bytes (all ff not set, all 00 none) | the slot
- * it was last in u8 | then for each zone: number u8 | measuring device's slot u8 | flags u8:
- * bit 0 its devices are still to hear of a change, bit 1 it was created here, bit 2 its
- * controller is none, bit 3 it is the one at the place in bits 4 to 6, bit 7 its measuring device
- * has yet to read that it is | the name's length u8 | the name. The controllers: version u8 | then
- * each place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the
- * highest water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
+ * it was last in u8 | the number that a new zone's comes after u8 | then for each zone: number u8 |
+ * measuring device's slot u8 | flags u8: bit 0 its devices are still to hear of a change, bit 1 it
+ * was created here, bit 2 its controller is none, bit 3 it is the one at the place in bits 4 to 6,
+ * bit 7 its measuring device has yet to read that it is | the name's length u8 | the name; and one
+ * with number 0 for the hot water, if it was given a name. The controllers: version u8 | then each
+ * place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the highest
+ * water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
  * zone_config.c | the slot it was last in u8 (ff: lost) |
  * its kind u8. */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
-#define ZONE_CONFIG_SAVE_VERSION    10u
-#define ZONE_CONFIG_SAVE_HEAD       24u
+#define ZONE_CONFIG_SAVE_VERSION    11u
+#define ZONE_CONFIG_SAVE_HEAD       25u
 #define ZONE_CONFIG_SAVE_ZONE       4u /* and its name */
 #define ZONE_CONFIG_SAVE_MAX \
-    (ZONE_CONFIG_SAVE_HEAD + BRIDGE_ZONES_MAX * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
+    (ZONE_CONFIG_SAVE_HEAD   \
+     + (BRIDGE_ZONES_MAX + 1u) * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
 #define ZONE_CONFIG_CONTROLLER_LEN  15u
 #define ZONE_CONFIG_CONTROLLERS_LEN (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
 

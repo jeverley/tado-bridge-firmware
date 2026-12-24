@@ -86,7 +86,7 @@ flowchart LR
 
 **Why the controller waits too:** it would ask a device that does not know yet that it measures there. It waits with all its rooms, as its document names them all. If it is reset meanwhile it gets no document until the wait is over. The owner can end it by setting the offset, choosing another device, or removing that one.
 
-**What is refused** is what is not valid: a room or a device that is not there, a value out of range, a second wall thermostat that controls the heating in a room, a receiver in a room, or more than there is space for. Two more: a device that has not said what it is cannot be moved, as it may be a receiver. A thermostat can always be said to control nothing, also in no room: that is saved, and it is told once it is in a room. And nothing can be changed before the bridge knows its network after a start.
+**What is refused** is what is not valid: a room or a device that is not there, a value out of range, a second wall thermostat or wireless sensor in a room, an eighth device in a room, a receiver in a room, or more than there is space for. Three more: a device in no room gets its room before any setting. a device that has not said what it is cannot be moved, as it may be a receiver. And nothing can be changed before the bridge knows its network after a start.
 
 The app has no check for missing controller settings when a room is changed **[D]**.
 

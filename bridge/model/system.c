@@ -318,7 +318,8 @@ void system_hot_water_device_set(uint8_t dev) {
         got.relay[i].seen &= (uint8_t)~SEEN_NO_HOT;
     }
     if (k == BRIDGE_KIND_SENSOR
-        || (k == BRIDGE_KIND_WALL && kind(got.hot) == BRIDGE_KIND_RECEIVER)) {
+        || (k == BRIDGE_KIND_WALL
+            && (kind(got.hot) == BRIDGE_KIND_RECEIVER || (measures_only >> dev & 1u)))) {
         got.control = dev;
         got.hot     = got.hot == dev ? SLOT_NONE : got.hot;
     } else if (k == BRIDGE_KIND_WALL || k == BRIDGE_KIND_RECEIVER) {

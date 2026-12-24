@@ -49,7 +49,7 @@ flowchart TD
   A[Device's page, Room] --> B{Can this one move?}
   B -->|valve| C
   B -->|sensor, or a thermostat<br/>that only controls from the room| C
-  B -->|wired thermostat, or one<br/>that switches the hot water| X[Not offered]
+  B -->|wired thermostat| X[Not offered]
   C[Choose another room, or name a new one] --> D{Last device<br/>of its room?}
   D -->|no| E[Moved]
   D -->|yes| F[Says that the old room will be<br/>deleted. Go on?]
@@ -57,11 +57,14 @@ flowchart TD
   F -->|no| H[Nothing changes]
 ```
 
+- **A wall thermostat or sensor can move only if** it shows and sets its room's temperature, switches no heating itself, and is no Zone Controller **[D]**. The hot water plays no part: what it is controlled from can move, and nothing is said of it **[D]**. The page of a wired thermostat shows its room, which cannot be tapped **[D]**. Set up again as a temperature sensor (see above), it should be movable **[I]**. The app says nothing then of its room or its hot water **[D]**.
+- **The app does not check** whether the new room has a thermostat or sensor already **[D]**. The help allows one in a room (3752302) **[D]**, so the server may refuse it **[I]**. This bridge does.
 - **The app asks only when it is the last device of its room.** If the owner agrees, the room is deleted with the move (help 3746222) **[D]**.
 - **Nothing is said of the measuring device,** also when the moved device was it. The server chooses **[I]**.
 - **A room is only ever made by a move** into a new one on these pages, and only goes with its last device. There is no "delete room" **[D]**. No empty room can be made first (help 3392828) **[D]**.
 - **A move is described for valves and wireless sensors** (help 3746222) **[D]**.
-- **A room's name** has 3 to 39 characters on this page **[D]**.
+- **A new room asks only for its name.** Its first Zone Controller and schedule are the server's choice **[D]**. That the schedule goes with a room is not said either **[D]**.
+- **A room's name** has 3 to 39 characters on this page, and 2 to 40 where it is changed **[D]**. Here 1 to 40 bytes, so an accented letter counts twice.
 
 ## A room's measuring device
 
@@ -101,12 +104,13 @@ flowchart TD
 | Two floors, each with a wired thermostat and a zone valve | Each floor's thermostat, for the rooms of that floor |
 
 - **A room has one at most.** It cannot call both a floor's thermostat and a receiver with V3+ devices (help 4689126) **[D]**.
-- **tado's pages do not agree on underfloor heating.** Beside a receiver a wired thermostat opens its own valve, and its room calls the receiver too (help 3482224, 3487152) **[D]**. How that goes with the point above, and with a wired thermostat being its room's fixed Zone Controller, was not seen (`heating-setup.md`, H3).
+- **tado's pages do not agree on underfloor heating.** Beside a receiver a wired thermostat opens its own valve, and its room calls the receiver too (help 3482224, 3487152) **[D]**. How that goes with the point above, is up to the server (`heating-setup.md`, H3). In the app a wired thermostat is always its room's Zone Controller, also beside a receiver: the others are listed and cannot be chosen **[D]**.
 
 ## Hot water
 
 - **It is a room of its own in the app,** made and removed with the device that switches it, with no choice of either **[D]**.
-- **Its page only lists its devices:** the one that switches it and the one to control it from, which can be the same thermostat **[D]**.
+- **Its page only lists its devices:** the one that switches it and the one to control it from, which can be the same thermostat **[D]**. Neither can be chosen there.
+- **What switches it** can be a wall thermostat, a receiver or an extension kit **[D]**. The server decides, most likely by how the device was installed **[I]**. Here the owner says so.
 
 ## Removing a device
 
@@ -134,11 +138,20 @@ flowchart TD
 | Bridges in a home | 1 (help 3752262) | 1 |
 | Receivers or extension kits | 1 (help 3403673, 3752262) | Not checked: more are taken as more Zone Controllers |
 | Heating devices | 25 (help 3752262) | 64 |
-| Devices in a room | 7 (help 3752302) | 16, to become 7 |
-| Thermostats or sensors in a room | 1 (help 3752302) | One wired thermostat, to become one of either |
+| Devices in a room | 7 (help 3752302) | 7 |
+| Thermostats or sensors in a room | 1 (help 3752302) | 1 |
 | Rooms of one Zone Controller | 10 (help 4689126). The app does not check it | More are allowed |
+| Temperature offset | -9.9 to +10.0 °C in steps of 0.1 | -10.0 to +10.0 °C |
+| Highest water temperature | One for the home, for one device. Whole degrees or none, in a range that the server sets | One for each Zone Controller, 30 to 75 °C |
 
-**The last one** may be a limit of the device. A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**, one of them for the hot water **[I]**. Rooms beyond them would call for heat with nobody listening **[I]**. What tado's server does with an 11th room is not known. The bridge allows it.
+**The highest water temperature** is offered only for a home that the server says can have it **[D]**. Help 9720327 names OpenTherm, through a receiver or at least one wired thermostat. A boiler that is only switched on and off would not have it **[I]**.
+
+- It applies to one device, the receiver's or, without one, that of the first wired thermostat installed (9720327). With several, the app names the device, and only tado's support can change it.
+- With none, the app sends an empty value and says nothing of what the boiler then does **[D]**. Its own maximum should then apply **[I]**.
+- The app suggests 50 to 60 °C for a boiler and 35 to 45 °C for underfloor heating **[D]**.
+- Whether a boiler is switched or controlled digitally is not shown. It follows from the boiler chosen in the installation **[I]**.
+
+**The rooms of one Zone Controller** may be a limit of the device. A wall thermostat has 11 places to listen to rooms (`:81-82`) **[D]**, one of them for the hot water **[I]**. Rooms beyond them would call for heat with nobody listening **[I]**. What tado's server does with an 11th room is not known. The bridge allows it.
 
 ## What this means here
 
@@ -150,8 +163,8 @@ flowchart TD
 | Rooms of a removed Zone Controller | Independent | Independent |
 | Room with a wired thermostat | Keeps that one | The same |
 | Measuring device | Owner chooses one. Who chooses when it leaves is not known | Owner chooses one, the bridge when it leaves |
-| Empty room | Deleted | Kept today. To be deleted as in the app (fork owner, 2026-12-24; `heating-setup.md`, "Room rules") |
-| Moving a wired thermostat | Not offered | Allowed, on purpose |
+| Empty room | Deleted | The same (`heating-setup.md`, "Room rules") |
+| Moving a wired thermostat | Not offered | Allowed, on purpose. It goes on controlling the rooms it had |
 | Boiler that may stay on | Not said | Said. The app has a server that can always reach the device later; here the owner should know |
 
 ### Zone Controllers, built 2026-12-24

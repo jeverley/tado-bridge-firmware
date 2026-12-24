@@ -49,8 +49,10 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_FULL;
         case ZONE_CONFIG_HAS_DEVICES:
             return BRIDGE_HAS_DEVICES;
-        case ZONE_CONFIG_WALL:
-            return BRIDGE_WALL;
+        case ZONE_CONFIG_HAS_THERMOSTAT:
+            return BRIDGE_HAS_THERMOSTAT;
+        case ZONE_CONFIG_NEEDS_ZONE:
+            return BRIDGE_NEEDS_ZONE;
         case ZONE_CONFIG_UNKNOWN_KIND:
             return BRIDGE_UNKNOWN_KIND;
         case ZONE_CONFIG_NO_NETWORK:
@@ -108,8 +110,8 @@ bool bridge_time_is_known(void) {
 enum bridge_rc bridge_zones_check(void) {
     return zones_rc(zone_config_check());
 }
-enum bridge_rc bridge_zone_create(const char *name, uint8_t *zone) {
-    return zones_rc(zone_config_create(name, zone));
+enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone) {
+    return zones_rc(zone_config_create(name, dev, zone));
 }
 enum bridge_rc bridge_zone_name_set(uint8_t zone, const char *name) {
     return zones_rc(zone_config_name_set(zone, name));
@@ -167,6 +169,12 @@ enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
 enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
     *dev = zone_config_hot_water_control_get();
     return BRIDGE_OK;
+}
+enum bridge_rc bridge_hot_water_name_set(const char *name) {
+    return zones_rc(zone_config_hot_water_name_set(name));
+}
+const char *bridge_hot_water_name_get(void) {
+    return zone_config_hot_water_name_get();
 }
 
 bool bridge_device_is_due(uint8_t dev) {
@@ -242,8 +250,9 @@ bool bridge_time_is_known(void) {
 enum bridge_rc bridge_zones_check(void) {
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_zone_create(const char *name, uint8_t *zone) {
+enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone) {
     (void)name;
+    (void)dev;
     (void)zone;
     return BRIDGE_NOT_HERE;
 }
@@ -303,6 +312,13 @@ enum bridge_rc bridge_hot_water_device_set(uint8_t dev) {
 enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
     (void)dev;
     return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_hot_water_name_set(const char *name) {
+    (void)name;
+    return BRIDGE_NOT_HERE;
+}
+const char *bridge_hot_water_name_get(void) {
+    return "Hot water";
 }
 enum bridge_rc bridge_device_controls_get(uint8_t dev, bool *controls) {
     (void)dev;

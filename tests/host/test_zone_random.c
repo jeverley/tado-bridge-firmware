@@ -13,6 +13,8 @@ int zone_config_main(void);
 #include <stdarg.h>
 #include <stdlib.h>
 
+typedef unsigned __int128 room_bits; /* one for each room number */
+
 #define SEEDS   600u /* some seconds */
 #define STEPS   30u
 #define DEVICES 8u /* 1 to 3 valves and a sensor, 4 and 5 receivers, 6 and 7 wall thermostats */
@@ -31,12 +33,12 @@ static struct {
     uint8_t  tag[8];
     uint8_t  measures; /* the room that its document says it measures, else 0 */
     bool     says_no;  /* a thermostat whose owner said that it controls nothing */
-    uint32_t heats;    /* the rooms in the document it has, a bit for each number */
+    room_bits heats;   /* the rooms in the document it has, a bit for each number */
     uint16_t interface; /* of a thermostat, in its store: 0 none */
 } devices[DEVICES];
 static bool     controls(uint8_t d);
 static void     holds_true(bool ok, const char *what, unsigned dev, uint8_t zone);
-static uint32_t told_rooms; /* rooms whose devices have a document of this bridge's */
+static room_bits told_rooms; /* rooms whose devices have a document of this bridge's */
 static uint32_t now_ms;
 static int      link_now(uint8_t zone);
 static uint64_t seed, state;
@@ -74,6 +76,18 @@ static bool in_use(uint8_t zone) {
         }
     }
     return false;
+}
+
+/* The room of a device that its owner moved or removed goes when nobody is left there. */
+static void check_emptied(uint8_t zone) {
+    bool left = false;
+    for (uint8_t d = 1; d < DEVICES; d++) {
+        left = left || bridge_device_get(d)->zone == zone;
+    }
+    if (zone != 0 && !left) {
+        holds_true(bridge_zone_get(zone) == NULL, "an empty room is left", 0, zone);
+        told_rooms &= ~((room_bits)1 << zone);
+    }
 }
 
 static void ports(void) {
@@ -118,19 +132,20 @@ static void reads_all(uint8_t d) {
         devices[d].interface = interface;
         for (size_t i = 0; i + 5u <= doc_len; i += 3u + doc[i + 2u]) {
             if (doc[i] == 0x01 && doc[i + 1u] == 0x5E && doc[i + 4u] != 0) {
-                devices[d].heats |= controller && controls(d) ? 1u << doc[i + 4u] : 0u;
+                devices[d].heats |= controller && controls(d) ? (room_bits)1 << doc[i + 4u] : 0u;
                 holds_true(d < FIRST_WALL || controls(d) || doc[i + 3u] == 0x09 || doc[i + 3u] == 0x03,
                            "a role of another kind", d, doc[i + 4u]);
                 devices[d].measures = doc[i + 3u] & 8u ? doc[i + 4u] : devices[d].measures;
             }
         }
-        told_rooms |= controller ? 0u : 1u << bridge_device_get(d)->zone;
+        told_rooms |= controller ? 0u : (room_bits)1 << bridge_device_get(d)->zone;
         step("reads(%u) ", d);
     }
-    const uint32_t rooms = controller && controls(d) ? devices[d].heats | 1u : 1u << bridge_device_get(d)->zone;
+    /* The hot water's for all: only those that have to do with it get it. */
+    const room_bits rooms = 1u | (controller && controls(d) ? devices[d].heats : (room_bits)1 << bridge_device_get(d)->zone);
     uint32_t       home  = 0;
     (void)system_home_get(&home);
-    for (unsigned z = controller ? 0u : 1u; z < 32u; z++) {
+    for (unsigned z = 0; z <= BRIDGE_ZONE_NUMBER_MAX; z++) {
         if (rooms >> z & 1u) {
             snprintf(p, sizeof p, "h/%u/z/%u/config", (unsigned)home, z);
             (void)read_doc(d, p, NULL);
@@ -296,6 +311,11 @@ static void check_heat(bool settled) {
                            "it asks a device that does not measure there", d, z->zone);
             }
         }
+        for (uint8_t z = 1; settled && devices[d].here && controls(d) && z <= BRIDGE_ZONE_NUMBER_MAX; z++) {
+            holds_true(!(devices[d].heats >> z & 1u) || bridge_zone_get(z) != NULL
+                           || bridge_device_is_due(d),
+                       "it heats a room that is gone and is not to hear", d, z);
+        }
         bool seen = false;
         if (d >= FIRST_WALL && devices[d].here && devices[d].says_no && !controls(d)
             && bridge_device_get(d)->zone != 0 && !devices[d].read_ours
@@ -308,15 +328,17 @@ static void check_heat(bool settled) {
     }
 }
 
-/* A thermostat that controls the heating is in the room. */
-static bool has_controlling_wall(uint8_t zone) {
-    bool any = false, is = false;
-    for (uint8_t d = FIRST_WALL; d < DEVICES; d++) {
-        any = any
-              || (devices[d].here && bridge_device_get(d)->zone == zone
-                  && zone_config_controls_get(d, &is) == ZONE_CONFIG_OK && is);
+static bool is_thermostat_or_sensor(uint8_t d) {
+    return d == 3u || d >= FIRST_WALL;
+}
+static bool has_other_thermostat(uint8_t zone, uint8_t but) {
+    bool has = false;
+    for (uint8_t d = 1; d < DEVICES; d++) {
+        has = has
+              || (d != but && is_thermostat_or_sensor(d) && devices[d].here
+                  && bridge_device_get(d)->zone == zone);
     }
-    return any;
+    return has;
 }
 
 static void changes(void) {
@@ -346,15 +368,22 @@ static void changes(void) {
             const int                 link = was != 0 ? link_now(was) : 0;
             const enum zone_config_rc rc   = zone_config_device_set(d, z);
             holds_true(rc == ZONE_CONFIG_OK || rc == ZONE_CONFIG_NO_DEVICE
-                           || rc == ZONE_CONFIG_NOT_FOR_ZONE || rc == ZONE_CONFIG_WALL,
+                           || rc == ZONE_CONFIG_NOT_FOR_ZONE || rc == ZONE_CONFIG_HAS_THERMOSTAT,
                        "a valid move is refused", d, z);
-            holds_true(rc != ZONE_CONFIG_WALL || (d >= FIRST_WALL && controls(d) && has_controlling_wall(z)),
-                       "refused beside no other that controls", d, z);
+            holds_true(rc != ZONE_CONFIG_HAS_THERMOSTAT
+                           || (is_thermostat_or_sensor(d) && has_other_thermostat(z, d)),
+                       "refused beside no other thermostat", d, z);
+            holds_true(rc != ZONE_CONFIG_OK || was == z || !is_thermostat_or_sensor(d)
+                           || !has_other_thermostat(z, d),
+                       "a second thermostat", d, z);
             if (rc == ZONE_CONFIG_OK) {
                 holds_true(bridge_device_get(d)->zone == z, "it was not saved", d, z);
                 step("put(%u,%u) ", d, z);
                 holds_true(was == z || link <= 0 || bridge_device_is_due((uint8_t)link),
                            "its controller is not to hear that it left", d, was);
+                if (was != z) {
+                    check_emptied(was);
+                }
             }
         }
         break;
@@ -370,13 +399,23 @@ static void changes(void) {
         }
         break;
     case 5:
-        if (n < 5u && zone_config_create("New", &z) == ZONE_CONFIG_OK) {
-            step("create(%u) ", z);
+    {
+        const uint8_t             was = bridge_device_get(d)->zone;
+        const enum zone_config_rc rc  = zone_config_create("New", d, &z);
+        holds_true(rc == (!devices[d].here ? ZONE_CONFIG_NO_DEVICE
+                          : d >= FIRST_CONTROLLER && d < FIRST_WALL ? ZONE_CONFIG_NOT_FOR_ZONE
+                                                                    : ZONE_CONFIG_OK),
+                   "a room for it", d, z);
+        if (rc == ZONE_CONFIG_OK) {
+            step("create(%u,%u) ", d, z);
+            holds_true(bridge_device_get(d)->zone == z && z != was, "it is not there", d, z);
+            check_emptied(was);
         }
+    }
         break;
     case 6:
         if (z != 0 && zone_config_delete(z) == ZONE_CONFIG_OK) {
-            told_rooms &= ~(1u << z);
+            told_rooms &= ~((room_bits)1 << z);
             step("delete(%u) ", z);
         }
         break;
@@ -385,7 +424,9 @@ static void changes(void) {
         const enum zone_config_rc rc = zone_config_controls_set(c, is);
         holds_true(rc == ZONE_CONFIG_OK || rc == ZONE_CONFIG_NO_DEVICE
                        || (rc == ZONE_CONFIG_CONTROLLER && c < FIRST_WALL && !is)
-                       || (rc == ZONE_CONFIG_WALL && is),
+                       || (rc == ZONE_CONFIG_HAS_THERMOSTAT && is)
+                       || (rc == ZONE_CONFIG_NEEDS_ZONE && c >= FIRST_WALL
+                           && bridge_device_get(c)->zone == 0),
                    "a valid answer is refused", c, 0);
         if (rc == ZONE_CONFIG_OK) {
             devices[c].says_no = !is;
@@ -402,6 +443,9 @@ static void changes(void) {
     case 9:
         if (zone_config_hot_water_set(any(2) ? c : BRIDGE_DEVICE_NONE) == ZONE_CONFIG_OK) {
             step("hot ");
+        }
+        if (zone_config_hot_water_control_set(any(4) ? d : BRIDGE_DEVICE_NONE) == ZONE_CONFIG_OK) {
+            step("hot from(%u) ", zone_config_hot_water_control_get());
         }
         break;
     case 10:
@@ -428,9 +472,11 @@ static void changes(void) {
             devices[c].removed = true;
             devices[c].says_no = false;
             devices[c].heats   = 0;
+            const uint8_t was  = bridge_device_get(c)->zone;
             leaves(c, true);
             passes(2);
             step("remove(%u) ", c);
+            check_emptied(was);
         }
         break;
     case 13:
@@ -468,6 +514,12 @@ static void changes(void) {
 /* The owner answers what is asked, and every device reads. */
 static void settles(void) {
     step("| settles ");
+    for (uint8_t d = 1; d < DEVICES; d++) { /* each in a room, before its settings */
+        uint8_t z = 0;
+        if (devices[d].here && bridge_device_get(d)->zone == 0) {
+            (void)zone_config_create("Its own", d, &z);
+        }
+    }
     for (unsigned r = 0; r < 4u; r++) {
         for (uint8_t d = FIRST_CONTROLLER; d < DEVICES; d++) {
             if (devices[d].here) {

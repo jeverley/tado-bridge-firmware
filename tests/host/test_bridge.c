@@ -761,7 +761,8 @@ static void test_remove(void) {
     polls(250);
     CHECK(bridge_zone_get(5)->measuring == 21 && zone_config_due_get() == 1u << 21);
     list[21].d.removed = true;
-    polls(250);
+    polls(5000); /* and the room's schedule goes */
+    CHECK(bridge_zone_get(5) == NULL);
 
     /* The hot water goes with its device, and as it may drive the boiler, each
      * zone hears that it is gone. */
@@ -825,8 +826,7 @@ static void test_remove(void) {
     list[30].d.removed = list[31].d.removed = true;
     polls(120000);
     CHECK(bridge_schedule_get(0, held_week, &held_n) != BRIDGE_OK);
-    CHECK(bridge_zone_controller_get(8, &hot) == BRIDGE_OK && hot == BRIDGE_DEVICE_NONE);
-    CHECK(bridge_zone_delete(8) == BRIDGE_OK && bridge_zone_delete(9) == BRIDGE_OK);
+    CHECK(bridge_zone_get(8) == NULL && bridge_zone_get(9) == NULL);
     CHECK(bridge_hot_water_get() == NULL && bridge_system_hot_water_device_get(&hot) && hot != 7);
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1));
     list_ready = false;
@@ -898,7 +898,7 @@ static void test_remove(void) {
     CHECK_EQ(bridge_device_get(6)->zone, 5);
     list[6].d.removed = list_ready = true;
     polls(250);
-    CHECK(bridge_device_get(6)->zone == 0 && bridge_zone_get(5)->measuring == BRIDGE_DEVICE_NONE);
+    CHECK(bridge_device_get(6)->zone == 0 && bridge_zone_get(5) == NULL); /* it was the last */
 
     /* The slot goes to another device before the last one is found gone. */
     device(3, 1, true);
@@ -907,7 +907,6 @@ static void test_remove(void) {
     char sn[BRIDGE_SERIAL_MAX];
     CHECK(bridge_device_get(3)->temp_c100 == 1950 && bridge_device_get(3)->zone == 0);
     CHECK(bridge_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA0987654321") == 0);
-    CHECK_EQ(bridge_zone_delete(5), BRIDGE_OK); /* empty now */
     polls(120000);
     CHECK(bridge_is_saved());
 #endif
@@ -1001,7 +1000,7 @@ static void test_no_network(void) {
     /* An edit would be half kept, and zone 5 only looks empty. */
     uint8_t z;
     CHECK_EQ(bridge_zones_check(), BRIDGE_NO_NETWORK);
-    CHECK_EQ(bridge_zone_create("Study", &z), BRIDGE_NO_NETWORK);
+    CHECK_EQ(bridge_zone_create("Study", 3, &z), BRIDGE_NO_NETWORK);
     CHECK_EQ(bridge_zone_name_set(5, "Study"), BRIDGE_NO_NETWORK);
     CHECK_EQ(bridge_zone_delete(5), BRIDGE_NO_NETWORK);
     CHECK_EQ(bridge_device_zone_set(3, 5), BRIDGE_NO_NETWORK);

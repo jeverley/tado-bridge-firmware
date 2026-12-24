@@ -47,13 +47,19 @@
 
 /* The arena: entries of domain u8 | key u8 | length u16 (LE) | value. What
  * the bridge framework keeps is 1042 bytes (bridge/storage/snapshot.h) and
- * the home set up with no server 577 (bridge/coordinator/zone_config.h),
+ * the home set up with no server 894 (bridge/coordinator/zone_config.h),
  * with the time zone rule 51 more (bridge/coordinator/schedule.h).
  * The rest is for a local protocol: HomeKit's 16 pairings of 70 bytes are
  * 1184 with their headers, its setup information 420 and its configuration
- * about 60. */
-#define KVS_ARENA        3360u
-#define KVS_VALUE_MAX    512u /* largest value: the setup information, 400 bytes */
+ * about 60. An image for a server has less, as HomeKit has no RAM to spare
+ * there. It refuses a store with more, which only a home with nearly
+ * all of this in use and set up with no server leaves. */
+#if BRIDGE_COORDINATOR
+#define KVS_ARENA 3680u
+#else
+#define KVS_ARENA 3392u
+#endif
+#define KVS_VALUE_MAX    800u /* largest value: the zones set up with no server, 773 bytes */
 #define KVS_SETTLE_MS    2000u
 #define KVS_RETRY_MAX_MS 600000u
 
