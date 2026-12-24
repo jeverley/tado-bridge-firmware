@@ -715,7 +715,7 @@ static void test_remove(void) {
     CHECK(bridge_device_get(20)->zone == 5 && bridge_device_get(21)->zone == 5);
     CHECK_EQ(zone_config_due_get(), 0);
     uint8_t e;
-    CHECK(bridge_device_removal_effects_get(22, &e) == BRIDGE_OK && e == BRIDGE_REMOVAL_TOLD_LATER);
+    CHECK(bridge_device_removal_effects_get(22, &e) == BRIDGE_OK && e == BRIDGE_EFFECT_TOLD_LATER);
     CHECK_EQ(bridge_device_remove(22), BRIDGE_OK);
     list[22].d.removed = true;
     polls(250);
@@ -785,8 +785,8 @@ static void test_remove(void) {
     polls(120000);
     CHECK(bridge_device_removal_effects_get(7, &e) == BRIDGE_OK
           && e
-                 == (BRIDGE_REMOVAL_BOILER | BRIDGE_REMOVAL_HOT_WATER
-                     | BRIDGE_REMOVAL_HEAT_STAYS));
+                 == (BRIDGE_EFFECT_BOILER | BRIDGE_EFFECT_HOT_WATER
+                     | BRIDGE_EFFECT_HEAT_STAYS));
     CHECK_EQ(zone_config_due_get(), 0);
     CHECK_EQ(bridge_device_remove(7), BRIDGE_OK);
     list[7].d.removed = true;

@@ -177,6 +177,12 @@ bool bridge_device_is_due(uint8_t dev) {
     return dev < BRIDGE_DEVICES_MAX && (zone_config_due_get() >> dev & 1u);
 }
 
+enum bridge_rc bridge_boiler_device_effects_get(uint8_t dev, uint8_t *effects) {
+    return zones_rc(zone_config_boiler_effects_get(dev, effects));
+}
+enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects) {
+    return zones_rc(zone_config_measuring_effects_get(zone, effects));
+}
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
     return zones_rc(zone_config_removal_effects_get(dev, effects));
 }
@@ -336,6 +342,16 @@ enum bridge_rc bridge_boiler_needs_get(uint8_t *needs) {
 bool bridge_device_is_due(uint8_t dev) {
     (void)dev;
     return false;
+}
+enum bridge_rc bridge_boiler_device_effects_get(uint8_t dev, uint8_t *effects) {
+    (void)dev;
+    *effects = 0;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_rc bridge_zone_measuring_effects_get(uint8_t zone, uint8_t *effects) {
+    (void)zone;
+    *effects = 0;
+    return BRIDGE_NOT_HERE;
 }
 enum bridge_rc bridge_device_removal_effects_get(uint8_t dev, uint8_t *effects) {
     (void)dev;

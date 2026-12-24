@@ -1719,6 +1719,12 @@ static void test_learn_heated(void) {
     SOURCE_DOCUMENT(4, 0x02, 3);
     CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
     CHECK(bridge_system_zone_heated_get(2, &heated) && !heated);
+    /* A second thermostat has the same records for its own zone: they say nothing of it. */
+    request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
+    up(5, &m, 2);
+    SOURCE_DOCUMENT(5, 0x03, 2);
+    CHECK(bridge_system_zone_heated_get(3, &heated) && heated);
+    CHECK(bridge_system_zone_heated_get(2, &heated) && !heated);
     /* A zone the model does not have: not all is known. */
     SOURCE_DOCUMENT(4, 0x02, 3, 0x02, 9);
     CHECK(!bridge_system_zone_heated_get(2, &heated));
@@ -1749,6 +1755,26 @@ static void test_learn_heated(void) {
     request(&m, 0x03, "h/7/c/2/act", NULL, NULL, 0);
     up(5, &m, 4);
     CHECK(bridge_system_heat_source_get() == 5 && system_circuit_number_get() == 1);
+}
+
+/* The last document before the heat source is known is another one's: nothing is learned. */
+static void test_learn_heated_order(void) {
+    struct msg m = {0};
+    bool       heated;
+    for (uint8_t last = 4; last <= 5; last++) {
+        fresh();
+        cloud_room_write(1, 2, 0);
+        cloud_room_write(2, 3, 0);
+        request(&m, 0x03, "d/BP1234567890/sen", NULL, NULL, 0);
+        up(4, &m, 1);
+        request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
+        up(5, &m, 1);
+        SOURCE_DOCUMENT(last == 5 ? 4 : 5, 0x02, 2);
+        SOURCE_DOCUMENT(last, 0x02, 2);
+        request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
+        up(4, &m, 2);
+        CHECK(bridge_system_zone_heated_get(3, &heated) == (last == 4) && !heated);
+    }
 }
 
 /* The circuit's number, before its document was seen. */
@@ -2092,6 +2118,7 @@ int main(void) {
     test_learn_hot_water();
     test_hot_water_roles();
     test_learn_heated();
+    test_learn_heated_order();
     test_learn_circuit();
     test_learn_log();
     test_config_blocks();

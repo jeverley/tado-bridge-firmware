@@ -126,7 +126,7 @@ static void test_zones(void) {
     device_reset();
     zone_config_boot();
     port_gone = ~(uint64_t)0x06u; /* slots 1 and 2 alone */
-    CHECK_EQ(bridge_zones_check(), BRIDGE_UNKNOWN_KIND);
+    CHECK_EQ(bridge_zones_check(), BRIDGE_BOILER_NOT_SET); /* it may be that one */
     /* Two valves that hold no document. */
     says(1, "d/VA1234567891/sen", 0x03);
     says(1, "d/VA1234567891/config", 0x01);
@@ -277,6 +277,8 @@ int main(void) {
     CHECK_EQ(bridge_boiler_water_max_set(48), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_device_set(1), BRIDGE_NOT_HERE);
     CHECK_EQ(bridge_hot_water_control_set(1), BRIDGE_NOT_HERE);
+    CHECK(bridge_boiler_device_effects_get(1, &z) == BRIDGE_NOT_HERE && z == 0);
+    CHECK(bridge_zone_measuring_effects_get(1, &z) == BRIDGE_NOT_HERE && z == 0);
     CHECK(bridge_boiler_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_boiler_interface_get(&id) == BRIDGE_NOT_KNOWN && id == 0);
     CHECK(bridge_boiler_water_max_get(&z) == BRIDGE_NOT_KNOWN && z == 0);

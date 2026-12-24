@@ -99,6 +99,8 @@ enum zone_config_rc zone_config_offset_set(uint8_t dev, int16_t c100);
 /* The boiler and the hot water: bridge/include/bridge.h. */
 enum zone_config_rc zone_config_boiler_set(uint8_t dev);
 enum zone_config_rc zone_config_boiler_get(uint8_t *dev);
+enum zone_config_rc zone_config_boiler_effects_get(uint8_t dev, uint8_t *effects);
+enum zone_config_rc zone_config_measuring_effects_get(uint8_t zone, uint8_t *effects);
 enum zone_config_rc zone_config_interface_set(uint16_t id);
 bool                zone_config_interface_get(uint16_t *id);
 enum zone_config_rc zone_config_water_max_set(uint8_t c);
@@ -124,7 +126,7 @@ bool zone_config_document_answer(uint8_t                dev,
                                  uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
                                  size_t                *len);
 
-/* What follows if the owner removes the device, BRIDGE_REMOVAL_* bits
+/* What follows if the owner removes the device, BRIDGE_EFFECT_* bits
  * (bridge/include/bridge.h). ZONE_CONFIG_NO_DEVICE or _NO_NETWORK: it cannot. */
 enum zone_config_rc zone_config_removal_effects_get(uint8_t dev, uint8_t *effects);
 
@@ -155,12 +157,13 @@ uint64_t zone_config_due_get(void);
  * interface identifier of the device that drives the boiler (all ff not set, all
  * 00 none) | its interface u16 (0 not known) | the highest water temperature u8, C
  * (0 not set) | the hot water u8: 0 not set, 1 none, 2 that device's | the end of
- * the identifier of the one to control it from, 5 bytes, as the other | then for each zone: number
- * u8 | measuring device's slot u8 | flags u8: bit 0 its devices are still to hear of a change, bit
- * 1 its controller is none | the name's length u8 | the name. */
+ * the identifier of the one to control it from, 5 bytes, as the other | u8: 1 if that device is
+ * still to hear of a change once it is back | then for each zone: number u8 | measuring device's
+ * slot u8 | flags u8: bit 0 its devices are still to hear of a change, bit 1 its controller is none
+ * | the name's length u8 | the name. */
 #define ZONE_CONFIG_KEY          0x03u
-#define ZONE_CONFIG_SAVE_VERSION 5u
-#define ZONE_CONFIG_SAVE_HEAD    34u
+#define ZONE_CONFIG_SAVE_VERSION 6u
+#define ZONE_CONFIG_SAVE_HEAD    35u
 #define ZONE_CONFIG_SAVE_MAX \
     (ZONE_CONFIG_SAVE_HEAD + BRIDGE_ZONES_MAX * (4u + BRIDGE_ZONE_NAME_MAX - 1u))
 

@@ -53,7 +53,12 @@ static uint32_t                     look_due;
 static unsigned                     looks; /* since the last log; 0: none yet */
 static bool                         look_timed;
 
+/* Whose document heated is from: only the heat source's counts, and a home can have a
+ * second thermostat with the same records. */
+static uint8_t heated_by;
+
 static void heated_forget(void) {
+    heated_by  = SLOT_NONE;
     got.heated = 0;
     got.home_flags &= (uint8_t)~ZONES_KNOWN;
 }
@@ -107,6 +112,10 @@ static uint8_t kind(uint8_t dev) {
     return dev < BRIDGE_DEVICES_MAX ? bridge_device_get(dev)->kind : (uint8_t)BRIDGE_KIND_NONE;
 }
 
+static bool is_relay(uint8_t dev) {
+    return kind(dev) == BRIDGE_KIND_WALL || kind(dev) == BRIDGE_KIND_RECEIVER;
+}
+
 static bool is_interface(uint32_t id) {
     return id != 0 && id < 0x7FFFu;
 }
@@ -153,7 +162,7 @@ static unsigned zone_slot(uint8_t zone) {
 }
 
 /* The records of the heat source's document: one for each zone it heats. */
-static void heated_read(const uint8_t *tlv, size_t n) {
+static void heated_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     uint16_t heated = 0;
     bool     all    = true;
     for (size_t i = 0; i + 3u <= n && i + 3u + tlv[i + 2] <= n; i += 3u + tlv[i + 2]) {
@@ -168,6 +177,7 @@ static void heated_read(const uint8_t *tlv, size_t n) {
         }
     }
     if (heated != 0) {
+        heated_by  = dev;
         got.heated = heated;
         got.home_flags =
             (uint8_t)(all ? got.home_flags | ZONES_KNOWN : got.home_flags & ~ZONES_KNOWN);
@@ -201,8 +211,9 @@ void system_document_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     }
     blank &= ~((uint64_t)1 << dev);
     interface_is(dev, tlv, n);
-    if (kind(dev) == BRIDGE_KIND_WALL || kind(dev) == BRIDGE_KIND_RECEIVER) {
-        heated_read(tlv, n);
+    /* It gets its document before it first speaks of the boiler. */
+    if (is_relay(dev) && (dev == got.source || !is_relay(got.source))) {
+        heated_read(dev, tlv, n);
     }
     bool zones = false, hot = false;
     for (size_t i = 0; i + 3u <= n && i + 3u + tlv[i + 2] <= n; i += 3u + tlv[i + 2]) {
@@ -267,9 +278,10 @@ void system_readings_read(uint8_t dev, int16_t with_c100, int16_t without_c100) 
 
 void system_heat_source_set(uint8_t dev) {
     /* Any other kind was taken for it by mistake. */
-    const bool held =
-        kind(got.source) == BRIDGE_KIND_WALL || kind(got.source) == BRIDGE_KIND_RECEIVER;
-    if (dev < BRIDGE_DEVICES_MAX && !held && got.source != dev) {
+    if (dev < BRIDGE_DEVICES_MAX && !is_relay(got.source) && got.source != dev) {
+        if (heated_by != dev) {
+            heated_forget();
+        }
         got.source  = dev;
         cycle_timed = false;
     }
@@ -570,6 +582,7 @@ bool system_load(const uint8_t *in, size_t len) {
     }
     system_reset();
     got.source     = source;
+    heated_by      = source;
     got.hot        = hot;
     got.control    = control;
     got.heated     = (uint16_t)(in[len - 2u] | in[len - 1u] << 8);
