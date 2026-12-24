@@ -1,0 +1,129 @@
+# Setting up rooms and devices in a browser
+
+Design, 2026-12-24. **Nothing here is built.** It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework can already make all of these changes (`bridge.h`, "Configure"), but nothing offers them to the owner yet.
+
+Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
+
+## In short
+
+- A page on the bridge itself, so it works with any app or none.
+- It is locked until someone presses the bridge's pair button.
+- The page uses the same interface as HomeKit and Matter, so what is valid is decided in one place.
+- The same code runs on the IB01 and the ESP32. Each board gives it a network connection and a button.
+
+```mermaid
+flowchart LR
+  B["Browser"] --> P["Set-up page"]
+  K["Button on the bridge"] --> P
+  P --> F["Bridge framework"]
+  F --> D["Devices"]
+```
+
+## What it offers
+
+| Screen | The owner can |
+| :--- | :--- |
+| Rooms | Create, rename and delete a room. Choose its measuring device and its Zone Controller |
+| Devices | Put a device in a room, set its temperature offset, remove it |
+| Boiler | Say whether a wall thermostat is wired, how it is wired, the highest water temperature, and what switches the hot water |
+
+Each device shows whether it has read its last change, and what is missing if it cannot be told yet (`bridge_device_is_due()`, `bridge_device_needs_get()`).
+
+Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
+
+## A change
+
+```mermaid
+flowchart TD
+  A["Owner chooses a change"] --> E["The page asks what it does"]
+  E --> Q{"Any effect?"}
+  Q -->|yes| W["It says so. Go on?"]
+  Q -->|no| S["Sent"]
+  W -->|yes| S
+  W -->|no| X["Nothing happens"]
+  S --> V{"Valid, and are the<br/>effects still the same?"}
+  V -->|yes| K["Saved"]
+  V -->|no| R["Refused, with the reason"]
+```
+
+- **The change carries the effects that the owner saw.** If they are others by then, the bridge refuses and the page asks again.
+- **A valid change is always saved**, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2).
+- **After a lost answer** the page reads the set-up again before it repeats anything, as creating a room twice would give two rooms.
+
+## Unlocking
+
+```mermaid
+stateDiagram-v2
+  [*] --> Locked
+  Locked --> Waiting: a browser asks
+  Waiting --> Unlocked: short press
+  Waiting --> Locked: 2 minutes, or a second browser asks
+  Unlocked --> Locked: Done, 10 minutes without a change, 1 hour, or a restart
+```
+
+- **Only the browser that asked is unlocked.** The bridge gives it a random key of 128 bits, which starts to count with the press. The key is kept in RAM alone.
+- **If a second browser asks while one waits, neither is unlocked,** and both are told. So a device on the network cannot wait for the owner's press in secret.
+- **While one is unlocked,** others are told that the page is in use.
+- **A press with nobody waiting does nothing.**
+- **A short press alone unlocks.** Holding the same button for 1 s opens the pairing window (`src/app.c`) **[D]**, and that must not unlock anything, as somebody else may be waiting. A short press has no use today **[D]**.
+- **The pairing LED shows that a browser waits,** in a pattern of its own, so that the owner does not press for a stranger.
+
+## What protects it
+
+| Against | How |
+| :--- | :--- |
+| Anyone on the home network | Each change needs the key. The bridge checks it, not only the page |
+| A website open in the owner's browser | All requests but the page itself need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
+| A website that points its own name at the bridge | The bridge answers only if it is called by its own address |
+| A room name with code in it | Names are shown as text, never as part of the page |
+| Being kept busy | One connection at a time with a time limit, at the lowest priority, as the status page has **[D]** |
+
+**The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
+
+**Names stay private.** The status page shows no room names, serials or addresses, as anyone on the network can read it (`status_page.h`) **[D]**. It stays as it is. The set-up page shows names only once it is unlocked.
+
+## How it is built
+
+| Part | Where |
+| :--- | :--- |
+| The page, its requests and the lock | The framework, `bridge/setup/`. It uses `bridge.h` alone and knows no board |
+| The connection on port 80 | Each board, shared with the status page: `src/status/status_tcp.c` on the IB01, `status_socket.c` on the ESP32 |
+| The button and the light | Each board |
+
+- **An option of the image,** `SETUP_PAGE`, refused with a server. The status page must be in it too.
+- **The page is one fixed file in flash.** What it shows comes in small pieces, made as they are sent, as the status page's lines are. A request has a fixed largest size, and a longer one is refused.
+- **Cost:** not known. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve. It is measured before it goes into an image with HomeKit.
+
+### On each board
+
+| | IB01 | ESP32-S3 |
+| :--- | :--- | :--- |
+| Button | The pair button | The BOOT button that most development boards have, on GPIO0 **[I]**. It is a setting, as a board may have none |
+| Light | The pairing LED | A pin that is set, or none. Without one the page alone shows that somebody waits |
+| Not yet there | Telling a short press from a hold | Reading a button at all, and the light |
+
+The BOOT button can be used like any other once the board runs. Held while the power comes on, it starts the board's loader instead of the bridge **[I]**.
+
+A board with no button cannot unlock the page. There is no other way in until one is decided on.
+
+## Schedules
+
+An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
+
+## Steps
+
+| Step | Content | Exit |
+| :--- | :--- | :--- |
+| S1 | The lock, the button and the light, on both boards | Host tests of every way in and out of the lock |
+| S2 | Rooms and devices | Every refusal and effect shown, against the framework's own tests. Memory measured |
+| S3 | The boiler's settings | As S2 |
+| Later | Schedules | Its own design |
+
+S2 and S3 let the owner start changes that are sent to the devices, so they need a safety review before a flash. Nothing in them changes what is sent or how it is stored.
+
+## For the owner to decide
+
+| # | Question | Recommendation |
+| :--- | :--- | :--- |
+| Q1 | Where are schedules entered? | On this page first, as it needs no integration. Home Assistant could use the same functions later |
+| Q2 | A second way to unlock, by a password of the owner's own? | Not until the button turns out to be a nuisance |

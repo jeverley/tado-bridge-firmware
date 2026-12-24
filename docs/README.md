@@ -60,6 +60,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 | [`bridge-framework.md`](bridge-framework.md) | Steps 1 to 4 of 5 built: the bridge framework for this firmware and an ESP32, and how a server plugs in. Folder layout, the one port interface, steps. |
 | [`esp32-radio.md`](esp32-radio.md) | Plan, not built: a CC1101 radio on the ESP32-S3. Wiring, what carries over from the IB01, answering in time, a listen-only first test. |
 | [`companion.md`](companion.md) | Entering schedules from Home Assistant (H7c), a design: sharing Home Assistant's HomeKit pairing, the three characteristics and their messages, the companion integration, the steps. |
+| [`setup-page.md`](setup-page.md) | A page on the bridge for setting up rooms and devices with no server, a design: what it offers, unlocking it with the bridge's button, what protects it, the IB01 and the ESP32, the steps. |
 | [`bridge-interfaces.md`](bridge-interfaces.md) | What the bridge framework offers and needs. The target's diagram, which is kept up to date, what of it is built, and its steps. Below it, what is built in detail: the framework's core in every image, one interface to the board, and a server's connection (`src/server/`) on the framework. |
 | [`design.md`](design.md) | Firmware design proposals. Persistent storage, entropy, software stack, self-update and first flash. |
 | [`radio.md`](radio.md) | 868 MHz PHY, CC110L registers, frames, coordinator behaviour, repo conflicts, reuse. |
