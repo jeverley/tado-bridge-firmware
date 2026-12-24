@@ -1,6 +1,6 @@
 # Setting up rooms and devices in a browser
 
-Design, 2026-12-24. **Built so far: step S1,** the lock and the list of the home. It is in an image only with `SETUP_PAGE=1`, and has not run on hardware. The page and the changes are not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework can already make all of these changes (`bridge.h`, "Configure"), but nothing offers them to the owner yet.
+Design, 2026-12-24. **Built so far: steps S1 and S2,** the lock, the list of the home and the changes. They are in an image only with `SETUP_PAGE=1`, and have not run on hardware. The page itself is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server decides how the home is set up. The framework can already make all of these changes (`bridge.h`, "Configure"), but nothing offers them to the owner yet.
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -69,10 +69,11 @@ The page is one user of these. A script or Home Assistant could be another.
 
 | Change | With | Function |
 | :--- | :--- | :--- |
-| `room_name` | Room, name | `bridge_zone_name_set()` |
+| `room_new` | Device, name. The answer has the room's number | `bridge_zone_create()` |
+| `room_name` | Room, name | `bridge_zone_name_set()`, or `bridge_hot_water_name_set()` for room 0 |
 | `room_measuring` | Room, device | `bridge_zone_measuring_set()` |
 | `room_controller` | Room, device or none | `bridge_zone_controller_set()` |
-| `device_room` | Device, and a room or a new room's name. The answer has the room's number | `bridge_device_zone_set()`, or `bridge_zone_create()` for a new one |
+| `device_room` | Device, room | `bridge_device_zone_set()` |
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |
 | `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
@@ -81,7 +82,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
 
-- **Answers are JSON,** made in small pieces as they are sent. A change is sent as a short form, which is easy to read in little memory.
+- **Answers are JSON,** made in small pieces as they are sent. A change is sent as a few lines of text, which are easy to read in little memory.
 - **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
 - **After a lost answer** the page reads the home again before it repeats anything, as moving a device to a new room twice would give two rooms, the first of which goes again with its schedule.
 
@@ -109,7 +110,29 @@ Each request but `GET /` and `GET /setup` has the header `X-Setup-Key`, with the
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
 
-A device's `id` is its place in the bridge's list. Another device can get it once the first is removed, so a change will name the device by its serial too **[I]**.
+A device's `id` is its place in the bridge's list. Another device can get it once the first is removed, so a change names the device by its serial too **[I]**.
+
+### How to send a change
+
+The body of `POST /api/change` is a line for the change's name and one for each thing it is made with, in the order of the table above. It is at most 95 bytes, with its `Content-Length` and no line end after the last line.
+
+```
+boiler_interface
+5 VA0123456789
+71
+```
+
+- **A device** is its `id`, a space and its serial, or the `id` alone while its serial is not known. `none` stands for none where the table allows it.
+- **Numbers:** an offset in 0.01 °C, a temperature in °C.
+- **`device_controls`** takes `yes` or `no`.
+
+| Answer | Code | When |
+| :--- | :--- | :--- |
+| `{"result":"ok"}`, for a new room also `"room":12` | 200 | It is saved |
+| `{"result":"not_a_change"}` | 409 | It could not be read. Nothing was done |
+| `{"result":"no_device"}` | 409 | The device is gone, or another one has its place |
+| `{"result":"full"}` and so on | 409 | The framework refused it, a word for each reason (`setup_change.c`) |
+| `{"state":...}` | 403 | The key is not unlocked |
 
 ## Unlocking
 
@@ -157,7 +180,7 @@ stateDiagram-v2
 
 - **An option of the image,** `SETUP_PAGE`, off until the page is finished, and refused with a server. The status page must be in it too. The ESP32 image always has it.
 - **The page is one fixed file in flash.** What it shows comes in small pieces, made as they are sent, as the status page's lines are. A request has a fixed largest size, and a longer one is refused.
-- **Cost of S1:** 3.8 KB of flash and 120 bytes of memory. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
+- **Cost so far:** 8.5 KB of flash and 220 bytes of memory. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
@@ -179,7 +202,7 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 | Step | Content | Exit |
 | :--- | :--- | :--- |
 | S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
-| S2 | The changes, all of them | Host tests of each change and each refusal. Memory measured |
+| S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3 | The page | Tried in a browser against the framework on a computer |
 | Later | Schedules | Its own design |
 

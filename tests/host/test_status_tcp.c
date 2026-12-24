@@ -5,6 +5,7 @@
 #include "status_page.h"
 #include "status/status_tcp.h"
 #if SETUP_PAGE
+#include "setup/setup_change.h"
 #include "setup/setup_home.h"
 #include "setup_page.h"
 #endif
@@ -65,6 +66,13 @@ void dhcp_set_ntp_servers(u8_t n, const ip4_addr_t *servers) {
 void board_random_get(uint8_t *out, size_t n) {
     static uint8_t x;
     memset(out, ++x, n);
+}
+static unsigned changes;
+bool setup_change_make(char *text, struct setup_result *out) {
+    CHECK(strcmp(text, "a change") == 0);
+    changes++;
+    *out = (struct setup_result){"ok", 7};
+    return true;
 }
 #define PIECES 80u
 size_t setup_home_next(unsigned *at, char *out) {
@@ -286,6 +294,18 @@ static void test_setup(void) {
     ask("GET /api/home", key);
     CHECK(strstr(a.text, "piece 000") != NULL && strstr(a.text, "piece 079") != NULL);
     CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 310u);
+    /* A change, its text in a packet of its own, is made once. */
+    char text[200];
+    snprintf(text, sizeof text, "POST /api/change HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Setup-Key: %s\r\n"
+             "Content-Length: 8\r\n\r\n", key);
+    c_open(&a);
+    c_ask(&a, text);
+    turn(500);
+    CHECK(!a.end && changes == 0);
+    c_ask(&a, "a change");
+    turn(2000);
+    CHECK(a.end && changes == 1u && strstr(a.text, "{\"result\":\"ok\",\"room\":7}") != NULL);
+    c_close(&a);
 }
 #endif
 

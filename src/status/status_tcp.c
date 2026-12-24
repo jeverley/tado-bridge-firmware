@@ -34,7 +34,7 @@ typedef struct setup_page_request request_t;
 #define PIECE_MAX     STATUS_PAGE_LINE_MAX
 typedef struct status_page_request request_t;
 #define request_input status_page_input
-static size_t                      request_next(const request_t *r, unsigned *at, char *out) {
+static size_t                      request_next(request_t *r, unsigned *at, char *out) {
     if (*at == 0) {
         *at = 1;
         return (size_t)snprintf(out, PIECE_MAX, "%s", status_page_header(r));

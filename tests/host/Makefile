@@ -328,7 +328,7 @@ FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
-    status/status_page.c $(addprefix setup/,setup_home.c setup_lock.c setup_page.c)
+    status/status_page.c $(addprefix setup/,setup_change.c setup_home.c setup_lock.c setup_page.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
 $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh check_parts.sh | $(OUT)
 	./check_layers.sh $(ROOT)
@@ -479,7 +479,7 @@ $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # The set-up page's requests and lock (bridge/include/setup_page.h) over a made-up home.
-SETUP_SRCS := $(addprefix $(FW)/setup/,setup_home.c setup_lock.c setup_page.c)
+SETUP_SRCS := $(addprefix $(FW)/setup/,setup_change.c setup_home.c setup_lock.c setup_page.c)
 $(OUT)/test_setup_page: test_setup_page.c test.h $(SETUP_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(SETUP_SRCS) -o $@
 

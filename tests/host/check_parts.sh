@@ -44,7 +44,7 @@ part model 0 $core core/uplink_hold.c $model
 part page 0 $core core/uplink_hold.c $model status/status_page.c
 part none 1 $core $model $coordinator
 part none_page 1 $core $model $coordinator status/status_page.c
-part setup 1 $core $model $coordinator status/status_page.c setup/setup_home.c \
+part setup 1 $core $model $coordinator status/status_page.c setup/setup_change.c setup/setup_home.c \
     setup/setup_lock.c setup/setup_page.c
 for p in core model page none none_page setup; do
     x=$(others $p)

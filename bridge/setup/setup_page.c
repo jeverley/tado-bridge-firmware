@@ -1,5 +1,6 @@
 #include "setup_page.h"
 
+#include "setup/setup_change.h"
 #include "setup/setup_home.h"
 #include "setup/setup_lock.h"
 #include "status_page.h"
@@ -8,13 +9,22 @@
 #include <string.h>
 
 _Static_assert(SETUP_KEY_LEN == sizeof((struct setup_page_request *)0)->key, "setup_page.h");
+_Static_assert(SETUP_CHANGE_MAX == SETUP_PAGE_BODY_MAX, "setup_page.h");
 _Static_assert(SETUP_PAGE_PIECE_MAX >= STATUS_PAGE_LINE_MAX, "it answers the status page too");
 
 static uint32_t      clock_ms; /* the last pass's */
 static volatile bool pressed, waiting;
 
-enum asks { ASKS_OTHER, ASKS_STATUS, ASKS_UNLOCK, ASKS_LOCK_STATE, ASKS_LOCK, ASKS_HOME };
-enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME };
+enum asks {
+    ASKS_OTHER,
+    ASKS_STATUS,
+    ASKS_UNLOCK,
+    ASKS_LOCK_STATE,
+    ASKS_LOCK,
+    ASKS_HOME,
+    ASKS_CHANGE
+};
+enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME, RESULT };
 enum header { NOT_SEEN, GOOD, BAD };
 
 /* --- The request ------------------------------------------------------------- */
@@ -28,6 +38,7 @@ static uint8_t asks_for(const char *line) {
         {"GET /api/unlock ", ASKS_LOCK_STATE},
         {"POST /api/lock ", ASKS_LOCK},
         {"GET /api/home ", ASKS_HOME},
+        {"POST /api/change ", ASKS_CHANGE},
     };
     for (unsigned i = 0; i < sizeof ALL / sizeof ALL[0]; i++) {
         if (strncmp(line, ALL[i].start, strlen(ALL[i].start)) == 0) {
@@ -92,6 +103,18 @@ static bool key_read(uint8_t key[SETUP_KEY_LEN], const char *s) {
     return *s == '\0';
 }
 
+/* SETUP_PAGE_BODY_MAX for one that is too long or no number. */
+static unsigned length_read(const char *s) {
+    unsigned v = 0;
+    if (*s == '\0') {
+        return SETUP_PAGE_BODY_MAX;
+    }
+    for (; *s >= '0' && *s <= '9' && v < SETUP_PAGE_BODY_MAX; s++) {
+        v = v * 10u + (unsigned)(*s - '0');
+    }
+    return *s == '\0' && v < SETUP_PAGE_BODY_MAX ? v : SETUP_PAGE_BODY_MAX;
+}
+
 static void line_take(struct setup_page_request *r) {
     const char *v;
     if (!r->started) {
@@ -102,7 +125,23 @@ static void line_take(struct setup_page_request *r) {
     } else if ((v = value_of(r->line, "x-setup-key")) != NULL) {
         r->has_key = !r->is_cut && key_read(r->key, v);
         r->header  = r->header == NOT_SEEN && (r->has_key || strcmp(v, "none") == 0) ? GOOD : BAD;
+    } else if ((v = value_of(r->line, "content-length")) != NULL) {
+        const unsigned n = length_read(v);
+        r->length        = r->length == NOT_SEEN && n < sizeof r->body ? GOOD : BAD;
+        r->body_n        = r->length == GOOD ? (uint8_t)n : 0u;
     }
+}
+
+static void change(struct setup_page_request *r) {
+    struct setup_result out = {"not_a_change", 0};
+    /* A NUL would hide what follows it. */
+    if (r->length == GOOD && memchr(r->body, '\0', r->body_n) == NULL
+        && setup_change_make(r->body, &out) && strcmp(out.word, "ok") == 0) {
+        setup_lock_changed(clock_ms);
+    }
+    r->answer = RESULT;
+    r->word   = out.word;
+    r->room   = out.room;
 }
 
 /* A browser sends a header of ours for another website only if the bridge agrees to it, when asked
@@ -129,6 +168,8 @@ static void act(struct setup_page_request *r) {
             r->state = SETUP_LOCKED;
         } else if (r->asks == ASKS_HOME && r->state == SETUP_UNLOCKED) {
             r->answer = HOME;
+        } else if (r->asks == ASKS_CHANGE && r->state == SETUP_UNLOCKED) {
+            change(r);
         }
     }
     waiting = setup_lock_is_waiting();
@@ -136,13 +177,21 @@ static void act(struct setup_page_request *r) {
 
 bool setup_page_input(struct setup_page_request *r, const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n; i++) {
-        if (p[i] == '\n') {
+        if (r->in_body) {
+            r->body[r->in_n++] = (char)p[i];
+            if (r->in_n == r->body_n) {
+                return true; /* what follows it is not ours */
+            }
+        } else if (p[i] == '\n') {
             if (r->n != 0 && r->line[r->n - 1u] == '\r') {
                 r->n--;
             }
             if (r->n == 0 && r->started) {
-                act(r);
-                return true;
+                r->in_body = r->body_n != 0;
+                if (!r->in_body) {
+                    return true;
+                }
+                continue;
             }
             r->line[r->n] = '\0';
             line_take(r);
@@ -159,7 +208,9 @@ bool setup_page_input(struct setup_page_request *r, const uint8_t *p, size_t n) 
 
 /* --- The answer --------------------------------------------------------------- */
 static size_t text(char *out, const char *s) {
-    return (size_t)snprintf(out, SETUP_PAGE_PIECE_MAX, "%s", s);
+    const size_t n = strlen(s);
+    memcpy(out, s, n + 1u);
+    return n;
 }
 
 #define JSON(code)                                                                       \
@@ -168,7 +219,8 @@ static size_t text(char *out, const char *s) {
 
 static size_t head(const struct setup_page_request *r, char *out) {
     static const struct status_page_request STATUS_GOOD = {0}, STATUS_OTHER = {.other = true};
-    const bool ok = r->asks == ASKS_UNLOCK ? r->state == SETUP_WAITING : r->asks != ASKS_HOME;
+    const bool ok = r->asks == ASKS_UNLOCK ? r->state == SETUP_WAITING
+                                           : r->asks == ASKS_LOCK_STATE || r->asks == ASKS_LOCK;
     switch (r->answer) {
         case STATUS:
             return text(out, status_page_header(&STATUS_GOOD));
@@ -179,6 +231,8 @@ static size_t head(const struct setup_page_request *r, char *out) {
                         ok                       ? JSON("200 OK")
                         : r->asks == ASKS_UNLOCK ? JSON("409 Conflict")
                                                  : JSON("403 Forbidden"));
+        case RESULT:
+            return text(out, strcmp(r->word, "ok") == 0 ? JSON("200 OK") : JSON("409 Conflict"));
         case REFUSED:
             return text(out,
                         "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -208,7 +262,19 @@ static size_t state(const struct setup_page_request *r, char *out) {
     return (size_t)n;
 }
 
-size_t setup_page_next(const struct setup_page_request *r, unsigned *at, char *out) {
+static size_t result(const struct setup_page_request *r, char *out) {
+    const int n = snprintf(out, SETUP_PAGE_PIECE_MAX, "{\"result\":\"%s\"", r->word);
+    const int m = r->room != 0
+                      ? snprintf(out + n, SETUP_PAGE_PIECE_MAX - (size_t)n, ",\"room\":%u", r->room)
+                      : 0;
+    return (size_t)(n + m) + text(out + n + m, "}\n");
+}
+
+size_t setup_page_next(struct setup_page_request *r, unsigned *at, char *out) {
+    if (!r->is_done) {
+        r->is_done = true;
+        act(r);
+    }
     if (*at == 0) {
         *at = 1;
         return head(r, out);
@@ -219,8 +285,8 @@ size_t setup_page_next(const struct setup_page_request *r, unsigned *at, char *o
         n = status_page_next(&in, out);
     } else if (r->answer == HOME) {
         n = setup_home_next(&in, out);
-    } else if (r->answer == STATE && in == 0) {
-        n  = state(r, out);
+    } else if ((r->answer == STATE || r->answer == RESULT) && in == 0) {
+        n  = r->answer == STATE ? state(r, out) : result(r, out);
         in = 1;
     }
     *at = in + 1u;

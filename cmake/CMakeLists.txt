@@ -729,6 +729,7 @@ if(STATUS_PAGE)
 endif()
 if(SETUP_PAGE)
     target_sources(${BINARY} PRIVATE
+        ../bridge/setup/setup_change.c
         ../bridge/setup/setup_home.c
         ../bridge/setup/setup_lock.c
         ../bridge/setup/setup_page.c

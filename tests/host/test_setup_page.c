@@ -7,6 +7,7 @@
 
 #include "test.h"
 
+#include <stdarg.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -89,6 +90,58 @@ enum bridge_rc bridge_hot_water_control_get(uint8_t *dev) {
 }
 const char *bridge_hot_water_name_get(void) {
     return "Hot water";
+}
+
+/* The changes: what the framework was asked for, and what it says. */
+static char           made[200];
+static enum bridge_rc says;
+static enum bridge_rc made_is(const char *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    const size_t n = strlen(made);
+    vsnprintf(made + n, sizeof made - n, fmt, args);
+    va_end(args);
+    return says;
+}
+enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone) {
+    *zone = 12;
+    return made_is("create %s %u", name, dev);
+}
+enum bridge_rc bridge_zone_name_set(uint8_t zone, const char *name) {
+    return made_is("name %u %s", zone, name);
+}
+enum bridge_rc bridge_hot_water_name_set(const char *name) {
+    return made_is("hot name %s", name);
+}
+enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev) {
+    return made_is("measuring %u %u", zone, dev);
+}
+enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev) {
+    return made_is("controller %u %u", zone, dev);
+}
+enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone) {
+    return made_is("zone %u %u", dev, zone);
+}
+enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
+    return made_is("offset %u %d", dev, c100);
+}
+enum bridge_rc bridge_device_remove(uint8_t dev) {
+    return made_is("remove %u", dev);
+}
+enum bridge_rc bridge_device_controls_set(uint8_t dev, bool controls) {
+    return made_is("controls %u %d", dev, controls);
+}
+enum bridge_rc bridge_controller_interface_set(uint8_t dev, uint16_t id) {
+    return made_is("interface %u %u", dev, id);
+}
+enum bridge_rc bridge_controller_water_max_set(uint8_t dev, uint8_t c) {
+    return made_is("water %u %u", dev, c);
+}
+enum bridge_rc bridge_hot_water_device_set(uint8_t dev) {
+    return made_is("hot %u", dev);
+}
+enum bridge_rc bridge_hot_water_control_set(uint8_t dev) {
+    return made_is("hot control %u", dev);
 }
 
 /* --- The lock --------------------------------------------------------------------- */
@@ -203,7 +256,7 @@ static const char *ask_in(const char *text, size_t step) {
         CHECK(!done);
         done = setup_page_input(&r, (const uint8_t *)text + i, n - i < step ? n - i : step);
     }
-    CHECK(done);
+    CHECK(done && made[0] == '\0');
     unsigned at = 0;
     size_t   len = 0, k;
     char     piece[SETUP_PAGE_PIECE_MAX], again[SETUP_PAGE_PIECE_MAX];
@@ -424,6 +477,143 @@ static void test_full(void) {
     CHECK(strstr(s, "\"id\":63,") != NULL && strstr(s, "\"place\"]") != NULL);
 }
 
+/* --- Changes ----------------------------------------------------------------------------- */
+static char change_key[33];
+static const char *change_len(const char *text, size_t n) {
+    char all[600];
+    snprintf(all, sizeof all, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: %s\r\n"
+             "Content-Length: %zu\r\n\r\n%s", change_key, n, text);
+    made[0] = '\0';
+    ask_in(all, 11);
+    static char was[200];
+    strcpy(was, made);
+    made[0] = '\0';
+    return was;
+}
+static const char *change(const char *text) {
+    return change_len(text, strlen(text));
+}
+
+static void test_changes(void) {
+    static const struct {
+        const char *text, *made;
+    } GOOD[] = {
+        {"room_name\n3\nLounge \"two\"", "name 3 Lounge \"two\""},
+        {"room_name\n0\nBath", "hot name Bath"},
+        {"room_measuring\n3\n5 XX0000000005", "measuring 3 5"},
+        {"room_controller\n99\n63 XX0000000063", "controller 99 63"},
+        {"room_controller\n3\nnone", "controller 3 255"},
+        {"device_room\n0 XX0000000000\n4", "zone 0 4"},
+        {"device_offset\n5 XX0000000005\n-150", "offset 5 -150"},
+        {"device_remove\n5 XX0000000005", "remove 5"},
+        {"device_controls\n5 XX0000000005\nyes", "controls 5 1"},
+        {"device_controls\n5 XX0000000005\nno", "controls 5 0"},
+        {"boiler_interface\n5 XX0000000005\n71", "interface 5 71"},
+        {"boiler_water_max\n5 XX0000000005\n0", "water 5 0"},
+        {"boiler_water_max\n5 XX0000000005\n255", "water 5 255"},
+        {"hot_water_device\nnone", "hot 255"},
+        {"hot_water_control\n7 XX0000000007", "hot control 7"},
+    };
+    static const char *const BAD[] = {
+        "",
+        "room",
+        "room_name",
+        "room_name\n3",
+        "room_name\n3\nLounge\nmore",
+        "room_name\n100\nLounge",
+        "room_name\n-1\nLounge",
+        "room_name\n\nLounge",
+        "room_name\n3x\nLounge",
+        "room_measuring\n3\nnone", /* a room is measured by something */
+        "device_room\nnone\n3",
+        "device_remove\nnone",
+        "device_remove\n64 XX0000000064",
+        "device_remove\n5 XX0000000005\n",
+        "device_offset\n5 XX0000000005\n32768",
+        "device_offset\n5 XX0000000005\n4294967296",
+        "device_offset\n5 XX0000000005\n-",
+        "device_controls\n5 XX0000000005\nmaybe",
+        "boiler_interface\n5 XX0000000005\n65536",
+        "boiler_water_max\n5 XX0000000005\n256",
+    };
+    told = true;
+    ask("POST /api/unlock", HOST, "none");
+    key_take(change_key);
+    CHECK(change("hot_water_device\nnone")[0] == '\0' && has("403")); /* only waiting */
+    setup_page_press();
+    step(10);
+    for (unsigned i = 0; i < sizeof GOOD / sizeof GOOD[0]; i++) {
+        CHECK(strcmp(change(GOOD[i].text), GOOD[i].made) == 0);
+        CHECK(has("200 OK") && has("\r\n\r\n{\"result\":\"ok\"}\n"));
+    }
+    for (unsigned i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+        CHECK(change(BAD[i])[0] == '\0');
+        CHECK(has("409") && has("{\"result\":\"not_a_change\"}"));
+    }
+    /* A new room of the longest name, with its number. */
+    char longest[120] = "room_new\n63 XX0000000063\n", want[80] = "create ";
+    memset(longest + strlen(longest), 'x', BRIDGE_ZONE_NAME_MAX - 1u);
+    memset(want + 7, 'x', BRIDGE_ZONE_NAME_MAX - 1u);
+    strcat(want, " 63");
+    CHECK(strcmp(change(longest), want) == 0 && has("{\"result\":\"ok\",\"room\":12}"));
+
+    /* Another device has the place by now, or its serial came since: nothing is done to it. */
+    CHECK(change("device_remove\n5 XX0000000006")[0] == '\0' && has("no_device"));
+    CHECK(change("device_remove\n5")[0] == '\0' && has("no_device"));
+    told = false;
+    CHECK(strcmp(change("device_remove\n5"), "remove 5") == 0 && has("\"ok\""));
+    CHECK(change("device_remove\n5 XX0000000005")[0] == '\0' && has("no_device"));
+    told = true;
+
+    /* Each reason has a word of its own. */
+    char words[21][60] = {{0}};
+    for (unsigned rc = 1; rc <= BRIDGE_CONTROLLER_NOT_READY; rc++) {
+        says = (enum bridge_rc)rc;
+        change(longest);
+        CHECK(has("409") && !has("room\":") && !has("\"ok\"") && !has("null"));
+        snprintf(words[rc], sizeof words[0], "%s", strstr(answer, "{\"result"));
+        for (unsigned k = 1; k < rc; k++) {
+            CHECK(strcmp(words[k], words[rc]) != 0);
+        }
+    }
+
+    /* Only a change that was made keeps the page unlocked. */
+    says = BRIDGE_INVALID;
+    step(SETUP_LOCK_IDLE_MS - 20u);
+    change("hot_water_device\nnone");
+    says = BRIDGE_OK;
+    step(30);
+    CHECK(change("hot_water_device\nnone")[0] == '\0' && has("403") && has("locked"));
+    ask("POST /api/unlock", HOST, "none");
+    key_take(change_key);
+    setup_page_press();
+    step(SETUP_LOCK_IDLE_MS - 20u);
+    CHECK(change("hot_water_device\nnone")[0] != '\0');
+    step(SETUP_LOCK_IDLE_MS - 20u);
+    CHECK(change("hot_water_device\nnone")[0] != '\0');
+
+    /* Its length must be there, right and not too long. */
+    char head[300];
+    static const char *const LENGTHS[] = {"", "Content-Length: 96\r\n", "Content-Length: 999999999999\r\n",
+                                          "Content-Length: x\r\n", "Content-Length: \r\n",
+                                          "Content-Length: 22\r\nContent-Length: 96\r\n",
+                                          "Content-Length: -1\r\n"};
+    for (unsigned i = 0; i < sizeof LENGTHS / sizeof LENGTHS[0]; i++) {
+        snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: %s\r\n%s\r\n",
+                 change_key, LENGTHS[i]);
+        ask_in(head, 9);
+        CHECK(has("409") && has("not_a_change"));
+    }
+    struct setup_page_request r = {0};
+    snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Setup-Key: %s\r\n"
+             "Content-Length: 24\r\n\r\nhot_water_device\nnone%cxx", change_key, 0);
+    unsigned at = 0;
+    CHECK(setup_page_input(&r, (const uint8_t *)head, strlen(head) + 3u));
+    made[0] = '\0';
+    CHECK(setup_page_next(&r, &at, answer) != 0 && made[0] == '\0');
+    ask("POST /api/lock", HOST, change_key);
+}
+
 int main(void) {
     test_lock();
     test_lock_ends();
@@ -431,5 +621,6 @@ int main(void) {
     test_requests();
     test_home();
     test_full();
+    test_changes();
     return TEST_REPORT("test_setup_page");
 }
