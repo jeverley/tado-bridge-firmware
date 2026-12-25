@@ -467,7 +467,7 @@ Those rounds found ways around some of the fixes, and mistakes in three of them.
 - While a week is being saved the other apps wait. With a flash that never answers that is 10 seconds.
 - Saving weeks as often as the limit allows would wear out their place in the flash in about 2 years **[I]**.
 - If the power fails right after an app removed a week, the week can be there again.
-- **Keys of HomeKit from an image of before 25 December 2026** can outlive every factory reset (K1). That image kept them in the framework's own record, and newer ones do not look there. The remedy is in the framework and waits for the owner.
+- **K1, won't be fixed** (fork owner, 2026-12-25). HomeKit's keys from an image of before 25 December 2026 (before `ea472f7`) would outlive every factory reset, as that image kept them in the framework's own record and newer ones do not look for them there. No such image ever ran on a bridge, so there are no such keys.
 - 20 wrong codes close the window, so anyone on the home network can close it. The standard asks for this.
 - Whoever listens can send an app's first message again, and the bridge then sends up to 5 messages for that one.
 - A reset that the power cuts short does not go on by itself. Apps that were not erased yet are still on the page, and the button has to be held once more.
