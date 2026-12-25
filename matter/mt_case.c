@@ -212,6 +212,7 @@ static bool second_message(void) {
                 ok = ok && !w.full && w.n == n
                      && mt_seal(S.key, (const uint8_t *)"NCASE_Sigma2N", NULL, 0, in, n);
             }
+            mt_put_retry(&out);
             mt_put_end(&out);
             if (!ok || out.full) {
                 ok = false;

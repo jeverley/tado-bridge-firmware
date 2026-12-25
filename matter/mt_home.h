@@ -11,8 +11,23 @@
 
 /* The target of a room's schedule at this time, 0.01 C. */
 #define MT_NO_PLAN INT16_MIN
-extern int16_t mt_plans[MT_ROOMS]; /* as last looked at */
-int16_t        mt_planned(const struct bridge_zone *z);
+extern int16_t                          mt_plans[MT_ROOMS]; /* as last looked at */
+int16_t                                 mt_planned(const struct bridge_zone *z);
+static inline const struct bridge_zone *mt_room_at(unsigned spot) {
+    return bridge_zone_slot_get(spot - MT_ROOMS_AT);
+}
+/* A report that waited for the flash asks again whether the spot still has its room. */
+bool mt_room_is_there(unsigned spot);
+/* The place of a thermostat's attribute among those it has; 32 or more: it has none. */
+unsigned mt_thermostat_place(uint16_t attribute);
+
+/* mt_week.c: a room's schedule. */
+#define MT_ATOMIC 0xFEu /* the command that begins and ends the writing of one */
+bool           mt_week_is_there(const struct bridge_zone *z);
+enum mt_status mt_week(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+enum mt_status mt_week_write(const struct mt_ask *a, const struct mt_reader *v);
+enum mt_status mt_week_do(struct mt_command *c, uint8_t command);
+void           mt_week_poll(void);
 /* It has reported its battery, or that it is low. */
 bool mt_battery_is_known(const struct bridge_device *d);
 

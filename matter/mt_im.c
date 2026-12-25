@@ -476,6 +476,16 @@ static bool report(struct mt_read *k) {
                                 break; /* a value: done */
                             }
                             w.n = n; /* past a list's last item */
+                            /* An app that asked for this alone hears why it cannot be read. */
+                            if (r != MT_S_END && p->endpoint != MT_ANY_EP && p->cluster != MT_ANY
+                                && p->attribute != MT_ANY) {
+                                error_put(&w, p, r);
+                                if (w.full) {
+                                    w.n    = n;
+                                    w.full = false;
+                                    goto full; /* in the next message */
+                                }
+                            }
                             break;
                         }
                     }
@@ -556,7 +566,7 @@ static void write_one(const struct mt_session *s,
                 r = MT_S_DENIED;
             } else if (version->type == MT_UINT && version->value != mt_version(spot)) {
                 r = MT_S_VERSION;
-            } else if (p->append && (a & MT_IS_LIST) == 0u) {
+            } else if (p->append && (a & (MT_IS_LIST | MT_IS_WHOLE)) == 0u) {
                 r = MT_S_WRONG_TYPE;
             } else {
                 r = c->write(&(struct mt_ask){s, (uint8_t)spot, NULL, false, p->append, mt_rx.exch},

@@ -31,6 +31,14 @@ static uint32_t get32(const uint8_t *p) {
 static uint16_t get16(const uint8_t *p) {
     return (uint16_t)(p[0] | p[1] << 8);
 }
+/* The part before the content: with neither, one or both node numbers, as an app likes. Home
+ * Assistant's server sends both. 0: not one that is known here. */
+static size_t head_of(uint8_t flags) {
+    static const uint8_t to[4] = {0, 8, 2, 0xFF};
+    return (flags & 0xF0u) != 0u || (flags & 3u) == 3u
+               ? 0u
+               : 8u + ((flags & F_SOURCE) != 0u ? 8u : 0u) + to[flags & 3u];
+}
 static uint8_t *put(uint8_t *p, uint64_t v, unsigned n) {
     for (unsigned i = 0; i < n; i++) {
         *p++ = (uint8_t)(v >> (8u * i));
@@ -56,6 +64,7 @@ void mt_session_free(struct mt_session *s) {
         }
     }
     mt_subs_end(i);
+    mt_week_session_end(i);
     mt_wipe(s, sizeof *s);
 }
 
@@ -182,6 +191,14 @@ void mt_exch_free(struct mt_exch *e) {
         mt_rx.n    = 0;
     }
     memset(e, 0, sizeof *e);
+}
+
+/* The same place in the first answer of a pairing and in that of a connection. */
+void mt_put_retry(struct mt_writer *w) {
+    mt_put_start(w, 5, MT_STRUCT);
+    mt_put_uint(w, 1, MT_RETRY_MS); /* idle */
+    mt_put_uint(w, 2, MT_RETRY_MS); /* active */
+    mt_put_end(w);
 }
 
 bool mt_msg_is_waiting(const struct mt_exch *e) {
@@ -379,7 +396,7 @@ static void acknowledged(const struct mt_exch *e, uint32_t ctr) {
 /* A message on a connection that does nothing but acknowledge one of ours. It
  * is taken in also while another message is being worked on: that one may be
  * waiting for the very place that this frees. */
-#define ACK_LEN (8u + 6u + 4u + MT_TAG)
+#define ACK_LEN (6u + 4u + MT_TAG) /* after the head */
 static void acknowledges(struct mt_exch *e, uint32_t ctr) {
     acknowledged(e, ctr);
     /* While storage works on a message, that one's memory stays. */
@@ -419,7 +436,8 @@ static bool while_busy(const struct matter_addr *from, const uint8_t *data, size
     if (n == PLAIN_LEN) {
         return plain_acknowledges(data);
     }
-    if (n < ACK_LEN || n > sizeof p || data[0] != 0u || data[3] != 0u) {
+    size_t head = n < 8u ? 0u : head_of(data[0]);
+    if (head == 0u || n < head + ACK_LEN || n > sizeof p || data[3] != 0u) {
         return false;
     }
     memcpy(p, data, n);
@@ -433,16 +451,17 @@ static bool while_busy(const struct matter_addr *from, const uint8_t *data, size
     }
     struct mt_session *s = &mt_sessions[i];
     nonce(no, 0, get32(p + 4), s->peer);
-    if (!mt_unseal(s->in, no, p, 8, p + 8, n - 8u - MT_TAG)) {
+    if (!mt_unseal(s->in, no, p, head, p + head, n - head - MT_TAG)) {
         return false;
     }
-    bool            alone = p[9] == MT_OP_ACK && get16(p + 12) == MT_PROTO_SECURE;
-    struct mt_exch *e     = exch_find(i, get16(p + 10), (p[8] & X_FIRST) == 0u);
-    if (e != NULL && (p[8] & X_ACK) != 0u && (!alone || counter_is_new(s, get32(p + 4)))) {
+    const uint8_t  *x     = p + head;
+    bool            alone = x[1] == MT_OP_ACK && get16(x + 4) == MT_PROTO_SECURE;
+    struct mt_exch *e     = exch_find(i, get16(x + 2), (x[0] & X_FIRST) == 0u);
+    if (e != NULL && (x[0] & X_ACK) != 0u && (!alone || counter_is_new(s, get32(p + 4)))) {
         if (alone) {
-            acknowledges(e, get32(p + 14));
+            acknowledges(e, get32(x + 6));
         } else {
-            acknowledged(e, get32(p + 14));
+            acknowledged(e, get32(x + 6));
         }
     }
     for (unsigned k = 0; !alone && k < MT_TX; k++) {
@@ -502,22 +521,15 @@ static bool take(void) {
     mt_rx.ctr   = get32(p + 4);
     p += 8;
     /* Version 0; no groups, no private heads, no extensions. */
-    if ((flags & 0xF0u) != 0u || security != 0u) {
+    size_t head = head_of(flags);
+    if (head == 0u || mt_rx.n < head || security != 0u) {
         return false;
     }
     uint64_t source = 0;
     if ((flags & F_SOURCE) != 0u) {
-        if (end - p < 8) {
-            return false;
-        }
         source = get32(p) | (uint64_t)get32(p + 4) << 32;
-        p += 8;
     }
-    size_t to = (flags & 3u) == 1u ? 8u : (flags & 3u) == 2u ? 2u : 0u;
-    if ((flags & 3u) == 3u || (size_t)(end - p) < to) {
-        return false;
-    }
-    p += to;
+    p                     = mt_rx.buf + head;
     struct mt_session *s  = NULL;
     uint8_t            si = MT_NO_SESSION;
     if (id != 0u) {

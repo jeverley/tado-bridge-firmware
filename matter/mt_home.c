@@ -142,6 +142,15 @@ static bool place_update(unsigned spot, bool used, bool shown, uint16_t who) {
     return true;
 }
 
+static uint16_t who_of(const struct bridge_zone *z) {
+    return (uint16_t)(z->zone | (z->gen & 1u) << 8);
+}
+
+bool mt_room_is_there(unsigned spot) {
+    const struct bridge_zone *z = mt_room_at(spot);
+    return z->used && (mt_places[spot - MT_ROOMS_AT].who & ~MT_SHOWN) == who_of(z);
+}
+
 static bool room_poll(unsigned i, bool slow) {
     static const uint8_t      bits[][2] = {{BRIDGE_CHANGE_TEMP, MT_C_TEMP},
                                            {BRIDGE_CHANGE_HUMIDITY, MT_C_HUMIDITY},
@@ -153,12 +162,13 @@ static bool room_poll(unsigned i, bool slow) {
     unsigned                  spot      = MT_ROOMS_AT + i;
     bool                      shown     = z->used && bridge_zone_is_shown(i);
     uint8_t                   changed   = bridge_zone_changes_take(i);
-    bool parts = place_update(spot, z->used, shown, (uint16_t)(z->zone | (z->gen & 1u) << 8));
+    bool                      parts     = place_update(spot, z->used, shown, who_of(z));
     if (shown) {
         tell(spot, changed, bits, sizeof bits / sizeof bits[0]);
         renamed(spot, sum(z->name));
-        int16_t plan = slow || parts ? mt_planned(z) : mt_plans[i];
-        if (plan != mt_plans[i]) {
+        bool    edited = bridge_schedule_changes_take(z->zone); /* by an app or on the page */
+        int16_t plan   = slow || parts || edited ? mt_planned(z) : mt_plans[i];
+        if (edited || plan != mt_plans[i]) {
             mt_plans[i] = plan;
             mt_touch(spot, MT_C_PLAN);
         }
@@ -254,6 +264,7 @@ void mt_home_poll(void) {
         mt_touch(0, MT_C_PARTS);
         mt_touch(1, MT_C_PARTS);
     }
+    mt_week_poll();
 }
 
 /* --- Identify: nothing here has a way to show itself with ------------------------ */

@@ -7,8 +7,8 @@
  * Built with -DLIBFUZZER and clang's -fsanitize=fuzzer it looks for new paths by itself
  * (matter/fuzz.sh). */
 #define _GNU_SOURCE
-#define MATTER_MAIN matter_main
-#include "test_matter.c"
+#define WEEK_MAIN week_main
+#include "test_matter_week.c"
 
 #include <sanitizer/asan_interface.h>
 
@@ -16,9 +16,9 @@
 struct message {
     uint16_t proto, n;
     uint8_t  secure, op;
-    uint8_t  p[1100];
+    uint8_t  p[1200];
 };
-static struct message corpus[1500];
+static struct message corpus[2000];
 static unsigned       corpus_n;
 
 static void collects(bool secure, uint16_t proto, uint8_t op, const uint8_t *p, size_t n) {
@@ -68,6 +68,7 @@ static void deliver(const uint8_t *m, size_t n) {
 static bool work(unsigned passes) {
     for (unsigned i = 0; i < passes; i++, now++) {
         ASAN_UNPOISON_MEMORY_REGION(mt_rx.buf, sizeof mt_rx.buf);
+        home_run(now);
         /* With a timer due the message can be dropped in this pass, and another part then
          * uses the memory. */
         if (mt_rx.n != 0u && matter_next_ms(now) != 0u) {
@@ -183,16 +184,18 @@ static void back_to_start(void) {
     calls    = 0;
     old_n    = 0;
     home_first();
+    CHECK(home_do("plan 1 1800"));
 }
 
-static bool one_input(const uint8_t *d, size_t n) {
+static unsigned weeks; /* that were written by an input */
+static bool     one_input(const uint8_t *d, size_t n) {
     struct mt_rule rules[MT_APPS][MT_RULES];
     bool           trusted = false, rests = true;
     const uint8_t *input   = d;
     const size_t   input_n = n;
     back_to_start();
     memcpy(rules, mt_rules, sizeof rules);
-    const unsigned sent_before = home_sent, apps = matter_apps_count();
+    const unsigned weeks_before = weeks, sent_before = home_sent, apps = matter_apps_count();
     while (n >= STEP_HEAD) {
         unsigned kind = d[0] % KINDS, op = d[1], bits = d[2];
         size_t   len = get_le(d + 3, 2);
@@ -250,7 +253,18 @@ static bool one_input(const uint8_t *d, size_t n) {
     for (unsigned i = 1; i <= 2u; i++) {
         CHECK(zone(i)->target_c100 >= 500 && zone(i)->target_c100 <= 2500);
     }
+    /* Whatever was written, a room has a week that the bridge takes, and an app can read it. */
+    for (uint8_t i = 1; i <= 2u; i++) {
+        uint8_t        week[BRIDGE_SCHEDULE_MAX];
+        size_t         week_n = 0;
+        enum bridge_rc rc     = page_get(i, week, &week_n);
+        CHECK(rc == BRIDGE_OK || rc == BRIDGE_NO_SCHEDULE || rc == BRIDGE_NO_ZONE);
+        CHECK(rc != BRIDGE_OK || bridge_schedule_set(i, week, week_n) == BRIDGE_OK);
+        weeks += rc == BRIDGE_OK && (week_n != 5u || i == 2u); /* not the one at first */
+    }
     if (!trusted) {
+        CHECK_EQ(weeks, weeks_before);
+        CHECK_EQ(bridge_schedule_count_get(), 1);
         CHECK_EQ(home_sent, sent_before);
         CHECK_EQ(matter_apps_count(), apps);
         CHECK(memcmp(rules, mt_rules, sizeof rules) == 0);
@@ -288,6 +302,7 @@ static void still_well(bool trusted) {
 static void begin_all(void) {
     test_known();
     remember();
+    home_reset();
     matter_init(now);
     /* What the tests send is what is damaged. */
     overhears = collects;
@@ -311,6 +326,11 @@ static void begin_all(void) {
     news.n = 0;
     test_rules_written();
     test_window();
+    what_there_is();
+    active();
+    full_day_and_week();
+    refused_weeks();
+    steps();
     /* Then the home that they come to: an app, one of the same that may only look, one pairing. */
     start_anew();
     crowd_at = ADMIN_APP;
@@ -342,6 +362,8 @@ static void begin_all(void) {
     be(ADMIN_APP);
     overhears = NULL;
     remember_all();
+    keep_busy(); /* with the shortest messages. Built with clang (fuzz.sh) a byte too many shows. */
+    settle();
 }
 
 #ifdef LIBFUZZER
@@ -417,7 +439,57 @@ static size_t damage(uint8_t *p, size_t n, size_t max) {
     return n;
 }
 
+/* A real message about schedules: a step of an edit, or 3 for the week itself. Most are for
+ * room 1, so that often all of them are for the same. */
+static const struct message *of_an_edit(unsigned step) {
+    static const uint8_t atomic[] = {0x24, 0x02, 0xFE, 0x18, 0x35, 0x01, 0x24, 0x00},
+                         week[] = {0x24, 0x04, 0x51}, room_1[] = {0x24, 0x02, 0x02},
+                         begins[] = {0x24, 0x00, 0x02, 0x25, 0x01, 0x01, 0x02, 0x24, 0x02,
+                                     0xFE, 0x18, 0x35, 0x01, 0x24, 0x00, 0x00, 0x36, 0x01,
+                                     0x04, 0x51, 0x18, 0x25, 0x02, 0x30, 0x75};
+    const bool           any      = dice(8) == 0u;
+    for (;;) {
+        const struct message *m  = &corpus[dice(corpus_n)];
+        const uint8_t        *at = m->op == 8u ? memmem(m->p, m->n, atomic, sizeof atomic) : NULL;
+        if (step == 3u) {
+            if (m->op == 6u && memmem(m->p, m->n, week, sizeof week) != NULL
+                && (any || memmem(m->p, m->n, room_1, sizeof room_1) != NULL)) {
+                return m;
+            }
+        } else if (at != NULL && at[sizeof atomic] == step
+                   && (any
+                       || memmem(m->p, m->n, begins, step == BEGIN ? sizeof begins : 3u) != NULL)) {
+            return m;
+        }
+    }
+}
+/* An edit with one or more of its messages damaged. */
+static bool random_edit(void) {
+    static uint8_t d[6u * (STEP_HEAD + 1300u)];
+    size_t         n       = 0;
+    const uint8_t  order[] = {BEGIN, 3, 3, COMMIT, ROLLBACK};
+    unsigned       who     = dice(8) == 0u ? LOOKS : ADMIN_APP;
+    for (unsigned i = 0; i < sizeof order; i++) {
+        if (i != 0u && dice(5) == 0u) {
+            continue;
+        }
+        const struct message *m   = of_an_edit(order[i]);
+        size_t                len = m->n;
+        memcpy(d + n + STEP_HEAD, m->p, len);
+        len      = dice(order[i] == 3u ? 2 : 8) == 0u ? damage(d + n + STEP_HEAD, len, 1290) : len;
+        d[n]     = (uint8_t)who;
+        d[n + 1] = m->op;
+        d[n + 2] = 0;
+        put_le(d + n + 3, len, 2);
+        n += STEP_HEAD + len;
+    }
+    return one_input(d, n);
+}
+
 static bool random_input(void) {
+    if (dice(4) == 0u) {
+        return random_edit();
+    }
     static uint8_t d[12u * (STEP_HEAD + 1300u)];
     size_t         n = 0;
     for (unsigned steps = 1u + dice(10); steps > 0u; steps--) {
@@ -469,6 +541,8 @@ int main(int argc, char **argv) {
             printf("seed %u\n", (unsigned)seed);
         }
     }
+    printf("%u weeks were written\n", weeks);
+    CHECK(weeks > 100u);
     return TEST_REPORT("test_matter_random");
 }
 #endif

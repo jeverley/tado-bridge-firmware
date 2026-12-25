@@ -326,6 +326,7 @@ static bool begin(void) {
         mt_put_bytes(&w, 2, window.salt, window.salt_n);
         mt_put_end(&w);
     }
+    mt_put_retry(&w);
     mt_put_end(&w);
     static const char context[] = "CHIP PAKE V1 Commissioning";
     hash_add(context, sizeof context - 1u);

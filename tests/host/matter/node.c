@@ -195,6 +195,7 @@ void node_step(uint32_t now, const uint8_t *frame, size_t n) {
     }
     sys_check_timeouts();
     matter_lwip_poll();
+    home_run(now);
     more = matter_poll(now);
     /* The owner presses "Add an app" once, if there is none. */
     if (OWNER_ADDS && !looked && matter_is_ready()) {

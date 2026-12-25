@@ -9,14 +9,7 @@
 uint8_t  mt_events[512];
 uint64_t mt_event_number;
 
-/* Step M6 needs its size, for a schedule. The rules use a part of it. */
 struct mt_list mt_list;
-
-/* Until when a schedule may be sent, and for which room: step M6. */
-struct {
-    uint32_t until;
-    uint16_t endpoint;
-} mt_schedule;
 
 /* Room names and labels as the apps wrote them are the framework's to keep. */
 
@@ -25,5 +18,4 @@ struct {
 void mt_tables_keep(void) {
     KEEP(mt_events);
     KEEP(mt_event_number);
-    KEEP(mt_schedule);
 }

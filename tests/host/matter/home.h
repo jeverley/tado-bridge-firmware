@@ -26,11 +26,19 @@ void home_reset(void);
  *   quiet N        nothing of it for hours, while the others speak
  *   heard N        it speaks again
  *   water on       also off, and none for a home without hot water
- *   tank N         the receiver that switches the hot water */
+ *   tank N         the receiver that switches the hot water
+ *   clock none     no time zone is set; clock set   it is */
 bool home_do(const char *line);
 
 extern bool     home_refuse;  /* nothing can be sent to the devices */
 extern bool     home_unknown; /* a start: the bridge does not know its devices yet */
 extern unsigned home_sent;    /* commands so far */
+
+/* The schedules are the framework's own (bridge/coordinator/schedule.c). It is Wednesday noon
+ * when the clock of the test is 0. */
+void            home_run(uint32_t now_ms); /* in every pass, before Matter's */
+extern bool     home_flash_broken;         /* no read or write of a schedule is done */
+extern unsigned home_flash_slow;           /* so many passes go by before one is */
+extern unsigned home_flash_jobs;           /* so far */
 
 #endif

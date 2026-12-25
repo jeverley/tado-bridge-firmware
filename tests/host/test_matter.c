@@ -16,7 +16,8 @@
 #include <unistd.h>
 
 /* --- The board --------------------------------------------------------------- */
-static uint32_t now          = 1000;
+static uint32_t now = 1000;
+static unsigned pace; /* the ms that a pass takes; 0: the clock stands still in settle() */
 static uint64_t random_state = 1;
 void            matter_port_random(void *out, size_t n) {
     uint8_t *p = out;
@@ -203,6 +204,8 @@ static bool     acted; /* so an app may get no answer, or another one */
 /* Lets the bridge work until it waits. */
 static void settle(void) {
     for (unsigned i = 0; i < 4000u; i++) {
+        now += pace;
+        home_run(now);
         bool more = matter_poll(now) || mt_store_is_open();
         if (owner_does != NULL && owner_after-- == 0u) {
             owner_does();
@@ -312,6 +315,12 @@ static bool ack_late, answer_late;
 static void keep_busy(void) {
     uint8_t other[100] = {1};
     CHECK(matter_receive(&us, other, sizeof other));
+    /* Too short for anything. The address checker sees if more is read. */
+    for (size_t n = 0; n < 8u; n++) {
+        uint8_t *end = malloc(8);
+        CHECK(end != NULL && !matter_receive(&us, (uint8_t *)memset(end, 5, 8) + 8u - n, n));
+        free(end);
+    }
 }
 /* The last word on an answer: the bridge need not send it again. */
 static void thanks(bool secure) {
@@ -366,6 +375,17 @@ static void hash_part(mbedtls_sha256_context *h, const void *p, size_t n) {
     (void)mbedtls_sha256_update(h, p, n);
 }
 
+/* The first answer of a pairing or a connection says when to send again, as mDNS does. */
+static void is_retry(struct mt_reader *r, unsigned *n) {
+    struct mt_reader in;
+    if (r->tag == 5 && mt_enter(r, &in)) {
+        while (mt_next(&in)) {
+            CHECK_EQ(in.value, 1000);
+            *n |= 1u << in.tag;
+        }
+    }
+}
+
 static unsigned rounds_are = 1000;
 /* The app's side of SPAKE2+. True once there is a connection. */
 static bool pase(uint32_t code) {
@@ -395,7 +415,7 @@ static bool pase(uint32_t code) {
     (void)mbedtls_sha256_finish(&h, hash);
     uint8_t  salt[32];
     size_t   salt_n = 0;
-    unsigned rounds = 0;
+    unsigned rounds = 0, retries = 0;
     CHECK(mt_open(&r, p, message_n, MT_STRUCT));
     while (mt_next(&r)) {
         if (r.tag == 1) {
@@ -412,7 +432,9 @@ static bool pase(uint32_t code) {
                 }
             }
         }
+        is_retry(&r, &retries);
     }
+    CHECK_EQ(retries, 6); /* idle and active */
     CHECK_EQ(rounds, rounds_are);
     CHECK(mt_spake_secrets(code, salt, salt_n, rounds, w0, w1));
     uint8_t x[MT_PRIV], X[MT_POINT], Y[MT_POINT], t[MT_POINT], Z[MT_POINT], V[MT_POINT];
@@ -722,6 +744,7 @@ static bool connect(bool right) {
     }
     CHECK(mt_open(&r, p, message_n, MT_STRUCT));
     memcpy(salt, ipk, 16);
+    unsigned retries = 0;
     while (mt_next(&r)) {
         if (r.tag == 1) {
             memcpy(salt + 16, r.data, 32);
@@ -733,7 +756,9 @@ static bool connect(bool right) {
             enc   = (size_t)(r.data - p);
             enc_n = r.len;
         }
+        is_retry(&r, &retries);
     }
+    CHECK_EQ(retries, 6); /* idle and active */
     CHECK(mt_p256_mul(x, Y, S));
     memcpy(salt + 48, Y, MT_POINT);
     mbedtls_sha256_init(&h2);
@@ -1014,35 +1039,42 @@ static uint32_t subscribe(uint16_t most) {
     return subscribe_to(false, 0, most, 1, MT_ANY_EP, MT_ANY, MT_ANY);
 }
 
-/* The app's message in a conversation that the bridge began. */
-static void answer_news(uint8_t op, const uint8_t *p, size_t n) {
+/* The app's message in a conversation that the bridge began. Some apps put node numbers in the
+ * head: the first byte of the message says which. */
+static uint8_t names;
+static void    answer_news(uint8_t op, const uint8_t *p, size_t n) {
     uint8_t m[100], no[13] = {0};
-    memset(m, 0, 8);
+    size_t  head = 8u + ((names & 4u) != 0u ? 8u : 0u) + ((names & 1u) != 0u ? 8u : 0u);
+    memset(m, 0x5A, head);
+    m[0] = names;
     put_le(m + 1, app.peer_session, 2);
+    m[3] = 0;
     put_le(m + 4, app.ctr, 4);
-    m[8] = op == MT_OP_ACK ? 2 : 6;
-    m[9] = op;
-    put_le(m + 10, news.exch, 2);
-    put_le(m + 12, op == MT_OP_ACK ? 0 : 1, 2);
-    put_le(m + 14, news.ctr, 4);
-    memcpy(m + 18, p, n);
+    uint8_t *b = m + head;
+    b[0]       = op == MT_OP_ACK ? 2 : 6;
+    b[1]       = op;
+    put_le(b + 2, news.exch, 2);
+    put_le(b + 4, op == MT_OP_ACK ? 0 : 1, 2);
+    put_le(b + 6, news.ctr, 4);
+    memcpy(b + 10, p, n);
     put_le(no + 1, app.ctr++, 4);
     put_le(no + 5, app.node, 8);
-    CHECK(mt_seal(app.to, no, m, 8, m + 8, 10u + n));
+    CHECK(mt_seal(app.to, no, m, head, b, 10u + n));
     news.n = 0;
     if (answer_late) {
         answer_late     = false;
         uint8_t mine[2] = {m[1], m[2]};
         keep_busy();
         m[1] ^= 0x55;
-        CHECK(!matter_receive(&us, m, 18u + n + MT_TAG)); /* of no connection */
+        CHECK(!matter_receive(&us, m, head + 10u + n + MT_TAG)); /* of no connection */
         memcpy(m + 1, mine, 2);
-        CHECK(matter_receive(&us, m, 18u + n + MT_TAG));
-        /* There are two places. */
-        CHECK(matter_receive(&us, m, 18u + n + MT_TAG));
-        CHECK(!matter_receive(&us, m, 18u + n + MT_TAG));
+        CHECK(matter_receive(&us, m, head + 10u + n + MT_TAG));
+        /* There are two places. An acknowledgement alone counts at once and needs none. */
+        CHECK(matter_receive(&us, m, head + 10u + n + MT_TAG));
+        CHECK_EQ(matter_receive(&us, m, head + 10u + n + MT_TAG), op == MT_OP_ACK);
+        CHECK(op != MT_OP_ACK || !mt_exch_ours_is_open());
     } else {
-        (void)matter_receive(&us, m, 18u + n + MT_TAG);
+        (void)matter_receive(&us, m, head + 10u + n + MT_TAG);
     }
     settle();
 }
@@ -1389,6 +1421,8 @@ static void test_lossy(void) {
 #define TARGET     0x12u
 #define MODE       0x1Cu
 #define PRESET     0x4Eu
+#define ACTIVE     0x4Fu
+#define WEEK       0x51u
 
 static const struct bridge_zone *zone(uint8_t n) {
     static const struct bridge_zone none;
@@ -1429,7 +1463,7 @@ static void test_rooms(void) {
     CHECK_EQ(is_now(2, THERMOSTAT, 4), 2500);
     CHECK_EQ(is_now(2, THERMOSTAT, MODE), 4);
     CHECK_EQ(is_now(2, THERMOSTAT, 0x29), 0);
-    CHECK_EQ(is_now(2, THERMOSTAT, 0xFFFC), 0x101);
+    CHECK_EQ(is_now(2, THERMOSTAT, 0xFFFC), 0x181);
     CHECK(strcmp(fact(2, THERMOSTAT, PRESET)->text, "schedule") == 0);
     CHECK_EQ(fact(2, THERMOSTAT, 0x50)->items, 1);
     /* No device has measured anything in the other, and it has no schedule. */
@@ -1546,6 +1580,17 @@ static void test_setting(void) {
     CHECK(zone(1)->follows);
 }
 
+/* Reports until one has this: what changes together may come in two. */
+static void hear_of(uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
+    for (unsigned i = 0; i < 4u; i++) {
+        CHECK(hear(3000) > 0);
+        if (fact(endpoint, cluster, attribute) != NULL) {
+            return;
+        }
+    }
+    CHECK(!"it is told");
+}
+
 /* The app is told of what changes, and of nothing else. */
 static void test_told(void) {
     uint32_t id = subscribe(60);
@@ -1562,22 +1607,19 @@ static void test_told(void) {
     CHECK_EQ(hear(1000), 2);
     CHECK(is_now(2, 0x405, 0) == 5000 && is_now(3, THERMOSTAT, 0x29) == 1);
     CHECK(home_do("target 1 2200")); /* at the device: the schedule is left */
-    CHECK_EQ(hear(1000), 3);
+    CHECK_EQ(hear(1000), 4);
     CHECK(is_now(2, THERMOSTAT, TARGET) == 2200 && is_now(2, THERMOSTAT, PRESET) == -1
-          && is_now(2, THERMOSTAT, MODE) == 4);
+          && is_now(2, THERMOSTAT, ACTIVE) == -1 && is_now(2, THERMOSTAT, MODE) == 4);
     /* A schedule that comes and goes; it is looked at each second. */
     CHECK(home_do("plan 2 1700"));
-    CHECK(hear(3000) > 0);
-    if (fact(3, THERMOSTAT, 0x50) == NULL) {
-        CHECK(hear(3000) > 0);
-    }
+    hear_of(3, THERMOSTAT, 0x50);
     CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 1);
+    CHECK_EQ(fact(3, THERMOSTAT, WEEK)->items, 1);
     CHECK(home_do("plan 2 0"));
-    CHECK(hear(3000) > 0);
-    if (fact(3, THERMOSTAT, 0x50) == NULL) {
-        CHECK(hear(3000) > 0);
-    }
+    hear_of(3, THERMOSTAT, 0x50);
     CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 0);
+    CHECK_EQ(fact(3, THERMOSTAT, WEEK)->items, 0);
+    (void)hear(3000);
     /* What this app sets it hears of too. */
     CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 1700), 0);
     CHECK_EQ(hear(1000), 1);
@@ -1597,7 +1639,7 @@ static void test_rooms_change(void) {
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 4);
     CHECK(strcmp(fact(4, ABOUT, 5)->text, "Study") == 0);
     CHECK_EQ(is_now(4, THERMOSTAT, 0), 1800);
-    CHECK_EQ(fact(4, THERMOSTAT, 0xFFFB)->items, 16);
+    CHECK_EQ(fact(4, THERMOSTAT, 0xFFFB)->items, 22);
     CHECK(fact(2, THERMOSTAT, 0) == NULL);
     CHECK(home_do("room 3 Office"));
     CHECK_EQ(hear(1000), 2);
@@ -2158,6 +2200,8 @@ static void test_mdns(void) {
     matter_mdns_receive(&us, ask, sizeof ask);
     settle();
     CHECK(told.n > 100u && told.p[0] == 0u && told.p[1] == 7u && told.p[7] == 5u);
+    CHECK(memmem(told.p, told.n, "\x08SII=1000", 9) != NULL);
+    CHECK(memmem(told.p, told.n, "\x08SAI=1000", 9) != NULL);
     struct matter_addr all = us;
     all.port               = MATTER_PORT_MDNS;
     told.n                 = 0;
@@ -3188,16 +3232,25 @@ static void test_acknowledged_while_busy(void) {
 
     /* The same for a report: the app says once that it has it. */
     CHECK(subscribe(1000) != 0u);
-    CHECK(home_do("temp 1 2110"));
-    answer_late = true;
-    CHECK(hear(3000) > 0);
-    CHECK(!answer_late);
-    CHECK(!mt_exch_ours_is_open());
-    n = news.count;
-    now += 5000;
-    settle();
-    CHECK_EQ(news.count, n);
-    CHECK_EQ(subs_count(), 1);
+    static const uint8_t heads[] = {0, 1, 4, 5};
+    for (unsigned i = 0; i < sizeof heads; i++) {
+        names = heads[i];
+        CHECK(home_do((i & 1u) == 0u ? "temp 1 2110" : "temp 1 2230"));
+        answer_late = true;
+        CHECK(hear(3000) > 0);
+        CHECK(!answer_late);
+        CHECK(!mt_exch_ours_is_open());
+        n = news.count;
+        now += 5000;
+        settle();
+        CHECK_EQ(news.count, n);
+        CHECK_EQ(subs_count(), 1);
+        /* And for a report that only says that the bridge is there. */
+        answer_late = true;
+        CHECK_EQ(hear(1100000), 0);
+        CHECK(was_quiet && !answer_late);
+    }
+    names = 0;
 }
 
 static void test_five(void) {
@@ -3370,6 +3423,7 @@ int MATTER_MAIN(void) {
     test_known();
     test_certificates_broken();
     remember();
+    home_reset();
     matter_init(now);
     /* These take long and need nothing of the others: beside them. */
     pid_t beside = fork();

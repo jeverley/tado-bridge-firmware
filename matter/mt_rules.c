@@ -85,11 +85,11 @@ static enum mt_status rule_add(const struct mt_reader *v) {
     if (mt_list.n == MT_RULES) {
         return MT_S_EXHAUSTED;
     }
-    enum mt_status s = rule_read(v, &mt_list.u.rules[mt_list.n]);
+    enum mt_status s = rule_read(v, &mt_list.rules[mt_list.n]);
     if (s == MT_S_OK) {
         mt_list.n++;
     } else {
-        memset(&mt_list.u.rules[mt_list.n], 0, sizeof mt_list.u.rules[0]);
+        memset(&mt_list.rules[mt_list.n], 0, sizeof mt_list.rules[0]);
     }
     return s;
 }
@@ -113,8 +113,8 @@ enum mt_status mt_rules_write(const struct mt_ask *a, uint16_t id, const struct 
         memset(&mt_list, 0, sizeof mt_list);
         mt_list.exch    = a->exch;
         a->exch->writes = true;
-        memcpy(mt_list.u.rules, mt_rules[a->session->app], sizeof mt_list.u.rules);
-        while (mt_list.n < MT_RULES && mt_list.u.rules[mt_list.n].privilege != 0u) {
+        memcpy(mt_list.rules, mt_rules[a->session->app], sizeof mt_list.rules);
+        while (mt_list.n < MT_RULES && mt_list.rules[mt_list.n].privilege != 0u) {
             mt_list.n++;
         }
     }
@@ -123,7 +123,7 @@ enum mt_status mt_rules_write(const struct mt_ask *a, uint16_t id, const struct 
     } else if (v->type != MT_ARRAY || !mt_enter(v, &r)) {
         s = MT_S_WRONG_TYPE;
     } else {
-        memset(mt_list.u.rules, 0, sizeof mt_list.u.rules);
+        memset(mt_list.rules, 0, sizeof mt_list.rules);
         mt_list.n = 0;
         while (s == MT_S_OK && mt_next(&r)) {
             s = rule_add(&r);
@@ -141,7 +141,7 @@ bool mt_rules_end(struct mt_exch *e) {
     uint8_t app  = mt_sessions[e->session].app;
     bool    good = mt_list.exch == e && !mt_list.wrong && app < MT_APPS;
     if (good) {
-        memcpy(mt_rules[app], mt_list.u.rules, sizeof mt_rules[app]);
+        memcpy(mt_rules[app], mt_list.rules, sizeof mt_rules[app]);
         mt_touch(0, MT_C_RULES);
         mt_keep_app(app);
     }

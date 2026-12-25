@@ -9,7 +9,9 @@ M=$R/vendor/mbedtls
 O=$1
 mkdir -p "$O"
 B=$R/bridge
-HOME_OF_ITS_OWN="node.c home.c $B/model/zone.c $B/model/device.c"
+HOME_OF_ITS_OWN="node.c home.c $B/model/zone.c $B/model/device.c
+    $B/coordinator/schedule.c $B/coordinator/time_zone.c
+    $B/storage/schedule_store.c $B/storage/flash_pair.c $B/storage/flash_wipe.c"
 FRAMEWORK="-DOWNER_ADDS=0 -Wno-unused-function -I.. node.c $B/config/*.[cS] $B/messaging/exchange.c $B/model/device.c $B/model/zone.c $B/model/system.c
     $B/storage/snapshot.c $B/bridge.c $B/status/status_page.c $B/core/coap.c $B/coordinator/schedule.c
     $B/coordinator/time_zone.c $B/storage/flash_pair.c $B/storage/flash_wipe.c $B/storage/schedule_store.c $B/bridge_configure.c

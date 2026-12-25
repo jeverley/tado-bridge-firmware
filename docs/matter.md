@@ -1,15 +1,15 @@
 # Matter
 
-Status: **steps M1 to M5 and the security review (M7) are done, and it still fits.** M6, schedules, is skipped for now. Each room shows as a thermostat that an app can read, watch and set, each device with its readings and battery, and the hot water as a switch. Five apps can do so at the same time, and they stay over a restart. They are added and removed on the config page. All of it runs on a computer only, and nothing was flashed. What the next steps need from the framework is there ("Steps"). With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
+Status: **steps M1 to M7 are done, and it still fits.** M8, the first run on a bridge, waits for the owner. Each room shows as a thermostat that an app can read, watch and set, each device with its readings and battery, and the hot water as a switch. An app can also read, make, change and remove each room's week. Five apps can do so at the same time, and they stay over a restart. They are added and removed on the config page. All of it runs on a computer only, and nothing was flashed. What the next steps need from the framework is there ("Steps"). With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
 
 Tags follow `README.md`, plus **[V build]** for a size read from a linked image and **[V host]** for something run on a computer. Sources outside the repository are listed at the end, with the version read on 24 December 2026, and cited as (S1) and so on.
 
 ## In short
 
-- **It fits the original bridge, by what is measured so far.** With all features added up again and half as much again on what is still an estimate, about 7 KB of fixed memory, 7.5 KB of heap and 67 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
+- **It fits the original bridge, by what is measured so far.** With all features built, about 9 KB of fixed memory, 7.5 KB of heap and 109 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
 - **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its rooms and devices as they come, change and go, and set them, at the speed of the bridge's processor.
 - **Rooms fit Matter well.** Hot water fits as a switch only.
-- **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. Build them last, and keep a Schedule tab on the config page as well.
+- **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the Schedules tab on the config page stays, for homes without Home Assistant and for hot water.
 - **Matter needed three things from the framework,** and it has them now (`local-apps.md`).
 
 ## How the home shows in Matter
@@ -74,6 +74,7 @@ Matter never makes or deletes rooms.
 | Sets a target | `OccupiedHeatingSetpoint` | `BRIDGE_COMMAND_TARGET` |
 | Turns a room off or on | `SystemMode`, off or heat | `BRIDGE_COMMAND_MODE` |
 | Follows the schedule again | The preset "Schedule", or `SetActiveScheduleRequest` | `BRIDGE_COMMAND_RESUME` |
+| Makes, changes or removes a week | An atomic write of `Schedules` | `bridge_schedule_set()` or `bridge_schedule_clear()` |
 | Turns hot water on or off | On/Off | `BRIDGE_COMMAND_HOT_WATER` |
 
 **"Follow the schedule" is a preset.** Home Assistant offers no automatic mode for a thermostat that only heats, and does show presets, with the name the device gives (S1, `climate.py`) **[D]**. So each room has one fixed preset called "Schedule". It is active while the room follows its schedule. After a manual change none is active, and Home Assistant shows "none". Choosing "none" keeps the target as it is now, as a manual change. A room without a schedule has no such preset, and Home Assistant shows only "none".
@@ -193,23 +194,66 @@ Few devices have been tried with it. One public report, on an IKEA TRV, had the 
 
 | Matter | The bridge | Solution |
 | :--- | :--- | :--- |
-| A list of changes, each with its days, time and target | Day programs that cover the week, each starting at midnight | Matter turns one into the other. Midnight gets the last target of the day before |
+| A list of changes, each with its days, time and target | Day programs that cover the week, each starting at midnight | Matter turns one into the other. Midnight gets the last target of the day before. An app is not shown that block, unless the target changes there |
+| A day may have no change, and goes on with the day before (S3) | Every day has a program | The day gets one block, at midnight |
+| Targets in hundredths of a degree | Targets in tenths | Rounded to the nearest tenth |
 | Days start at Sunday | Days start at Monday | Shift the days |
 | Off is a mode on a change | Off is the target 0 | Translate |
 | Several schedules to choose from | One for each room | `NumberOfSchedules` is 1 |
-| Its own limits | 12 blocks a day, 84 a week | Give those as Matter's limits. The added midnight block counts too, so the framework may refuse a very full day |
+| Its own limits | 12 blocks a day, 84 a week | Give those as Matter's limits. The added midnight block counts too, so a day with 12 changes and none at midnight is refused |
 | A change can point to a preset | Targets only | Refuse those |
 | A schedule needs at least one change (S3) | A room may have none | Show an empty list |
 | The active schedule cannot be removed | It can be cleared at any time | Works from Matter after a manual change, and at any time on the config page |
-| Written in one step, with an answer | Saved a moment later, or `BRIDGE_BUSY` | Answer once the framework says it is saved |
+| Written in one step, with an answer | Saved a moment later, or `BRIDGE_BUSY` | Answer once the framework has read the new week back from the flash. If it has another one, the app hears of a failure |
+| Needs no time zone | Refuses a schedule without one | The app gets an error. Set the time zone on the config page first |
 
 Reading back gives the same week, though perhaps with days grouped differently than they were written.
 
+**Set the time zone first,** on the config page under Schedules. Until then the bridge takes no schedule from anyone. The Matter Server app then says "the thermostat ended or refused the edit, try again", as Matter has no words for the real reason.
+
+### How an app changes a week
+
+An app says that it begins, sends the whole week, and commits. The room's old week stays until the commit, and also if anything goes wrong.
+
+```mermaid
+sequenceDiagram
+  participant App
+  participant Matter
+  participant Framework
+  App->>Matter: Begin, for up to 30 seconds
+  App->>Matter: The whole week
+  Note over Matter: Turned into day programs and kept in memory
+  App->>Matter: Commit
+  Matter->>Framework: bridge_schedule_set()
+  Note over Framework: Checks the week, then writes it to the flash
+  Matter->>Framework: bridge_schedule_get(), until it is not busy
+  Matter->>App: Saved, or why not
+  Matter->>App: Every other app is told of the new week
+```
+
+- **One edit at a time in the whole home.** Another app that begins is told "busy". An edit ends after 30 seconds at most, and at once when its connection, its app or its room goes.
+- **An app and the config page at once** give one week or the other, never a mix. The last one to save wins, and the app is told of a failure if the page's week is the one that stayed.
+- **It needs the right to manage** (S3). An app that may only look, or only set a target, cannot change a week.
+- **The schedule that a room follows cannot be removed** by an app, nor replaced by a "new" one. It can be changed. After a manual change it can be removed too.
+- **The flash is protected.** All apps together may save 60 times in a row, and then once every 10 minutes. More than that gets "busy".
+- **A week that cannot be read** from the flash is reported as an error and never as "no schedule".
+
+| What is wrong | What the app is told |
+| :--- | :--- |
+| A preset, a name, cooling, a target out of range, no day or "away", two changes at once | `CONSTRAINT_ERROR` |
+| More than 12 blocks in a day, or a second schedule for the room | `RESOURCE_EXHAUSTED` |
+| Nothing was begun, it took too long, the active schedule would go, or no time zone is set | `INVALID_IN_STATE` |
+| Another app is at it, or there were too many saves | `BUSY` |
+| The schedule's handle is not this room's | `NOT_FOUND` |
+| The flash failed | `FAILURE` |
+
+**Two small differences from the standard (S3).** A room's schedule keeps its handle when it is removed and made again, where the standard wants a new one each time. A room has only one, so nothing can be mixed up, and what an app stored to activate it goes on working. And a removal is answered at once, as `bridge_schedule_clear()` has no later answer. If the flash then fails, every app is told again of the week that is still there.
+
 ### Recommendation
 
-**Build it, as the last step.** It costs about 1 KB of memory and 6 to 8 KB of flash (estimates), and there is one real user of it today. Nothing else depends on it, so it can be dropped without loss if the memory runs short, with the owner's yes.
+**Built, by the owner's decision of 25 December 2026,** before the first run on a bridge. Editing schedules from an app is the main reason to offer Matter as well as HomeKit. It costs 4 KB of flash, and the image even takes a little less memory than before, as a table that was kept for it since M1 got smaller.
 
-**The Schedules tab on the config page is built** (25 December 2026, `schedule-page.md`). It works with any app, needs no Home Assistant, and also covers hot water. So Matter schedules may be worth less than their cost now, and the owner is asked again before M6.
+**The Schedules tab on the config page stays** (`schedule-page.md`). It works with any app, needs no Home Assistant, and also covers hot water, whose schedule Matter has no place for. Both show and change the same week.
 
 ## How it is built
 
@@ -274,7 +318,7 @@ The code must not be in the page's log, and not be sent once the window is close
 
 ## What is measured
 
-What it can do: be found over IPv6, pair five apps with a setup code each, make encrypted connections, let an app set its rules, keep all that over a restart, and remove an app. An app can read and watch each room's temperature, humidity, target, mode, heating and name, and set the target, off or heat, the name and "follow the schedule". It can watch each device's temperature, humidity, battery and whether it is quiet, and watch and switch the hot water. The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
+What it can do: be found over IPv6, pair five apps with a setup code each, make encrypted connections, let an app set its rules, keep all that over a restart, and remove an app. An app can read and watch each room's temperature, humidity, target, mode, heating and name, and set the target, off or heat, the name and "follow the schedule". It can read, make, change and remove the room's week. It can watch each device's temperature, humidity, battery and whether it is quiet, and watch and switch the hot water. The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
 
 ### Does it fit
 
@@ -292,17 +336,16 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | M5, the apps on the config page | -740 | -16 | 0 |
 | M7, the fixes of the security review | -1,416 | -244 | 0 |
 | The framework again: one area for every protocol's data | -764 | +1,632 | 0 |
-| **Free in the image now** | **116,028** | **9,524** | **12,258** |
-| Kept for M6, skipped for now (estimate) | -32,260 | -584 | 0 |
-| Half as much again on that estimate | -16,130 | -292 | 0 |
+| M6, weekly schedules | -3,860 | +104 | 0 |
+| **Free in the image now** | **112,168** | **9,628** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **67,638** | **8,648** | **7,778** |
+| **Left with full features** | **112,168** | **9,628** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 | Option: group messages (estimate) | -10,240 | -1,024 | 0 |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
 
-What is still to come in flash is the estimate made after M1, less only what M2 to M5 really used. They were probably expected to use more than that, so the rest is on the safe side **[I]**. For memory that sum is used up: M4 took 1,400 bytes, as it needed more room than expected for several apps that read at once. So the 584 bytes are what is left of a new estimate of 600 for the place on the config page and the schedules, whose own table is in the image already **[I]**. The framework's own growth since M1 is a line of its own: quiet devices, and the part of the config page for apps. The framework's records for larger data are only in an image that asks for them, as `MATTER=1` does since M4. They count in the line of M4.
+Nothing is an estimate any more but the option at the end. For M6 32,260 bytes of flash and 584 of memory were kept, which was far too much: its table was in the image since M1, and is a little smaller now. The framework's own growth since M1 is a line of its own: quiet devices, and the part of the config page for apps. The framework's records for larger data are only in an image that asks for them, as `MATTER=1` does since M4. They count in the line of M4.
 
 The heap at rest is worked out from the code and not read on a bridge **[I]**. An older bench figure agrees.
 
@@ -316,7 +359,8 @@ The heap at rest is worked out from the code and not read on a bridge **[I]**. A
 | Storage: one record's copy and the request | 480 | 0 |
 | The framework's records | 196 | 0 |
 | 15 subscriptions, 60 each | 900 | 1,440 |
-| Schedules, and a list of rules while it is written | 960 | 970 |
+| A week that is being edited, and one that is being read | 586 | 970 |
+| A list of rules while it is written | 264 | 0 |
 | Five apps, 160 each | 800 | 720 |
 | One pairing or connection being made | 760 | 1,800 |
 | Setup code, undoing a failed pairing, and the like | 550 | 420 |
@@ -338,9 +382,9 @@ It has 6 KB, and HomeKit needed 1 KB more. **Matter needs no more.**
 | :--- | :--- | ---: | ---: |
 | Pairing | The app's certificates are checked | 2,284 | 2,950 |
 | A new connection | The same, for the app's signature | 1,748 | 2,420 |
-| All other messages | | 1,532 or less | 2,200 |
+| All other messages | Reading the weeks of all rooms | 1,644 or less | 2,310 |
 
-The numbers are those of M7, with five apps and restarts. Up to M5 pairing took 2,500. What the page asks for is only noted at that moment, and Matter does it in its own next step. The ones up to M3 were too low, 2,004 for pairing, as the compiler had moved a part of the work into the measuring program, where it was not counted. Matter's part comes from recorded runs, played again on an emulated Cortex-M4 with the bridge's compiler options **[V host]**. The emulated bridge sent the same bytes as the program on the computer. The task's own part is added from the image: 464 bytes of the task, and about 204 for a switch to another task **[I]**. A line for the log takes about 1 KB, but not in those steps. So about 3.1 KB stay free. What the framework itself needs to carry out a change is not in these numbers, as the recorded runs use a pretend home. A change would need about 1 KB more there than here to reach the depth of pairing. The heap's highest use, 3,456 bytes, was measured in the same way.
+The numbers are those of M6, with five apps, 16 rooms and full weeks written and read by all of them. The first two are the same as in M7. Up to M5 pairing took 2,500. What the page asks for is only noted at that moment, and Matter does it in its own next step. The ones up to M3 were too low, 2,004 for pairing, as the compiler had moved a part of the work into the measuring program, where it was not counted. Matter's part comes from recorded runs, played again on an emulated Cortex-M4 with the bridge's compiler options **[V host]**. The emulated bridge sent the same bytes as the program on the computer. The task's own part is added from the image: 464 bytes of the task, and about 204 for a switch to another task **[I]**. A line for the log takes about 1 KB, but not in those steps. So about 3.1 KB stay free. What the framework itself needs to carry out a change is not in these numbers, as the recorded runs use a pretend home. A change would need about 1 KB more there than here to reach the depth of pairing. The heap's highest use, 3,456 bytes, was measured in the same way.
 
 ### How it was tested
 
@@ -354,6 +398,9 @@ The numbers are those of M7, with five apps and restarts. Up to M5 pairing took 
 - **In Home Assistant itself.** What its server had stored was loaded into the Matter integration of Home Assistant 2026.10.4. Each room is a device with a climate entity: off and heat, 5 to 25 °C, humidity, and the preset "Schedule" where the room has a schedule. Each TRV and wall thermostat is a device with its model, serial, temperature, humidity and battery, and the hot water is a switch. A quiet TRV shows as unavailable, and its room, where another device still speaks, does not. The messages that it sends for a target, off and both presets are ones that the tests cover. This was not one live run, as the server and Home Assistant were tried one after the other.
 - **With five apps and restarts (M4).** Four apps of the official controller, each with its own certificates, and Home Assistant's server as the fifth. Each is let in by one that is there already, about 10 seconds each. A change of temperature reaches all five in 1.6 seconds. Four set a target at the same moment, and all see the last one. Each has its own rules, with one to four of them. A second window at the same time is refused, and one app closes another's. The bridge's program was ended twice in the middle of a change of rules. Once the old rules were there and once the new ones, which the app had been told of. All five apps kept their number, and the rooms their endpoints. All were connected and up to date after about a minute, half of which the official controller takes to notice. A new room reached all, two apps were removed, and three were left, also after another restart. This run had 100 ms added to each step.
 - **On the config page, in a browser (M5).** Chromium with the real page, the framework and Matter in one program, and two apps of the official controller. The owner unlocks the page, presses "Add an app", and the code shows after about 2 seconds. An app pairs with that code, names itself with characters that a browser could take for its own, reads a room and sets it. A code that was stopped lets nobody in. A second app pairs, "Remove" asks first and "Cancel" keeps the app, and the app that is removed can set nothing more while the other goes on. The page has five tabs, as before. This run had 350 ms added to each step.
+- **Weekly schedules from the app's own page (M6).** Chromium with the page of Home Assistant's Matter Server app and the config page side by side, over the framework and Matter in one program. Without a time zone the app shows its error and no week is made. With one, the week made in the app is on the config page, and is the active one. A change in the app, with other days and "off", shows on the config page, and a week saved on the config page shows in the app within 0.3 seconds. After a change by hand "Set active" brings the room back to its schedule. Twelve changes a day with none at midnight are refused and the old week stays. "Remove" works after a change by hand only. This run had 350 ms added to each step.
+- **A full home of weeks (M6).** 16 rooms, each with 84 different changes, the most there can be, written by four apps of the official controller. Four that edit at the same moment get one edit at a time. All five apps, Home Assistant's server among them, then read all 16 weeks at once and get every change right. This run had 20 ms added to each step: a step for a week takes up to 0.5 million instructions, which is 5 to 10 ms on the bridge **[I]**. Reading them all took each app 12 to 14 seconds on a slow virtual machine. The first runs failed, and showed the last two faults in the list below. With 100 ms added to each step, far more than the bridge takes, an app could still lose a write; that was before the fixes and is not tried again.
+- **Weeks on every test run,** `tests/host/test_matter_week.c`, over the framework's real schedules on a pretend flash: 400 random weeks from an app and 400 from the config page, both compared minute by minute with a second calculation of what they mean. Also full weeks, weeks that must be refused, steps in the wrong order, no time zone, two apps, the page saving at any moment of a commit, edits that are left, a room deleted at any moment of a commit, a flash that fails or is slow, rights, reports, and a restart. The random messages have edits among them too. The finished code had 60,000 inputs, which wrote about 1,280 weeks that all were ones the framework takes, and 23,000 more from libFuzzer, with no fault **[V host]**.
 - **On every test run,** `tests/host/test_matter.c`: public certificates and values of the SDK, an app that pairs and connects, lost messages, slow and failing storage, wrong codes, pairings that stop in the middle, and 26,000 random or damaged messages from the network. For rooms also every value and change, changes in the middle of a long report, 15 subscriptions, apps that go away, and random messages to the rooms. For devices every reading, a battery that is low by its level or its motor, moving, leaving and coming back, another device in the same place, quiet devices and rooms, the hot water, and a full home. For several apps also five at once with 15 connections that all hear of a change, rules that are right, wrong, too many or cut into several messages, two apps that write rules at once, windows that an app opens and closes, storage that fails, and a restart: at rest, and with the power cut at each write of a pairing, of a change of rules, of a removal and of a new room. For the config page also "Remove" at every point of connecting, of setting a target and of naming, and "Stop" at every point of a pairing: an app that is removed sets nothing more, and a pairing is there whole or not at all.
 
 The tests found these faults, now fixed. Acknowledgements were lost while a long step ran, so that pairing stopped. Home Assistant's root certificate has the number 0, which was refused. An app that went away in the middle of a long read kept its place for good.
@@ -364,6 +411,8 @@ Several apps at once showed more of them:
 - **Two apps could wait for each other.** Both places for messages were waiting for answers that the bridge did not take in, as a third app's command needed one of those places.
 - **A pairing or connection hung for up to a minute** when a message was lost and its repeat came after a later acknowledgement. All other apps waited too. The repeat is taken now, and an app that goes away while it connects holds up others for 20 seconds at most.
 - **A third long read was refused as busy.** There is room for one of each app now.
+- **An app's long message was dropped until the app gave up (found with M6).** The bridge works on one long message at a time, and trusts the app to send others again. The bridge asks for a second between tries, but said so only in its answers over mDNS. An app that connects from what it remembers used 0.3 seconds, and gave up after 2 to 4. The bridge says it in the first answer of each pairing and connection now, so the app goes on for about 7 seconds or more **[I]**.
+- **Home Assistant lost a read while other apps read a lot (found with M6).** The short answers that the bridge keeps while it is busy were only known in one form. Home Assistant's server also puts the numbers of both sides in the head of a message, so its answers were dropped. All forms are kept now.
 
 ### What is left out
 
@@ -384,7 +433,7 @@ Several apps at once showed more of them:
 
 ## Security review
 
-On 25 December 2026 a separate reviewer, who had not written the code, read it and attacked it on a computer. It found nothing that stops the bridge for good, crashes it or gives a key away. What it did find is fixed, and it checked the fixes in three more rounds. R12 was fixed later, in the framework, and that fix was not part of the review.
+On 25 December 2026 a separate reviewer, who had not written the code, read it and attacked it on a computer. It found nothing that stops the bridge for good, crashes it or gives a key away. What it did find is fixed, and it checked the fixes in three more rounds. R12 was fixed later, in the framework. The same reviewer looked at that fix, at its merge and at the weekly schedules (M6) afterwards.
 
 | | What could happen in the home | What the bridge does now |
 | :--- | :--- | :--- |
@@ -401,6 +450,9 @@ On 25 December 2026 a separate reviewer, who had not written the code, read it a
 | R11 | An app that never stopped renaming itself or a room could wear the flash out in days | Each app can make 20 such changes in a row, then one every 10 minutes. Names of rooms and pairings that the owner did not start also have a limit for all apps together: 20, then one an hour |
 | R12 | Going from an image with Matter back to one without left the apps' keys in the flash, also after a factory reset there | A factory reset clears them in every image, and so does a change to HomeKit's image once that update is confirmed (`local-apps.md`, "Resets") |
 
+| W1 | With many rooms and a slow flash, an app that read all weeks at once missed some, without an error and for good | Each room's week has its own time. One that cannot be read is told again 30 seconds later |
+| W2 | An app went on showing a week that it had sent and never saved, if something else about the schedule changed in between | It is told again of the week that there is |
+
 Those rounds found ways around some of the fixes, and mistakes in three of them. They are fixed too, and the table has the result. The random messages found one more fault, a wrong address that was worked out and never used.
 
 **What was checked and is sound.** An app that may only look can change nothing. Each app's own rules hold. The keys are in no log line, not on the page and in no answer: all 221 messages that the bridge sent in a run with two apps were searched for them, 189 of them decrypted first. That the log and the page have none was checked by reading. A reset leaves every sector for apps empty. After a power cut in the middle of one, each app is there whole or not at all, and a second reset finishes it.
@@ -411,6 +463,11 @@ Those rounds found ways around some of the fixes, and mistakes in three of them.
 - The flash is not encrypted. Someone who opens the bridge can read the keys.
 - Someone on the home network who sends many packets a second from several addresses can make a new app wait, 38 seconds at 5 a second and 158 at 20. An app that is connected goes on.
 - An app that manages the bridge can use up the changes that all apps share, or keep "Add an app" busy. The owner can remove it on the page.
+- An app that manages the bridge can also keep other apps from changing weeks, by beginning an edit again and again, or by using up the 60 saves. The config page is not held up.
+- While a week is being saved the other apps wait. With a flash that never answers that is 10 seconds.
+- Saving weeks as often as the limit allows would wear out their place in the flash in about 2 years **[I]**.
+- If the power fails right after an app removed a week, the week can be there again.
+- **Keys of HomeKit from an image of before 25 December 2026** can outlive every factory reset (K1). That image kept them in the framework's own record, and newer ones do not look there. The remedy is in the framework and waits for the owner.
 - 20 wrong codes close the window, so anyone on the home network can close it. The standard asks for this.
 - Whoever listens can send an app's first message again, and the bridge then sends up to 5 messages for that one.
 - A reset that the power cuts short does not go on by itself. Apps that were not erased yet are still on the page, and the button has to be held once more.
@@ -496,11 +553,11 @@ Each step ends with its tests passing and new sizes in this file.
 | M3, **built** | Devices, battery, quiet devices, hot water | The same |
 | M4, **built** | Five apps with their access rules, 15 connections and subscriptions, kept over a restart | Five controllers at once, and a restart in the middle of a write |
 | M5, **built** | "Add an app" and the list of apps on the config page | In a browser on a computer |
-| M6, **skipped for now**, its space is kept | Schedules | From the Matter Server app's page. The translation is also tested with random weeks, both ways |
+| M6, **built and reviewed**, after M7 | Schedules | From the Matter Server app's page. The translation is also tested with random weeks, both ways |
 | M7, **done** | Security review and random bad messages | A separate reviewer, before anything is flashed |
 | M8 | A first run on a bridge | After the safety review, on channel 16 only |
 
-**M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. It passes, and still does after M7.
+**M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. It passes, and still does with everything built.
 
 **What needs no hardware:** all of M1 to M7, as the stack runs on a computer, and the sizes come from linking. **What only a bridge can show:** the radio's timing beside the cryptography, multicast on the real Ethernet chip, and the lowest free heap and stack.
 
@@ -522,12 +579,12 @@ Q1 to Q5 are of 24 December 2026, Q6 to Q8 came after M1.
 | Q1 | Start M1? | Yes, with the network task's stack in the budget and all tables at full size. Then stop and show the numbers |
 | Q2 | Should the framework get A, B and C? | In principle yes. The framework session builds them once M1 has passed |
 | Q3 | Is hot water as a switch enough? | Yes, for now |
-| Q4 | Are Matter schedules built? | Yes, last. The Schedules tab on the config page is built since (25 December 2026), so ask again before M6. Skipped for now (see Q9) |
+| Q4 | Are Matter schedules built? | Yes, last. The Schedules tab on the config page is built since (25 December 2026), and the owner decided again: yes, now, before M8. Editing schedules from an app is the main reason to offer Matter as well as HomeKit |
 | Q5 | Is it fine to leave out group messages? | For now (see Q8) |
 | Q6 | Start M2? | Yes, tested against Home Assistant's Matter server as well as the official controller, with a room made, renamed and removed while the app watches. Then stop and show the result |
 | Q7 | Who builds A, B and C? | The framework session, on `framework-library`, design first. They are not built on `matter` |
 | Q8 | Group messages after M1? | Not for now. They stay in the budget, and the owner decides after M6 |
-| Q9 | M6 or M7 after M5? | M7. M6 is skipped for now and its space stays in the budget (25 December 2026) |
+| Q9 | M6 or M7 after M5? | M7 first. M6 after it and before M8 (25 December 2026) |
 
 ## Sources
 

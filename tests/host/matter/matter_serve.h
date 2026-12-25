@@ -8,6 +8,10 @@ static uint32_t tap_now(void) {
 }
 
 void home_reset(void) {}
+/* config_serve.c runs its own schedules. */
+void home_run(uint32_t now) {
+    (void)now;
+}
 
 static void matter_start(const char *name) {
     tap_open(name);

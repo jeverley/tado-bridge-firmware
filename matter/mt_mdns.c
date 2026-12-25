@@ -390,10 +390,8 @@ static size_t compose(uint8_t *buf, size_t max, unsigned s, uint16_t id, bool by
         text(&r, "DT=14", 0, false);
         text(&r, "PH=33", 0, false);
     }
-    /* A step of P-256 may hold an answer up, so they wait a little longer
-     * before they send again. */
-    text(&r, "SII=1000", 0, false);
-    text(&r, "SAI=1000", 0, false);
+    text(&r, "SII=", MT_RETRY_MS, true);
+    text(&r, "SAI=", MT_RETRY_MS, true);
     text(&r, "T=0", 0, false);
     end(&r);
     uint8_t ip[16];

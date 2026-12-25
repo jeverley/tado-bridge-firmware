@@ -109,7 +109,13 @@ enum { MT_OK = 0, MT_NO_ROOTS = 1, MT_INVALID = 2, MT_CLOSE = 3, MT_BUSY = 4 };
 
 /* mt_msg.c. A message is built in place: begin, write to w, send. NULL if
  * both places for messages are taken: try again later. */
-struct mt_tx      *mt_msg_begin(struct mt_exch *e, struct mt_writer *w);
+struct mt_tx *mt_msg_begin(struct mt_exch *e, struct mt_writer *w);
+/* How long an app waits before it sends again. The bridge works on one long message at a time and
+ * drops others, so the app has to go on for longer than a step of P-256 or a save takes. It is told
+ * by mDNS, and again as it connects: one that connects from what it remembers has not asked mDNS,
+ * and the standard's 300 ms would have it give up within 2 to 4 seconds. */
+#define MT_RETRY_MS 1000u
+void               mt_put_retry(struct mt_writer *w);
 void               mt_msg_send(struct mt_tx *t, uint16_t proto, uint8_t op, size_t n);
 void               mt_msg_cancel(struct mt_tx *t);
 void               mt_msg_ack(struct mt_exch *e); /* now, if one is due */
@@ -340,6 +346,7 @@ extern struct mt_sub mt_subs[MT_SUBS];
 uint8_t              mt_sub_new(uint8_t session, bool keep); /* or MT_NO_SUB */
 void                 mt_sub_drop(uint8_t sub);
 void                 mt_subs_end(uint8_t session);
+void                 mt_week_session_end(uint8_t session); /* mt_week.c: its edit ends too */
 bool                 mt_session_has_sub(uint8_t session);
 bool                 mt_sub_poll(void); /* begins a report that is due */
 uint32_t             mt_sub_next(void);
@@ -369,6 +376,7 @@ enum mt_status {
     MT_S_CONSTRAINT      = 0x87,
     MT_S_NO_WRITE        = 0x88,
     MT_S_EXHAUSTED       = 0x89,
+    MT_S_NOT_FOUND       = 0x8B,
     MT_S_WRONG_TYPE      = 0x8D,
     MT_S_VERSION         = 0x92,
     MT_S_TIMEOUT         = 0x94,
@@ -378,6 +386,7 @@ enum mt_status {
     MT_S_NEED_TIMED      = 0xC6,
     MT_S_TIMED_MISMATCH  = 0xC9,
     MT_S_NEED_FAILSAFE   = 0xCA,
+    MT_S_WRONG_STATE     = 0xCB,
     MT_S_AGAIN           = 0x100, /* not an answer: call again */
     MT_S_END             = 0x101, /* the list has no such item */
     MT_S_OF_CLUSTER      = 0x200  /* and a number that the cluster gives a meaning */
@@ -423,15 +432,16 @@ struct mt_cluster {
     enum mt_status (*write)(const struct mt_ask *a, uint16_t attribute, const struct mt_reader *v);
 };
 /* An attribute is its number and what else there is to know of it: whether it
- * is a list, sent item by item, whether administrators alone read it, who may
- * write it, and by which number above it changes. */
+ * is a list, sent item by item or whole, whether administrators alone read it, who
+ * may write it, and by which number above it changes. */
 #define MT_IS_LIST       0x0100u
 #define MT_IS_ADMIN      0x0200u
+#define MT_IS_WHOLE      0x8000u /* a list that is read as one value */
 #define MT_WRITE(who)    ((uint16_t)(((who) - MT_PROXY_VIEW) << 10)) /* MT_OPERATE and up */
 #define MT_TELLS(what)   ((uint16_t)((what) << 12))
 #define MT_ID(a)         ((uint16_t)((a) & 0xFFu))
-#define MT_WRITTEN_BY(a) ((a) >> 10 & 3u)  /* 0: nobody */
-#define MT_TOLD_BY(a)    ((a) >> 12 & 15u) /* 0: it never changes */
+#define MT_WRITTEN_BY(a) ((a) >> 10 & 3u) /* 0: nobody */
+#define MT_TOLD_BY(a)    ((a) >> 12 & 7u) /* 0: it never changes */
 
 /* mt_rules.c: writing an app's own rules. Nothing changes before the whole list
  * is there, so that no app locks itself out half way. */
@@ -456,19 +466,12 @@ extern const uint16_t mt_dac_n, mt_pai_n, mt_cd_n;
 
 /* mt_tables.c */
 void mt_tables_keep(void);
-/* What an app has sent of a long list, until it is whole. One at a time. */
+/* What an app has sent of its rules, until they are whole. One app at a time. */
 struct mt_list {
     struct mt_exch *exch; /* whose */
     uint8_t         n;
     bool            wrong;
-    union {
-        struct mt_rule rules[MT_RULES];
-        struct {                                /* a room's schedule, step M6 */
-            uint8_t days[7u * (2u + 3u * 12u)]; /* BRIDGE_SCHEDULE_MAX */
-            uint8_t week[7u * (2u + 3u * 12u)]; /* the one there is, to answer from */
-            uint8_t pending[84][5];             /* the changes as Matter has them */
-        } schedule;
-    } u;
+    struct mt_rule  rules[MT_RULES];
 };
 extern struct mt_list mt_list;
 
@@ -491,11 +494,12 @@ enum mt_status mt_keep_result(uint8_t app); /* MT_S_AGAIN: not yet */
 void           mt_keep_forget(uint8_t app);
 bool           mt_keep_is_forgotten(uint8_t app);
 bool           mt_keep_is_stuck(uint8_t app); /* it cannot be erased, so far */
-/* Not too many writes that an app asks for: its own, the names of rooms and hot water by
- * all of them, and pairings that the owner did not open the window for. */
+/* Not too many writes that an app asks for: its own, the names of rooms and hot water and
+ * the schedules by all of them, and pairings that the owner did not open the window for. */
 bool     mt_keep_has_turn(uint8_t app);
 bool     mt_keep_names_have_turn(void);
 bool     mt_keep_pairing_has_turn(void);
+bool     mt_keep_weeks_have_turn(void);
 void     mt_keep_new(uint8_t app);
 void     mt_keep_table(void);
 bool     mt_keep_poll(bool answered);

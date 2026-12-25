@@ -4,10 +4,6 @@
 
 #include <string.h>
 
-static const struct bridge_zone *room_of(const struct mt_ask *a) {
-    return bridge_zone_slot_get(a->spot - MT_ROOMS_AT);
-}
-
 static enum mt_status sent(bool ok) {
     return ok ? MT_S_OK : MT_S_FAILURE;
 }
@@ -16,8 +12,7 @@ static enum mt_status sent(bool ok) {
  * is shown as the least that can be set. */
 int16_t mt_planned(const struct bridge_zone *z) {
     struct bridge_schedule_now s;
-    bool                       until_changed;
-    if (bridge_schedule_until_changed_get(z->zone, &until_changed) == BRIDGE_NO_SCHEDULE) {
+    if (!mt_week_is_there(z)) {
         return MT_NO_PLAN;
     }
     if (bridge_schedule_now_get(z->zone, &s) != BRIDGE_OK || (s.on && !s.c100_known)) {
@@ -29,6 +24,7 @@ int16_t mt_planned(const struct bridge_zone *z) {
 /* --- Thermostat --------------------------------------------------------------- */
 #define HAS_HEAT 0x001u
 #define HAS_PLAN 0x100u /* "presets": what an app offers next to a target */
+#define HAS_WEEK 0x080u
 #define OFF      0u
 #define HEAT     4u
 /* The one preset, which is to follow the schedule. */
@@ -44,10 +40,26 @@ static const uint16_t thermostat_a[] = {0 | MT_TELLS(MT_C_TEMP),
                                         0x1C | MT_WRITE(MT_MANAGE) | MT_TELLS(MT_C_MODE),
                                         0x29 | MT_TELLS(MT_C_HEATING),
                                         0x48 | MT_IS_LIST,
+                                        0x49 | MT_IS_LIST,
                                         0x4A,
+                                        0x4B,
+                                        0x4C,
+                                        0x4D,
                                         0x4E | MT_TELLS(MT_C_MODE),
-                                        0x50 | MT_IS_LIST | MT_TELLS(MT_C_PLAN)};
-static const uint8_t  thermostat_c[] = {0, 6};
+                                        0x4F | MT_TELLS(MT_C_MODE),
+                                        0x50 | MT_IS_LIST | MT_TELLS(MT_C_PLAN),
+                                        0x51 | MT_IS_WHOLE | MT_WRITE(MT_MANAGE)
+                                            | MT_TELLS(MT_C_PLAN)};
+static const uint8_t  thermostat_c[] = {0, 5, 6, MT_ATOMIC}, thermostat_r[] = {0xFD};
+
+unsigned mt_thermostat_place(uint16_t attribute) {
+    for (unsigned i = 0; i < MT_N(thermostat_a); i++) {
+        if (MT_ID(thermostat_a[i]) == attribute) {
+            return i;
+        }
+    }
+    return 32u;
+}
 
 static int16_t target_of(const struct bridge_zone *z) {
     return z->target_c100 < BRIDGE_TARGET_C100_MIN   ? BRIDGE_TARGET_C100_MIN
@@ -56,7 +68,7 @@ static int16_t target_of(const struct bridge_zone *z) {
 }
 
 static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    const struct bridge_zone *z = room_of(a);
+    const struct bridge_zone *z = mt_room_at(a->spot);
     struct mt_writer         *w = a->w;
     switch (id) {
         case 0:
@@ -104,7 +116,9 @@ static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, u
                 mt_put_null(w, tag);
             }
             break;
-        default: { /* 0x50; none in a room that has no schedule */
+        default: /* the schedule's */
+            return mt_week(a, id, tag, i);
+        case 0x50: { /* none in a room that has no schedule */
             int16_t plan = mt_plans[a->spot - MT_ROOMS_AT];
             if (i != 0u || plan == MT_NO_PLAN) {
                 return MT_S_END;
@@ -124,7 +138,10 @@ static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, u
 
 static enum mt_status
 thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v) {
-    const struct bridge_zone *z = room_of(a);
+    const struct bridge_zone *z = mt_room_at(a->spot);
+    if (id == 0x51u) {
+        return mt_week_write(a, v);
+    }
     if (id == 0x12u) {
         if (v->type != MT_INT) {
             return MT_S_WRONG_TYPE;
@@ -150,8 +167,11 @@ thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v)
 }
 
 static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
-    const struct bridge_zone *z = room_of(&c->ask);
+    const struct bridge_zone *z = mt_room_at(c->ask.spot);
     struct mt_reader          r;
+    if (command == 5u || command == MT_ATOMIC) {
+        return mt_week_do(c, command);
+    }
     if (command == 0u) { /* warmer or colder, by tenths */
         if (!mt_field(c, 0, &r) || !mt_is_uint(&r, 2) || r.value == 1u) {
             return MT_S_INVALID_COMMAND; /* 1 is to cool */
@@ -189,15 +209,15 @@ const struct mt_cluster mt_room[] = {
     MT_HOME_FIRST,
     MT_ABOUT(about_a, mt_about_write),
     {0x0201,
-     HAS_HEAT | HAS_PLAN,
+     HAS_HEAT | HAS_PLAN | HAS_WEEK,
      7,
      MT_OPERATE,
      thermostat_a,
      thermostat_c,
-     NULL,
+     thermostat_r,
      MT_N(thermostat_a),
      sizeof thermostat_c,
-     0,
+     sizeof thermostat_r,
      thermostat,
      thermostat_do,
      thermostat_write},

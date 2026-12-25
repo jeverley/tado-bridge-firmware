@@ -24,5 +24,6 @@ objdump -h "$O/stack.O" | awk '
 # shellcheck disable=SC2046
 objcopy $(cat "$O/sections") "$O/stack.O"
 clang "${flags[@]}" -fsanitize=fuzzer -DLIBFUZZER test_matter_random.c matter/home.c \
-    ../../bridge/model/{zone,device}.c "$O/stack.O" \
+    ../../bridge/model/{zone,device}.c ../../bridge/coordinator/{schedule,time_zone}.c \
+    ../../bridge/storage/{schedule_store,flash_pair,flash_wipe}.c "$O/stack.O" \
     $(ls ../../build/host-tests-psa/matter/*.o | grep -v stack.o) -o "$O/fuzz"

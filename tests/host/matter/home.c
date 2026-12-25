@@ -1,17 +1,21 @@
 #include "home.h"
 
+#include "board_interface.h"
 #include "bridge_apps.h"
 #include "bridge_internal.h"
+#include "coordinator/schedule.h"
+#include "messaging/exchange.h"
 #include "model/device.h"
 #include "model/device_slot.h"
 #include "model/zone.h"
+#include "storage/kvs.h"
+#include "storage/schedule_store.h"
 
 #include <stdlib.h>
 #include <string.h>
 
 bool            home_refuse, home_unknown;
 unsigned        home_sent;
-static int16_t  plans[BRIDGE_ZONE_NUMBER_MAX + 1u];
 static bool     present[BRIDGE_DEVICES_MAX];
 static uint8_t  serials[BRIDGE_DEVICES_MAX][8];
 static char     water_name[BRIDGE_ZONE_NAME_MAX] = "Hot water";
@@ -36,28 +40,184 @@ bool bridge_device_is_present(uint8_t dev) {
     return dev < BRIDGE_DEVICES_MAX && present[dev] && !home_unknown;
 }
 
-bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
-    (void)value;
-    if (home_refuse || (what == BRIDGE_COMMAND_RESUME && plans[zone] == 0)) {
-        return false;
+/* --- The schedules: the framework's own, on a flash of this file's --------------- */
+/* What each room's owner holds under a manual change, as exchange.h has it. */
+static struct exchange_program held[BRIDGE_ZONE_NUMBER_MAX + 1u];
+bool                           home_flash_broken;
+unsigned                       home_flash_slow, home_flash_jobs;
+static unsigned                waited;
+static uint32_t                now_ms;
+
+/* Only the first bytes of a unit are ever used. */
+#define KEPT 320u
+static uint8_t flash[BOARD_SCHEDULES_UNITS][KEPT];
+void           board_flash_open(enum board_area a) {
+    (void)a;
+}
+void board_flash_close(enum board_area a) {
+    (void)a;
+}
+bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n) {
+    (void)a;
+    for (size_t i = 0; i < n; i++) {
+        uint32_t at = off % BOARD_FLASH_UNIT + (uint32_t)i;
+        dst[i]      = at < KEPT ? flash[off / BOARD_FLASH_UNIT][at] : 0xFFu;
     }
-    home_sent++;
-    if (what == BRIDGE_COMMAND_RESUME) {
-        (void)zone_mode_set(zone, true);
-        (void)zone_target_set(zone, plans[zone]);
+    return !home_flash_broken;
+}
+bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, size_t n) {
+    (void)a;
+    for (size_t i = 0; i < n && !home_flash_broken; i++) {
+        uint32_t at = off % BOARD_FLASH_UNIT + (uint32_t)i;
+        if (at < KEPT) {
+            flash[off / BOARD_FLASH_UNIT][at] &= src[i];
+        }
+    }
+    return !home_flash_broken;
+}
+bool board_flash_erase(enum board_area a, unsigned unit) {
+    (void)a;
+    if (!home_flash_broken) {
+        memset(flash[unit], 0xFF, KEPT);
+    }
+    return !home_flash_broken;
+}
+
+/* The time zone alone. */
+static char zone_rule[BRIDGE_TIME_ZONE_MAX];
+bool bridge_kvs_get(uint8_t domain, uint8_t key, void *out, size_t cap, size_t *n, bool *found) {
+    (void)domain;
+    (void)key;
+    *n     = strlen(zone_rule);
+    *found = *n != 0u && *n <= cap;
+    memcpy(out, zone_rule, *found ? *n : 0u);
+    return true;
+}
+bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *value, size_t n, uint32_t now) {
+    (void)domain;
+    (void)key;
+    (void)now;
+    memset(zone_rule, 0, sizeof zone_rule);
+    memcpy(zone_rule, value, n);
+    return true;
+}
+
+bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
+    *p = held[zone];
+    return zone != 0u && bridge_zone_get(zone) != NULL && !home_unknown;
+}
+
+static bool program_set(uint8_t zone, bool on, int16_t c100, bool resume) {
+    struct exchange_program *p = &held[zone];
+    p->on                      = on;
+    p->c100_known              = true;
+    p->c100                    = c100;
+    p->manual                  = p->manual && !resume;
+    if (!p->manual) {
+        (void)zone_mode_set(zone, on);
+        if (on) {
+            (void)zone_target_set(zone, c100);
+        }
         (void)zone_follows_set(zone, true);
     }
     return true;
 }
-
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
-    *on = false;
-    return plans[zone] == 0 ? BRIDGE_NO_SCHEDULE : BRIDGE_OK;
+bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+    return !home_refuse && program_set(zone, on, c100, resume);
 }
 
+bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
+    (void)value;
+    if (home_refuse
+        || (what == BRIDGE_COMMAND_RESUME && schedule_resume(zone, now_ms) != SCHEDULE_OK)) {
+        return false;
+    }
+    home_sent++;
+    if (what == BRIDGE_COMMAND_TARGET || what == BRIDGE_COMMAND_MODE) {
+        held[zone].manual = true;
+        held[zone].changes++;
+    }
+    return true;
+}
+
+/* As bridge_configure.c, which has the rest of the setting up with it. */
+static enum bridge_rc rc_of(enum schedule_rc rc) {
+    static const enum bridge_rc is[] = {
+        [SCHEDULE_OK]           = BRIDGE_OK,
+        [SCHEDULE_NO_ZONE]      = BRIDGE_NO_ZONE,
+        [SCHEDULE_NO_SCHEDULE]  = BRIDGE_NO_SCHEDULE,
+        [SCHEDULE_INVALID]      = BRIDGE_INVALID,
+        [SCHEDULE_NO_TIME_ZONE] = BRIDGE_NO_TIME_ZONE,
+        [SCHEDULE_BUSY]         = BRIDGE_BUSY,
+        [SCHEDULE_NOT_KEPT]     = BRIDGE_NOT_KEPT,
+        [SCHEDULE_NOT_SENT]     = BRIDGE_BUSY,
+    };
+    return is[rc];
+}
+enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *schedule, size_t n) {
+    return rc_of(schedule_set(zone, schedule, n));
+}
+enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
+    return rc_of(schedule_get(zone, out, n));
+}
+enum bridge_rc bridge_schedule_clear(uint8_t zone) {
+    return rc_of(schedule_clear(zone));
+}
+enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
+    return rc_of(schedule_until_changed_get(zone, on));
+}
+unsigned bridge_schedule_count_get(void) {
+    return schedule_counts().schedules;
+}
+bool bridge_schedule_changes_take(uint8_t zone) {
+    return schedule_changes_take(zone);
+}
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
-    *s = (struct bridge_schedule_now){.on = true, .c100_known = true, .c100 = plans[zone]};
+    const struct exchange_program *p = &held[zone];
+    *s                               = (struct bridge_schedule_now){
+        .on = p->on, .c100_known = p->c100_known, .c100 = p->c100, .manual = p->manual};
     return BRIDGE_OK;
+}
+
+#define NOON 1767787200u /* a Wednesday, 7 January 2026 */
+void home_run(uint32_t now) {
+    uint32_t utc = NOON + now / 1000u;
+    now_ms       = now;
+    schedule_poll(now, &utc);
+    if (schedule_store_is_due() && waited++ >= home_flash_slow) {
+        waited = 0;
+        home_flash_jobs++;
+        (void)schedule_store_run();
+    }
+}
+
+/* Until the flash has nothing to do. */
+static void home_wait(void) {
+    unsigned slow   = home_flash_slow;
+    home_flash_slow = 0;
+    for (unsigned i = 0; i < 4u * BOARD_SCHEDULES_UNITS; i++) {
+        home_run(now_ms);
+    }
+    home_flash_slow = slow;
+}
+
+/* The same target all week, which the room follows; 0 for no schedule. */
+static bool plan(uint8_t zone, int16_t c100) {
+    uint8_t week[5] = {0x7F, 1};
+    if (bridge_zone_get(zone) == NULL) {
+        return false;
+    }
+    home_wait(); /* for what is being written, or the start */
+    if (c100 == 0) {
+        (void)schedule_clear(zone);
+        home_wait();
+        return zone_follows_set(zone, false);
+    }
+    bridge_schedule_block_put(week + 2, 0, (unsigned)c100 / 10u);
+    held[zone].manual = false;
+    bool ok           = schedule_set(zone, week, sizeof week) == SCHEDULE_OK;
+    home_wait();
+    return ok && program_set(zone, true, c100, true);
 }
 
 enum bridge_rc bridge_zones_check(void) {
@@ -91,7 +251,6 @@ enum bridge_rc bridge_hot_water_name_set(const char *name) {
 void home_reset(void) {
     zone_reset();
     device_reset();
-    memset(plans, 0, sizeof plans);
     memset(present, 0, sizeof present);
     memset(serials, 0, sizeof serials);
     strcpy(water_name, "Hot water");
@@ -99,6 +258,14 @@ void home_reset(void) {
     seconds     = 0;
     home_refuse = home_unknown = false;
     home_sent                  = 0;
+    memset(held, 0, sizeof held);
+    memset(flash, 0xFF, sizeof flash);
+    home_flash_broken = false;
+    home_flash_slow = home_flash_jobs = waited = 0;
+    now_ms                                     = 0;
+    strcpy(zone_rule, "GMT0BST,M3.5.0/1,M10.5.0");
+    schedule_store_boot(true);
+    schedule_boot();
 }
 
 static bool is(const char **line, const char *word) {
@@ -165,6 +332,15 @@ static bool do_line(const char *line) {
         zone_hot_water_add();
         return (on || strcmp(line, "off") == 0) && zone_hot_water_set(on);
     }
+    if (is(&line, "clock")) { /* without a time zone no schedule can be set */
+        memset(zone_rule, 0, sizeof zone_rule);
+        if (strcmp(line, "none") != 0) {
+            strcpy(zone_rule, "GMT0BST,M3.5.0/1,M10.5.0");
+        }
+        schedule_boot();
+        home_wait();
+        return true;
+    }
     unsigned k = 0;
     while (k < WORDS && !is(&line, words[k])) {
         k++;
@@ -193,8 +369,9 @@ static bool do_line(const char *line) {
                     (void)leave(i);
                 }
             }
+            (void)schedule_clear(z);
             zone_remove(z);
-            plans[z] = 0;
+            memset(&held[z], 0, sizeof held[z]);
             return true;
         case 2:
             return leave(z);
@@ -205,11 +382,11 @@ static bool do_line(const char *line) {
         case 5:
             return device_demand_set(z, (uint8_t)v);
         case 6:
+            held[z].manual = true;
+            held[z].changes++;
             return zone_target_set(z, v) && zone_follows_set(z, false);
         case 7:
-            plans[z] = v;
-            return v == 0 ? zone_follows_set(z, false)
-                          : zone_target_set(z, v) && zone_follows_set(z, true);
+            return plan(z, v);
         case 8:
             return put(z, (uint8_t)v, BRIDGE_KIND_VALVE);
         case 9:
