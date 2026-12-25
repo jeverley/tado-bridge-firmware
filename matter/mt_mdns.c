@@ -340,7 +340,7 @@ static size_t compose(uint8_t *buf, size_t max, unsigned s, uint16_t id, bool by
     begin(&r, &me, T_TXT, true, more);
     if (s == 0u) {
         text(&r, "D=", mt_window_discriminator, true);
-        text(&r, "CM=1", 0, false);
+        text(&r, "CM=", mt_window_index() == 0u ? 1u : 2u, true);
         text(&r, "VP=65521+", MT_PRODUCT, true);
         text(&r, "DT=14", 0, false);
         text(&r, "PH=33", 0, false);
@@ -396,6 +396,9 @@ void matter_address_changed(void) {
 }
 
 void mt_mdns_goodbye(uint64_t node, const uint8_t compressed[8]) {
+    if (gone) { /* another one that left just before */
+        (void)mt_mdns_poll();
+    }
     gone_node = node;
     memcpy(gone_app, compressed, 8);
     gone = true;

@@ -50,8 +50,13 @@ int main(int argc, char **argv) {
         return 2;
     }
     to = getenv("REPLAY_OUT") != NULL ? fopen(getenv("REPLAY_OUT"), "wb") : NULL;
+    uint32_t len;
+    size_t   room;
+    void    *all = node_storage(&room);
+    if (fread(&len, 4, 1, f) != 1 || len > room || fread(all, 1, len, f) != len) {
+        return 2;
+    }
     node_init(t, seed);
-    node_pair(t);
     static uint8_t frame[2048];
     uint16_t       n;
     unsigned       steps = 0;

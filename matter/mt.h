@@ -12,11 +12,11 @@
 
 /* The standard's least: five apps, each with three connections and three
  * subscriptions, and one more connection for pairing. */
-#define MT_APPS      5u
+#define MT_APPS      MATTER_APPS
 #define MT_SESSIONS  (3u * MT_APPS + 1u)
 #define MT_SUBS      (3u * MT_APPS)
 #define MT_EXCHANGES 8u
-#define MT_READS     2u
+#define MT_READS     (MT_APPS + 1u) /* one of each app, and a report */
 #define MT_TX        2u
 #define MT_PATHS     9u /* in one read, the standard's least */
 
@@ -55,8 +55,10 @@ struct mt_exch {
     uint16_t id;
     uint8_t  session; /* MT_NO_SESSION: not encrypted, one that pairs or connects */
     bool     used, ack_due, closing;
-    bool     ours; /* the bridge began it, to report a change */
-    uint8_t  read; /* its place in mt_reads[], or MT_NO_READ */
+    bool     ours;          /* the bridge began it, to report a change */
+    uint8_t  read;          /* its place in mt_reads[], or MT_NO_READ */
+    bool     timed, writes; /* a command has to come by `until`; it writes rules */
+    uint32_t until;
 };
 #define MT_NO_SESSION 0xFFu
 #define MT_NO_READ    0xFFu
@@ -116,7 +118,7 @@ void               mt_exch_free(struct mt_exch *e);
 struct mt_exch    *mt_exch_begin(uint8_t session); /* one of ours; NULL: no room */
 bool               mt_exch_ours_is_open(void);
 bool               mt_status_report(struct mt_exch *e, uint16_t code);
-struct mt_session *mt_session_new(void);
+struct mt_session *mt_session_new(uint8_t app);
 void               mt_session_keys(struct mt_session *s, const uint8_t keys[3 * MT_KEY]);
 void               mt_session_free(struct mt_session *s);
 void               mt_sessions_close(uint8_t app, const struct mt_session *but);
@@ -160,6 +162,21 @@ void            mt_window_poll(void);
 uint32_t        mt_window_next(void);
 extern uint16_t mt_window_discriminator;
 
+/* A window that an app opens for another one: the secrets are made from a code
+ * that only the app knows. False if one is open or an app is pairing. */
+struct mt_window {
+    const uint8_t *verifier; /* MT_PRIV + MT_POINT */
+    const uint8_t *salt;
+    size_t         salt_n;
+    uint32_t       rounds;
+    uint16_t       seconds, discriminator;
+    uint8_t        index; /* the app's */
+};
+#define MT_SALT_MAX 32u
+bool mt_window_open_for(const struct mt_window *w);
+/* The app that opened the window that is open now, 0 if none did. */
+uint8_t mt_window_index(void);
+
 /* --- Apps ------------------------------------------------------------------ */
 struct mt_app {
     uint64_t fabric, node;
@@ -194,12 +211,14 @@ extern struct mt_rule mt_rules[MT_APPS][MT_RULES];
 /* mt_app.c */
 struct mt_app *mt_app_by_index(uint8_t index);
 /* The app whose root and numbers Sigma1 means, or MT_NO_APP. */
-uint8_t mt_app_find(const uint8_t destination[MT_HASH], const uint8_t random[32]);
-bool    mt_may(const struct mt_session *s, uint16_t endpoint, uint32_t cluster, uint8_t privilege);
-void    mt_app_remove(uint8_t app);
-void    mt_app_remove_soon(uint8_t app);
-bool    mt_app_poll(void); /* finishes removing it from storage */
-bool    mt_app_is_forgotten(uint8_t app);
+uint8_t  mt_app_find(const uint8_t destination[MT_HASH], const uint8_t random[32]);
+bool     mt_may(const struct mt_session *s, uint16_t endpoint, uint32_t cluster, uint8_t privilege);
+void     mt_app_remove(uint8_t app);
+void     mt_app_remove_soon(uint8_t app);
+bool     mt_app_is_leaving(uint8_t app);
+bool     mt_app_poll(void); /* removes those that leave, once they have their answer */
+uint32_t mt_app_next(void);
+void     mt_app_derive(struct mt_app *a); /* what follows from its root and keys */
 
 /* What is kept of the bridge's certificates for an app: two sizes, the key, the
  * node's certificate and the one between, if there is one. */
@@ -243,17 +262,17 @@ struct mt_place {
 };
 #define MT_SHOWN 0x8000u
 extern struct mt_place mt_places[MT_PLACES];
-extern uint16_t        mt_next_endpoint;
 
 /* mt_home.c */
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
 uint8_t                  mt_spot_of(uint16_t endpoint); /* or MT_NO_SPOT */
 const struct mt_cluster *mt_clusters_at(unsigned spot, unsigned *n);
+bool                     mt_home_is_ready(void);
 void                     mt_home_poll(void); /* takes what changed from the framework */
 
 /* What can change at a spot. Attributes that change together share a number,
  * and MT_C_NEW is all of them. The numbers of the bridge itself come first. */
-enum { MT_C_RULES = 1, MT_C_APPS, MT_C_PARTS, MT_C_GENERAL, MT_C_NETWORK };
+enum { MT_C_RULES = 1, MT_C_APPS, MT_C_PARTS, MT_C_GENERAL, MT_C_NETWORK, MT_C_WINDOW };
 enum {
     MT_C_ABOUT = 1, /* its name, and whether it can be reached */
     MT_C_TEMP,
@@ -281,6 +300,7 @@ uint32_t        mt_version(unsigned spot); /* of its data, as an app sees it */
 struct mt_path {
     uint32_t cluster, attribute; /* MT_ANY: all */
     uint16_t endpoint;           /* MT_ANY_EP: all */
+    bool     append;             /* writing: one more item for a list */
 };
 #define MT_ANY    0xFFFFFFFFu
 #define MT_ANY_EP 0xFFFFu
@@ -333,12 +353,16 @@ enum mt_status {
     MT_S_EXHAUSTED       = 0x89,
     MT_S_WRONG_TYPE      = 0x8D,
     MT_S_VERSION         = 0x92,
+    MT_S_TIMEOUT         = 0x94,
     MT_S_BUSY            = 0x9C,
     MT_S_NO_CLUSTER      = 0xC3,
     MT_S_PATHS           = 0xC8,
+    MT_S_NEED_TIMED      = 0xC6,
+    MT_S_TIMED_MISMATCH  = 0xC9,
     MT_S_NEED_FAILSAFE   = 0xCA,
     MT_S_AGAIN           = 0x100, /* not an answer: call again */
-    MT_S_END             = 0x101  /* the list has no such item */
+    MT_S_END             = 0x101, /* the list has no such item */
+    MT_S_OF_CLUSTER      = 0x200  /* and a number that the cluster gives a meaning */
 };
 
 bool mt_im_message(void);
@@ -355,12 +379,15 @@ struct mt_ask {
     uint8_t                  spot;
     struct mt_writer        *w;
     bool                     own_only;
+    bool                     append; /* writing: one more item for the list */
+    struct mt_exch          *exch;   /* writing: the conversation */
 };
 /* A command: its fields to read, and w for the fields of the answer. */
 struct mt_command {
     struct mt_ask    ask;
     struct mt_reader fields;
     uint32_t         answer; /* the command that answers, or MT_ANY for a status alone */
+    bool             timed;  /* it had to come in time, and did */
 };
 /* A field of it, by its tag. */
 bool mt_field(const struct mt_command *c, int tag, struct mt_reader *r);
@@ -388,6 +415,12 @@ struct mt_cluster {
 #define MT_WRITTEN_BY(a) ((a) >> 10 & 3u)  /* 0: nobody */
 #define MT_TOLD_BY(a)    ((a) >> 12 & 15u) /* 0: it never changes */
 
+/* mt_rules.c: writing an app's own rules. Nothing changes before the whole list
+ * is there, so that no app locks itself out half way. */
+enum mt_status mt_rules_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
+/* The list that this conversation wrote is whole. True if it is in force now. */
+bool mt_rules_end(struct mt_exch *e);
+
 /* mt_root.c: the clusters of the bridge itself and of the aggregator. */
 extern const struct mt_cluster mt_root[], mt_aggregator[];
 extern const uint8_t           mt_root_n, mt_aggregator_n;
@@ -403,7 +436,49 @@ void mt_unique(char text[17], uint16_t endpoint);
 extern const uint8_t  mt_dac[], mt_pai[], mt_cd[], mt_dac_key[MT_PRIV];
 extern const uint16_t mt_dac_n, mt_pai_n, mt_cd_n;
 
-void mt_tables_keep(void); /* mt_tables.c */
+/* mt_tables.c */
+void mt_tables_keep(void);
+/* What an app has sent of a long list, until it is whole. One at a time. */
+struct mt_list {
+    struct mt_exch *exch; /* whose */
+    uint8_t         n;
+    bool            wrong;
+    union {
+        struct mt_rule rules[MT_RULES];
+        struct {                                /* a room's schedule, step M6 */
+            uint8_t days[7u * (2u + 3u * 12u)]; /* BRIDGE_SCHEDULE_MAX */
+            uint8_t week[7u * (2u + 3u * 12u)]; /* the one there is, to answer from */
+            uint8_t pending[84][5];             /* the changes as Matter has them */
+        } schedule;
+    } u;
+};
+extern struct mt_list mt_list;
+
+/* mt_keep.c: what stays over a restart. Storage is asked for one thing at a time.
+ * While its answer is not there (MATTER_IO_BUSY) nothing else runs, and whoever
+ * asked asks the same again. */
+bool mt_store_is_open(void);
+bool mt_store_step(void); /* true: the answer has come */
+enum matter_io
+mt_store_read(uint8_t app, enum matter_record what, void *out, size_t max, size_t *n);
+enum matter_io
+mt_store_write(uint8_t app, enum matter_record what, const struct matter_part *parts, unsigned n);
+extern bool mt_ready; /* what was kept is known */
+bool        mt_keep_load(void);
+/* What changed is written in the next passes, and again after a failure. */
+void           mt_keep_app(uint8_t app);
+void           mt_keep_paired(uint8_t app); /* one that is new, once it is all there */
+void           mt_keep_drop(uint8_t app);   /* not to be written after all */
+enum mt_status mt_keep_result(uint8_t app); /* MT_S_AGAIN: not yet */
+void           mt_keep_forget(uint8_t app);
+bool           mt_keep_is_forgotten(uint8_t app);
+void           mt_keep_table(void);
+bool           mt_keep_poll(bool answered);
+uint32_t       mt_keep_next(void);
+/* An endpoint that no room or device had before. 0: not now, it is written first
+ * that it is used. */
+uint16_t       mt_endpoint_new(void);
+extern uint8_t mt_last_index; /* the last app's, so that the next one's is another */
 
 /* mt_mdns.c */
 void     mt_mdns_announce(void);

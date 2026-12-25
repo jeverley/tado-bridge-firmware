@@ -8,7 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-bool            home_refuse;
+bool            home_refuse, home_unknown;
 unsigned        home_sent;
 static int16_t  plans[BRIDGE_ZONE_NUMBER_MAX + 1u];
 static bool     present[BRIDGE_DEVICES_MAX];
@@ -25,7 +25,7 @@ void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     memcpy(serials[dev], packed, 8);
 }
 bool bridge_device_is_present(uint8_t dev) {
-    return dev < BRIDGE_DEVICES_MAX && present[dev];
+    return dev < BRIDGE_DEVICES_MAX && present[dev] && !home_unknown;
 }
 
 bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
@@ -50,6 +50,10 @@ enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
     *s = (struct bridge_schedule_now){.on = true, .c100_known = true, .c100 = plans[zone]};
     return BRIDGE_OK;
+}
+
+enum bridge_rc bridge_zones_check(void) {
+    return home_unknown ? BRIDGE_NO_NETWORK : BRIDGE_OK;
 }
 
 static bool name_is_right(const char *name) {
@@ -85,8 +89,8 @@ void home_reset(void) {
     strcpy(water_name, "Hot water");
     tank        = 0xFF;
     seconds     = 0;
-    home_refuse = false;
-    home_sent   = 0;
+    home_refuse = home_unknown = false;
+    home_sent                  = 0;
 }
 
 static bool is(const char **line, const char *word) {

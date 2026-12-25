@@ -67,12 +67,12 @@ bool radio_pairing_open(void);
  * MCU, which then boots without a network. Any task. */
 void radio_request_factory_reset(void);
 
-#if HOMEKIT
-/* The reset button was released after its HomeKit hold (src/app.c): at its
- * next quiet moment the radio task clears HomeKit's keys and pairings,
- * keeps the setup code, the network and the device list, and restarts the
- * MCU, as stock's HomeKit reset (docs/homekit.md "Setup code and QR
- * code"). Any task. */
+#if HOMEKIT || MATTER
+/* The reset button was released after its shorter hold (src/app.c): at its
+ * next quiet moment the radio task clears the keys and pairings of HomeKit
+ * or Matter, keeps HomeKit's setup code, the network, the rooms and the device
+ * list, and restarts the MCU, as stock's HomeKit reset (docs/homekit.md "Setup
+ * code and QR code"). Any task. */
 void radio_request_local_reset(void);
 #endif
 

@@ -66,7 +66,7 @@ ifeq ($(filter 0 1,$(HOMEKIT)),)
 $(error HOMEKIT must be 0 or 1, not '$(HOMEKIT)')
 endif
 # Matter (docs/matter.md): 0 (default) or 1. In place of HomeKit, and with no
-# server. Step M1, which is there to be measured and not for use in a home.
+# server. Steps M1 to M4, there to be measured and not for use in a home.
 MATTER			?= 0
 ifeq ($(filter 0 1,$(MATTER)),)
 $(error MATTER must be 0 or 1, not '$(MATTER)')
@@ -131,7 +131,7 @@ endif
 # No server (docs/coordinator.md): the bridge runs its network itself.
 # A local protocol's records in the flash (bridge/include/bridge_records.h):
 # 0 (default) or 1, which a protocol that needs them sets. Only with no server.
-BRIDGE_RECORDS	?= 0
+BRIDGE_RECORDS	?= $(MATTER)
 ifeq ($(filter 0 1,$(BRIDGE_RECORDS)),)
 $(error BRIDGE_RECORDS must be 0 or 1, not '$(BRIDGE_RECORDS)')
 endif

@@ -72,7 +72,8 @@ enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsig
 }
 
 /* --- Access control --------------------------------------------------------- */
-static const uint16_t access_a[] = {0 | LIST | ADMIN | MT_TELLS(MT_C_RULES), 2, 3, 4};
+static const uint16_t access_a[] = {
+    0 | LIST | ADMIN | MT_WRITE(MT_ADMIN) | MT_TELLS(MT_C_RULES), 2, 3, 4};
 static enum mt_status access_rules(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     if (id != 0u) {
         mt_put_uint(a->w, tag, id == 2u ? MT_SUBJECTS : id == 3u ? MT_TARGETS : MT_RULES);
@@ -249,7 +250,22 @@ static enum mt_status general_do(struct mt_command *c, uint8_t command) {
     } else if (s->state != MT_CASE || mt_failsafe.owner != s->app) {
         result = G_WHO;
     } else {
-        /* The pairing is done, and everything of it stays. */
+        /* The pairing is done, and everything of it stays: it is written in one
+         * go, so that after a power cut there is a whole app or none. */
+        uint8_t app = mt_failsafe.app;
+        if (app != MT_NO_APP) {
+            if (mt_rx.step == 0u) {
+                mt_keep_paired(app);
+                return MT_S_AGAIN;
+            }
+            enum mt_status kept = mt_keep_result(app);
+            if (kept != MT_S_OK) {
+                if (kept == MT_S_FAILURE) {
+                    mt_keep_drop(app); /* the pairing is undone when its time is up */
+                }
+                return kept;
+            }
+        }
         for (unsigned i = 0; i < MT_SESSIONS; i++) {
             if (mt_sessions[i].state == MT_PASE) {
                 mt_session_free(&mt_sessions[i]);
@@ -334,23 +350,70 @@ static enum mt_status diagnostics_do(struct mt_command *c, uint8_t command) {
     return MT_S_OK;
 }
 
-/* --- Letting more apps in: step M4 ------------------------------------------- */
-static const uint16_t window_a[] = {0, 1, 2};
+/* --- Letting more apps in ---------------------------------------------------- */
+static const uint16_t window_a[] = {
+    0 | MT_TELLS(MT_C_WINDOW), 1 | MT_TELLS(MT_C_WINDOW), 2 | MT_TELLS(MT_C_WINDOW)};
 static const uint8_t  window_c[] = {0, 2};
 static enum mt_status window(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     (void)i;
+    uint8_t              index = mt_window_index(); /* the owner's own window is not told */
+    const struct mt_app *app   = mt_app_by_index(index);
     if (id == 0u) {
-        mt_put_uint(a->w, tag, 0);
-    } else {
+        mt_put_uint(a->w, tag, index != 0u ? 1u : 0u);
+    } else if (app == NULL) {
         mt_put_null(a->w, tag);
+    } else {
+        mt_put_uint(a->w, tag, id == 1u ? index : app->vendor);
     }
     return MT_S_OK;
 }
 
+enum {
+    W_BUSY    = MT_S_OF_CLUSTER | 2,
+    W_SECRETS = MT_S_OF_CLUSTER | 3,
+    W_SHUT    = MT_S_OF_CLUSTER | 4
+};
+
 static enum mt_status window_do(struct mt_command *c, uint8_t command) {
-    (void)c;
-    (void)command;
-    return MT_S_FAILURE;
+    struct mt_reader seconds, verifier, discriminator, rounds, salt;
+    if (!c->timed) {
+        return MT_S_NEED_TIMED;
+    }
+    if (command == 2u) {
+        if (!matter_window_is_open()) {
+            return (enum mt_status)W_SHUT;
+        }
+        matter_window_close();
+        if (mt_failsafe.armed && mt_failsafe.owner == MT_NO_APP) {
+            mt_failsafe_undo(); /* whoever has just begun with the code */
+        }
+        return MT_S_OK;
+    }
+    if (!field(c, 0, &seconds) || !mt_is_uint(&seconds, 900) || seconds.value < 180u
+        || !field(c, 1, &verifier) || verifier.type != MT_BYTES || !field(c, 2, &discriminator)
+        || !mt_is_uint(&discriminator, 0xFFF) || !field(c, 3, &rounds) || rounds.type != MT_UINT
+        || !field(c, 4, &salt) || salt.type != MT_BYTES) {
+        return MT_S_INVALID_COMMAND;
+    }
+    if (verifier.len != MT_PRIV + MT_POINT || rounds.value < 1000u || rounds.value > 100000u
+        || salt.len < 16u || salt.len > MT_SALT_MAX) {
+        return (enum mt_status)W_SECRETS;
+    }
+    const struct mt_window w = {.verifier      = verifier.data,
+                                .salt          = salt.data,
+                                .salt_n        = salt.len,
+                                .rounds        = (uint32_t)rounds.value,
+                                .seconds       = (uint16_t)seconds.value,
+                                .discriminator = (uint16_t)discriminator.value,
+                                .index         = app_of(c->ask.session)};
+    if (w.index == 0u) {
+        return MT_S_DENIED; /* a connection that is itself still pairing */
+    }
+    if (!mt_window_open_for(&w)) {
+        return (enum mt_status)W_BUSY;
+    }
+    matter_port_log("an app lets another one pair, seconds", w.seconds);
+    return MT_S_OK;
 }
 
 /* --- The apps' certificates --------------------------------------------------- */
@@ -372,7 +435,7 @@ stored(struct mt_writer *w, uint8_t app, enum matter_record what, uint8_t **p, s
         return MT_S_OK;
     }
     *p = w->p + w->n + gap;
-    switch (matter_port_read(app, what, *p, w->max - w->n - gap, n)) {
+    switch (mt_store_read(app, what, *p, w->max - w->n - gap, n)) {
         case MATTER_IO_BUSY:
             return MT_S_AGAIN;
         case MATTER_IO_DONE:
@@ -524,7 +587,7 @@ static enum mt_status request(struct mt_command *c) {
         return MT_S_NEED_FAILSAFE;
     }
     if (for_update || mt_failsafe.added) {
-        return MT_S_CONSTRAINT; /* new certificates for an app: step M4 */
+        return MT_S_CONSTRAINT; /* new certificates for an app that has some: not here */
     }
     if (mt_rx.step == 0u) {
         work.step = 0;
@@ -604,7 +667,7 @@ static enum mt_status root_add(struct mt_command *c) {
             return MT_S_INVALID_COMMAND;
         }
         uint8_t app = 0;
-        while (app < MT_APPS && (mt_apps[app].index != 0u || !mt_app_is_forgotten(app))) {
+        while (app < MT_APPS && (mt_apps[app].index != 0u || !mt_keep_is_forgotten(app))) {
             app++;
         }
         if (app == MT_APPS) {
@@ -616,7 +679,7 @@ static enum mt_status root_add(struct mt_command *c) {
         return MT_S_AGAIN;
     }
     const struct matter_part part = {r.data, r.len};
-    switch (matter_port_write(mt_failsafe.app, MATTER_RECORD_ROOT, &part, 1)) {
+    switch (mt_store_write(mt_failsafe.app, MATTER_RECORD_ROOT, &part, 1)) {
         case MATTER_IO_BUSY:
             return MT_S_AGAIN;
         case MATTER_IO_DONE:
@@ -630,7 +693,6 @@ static enum mt_status root_add(struct mt_command *c) {
 enum { C_OK, C_KEY, C_NODE, C_CERT, C_NO_CSR, C_FULL, C_ADMIN, C_CONFLICT = 9, C_LABEL, C_INDEX };
 
 static enum mt_status app_add(struct mt_command *c, unsigned *result) {
-    static uint8_t   last_index;
     struct mt_reader noc, icac, ipk, admin, vendor;
     struct mt_cert   n, i;
     struct mt_app   *a        = &mt_apps[mt_failsafe.app];
@@ -707,7 +769,7 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
     const struct matter_part parts[3] = {
         {work.head, sizeof work.head}, {noc.data, noc.len}, {icac.data, icac.len}};
     enum matter_io io =
-        matter_port_write(mt_failsafe.app, MATTER_RECORD_CREDS, parts, has_icac ? 3 : 2);
+        mt_store_write(mt_failsafe.app, MATTER_RECORD_CREDS, parts, has_icac ? 3 : 2);
     if (io == MATTER_IO_BUSY) {
         return MT_S_AGAIN;
     }
@@ -716,19 +778,15 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
     if (io != MATTER_IO_DONE) {
         return MT_S_FAILURE;
     }
-    uint8_t big[8];
-    for (unsigned k = 0; k < 8u; k++) {
-        big[k] = (uint8_t)(a->fabric >> (56u - 8u * k));
-    }
     memcpy(a->root, mt_failsafe.root, MT_POINT);
     memcpy(a->ipk, ipk.data, MT_KEY);
-    mt_hkdf(a->root + 1, MT_POINT - 1u, big, 8, "CompressedFabric", a->compressed, 8);
-    mt_hkdf(a->ipk, MT_KEY, a->compressed, 8, "GroupKey v1.0", a->ipk_used, MT_KEY);
+    mt_app_derive(a);
     a->vendor = (uint16_t)vendor.value;
     do {
-        last_index = (uint8_t)(last_index % 254u + 1u);
-    } while (mt_app_by_index(last_index) != NULL);
-    a->index             = last_index;
+        mt_last_index = (uint8_t)(mt_last_index % 254u + 1u);
+    } while (mt_app_by_index(mt_last_index) != NULL);
+    mt_keep_table();
+    a->index             = mt_last_index;
     struct mt_rule *rule = mt_rules[mt_failsafe.app];
     rule[0].privilege    = MT_ADMIN;
     rule[0].auth         = MT_AUTH_CASE;
@@ -784,9 +842,18 @@ static enum mt_status apps_do(struct mt_command *c, uint8_t command) {
                 }
             }
             if (result == C_OK) {
-                memset(a->label, 0, sizeof a->label);
-                memcpy(a->label, r.data, r.len);
-                mt_touch(0, MT_C_APPS);
+                uint8_t app = (uint8_t)(a - mt_apps);
+                if (mt_rx.step == 0u) {
+                    memset(a->label, 0, sizeof a->label);
+                    memcpy(a->label, r.data, r.len);
+                    mt_touch(0, MT_C_APPS);
+                    mt_keep_app(app);
+                    return MT_S_AGAIN;
+                }
+                enum mt_status kept = mt_keep_result(app);
+                if (kept != MT_S_OK) {
+                    return kept;
+                }
             }
             break;
         }
@@ -799,7 +866,17 @@ static enum mt_status apps_do(struct mt_command *c, uint8_t command) {
             if (a == NULL) {
                 result = C_INDEX;
             } else {
-                mt_app_remove_soon((uint8_t)(a - mt_apps));
+                /* Without this record it is no app after a restart either. The
+                 * rest goes once it has its answer. */
+                uint8_t app = (uint8_t)(a - mt_apps);
+                switch (mt_store_write(app, MATTER_RECORD_APP, NULL, 0)) {
+                    case MATTER_IO_BUSY:
+                        return MT_S_AGAIN;
+                    case MATTER_IO_FAILED:
+                        return MT_S_FAILURE;
+                    default:
+                        mt_app_remove_soon(app);
+                }
             }
             break;
         }
@@ -865,7 +942,7 @@ static enum mt_status keys_do(struct mt_command *c, uint8_t command) {
 
 const struct mt_cluster mt_root[] = {
     MT_ONLY_READ(0x001D, 2, 0, descriptor_a, mt_descriptor),
-    MT_ONLY_READ(0x001F, 1, 0, access_a, access_rules),
+    {0x001F, 0, 1, 0, access_a, NULL, NULL, N(access_a), 0, 0, access_rules, NULL, mt_rules_write},
     MT_ONLY_READ(0x0028, 4, 0, basic_a, basic),
     CLUSTER(0x0030, 1, 0, general_a, general_c, general_g, general, general_do),
     MT_ONLY_READ(0x0031, 2, 4, network_a, network),

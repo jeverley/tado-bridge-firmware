@@ -24,9 +24,12 @@ void matter_port_log(const char *what, uint32_t value);
 /* What each app leaves, in records that stay over a restart. Writing replaces
  * a record in one go: after a power cut it is the old one or the new one.
  * MATTER_IO_BUSY: not yet, call again with the same arguments. The memory
- * stays as it is until then, and nothing else is asked for in between. */
+ * stays as it is until then, and nothing else is asked for in between. Place
+ * MATTER_APPS has one record, MATTER_RECORD_APP, which is of no app. */
+#define MATTER_APPS 5u
 enum matter_io { MATTER_IO_DONE, MATTER_IO_BUSY, MATTER_IO_FAILED };
 enum matter_record {
+    MATTER_RECORD_APP,   /* who it is and what it may do; without it there is no app */
     MATTER_RECORD_ROOT,  /* the app's root certificate */
     MATTER_RECORD_CREDS, /* the bridge's certificates and key for the app */
     MATTER_RECORDS

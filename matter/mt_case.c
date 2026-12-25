@@ -97,7 +97,7 @@ static bool begin(void) {
         mt_shake_refuse(MT_NO_ROOTS);
         return true;
     }
-    struct mt_session *s = mt_session_new();
+    struct mt_session *s = mt_session_new(app);
     if (s == NULL) {
         mt_shake_refuse(MT_BUSY);
         return true;
@@ -142,7 +142,7 @@ static bool second_message(void) {
              * be written without a second buffer. */
             size_t          n  = 0;
             uint8_t        *at = out.p + (out.max - MT_CREDS_MAX);
-            enum matter_io  io = matter_port_read(S.app, MATTER_RECORD_CREDS, at, MT_CREDS_MAX, &n);
+            enum matter_io  io = mt_store_read(S.app, MATTER_RECORD_CREDS, at, MT_CREDS_MAX, &n);
             struct mt_creds c;
             if (io == MATTER_IO_BUSY) {
                 return false;

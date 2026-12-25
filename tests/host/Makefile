@@ -424,7 +424,7 @@ $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
 # The connection's time limits: src/server/tls.c itself (included by the test) over
 # a fake TCP, with the same mbedTLS.
 $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/server/tls.c $(SRC)/server/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=0 -DSTATUS_PAGE=0 -DHOMEKIT=0 \
+	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=0 -DSTATUS_PAGE=0 -DHOMEKIT=0 -DMATTER=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
 # Sending over the WebSocket: src/server/ws.c itself, over a fake TLS.
@@ -539,13 +539,13 @@ WEB_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c me
     $(LWIP)/netif/ethernet.c
 $(OUT)/test_web_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(FW)/include/status_page.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DMEMP_NUM_TCP_PCB=4 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DMEMP_NUM_TCP_PCB=4 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c $(WEB_LWIP) -o $@
 # The same port with the config page in the image.
 $(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(FRAMEWORK_HDRS) $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
 	    $(FW)/config/config_html.S $(FW)/config/config_lock.c $(FW)/config/config_page.c $(WEB_LWIP) -o $@
@@ -559,7 +559,7 @@ COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     boot/bootctl.c ../bridge/core/coap.c ../bridge/core/manage.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(FRAMEWORK_HDRS) $(TLS_OBJS) | $(OUT)
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
 # (src/homekit/hap_crypto_mbedtls3.c, docs/homekit.md): Apple's crypto test
@@ -640,14 +640,23 @@ $(OUT)/matter:
 $(OUT)/matter/%.o: $(MBEDTLS)/library/%.c $(SRC)/tado_mbedtls_config.h | $(OUT)/matter
 	$(CC) $(MATTER_CFLAGS) -c $< -o $@
 MATTER_HOME := matter/home.c $(MODEL_SRCS)
-$(OUT)/test_matter: test_matter.c test.h matter/vectors.h matter/home.h $(MATTER_HOME) $(FRAMEWORK_HDRS) $(wildcard $(ROOT)/matter/*.[ch] $(ROOT)/matter/include/*.h) $(addprefix $(OUT)/matter/,$(addsuffix .o,$(filter-out ssl% x509%,$(MATTER_MBEDTLS)))) | $(OUT)
-	$(CC) $(MATTER_CFLAGS) -Wall -Wextra -Werror -Wundef -Wshadow $< $(MATTER_HOME) $(wildcard $(ROOT)/matter/*.c) \
+# The stack in one piece, with all its variables in two sections of their own: the
+# test puts them back to what they were at the start, as a restart does.
+MATTER_STACK := $(patsubst $(ROOT)/matter/%.c,$(OUT)/matter/stack/%.o,$(wildcard $(ROOT)/matter/*.c))
+$(OUT)/matter/stack/%.o: $(ROOT)/matter/%.c $(wildcard $(ROOT)/matter/*.h $(ROOT)/matter/include/*.h $(FW)/include/*.h) | $(OUT)/matter
+	mkdir -p $(@D)
+	$(CC) $(MATTER_CFLAGS) -Wall -Wextra -Werror -Wundef -Wshadow -c $< -o $@
+$(OUT)/matter/stack.o: $(MATTER_STACK)
+	ld -r -o $@ $^
+	objcopy --rename-section .bss=mt_zero,alloc,load,data,contents --rename-section .data=mt_data $@
+$(OUT)/test_matter: test_matter.c test.h matter/vectors.h matter/home.h $(MATTER_HOME) $(FRAMEWORK_HDRS) $(OUT)/matter/stack.o $(addprefix $(OUT)/matter/,$(addsuffix .o,$(filter-out ssl% x509%,$(MATTER_MBEDTLS)))) | $(OUT)
+	$(CC) $(MATTER_CFLAGS) -Wall -Wextra -Werror -Wundef -Wshadow $< $(MATTER_HOME) $(OUT)/matter/stack.o \
 	    $(addprefix $(OUT)/matter/,$(addsuffix .o,$(filter-out ssl% x509%,$(MATTER_MBEDTLS)))) -o $@
 
 # HomeKit's streams over the same lwIP; memory for two connections, one stream.
 $(OUT)/test_hk_tcp: test_hk_tcp.c test.h $(SRC)/homekit/hk_tcp.c $(SRC)/homekit/hk_tcp.h $(SRC)/homekit/hk_config.h $(SRC)/lwipopts.h | $(OUT)
 	$(CC) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
-	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DHK_IP_SESSIONS=2u -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DMATTER=0 -DHK_IP_SESSIONS=2u -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -DHAP_LOG_LEVEL=0 -ffunction-sections -Wl,--gc-sections \
 	    -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -isystem $(HK_ADK)/PAL -isystem $(HK_ADK)/HAP -I$(LWIP)/include \
 	    $< $(HK_ADK)/PAL/HAPAssert.c $(WEB_LWIP) -o $@
@@ -693,7 +702,7 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
 	    -DBRIDGE_RECORDS=$(or $(test_$*_RECORDS),0) \
-	    -DHOMEKIT=0 -DBRIDGE_MODEL=$(or $(test_$*_MODEL),0) -DSTATUS_PAGE=$(or $(test_$*_MODEL),0) \
+	    -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=$(or $(test_$*_MODEL),0) -DSTATUS_PAGE=$(or $(test_$*_MODEL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \

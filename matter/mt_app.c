@@ -119,16 +119,28 @@ bool mt_creds_open(struct mt_creds *c, const uint8_t *p, size_t n) {
            && n == MT_CREDS_HEAD + c->noc_n + c->icac_n;
 }
 
-/* What goes from storage may take several calls. Tried again until it is
- * gone, as a certificate that stays would be of no app. */
-static uint8_t forget[MT_APPS];
-/* An app that removed itself gets its answer first. */
-static uint8_t  leaving = MT_NO_APP;
+void mt_app_derive(struct mt_app *a) {
+    uint8_t big[8];
+    for (unsigned k = 0; k < 8u; k++) {
+        big[k] = (uint8_t)(a->fabric >> (56u - 8u * k));
+    }
+    mt_hkdf(a->root + 1, MT_POINT - 1u, big, 8, "CompressedFabric", a->compressed, 8);
+    mt_hkdf(a->ipk, MT_KEY, a->compressed, 8, "GroupKey v1.0", a->ipk_used, MT_KEY);
+}
+
+/* An app that removed itself gets its answer first. A bit for each. */
+static uint8_t  leaving;
 static uint32_t leaving_at;
+_Static_assert(MT_APPS <= 8u, "a bit for each");
 
 void mt_app_remove_soon(uint8_t app) {
-    leaving    = app;
+    mt_keep_drop(app);
+    leaving |= (uint8_t)(1u << app);
     leaving_at = mt_now + 2000u;
+}
+
+bool mt_app_is_leaving(uint8_t app) {
+    return (leaving >> app & 1u) != 0u;
 }
 
 void mt_app_remove(uint8_t app) {
@@ -136,35 +148,34 @@ void mt_app_remove(uint8_t app) {
     if (a->index != 0u) {
         mt_mdns_goodbye(a->node, a->compressed);
     }
+    leaving &= (uint8_t)~(1u << app);
+    if (mt_failsafe.app == app) { /* it was still pairing */
+        mt_failsafe.app      = MT_NO_APP;
+        mt_failsafe.has_root = mt_failsafe.added = false;
+    }
     mt_sessions_close(app, NULL);
     mt_wipe(a, sizeof *a);
     memset(mt_rules[app], 0, sizeof mt_rules[app]);
-    forget[app] = (1u << MATTER_RECORDS) - 1u;
+    mt_keep_forget(app);
     mt_touch(0, MT_C_RULES);
     mt_touch(0, MT_C_APPS);
+    mt_touch(0, MT_C_WINDOW); /* it may be the one that opened it */
 }
 
 bool mt_app_poll(void) {
-    if (leaving != MT_NO_APP && mt_due(leaving_at)) {
-        mt_app_remove(leaving);
-        leaving = MT_NO_APP;
-        return true;
+    if (leaving == 0u || !mt_due(leaving_at)) {
+        return false;
     }
-    for (unsigned a = 0; a < MT_APPS; a++) {
-        for (unsigned r = 0; r < MATTER_RECORDS; r++) {
-            if ((forget[a] >> r & 1u) != 0u) {
-                if (matter_port_write(a, (enum matter_record)r, NULL, 0u) != MATTER_IO_BUSY) {
-                    forget[a] &= (uint8_t)~(1u << r);
-                }
-                return true;
-            }
-        }
+    uint8_t app = 0;
+    while (!mt_app_is_leaving(app)) {
+        app++;
     }
-    return false;
+    mt_app_remove(app);
+    return true;
 }
 
-bool mt_app_is_forgotten(uint8_t app) {
-    return forget[app] == 0u;
+uint32_t mt_app_next(void) {
+    return leaving == 0u ? UINT32_MAX : mt_due(leaving_at) ? 0u : leaving_at - mt_now;
 }
 
 void mt_failsafe_undo(void) {

@@ -33,7 +33,7 @@
 #define NOTE_RESET       (1u << 9)  /* the factory reset button (P6) */
 #define NOTE_UPDATE      (1u << 10) /* the update task posted a flash operation (#24) */
 #define NOTE_PAIR_REMOTE (1u << 11) /* a pair request of the server is posted (#40) */
-#define NOTE_LOCAL_RESET (1u << 12) /* the reset button's HomeKit hold (HOMEKIT=1) */
+#define NOTE_LOCAL_RESET (1u << 12) /* the reset button's shorter hold (HOMEKIT=1, MATTER=1) */
 
 /* The notifications the receiver acts on (rx_service()). */
 #define RX_SERVICE_BITS (NOTE_GDO0 | NOTE_CRCOK | NOTE_SYNC | NOTE_ACK_CHECK | NOTE_ACK_REARM)
@@ -252,8 +252,8 @@ bool flash_boot(void);
 void flash_check(void);
 /* Erase the network record and counter log and restart (P6). */
 void factory_reset(void);
-#if HOMEKIT
-/* Clear HomeKit's keys and pairings, keep everything else, restart. */
+#if HOMEKIT || MATTER
+/* Clear the local protocol's keys and pairings, keep everything else, restart. */
 void local_reset(void);
 #endif
 /* What only this board keeps or does in its flash, beside the identity, the

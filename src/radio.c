@@ -158,7 +158,7 @@ void radio_request_factory_reset(void) {
     }
 }
 
-#if HOMEKIT
+#if HOMEKIT || MATTER
 void radio_request_local_reset(void) {
     if (radio_self) {
         xTaskNotify(radio_self, NOTE_LOCAL_RESET, eSetBits);
@@ -666,7 +666,7 @@ void radio_task_run(void) {
     bool       flash_due   = false;
     bool       pair_due    = false;
     bool       reset_due   = false;
-#if HOMEKIT
+#if HOMEKIT || MATTER
     bool local_reset_due = false;
 #define LOCAL_RESET_DUE local_reset_due
 #else
@@ -773,7 +773,7 @@ void radio_task_run(void) {
         flash_due |= (bits & NOTE_FLASH) != 0;
         pair_due |= (bits & NOTE_PAIR) != 0;
         reset_due |= (bits & NOTE_RESET) != 0;
-#if HOMEKIT
+#if HOMEKIT || MATTER
         local_reset_due |= (bits & NOTE_LOCAL_RESET) != 0;
 #endif
         devlist_poll(); /* serials the net task learned (src/devlist.h) */
@@ -792,7 +792,7 @@ void radio_task_run(void) {
             reset_due = false;
             pair_due  = false;
         }
-#if HOMEKIT
+#if HOMEKIT || MATTER
         if (local_reset_due && !reset_due && flash_quiet()) {
             local_reset(); /* restarts the MCU; returns only without flash */
             local_reset_due = false;

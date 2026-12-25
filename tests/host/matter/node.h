@@ -19,9 +19,13 @@ void node_init(uint32_t now, uint64_t seed);
 void node_step(uint32_t now, const uint8_t *frame, size_t n);
 /* Milliseconds until the next step. */
 uint32_t node_next(uint32_t now);
-/* Lets an app pair: logs the code. */
-void        node_pair(uint32_t now);
+/* Once an app may pair, which it may while there is none; else empty. */
 extern char node_code[], node_qr[];
+
+/* All that is stored, to be put back before node_init(), and how often it was
+ * written. */
+void           *node_storage(size_t *n);
+extern unsigned node_writes;
 
 /* In a record, the length of a line for the home (home.h) in place of a frame. */
 #define NODE_LINE 0x8000u

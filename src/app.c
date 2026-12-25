@@ -59,11 +59,11 @@ static void net_task(void *arg) {
 #define POLL_MS      10
 #define KICK_MS      500  /* watchdog window (docs/build.md P1) */
 #define PAIR_HOLD_MS 1000 /* the pair button opens a pairing window (#19) */
-#if HOMEKIT
+#if HOMEKIT || MATTER
 /* As stock (docs/homekit.md "Setup code and QR code"): released after 10 s
- * the reset button clears HomeKit's pairings only; held to 20 s it is the
+ * the reset button clears the pairings of HomeKit or Matter only; held to 20 s it is the
  * factory reset. */
-#define HK_RESET_HOLD_MS 10000
+#define PAIRINGS_HOLD_MS 10000
 #define FACTORY_HOLD_MS  20000
 #else
 #define FACTORY_HOLD_MS 10000 /* the factory reset button erases the network (P6) */
@@ -100,20 +100,20 @@ static void housekeeping_task(void *arg) {
          * network record and the counter log, keeps the identity, and
          * restarts the bridge (radio task, which owns SPI1). Once per
          * press. */
-#if HOMEKIT
+#if HOMEKIT || MATTER
         /* From 10 s the LEDs flash together, 500 ms off, 500 ms on: a
-         * release now clears HomeKit's pairings. In the last 3 s before
+         * release now clears those pairings. In the last 3 s before
          * 20 s they flash fast: the factory reset is about to start. */
         unsigned ev = button_poll2(&reset,
                                    board_reset_button_raw(),
-                                   HK_RESET_HOLD_MS / POLL_MS,
+                                   PAIRINGS_HOLD_MS / POLL_MS,
                                    FACTORY_HOLD_MS / POLL_MS);
         button_log("factory reset (PB10)", ev);
         enum button_led warn =
-            button_two_poll(&reset, POLL_MS, HK_RESET_HOLD_MS / POLL_MS, FACTORY_HOLD_MS / POLL_MS);
+            button_two_poll(&reset, POLL_MS, PAIRINGS_HOLD_MS / POLL_MS, FACTORY_HOLD_MS / POLL_MS);
         if (ev & BUTTON_FIRST) {
-            LOG("button: factory reset released after %u s: HomeKit reset requested",
-                HK_RESET_HOLD_MS / 1000);
+            LOG("button: factory reset released after %u s: pairings reset requested",
+                PAIRINGS_HOLD_MS / 1000);
             radio_request_local_reset();
         }
 #else

@@ -495,8 +495,11 @@ endif()
 if(MATTER AND (HOMEKIT_DEF OR NOT SERVER_MODE_NONE_DEF))
     message(FATAL_ERROR "MATTER=1 needs SERVER_MODE=none and HOMEKIT=0")
 endif()
+if(MATTER AND NOT BRIDGE_RECORDS)
+    message(FATAL_ERROR "MATTER=1 needs BRIDGE_RECORDS=1: its apps are kept there")
+endif()
 if(MATTER)
-    message("Matter: ON (MATTER=1), step M3: to be measured, not for use in a home")
+    message("Matter: ON (MATTER=1), step M4: to be measured, not for use in a home")
 endif()
 # The ADK is built from a copy in the build directory with patches/HomeKitADK
 # applied, so the submodule stays as Apple published it. The copy is made
@@ -856,11 +859,13 @@ if(MATTER)
         ../matter/mt_device.c
         ../matter/mt_home.c
         ../matter/mt_im.c
+        ../matter/mt_keep.c
         ../matter/mt_mdns.c
         ../matter/mt_msg.c
         ../matter/mt_pase.c
         ../matter/mt_room.c
         ../matter/mt_root.c
+        ../matter/mt_rules.c
         ../matter/mt_sub.c
         ../matter/mt_tables.c
         ../matter/mt_tlv.c

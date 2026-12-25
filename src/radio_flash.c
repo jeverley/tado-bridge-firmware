@@ -149,14 +149,16 @@ static bool bridge_clear(bool everything) {
 }
 #endif
 
-#if HOMEKIT
+#if HOMEKIT || MATTER
+#define LOCAL_NAME (HOMEKIT ? "HomeKit" : "Matter")
 void local_reset(void) {
     if (!flash_ready) {
-        LOG("HomeKit reset: flash not ready at boot: nothing erased");
+        LOG("%s reset: flash not ready at boot: nothing erased", LOCAL_NAME);
         return;
     }
     bool ok = bridge_clear(false);
-    LOG("HomeKit reset: %s; restarting",
+    LOG("%s reset: %s; restarting",
+        LOCAL_NAME,
         ok ? "done" : "FAILED (the record was not rewritten); hold the button again");
     vTaskDelay(pdMS_TO_TICKS(FACTORY_LOG_MS));
     scb_reset_system();

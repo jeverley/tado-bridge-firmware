@@ -8,7 +8,6 @@
 _Static_assert(MT_ROOMS == BRIDGE_ZONES_MAX && MT_DEVICES == BRIDGE_DEVICES_MAX, "as bridge.h");
 
 struct mt_place mt_places[MT_PLACES];
-uint16_t        mt_next_endpoint = 2;
 int16_t         mt_plans[MT_ROOMS];
 
 /* What the framework has no change bit for: a sum over each name, and for a
@@ -32,21 +31,6 @@ uint8_t mt_spot_of(uint16_t endpoint) {
         }
     }
     return MT_NO_SPOT;
-}
-
-static uint16_t endpoint_new(void) {
-    for (;;) {
-        uint16_t e     = mt_next_endpoint;
-        bool     taken = false;
-        /* It starts again after 65532 of them. */
-        mt_next_endpoint = e >= 0xFFFDu ? 2u : (uint16_t)(e + 1u);
-        for (unsigned i = 0; i < MT_PLACES; i++) {
-            taken |= mt_places[i].endpoint == e;
-        }
-        if (!taken) {
-            return e;
-        }
-    }
 }
 
 static uint16_t sum(const char *s) {
@@ -124,20 +108,31 @@ static void tell(unsigned spot, uint8_t changed, const uint8_t bits[][2], size_t
     }
 }
 
+/* After a start the devices are not known at once. Until then none has left. */
+static bool is_known(void) {
+    return bridge_zones_check() != BRIDGE_NO_NETWORK;
+}
+
 /* A place is for `who` now. True if a part came or went. One that is not shown
  * keeps its endpoint, until it is seen again or its slot is another's. */
 static bool place_update(unsigned spot, bool used, bool shown, uint16_t who) {
     struct mt_place *p   = &mt_places[spot - MT_ROOMS_AT];
     bool             was = (p->who & MT_SHOWN) != 0u;
-    if (p->endpoint != 0u && (!used || (p->who & ~MT_SHOWN) != who)) {
+    if (p->endpoint != 0u && (!used || (p->who & ~MT_SHOWN) != who) && (shown || is_known())) {
         *p = (struct mt_place){0, 0};
+        mt_keep_table();
     }
     if (!shown) {
         p->who &= (uint16_t)~MT_SHOWN;
         return was;
     }
     if (p->endpoint == 0u) {
-        *p = (struct mt_place){endpoint_new(), who};
+        uint16_t e = mt_endpoint_new();
+        if (e == 0u) { /* it is shown a little later */
+            return was;
+        }
+        *p = (struct mt_place){e, who};
+        mt_keep_table();
     }
     if ((p->who & MT_SHOWN) != 0u) {
         return false;
@@ -190,6 +185,7 @@ static bool device_poll(uint8_t dev, bool slow) {
         bool known = bridge_device_serial_get(dev, serial, sizeof serial);
         if (known && was && who == 0u) {
             p->who |= sum(serial) | 1u; /* the same one, which has now said it */
+            mt_keep_table();
             mt_touch(spot, MT_C_ABOUT);
         }
         who = known ? (uint16_t)(sum(serial) | 1u) : 0u;
@@ -225,6 +221,20 @@ static bool water_poll(void) {
         renamed(MT_WATER_AT, sum(bridge_hot_water_name_get()));
     }
     return parts;
+}
+
+/* An app that connects before the devices are known would find them gone, and
+ * forget what it had for them. A bridge that has no radio network never knows. */
+#define KNOWN_MS 10000u
+bool mt_home_is_ready(void) {
+    static bool     ready, waits;
+    static uint32_t until;
+    if (!ready) {
+        until = waits ? until : mt_now + KNOWN_MS;
+        waits = true;
+        ready = is_known() || matter_apps_count() == 0u || mt_due(until);
+    }
+    return ready;
 }
 
 void mt_home_poll(void) {

@@ -29,7 +29,8 @@ void home_reset(void);
  *   tank N         the receiver that switches the hot water */
 bool home_do(const char *line);
 
-extern bool     home_refuse; /* nothing can be sent to the devices */
-extern unsigned home_sent;   /* commands so far */
+extern bool     home_refuse;  /* nothing can be sent to the devices */
+extern bool     home_unknown; /* a start: the bridge does not know its devices yet */
+extern unsigned home_sent;    /* commands so far */
 
 #endif

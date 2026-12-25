@@ -16,7 +16,7 @@
 static uint32_t     node_now;
 static uint64_t     random_state;
 static struct netif eth;
-static bool         more;
+static bool         more, looked;
 char                node_code[MATTER_CODE_MAX], node_qr[MATTER_QR_MAX];
 
 /* --- What lwIP and mbedTLS ask for -------------------------------------------- */
@@ -81,12 +81,17 @@ size_t node_heap_peak(void) {
 }
 
 /* --- Storage, slow as flash is: done at the third call -------------------------- */
-#define APPS 5u
 static struct {
-    uint8_t p[MATTER_RECORD_MAX];
-    size_t  n;
-} records[APPS][MATTER_RECORDS];
+    uint32_t n;
+    uint8_t  p[MATTER_RECORD_MAX];
+} records[MATTER_APPS + 1u][MATTER_RECORDS];
 static unsigned calls;
+unsigned        node_writes;
+
+void *node_storage(size_t *n) {
+    *n = sizeof records;
+    return records;
+}
 
 enum matter_io
 matter_port_read(unsigned app, enum matter_record what, void *out, size_t max, size_t *n) {
@@ -94,7 +99,7 @@ matter_port_read(unsigned app, enum matter_record what, void *out, size_t max, s
         return MATTER_IO_BUSY;
     }
     calls = 0;
-    if (app >= APPS || records[app][what].n > max) {
+    if (app > MATTER_APPS || records[app][what].n > max) {
         return MATTER_IO_FAILED;
     }
     *n = records[app][what].n;
@@ -111,7 +116,7 @@ enum matter_io matter_port_write(unsigned                  app,
     }
     calls    = 0;
     size_t k = 0;
-    if (app >= APPS) {
+    if (app > MATTER_APPS) {
         return MATTER_IO_FAILED;
     }
     for (unsigned i = 0; i < n; i++) {
@@ -121,7 +126,8 @@ enum matter_io matter_port_write(unsigned                  app,
         memcpy(records[app][what].p + k, parts[i].p, parts[i].n);
         k += parts[i].n;
     }
-    records[app][what].n = k;
+    records[app][what].n = (uint32_t)k;
+    node_writes++;
     return MATTER_IO_DONE;
 }
 
@@ -151,12 +157,6 @@ static err_t up(struct netif *nif) {
     nif->output_ip6 = ethip6_output;
     nif->linkoutput = out;
     return ERR_OK;
-}
-
-void node_pair(uint32_t now) {
-    if (matter_window_open(now, 900, node_code, node_qr)) {
-        node_log("open for pairing", 900);
-    }
 }
 
 void node_init(uint32_t now, uint64_t seed) {
@@ -190,6 +190,13 @@ void node_step(uint32_t now, const uint8_t *frame, size_t n) {
     sys_check_timeouts();
     matter_lwip_poll();
     more = matter_poll(now);
+    /* As on the bridge: it lets an app pair while it has none. */
+    if (!looked && matter_is_ready()) {
+        looked = true;
+        if (matter_apps_count() == 0u && matter_window_open(now, 900, node_code, node_qr)) {
+            node_log("open for pairing", 900);
+        }
+    }
 }
 
 uint32_t node_next(uint32_t now) {

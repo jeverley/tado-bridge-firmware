@@ -7,9 +7,12 @@
 /* At least 1000 by the standard. More takes the bridge longer, and the code
  * works for minutes only. */
 #define ROUNDS   1000u
-#define SALT     16u
+#define SALT     16u /* bytes; that of an app may be longer */
 #define TRIES    20u /* wrong codes, then the window closes; the standard's */
 #define SHAKE_MS 60000u
+/* All other apps wait for one that connects. After a power cut all of them come
+ * at once, so one that goes away in the middle must not hold them up for long. */
+#define CONNECT_MS 20000u
 
 struct mt_shake mt_shake;
 uint16_t        mt_window_discriminator;
@@ -18,8 +21,11 @@ uint16_t        mt_window_discriminator;
 static struct {
     enum { SHUT, SECRETS, POINT, OPEN } state;
     uint32_t until, code;
-    uint8_t  salt[SALT], w0[MT_PRIV], w1[MT_PRIV], l[MT_POINT];
+    uint32_t rounds;
+    uint8_t  salt[MT_SALT_MAX], w0[MT_PRIV], w1[MT_PRIV], l[MT_POINT];
+    uint8_t  salt_n;
     uint8_t  wrong;
+    uint8_t  index; /* the app that opened it, 0: the owner did */
 } window;
 
 bool matter_window_is_open(void) {
@@ -30,7 +36,30 @@ void matter_window_close(void) {
     if (window.state != SHUT) {
         mt_wipe(&window, sizeof window);
         mt_mdns_announce();
+        mt_touch(0, MT_C_WINDOW);
     }
+}
+
+uint8_t mt_window_index(void) {
+    return window.state == OPEN ? window.index : 0u;
+}
+
+bool mt_window_open_for(const struct mt_window *w) {
+    if (window.state != SHUT || mt_failsafe.armed) {
+        return false;
+    }
+    memcpy(window.w0, w->verifier, MT_PRIV);
+    memcpy(window.l, w->verifier + MT_PRIV, MT_POINT);
+    memcpy(window.salt, w->salt, w->salt_n);
+    window.salt_n           = (uint8_t)w->salt_n;
+    window.rounds           = w->rounds;
+    window.index            = w->index;
+    window.until            = mt_now + 1000u * w->seconds;
+    window.state            = OPEN;
+    mt_window_discriminator = w->discriminator;
+    mt_mdns_announce();
+    mt_touch(0, MT_C_WINDOW);
+    return true;
 }
 
 /* The standard's check digit (Verhoeff). */
@@ -121,9 +150,11 @@ bool matter_window_open(uint32_t now_ms,
     matter_port_random(&mt_window_discriminator, 2);
     mt_window_discriminator &= 0xFFFu;
     matter_port_random(window.salt, SALT);
-    window.code  = v;
-    window.until = now_ms + 1000u * (seconds > 900u ? 900u : seconds);
-    window.state = SECRETS;
+    window.salt_n = SALT;
+    window.rounds = ROUNDS;
+    window.code   = v;
+    window.until  = now_ms + 1000u * (seconds > 900u ? 900u : seconds);
+    window.state  = SECRETS;
     codes(v, mt_window_discriminator, code, qr);
     return true;
 }
@@ -171,7 +202,7 @@ void mt_shake_start(uint8_t next, struct mt_session *s) {
     (void)mbedtls_sha256_starts(&mt_shake.hash, 0);
     mt_shake.session = s;
     mt_shake.next    = next;
-    mt_shake.until   = mt_now + SHAKE_MS;
+    mt_shake.until   = mt_now + (next == MT_OP_SIGMA1 ? CONNECT_MS : SHAKE_MS);
 }
 
 /* The conversation stays until its last message is acknowledged. */
@@ -241,7 +272,7 @@ static bool begin(void) {
     if (t == NULL) {
         return false;
     }
-    struct mt_session *s = mt_session_new();
+    struct mt_session *s = mt_session_new(MT_NO_APP);
     if (s == NULL) {
         mt_msg_cancel(t);
         mt_shake_refuse(MT_BUSY);
@@ -258,8 +289,8 @@ static bool begin(void) {
     mt_put_uint(&w, 3, s->id);
     if (!known) {
         mt_put_start(&w, 4, MT_STRUCT);
-        mt_put_uint(&w, 1, ROUNDS);
-        mt_put_bytes(&w, 2, window.salt, SALT);
+        mt_put_uint(&w, 1, window.rounds);
+        mt_put_bytes(&w, 2, window.salt, window.salt_n);
         mt_put_end(&w);
     }
     mt_put_end(&w);

@@ -1,14 +1,14 @@
 /* Matter on this board (docs/matter.md): what the network task calls of a
  * local protocol, and what the stack needs besides the network.
  *
- * Not for use in a home yet. Nothing is kept over a restart, as the storage
- * for it is still to come, and the setup code goes to the debug log, as the
+ * Not for use in a home yet: the setup code goes to the debug log, as the
  * config page has no place for it yet. */
 #include "local_protocol.h"
 #include "matter_lwip.h"
 #include "matter_port.h"
 
 #include "bridge.h"
+#include "bridge_records.h"
 
 #include "log.h"
 #include "rng.h"
@@ -17,7 +17,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-static bool begun, more;
+static bool begun, more, looked;
 
 static uint32_t now(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -34,16 +34,23 @@ bool local_protocol_poll(struct netif *netif, bool has_addr) {
     if (bridge_kvs_reset_is_pending()) {
         bridge_kvs_reset_apply(now());
     }
+    if (bridge_kvs_reset_is_applied()) {
+        return false; /* the apps are being forgotten, and the restart follows */
+    }
     if (!begun) {
         if (!has_addr) {
             return false;
         }
         begun = true;
         matter_init(now());
-        char code[MATTER_CODE_MAX], qr[MATTER_QR_MAX];
         if (!matter_lwip_init(netif)) {
             LOG("matter: no room for its ports");
-        } else if (matter_window_open(now(), 900, code, qr)) {
+        }
+    }
+    if (!looked && matter_is_ready()) {
+        looked = true;
+        char code[MATTER_CODE_MAX], qr[MATTER_QR_MAX];
+        if (matter_apps_count() == 0u && matter_window_open(now(), 900, code, qr)) {
             LOG("matter: pairing for 15 minutes, code %s", code);
         }
     }
@@ -55,7 +62,7 @@ bool local_protocol_poll(struct netif *netif, bool has_addr) {
 /* After a long step the loop waits for one tick, so that the housekeeping
  * task, which has a lower priority, can feed the watchdog. */
 uint32_t local_protocol_next_ms(void) {
-    return !begun ? UINT32_MAX : more ? 1u : matter_next_ms(now());
+    return !begun || bridge_kvs_reset_is_applied() ? UINT32_MAX : more ? 1u : matter_next_ms(now());
 }
 
 void local_protocol_address_changed(void) {
@@ -77,23 +84,34 @@ void matter_port_log(const char *what, uint32_t value) {
     LOG("matter: %s %lu", what, (unsigned long)value);
 }
 
-/* Until the framework has a place for records of this size. */
+/* The framework's records, three for each app and one more. */
+_Static_assert(MATTER_RECORDS *MATTER_APPS < BRIDGE_RECORDS_MAX, "a place for each");
+_Static_assert(MATTER_RECORD_MAX <= BRIDGE_RECORD_MAX, "and room in it");
+static unsigned place(unsigned app, enum matter_record what) {
+    return MATTER_RECORDS * app + (unsigned)what;
+}
+
+static enum matter_io answer(enum bridge_io io) {
+    return io == BRIDGE_IO_DONE   ? MATTER_IO_DONE
+           : io == BRIDGE_IO_BUSY ? MATTER_IO_BUSY
+                                  : MATTER_IO_FAILED;
+}
+
 enum matter_io
 matter_port_read(unsigned app, enum matter_record what, void *out, size_t max, size_t *n) {
-    (void)app;
-    (void)what;
-    (void)out;
-    (void)max;
-    *n = 0;
-    return MATTER_IO_FAILED;
+    return answer(bridge_record_read(place(app, what), out, max, n));
 }
 
 enum matter_io matter_port_write(unsigned                  app,
                                  enum matter_record        what,
                                  const struct matter_part *parts,
                                  unsigned                  n) {
-    (void)app;
-    (void)what;
-    (void)parts;
-    return n == 0u ? MATTER_IO_DONE : MATTER_IO_FAILED;
+    struct bridge_part p[BRIDGE_RECORD_PARTS_MAX] = {{NULL, 0}};
+    if (n == 0u) {
+        return answer(bridge_record_remove(place(app, what)));
+    }
+    for (unsigned i = 0; i < n && i < BRIDGE_RECORD_PARTS_MAX; i++) {
+        p[i] = (struct bridge_part){parts[i].p, parts[i].n};
+    }
+    return answer(bridge_record_write(place(app, what), p, n));
 }

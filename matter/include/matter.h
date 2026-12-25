@@ -39,6 +39,9 @@ bool matter_poll(uint32_t now_ms);
 /* Milliseconds until the next timer, UINT32_MAX for none. */
 uint32_t matter_next_ms(uint32_t now_ms);
 
+/* It knows its apps from before the start. Until then nothing gets an answer. */
+bool matter_is_ready(void);
+
 /* Lets one app pair for so long, at most 15 minutes. The code is new each
  * time and is kept nowhere: eleven digits, and the text of a QR code. False
  * while another is being worked out or an app is pairing. */

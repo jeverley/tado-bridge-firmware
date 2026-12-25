@@ -72,9 +72,16 @@ int main(void) {
     uint64_t       seed;
     memcpy(&t, p, 4);
     memcpy(&seed, p + 4, 8);
-    p += 12;
+    uint32_t len;
+    size_t   room;
+    void    *all = node_storage(&room);
+    memcpy(&len, p + 12, 4);
+    if (len > room) {
+        return 2;
+    }
+    memcpy(all, p + 16, len);
+    p += 16u + len;
     node_init(t, seed);
-    node_pair(t);
     static struct {
         size_t   stack, heap;
         unsigned op;

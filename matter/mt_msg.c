@@ -59,21 +59,40 @@ void mt_session_free(struct mt_session *s) {
     mt_wipe(s, sizeof *s);
 }
 
-struct mt_session *mt_session_new(void) {
+static unsigned count_of(uint8_t app) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < MT_SESSIONS; i++) {
+        n += mt_sessions[i].state != MT_FREE && mt_sessions[i].app == app;
+    }
+    return n;
+}
+
+struct mt_session *mt_session_new(uint8_t app) {
     struct mt_session *s       = NULL;
     bool               s_tells = false;
+    /* With all in use the app that has most gives one back, and this one
+     * itself if it has as many. So each app always has its three, and there is
+     * one more for pairing. */
+    uint8_t  from = app;
+    unsigned most = app < MT_APPS ? count_of(app) : 0u;
+    for (uint8_t a = 0; a < MT_APPS; a++) {
+        if (count_of(a) > most) {
+            from = a;
+            most = count_of(a);
+        }
+    }
     for (uint8_t i = 0; i < MT_SESSIONS; i++) {
         struct mt_session *c = &mt_sessions[i];
         if (c->state == MT_FREE) {
             s = c;
             break;
         }
-        /* Else the one that has been quiet for longest, which its app opens
-         * again when it wants. First those that no reports go out on, as an
-         * app may miss those for a while before it notices. Not the one that
-         * is pairing. */
+        /* The one that has been quiet for longest, which its app opens again
+         * when it wants. First those that no reports go out on, as an app may
+         * miss those for a while before it notices. Not the one that is
+         * pairing. */
         bool tells = mt_session_has_sub(i);
-        if (c->state == MT_CASE
+        if (c->state == MT_CASE && c->app == from
             && (s == NULL || (s_tells && !tells)
                 || (s_tells == tells && (int32_t)(c->used - s->used) < 0))) {
             s       = c;
@@ -361,39 +380,98 @@ static void acknowledged(const struct mt_exch *e, uint32_t ctr) {
  * is taken in also while another message is being worked on: that one may be
  * waiting for the very place that this frees. */
 #define ACK_LEN (8u + 6u + 4u + MT_TAG)
-static bool only_acknowledges(const uint8_t *data, size_t n) {
-    uint8_t p[ACK_LEN], no[13];
-    if (n != ACK_LEN || data[0] != 0u || data[3] != 0u) {
+static void acknowledges(struct mt_exch *e, uint32_t ctr) {
+    acknowledged(e, ctr);
+    /* While storage works on a message, that one's memory stays. */
+    if (e->closing && !mt_msg_is_waiting(e) && !(mt_store_is_open() && e == mt_rx.exch)) {
+        mt_exch_free(e);
+    }
+}
+
+/* The same without encryption, for the last word of a pairing or a connection:
+ * until it is acknowledged no other app can begin one. */
+#define PLAIN_LEN (8u + 8u + 6u + 4u)
+static bool plain_acknowledges(const uint8_t *p) {
+    struct mt_exch *e = mt_shake.exch;
+    if (p[0] != F_SOURCE || get16(p + 1) != 0u || p[3] != 0u || e == NULL
+        || (get32(p + 8) | (uint64_t)get32(p + 12) << 32) != mt_shake.peer
+        || (p[16] & (X_FIRST | X_ACK)) != (X_FIRST | X_ACK) || p[17] != MT_OP_ACK
+        || get16(p + 18) != e->id || get16(p + 20) != MT_PROTO_SECURE) {
+        return false;
+    }
+    acknowledges(e, get32(p + 22));
+    return true;
+}
+
+/* Short messages on a connection that came while another one was worked on. Most
+ * are an app's word that it has a part of a report. Each answers a message of
+ * ours, so there are as many places as for those. Without them an app gives its
+ * connection up while another one pairs: that takes seconds, and an app says it
+ * for 2 to 4 seconds. */
+static struct {
+    struct matter_addr from;
+    uint8_t            n, buf[64];
+} later[MT_TX];
+
+/* What it acknowledges counts at once. The rest of it waits. */
+static bool while_busy(const struct matter_addr *from, const uint8_t *data, size_t n) {
+    uint8_t p[sizeof later[0].buf], no[13];
+    if (n == PLAIN_LEN) {
+        return plain_acknowledges(data);
+    }
+    if (n < ACK_LEN || n > sizeof p || data[0] != 0u || data[3] != 0u) {
         return false;
     }
     memcpy(p, data, n);
-    for (uint8_t i = 0; i < MT_SESSIONS; i++) {
-        struct mt_session *s = &mt_sessions[i];
-        if (s->state < MT_PASE || s->id != get16(p + 1)) {
-            continue;
-        }
-        nonce(no, 0, get32(p + 4), s->peer);
-        if (!mt_unseal(s->in, no, p, 8, p + 8, ACK_LEN - 8u - MT_TAG) || p[9] != MT_OP_ACK
-            || get16(p + 12) != MT_PROTO_SECURE || (p[8] & X_ACK) == 0u) {
-            return false;
-        }
-        struct mt_exch *e = exch_find(i, get16(p + 10), (p[8] & X_FIRST) == 0u);
-        if (e != NULL && counter_is_new(s, get32(p + 4))) {
-            acknowledged(e, get32(p + 14));
-            if (e->closing && !mt_msg_is_waiting(e)) {
-                mt_exch_free(e);
-            }
-        }
-        return true;
+    uint8_t i = 0;
+    while (i < MT_SESSIONS
+           && (mt_sessions[i].state < MT_PASE || mt_sessions[i].id != get16(p + 1))) {
+        i++;
     }
-    return false;
+    if (i == MT_SESSIONS) {
+        return false;
+    }
+    struct mt_session *s = &mt_sessions[i];
+    nonce(no, 0, get32(p + 4), s->peer);
+    if (!mt_unseal(s->in, no, p, 8, p + 8, n - 8u - MT_TAG)) {
+        return false;
+    }
+    bool            alone = p[9] == MT_OP_ACK && get16(p + 12) == MT_PROTO_SECURE;
+    struct mt_exch *e     = exch_find(i, get16(p + 10), (p[8] & X_FIRST) == 0u);
+    if (e != NULL && (p[8] & X_ACK) != 0u && (!alone || counter_is_new(s, get32(p + 4)))) {
+        if (alone) {
+            acknowledges(e, get32(p + 14));
+        } else {
+            acknowledged(e, get32(p + 14));
+        }
+    }
+    for (unsigned k = 0; !alone && k < MT_TX; k++) {
+        if (later[k].n == 0u) {
+            memcpy(later[k].buf, data, n);
+            later[k].from = *from;
+            later[k].n    = (uint8_t)n;
+            return true;
+        }
+    }
+    return alone;
+}
+
+static void take_kept(void) {
+    for (unsigned k = 0; mt_rx.n == 0u && k < MT_TX; k++) {
+        size_t n   = later[k].n;
+        later[k].n = 0;
+        if (n != 0u) {
+            (void)matter_receive(&later[k].from, later[k].buf, n);
+        }
+    }
 }
 
 bool matter_receive(const struct matter_addr *from, const void *data, size_t n) {
+    take_kept();
     if (mt_rx.n != 0u) {
-        return only_acknowledges(data, n);
+        return while_busy(from, data, n);
     }
-    if (n == 0u || n > sizeof mt_rx.buf) {
+    if (n == 0u || n > sizeof mt_rx.buf || !mt_ready) {
         return false;
     }
     memcpy(mt_rx.buf, data, n);
@@ -498,7 +576,9 @@ static bool take(void) {
         mt_shake.peer = source;
         mt_shake.addr = mt_rx.from;
         fresh         = (int32_t)(mt_rx.ctr - mt_shake.last) > 0;
-        if (fresh) {
+        /* An acknowledgement may come before a message that is older and is sent
+         * again. That one is still new. */
+        if (fresh && !(mt_rx.proto == MT_PROTO_SECURE && mt_rx.op == MT_OP_ACK)) {
             mt_shake.last = mt_rx.ctr;
         }
     }
@@ -623,16 +703,36 @@ void matter_init(uint32_t now_ms) {
     for (unsigned i = 0; i < MT_READS; i++) {
         mt_reads[i].sub = MT_NO_SUB;
     }
-    mt_home_poll();
+}
+
+bool matter_is_ready(void) {
+    return mt_ready;
 }
 
 bool matter_poll(uint32_t now_ms) {
-    mt_now = now_ms;
+    mt_now        = now_ms;
+    bool answered = mt_store_step();
+    if (mt_store_is_open()) {
+        return false;
+    }
+    if (!mt_ready) {
+        return mt_keep_load();
+    }
     if (mt_im_is_building()) {
         return mt_im_poll();
     }
-    send_again();
+    if (!mt_home_is_ready()) {
+        return false;
+    }
+    if (!answered) { /* it could end the conversation that the answer is for */
+        send_again();
+    }
     mt_home_poll(); /* before a message, so that its answer has it */
+    bool kept = mt_keep_poll(answered);
+    if (mt_store_is_open()) {
+        return false;
+    }
+    take_kept();
     /* A message first, as its sender waits. While it takes several passes,
      * no other is taken in. */
     if (mt_rx.n != 0u) {
@@ -668,7 +768,8 @@ bool matter_poll(uint32_t now_ms) {
     }
     forget_silent();
     mt_window_poll();
-    return mt_app_poll() || mt_window_step() || mt_im_poll() || mt_sub_poll() || mt_mdns_poll();
+    return kept || mt_app_poll() || mt_window_step() || mt_im_poll() || mt_sub_poll()
+           || mt_mdns_poll();
 }
 
 static uint32_t sooner(uint32_t least, uint32_t at) {
@@ -678,11 +779,21 @@ static uint32_t sooner(uint32_t least, uint32_t at) {
 
 uint32_t matter_next_ms(uint32_t now_ms) {
     mt_now        = now_ms;
-    uint32_t next = mt_mdns_next();
-    uint32_t w    = mt_window_next();
-    next          = w < next ? w : next;
-    w             = mt_sub_next();
-    next          = w < next ? w : next;
+    uint32_t next = mt_keep_next();
+    if (mt_store_is_open()) {
+        return next;
+    }
+    if (!mt_ready || !mt_home_is_ready()) {
+        return 10u;
+    }
+    uint32_t w = mt_mdns_next();
+    next       = w < next ? w : next;
+    w          = mt_app_next();
+    next       = w < next ? w : next;
+    w          = mt_window_next();
+    next       = w < next ? w : next;
+    w          = mt_sub_next();
+    next       = w < next ? w : next;
     for (unsigned i = 0; i < MT_TX; i++) {
         if (tx[i].exch != NULL && !tx[i].building) {
             next = sooner(next, tx[i].at);

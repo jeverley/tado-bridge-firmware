@@ -39,7 +39,7 @@ if(radio)
     # What the IB01's build sets (cmake/CMakeLists.txt). This board only listens.
     target_compile_definitions(${COMPONENT_LIB} PRIVATE
         RADIO_TX_ALLOWED=0 RADIO_NET_CHANNEL=16 RADIO_ALLOW_CH26=0 RADIO_PSA=1
-        RADIO_FP_COALESCE=1 BRIDGE_MODEL=1 STATUS_PAGE=0 HOMEKIT=0
+        RADIO_FP_COALESCE=1 BRIDGE_MODEL=1 STATUS_PAGE=0 HOMEKIT=0 MATTER=0
         SERVER_MODE_TADO=0 SERVER_MODE_NONE=1)
     # Log lines that are cut on purpose; the IB01's build has no such warning.
     target_compile_options(${COMPONENT_LIB} PRIVATE -Wno-format-truncation)

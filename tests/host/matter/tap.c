@@ -1,9 +1,9 @@
 /* The Matter stack as a program, on a tap interface, for a real controller to
  * pair with: tap <interface> [<record>]. The record holds every step, for
- * replay.c. It prints the setup code first. Each step that takes long on the
- * bridge can be made to take as long here: TAP_STEP_MS. Its home has the rooms
- * that the lines on its standard input make (home.h), and they change as those
- * say. */
+ * replay.c. It prints the setup code once an app may pair. What it stores is in
+ * the file TAP_STORE, if that is given, and is there again at the next start. Each step that takes
+ * long on the bridge can be made to take as long here: TAP_STEP_MS. Its home has the rooms that the
+ * lines on its standard input make (home.h), and they change as those say. */
 #include "home.h"
 #include "node.h"
 
@@ -56,6 +56,19 @@ void fw_panic(const char *what, const char *file, int line) {
     abort();
 }
 
+/* In one go, as the bridge's flash does it. */
+static void store(const char *name) {
+    size_t n;
+    void  *p = node_storage(&n);
+    char   t[300];
+    snprintf(t, sizeof t, "%s.new", name);
+    FILE *f = fopen(t, "wb");
+    if (f == NULL || fwrite(p, 1, n, f) != n || fclose(f) != 0 || rename(t, name) != 0) {
+        perror(name);
+        exit(1);
+    }
+}
+
 static void keep(FILE *f, const void *p, size_t n) {
     if (f != NULL) {
         fwrite(p, 1, n, f);
@@ -96,10 +109,16 @@ int main(int argc, char **argv) {
     uint32_t    t    = now();
     keep(f, &t, 4);
     keep(f, &seed, 8);
+    const char *name = getenv("TAP_STORE");
+    size_t      room;
+    void       *all = node_storage(&room);
+    FILE       *old = name != NULL ? fopen(name, "rb") : NULL;
+    uint32_t    len = old != NULL ? (uint32_t)fread(all, 1, room, old) : 0u;
+    keep(f, &len, 4);
+    keep(f, all, len);
     node_init(t, seed);
-    node_pair(t);
-    printf("code %s qr %s\n", node_code, node_qr);
-    fflush(stdout);
+    unsigned writes = node_writes;
+    bool     told   = false;
     (void)fcntl(0, F_SETFL, O_NONBLOCK);
     for (;;) {
         /* As the bridge's network task, which looks at the home that often. */
@@ -120,6 +139,15 @@ int main(int argc, char **argv) {
         keep(f, &k, 2);
         keep(f, frame, k);
         node_step(t, frame, k);
+        if (name != NULL && writes != node_writes) {
+            writes = node_writes;
+            store(name);
+        }
+        if (!told && node_code[0] != '\0') {
+            told = true;
+            printf("code %s qr %s\n", node_code, node_qr);
+            fflush(stdout);
+        }
         if (slow != NULL && node_next(t) == 0u) {
             usleep((useconds_t)atoi(slow) * 1000u);
         }

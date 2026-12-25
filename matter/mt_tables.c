@@ -9,24 +9,14 @@
 uint8_t  mt_events[512];
 uint64_t mt_event_number;
 
-/* Writing a room's schedule or the rules in one go: what was sent so far.
- * The schedule is that of bridge.h, and is only one at a time. */
+/* Step M6 needs its size, for a schedule. The rules use a part of it. */
+struct mt_list mt_list;
+
+/* Until when a schedule may be sent, and for which room: step M6. */
 struct {
-    uint8_t  days[7u * (2u + 3u * 12u)]; /* BRIDGE_SCHEDULE_MAX */
-    uint8_t  week[7u * (2u + 3u * 12u)]; /* the one there is, to answer from */
-    uint8_t  pending[84][5];             /* the changes as Matter has them */
     uint32_t until;
     uint16_t endpoint;
-    uint8_t  session, n;
 } mt_schedule;
-
-/* The window that an app opens for another: its verifier comes from the app. */
-struct {
-    uint8_t  salt[32];
-    uint32_t rounds;
-    uint16_t discriminator;
-    uint8_t  salt_n, app;
-} mt_app_window;
 
 /* Room names and labels as the apps wrote them are the framework's to keep. */
 
@@ -36,5 +26,4 @@ void mt_tables_keep(void) {
     KEEP(mt_events);
     KEEP(mt_event_number);
     KEEP(mt_schedule);
-    KEEP(mt_app_window);
 }

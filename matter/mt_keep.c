@@ -1,0 +1,387 @@
+/* What stays over a restart: the apps with their rules, and which endpoint each
+ * room and device has. Storage answers later, so there is one request at a time,
+ * and while it is open nothing else of the stack runs. */
+#include "mt.h"
+
+#include <string.h>
+
+/* --- One request at a time ---------------------------------------------------- */
+static struct {
+    enum { IDLE, OPEN, DONE } state;
+    enum matter_io     io;
+    bool               write;
+    uint8_t            app, what, n;
+    void              *out;
+    size_t             max, got;
+    struct matter_part parts[3];
+} job;
+
+static enum matter_io run(void) {
+    enum matter_record what = (enum matter_record)job.what;
+    job.got                 = 0;
+    job.io    = job.write ? matter_port_write(job.app, what, job.parts, job.n)
+                          : matter_port_read(job.app, what, job.out, job.max, &job.got);
+    job.state = job.io == MATTER_IO_BUSY ? OPEN : IDLE;
+    return job.io;
+}
+
+bool mt_store_is_open(void) {
+    return job.state == OPEN;
+}
+
+/* An answer is good only in the pass that it comes in. Whoever asked and is
+ * gone by then would leave it for another request that looks the same. */
+bool mt_store_step(void) {
+    if (job.state != OPEN) {
+        job.state = IDLE;
+        return false;
+    }
+    if (run() == MATTER_IO_BUSY) {
+        return false;
+    }
+    job.state = DONE;
+    return true;
+}
+
+static bool is_answer(bool write, uint8_t app, enum matter_record what) {
+    if (job.state != DONE || job.write != write || job.app != app || job.what != what) {
+        return false;
+    }
+    job.state = IDLE;
+    return true;
+}
+
+enum matter_io
+mt_store_read(uint8_t app, enum matter_record what, void *out, size_t max, size_t *n) {
+    if (job.state == OPEN) {
+        return MATTER_IO_BUSY;
+    }
+    if (job.out == out && is_answer(false, app, what)) {
+        *n = job.got;
+        return job.io;
+    }
+    job.write = false;
+    job.app   = app;
+    job.what  = (uint8_t)what;
+    job.out   = out;
+    job.max   = max;
+    (void)run();
+    *n = job.got;
+    return job.io;
+}
+
+enum matter_io
+mt_store_write(uint8_t app, enum matter_record what, const struct matter_part *parts, unsigned n) {
+    if (job.state == OPEN) {
+        return MATTER_IO_BUSY;
+    }
+    if (is_answer(true, app, what)) {
+        return job.io;
+    }
+    job.write = true;
+    job.app   = app;
+    job.what  = (uint8_t)what;
+    job.n     = (uint8_t)n;
+    job.out   = NULL;
+    memset(job.parts, 0, sizeof job.parts);
+    for (unsigned i = 0; i < n; i++) {
+        job.parts[i] = parts[i];
+    }
+    return run();
+}
+
+/* --- The records --------------------------------------------------------------- */
+#define VERSION   1u
+#define RULE_LEN  (2u + 8u * MT_SUBJECTS + 7u * MT_TARGETS)
+#define APP_LEN   (4u + 8u + 8u + MT_POINT + MT_KEY + 33u + RULE_LEN * MT_RULES)
+#define TABLE_LEN (4u + 4u * MT_PLACES)
+/* The last place for records is no app's: it has the table of endpoints. */
+#define TABLE_APP MT_APPS
+#define AHEAD     32u /* endpoints that may be given out before the next writing */
+
+/* A copy, so that what it was made from may change while it is written. */
+static uint8_t buf[APP_LEN > TABLE_LEN ? APP_LEN : TABLE_LEN];
+
+static uint8_t *put(uint8_t *p, uint64_t v, unsigned n) {
+    while (n-- > 0u) {
+        *p++ = (uint8_t)v;
+        v >>= 8;
+    }
+    return p;
+}
+static uint64_t get(const uint8_t **p, unsigned n) {
+    uint64_t v = 0;
+    for (unsigned i = 0; i < n; i++) {
+        v |= (uint64_t)*(*p)++ << (8u * i);
+    }
+    return v;
+}
+static uint8_t *put_bytes(uint8_t *p, const void *from, size_t n) {
+    memcpy(p, from, n);
+    return p + n;
+}
+
+static size_t app_put(uint8_t app) {
+    const struct mt_app *a = &mt_apps[app];
+    uint8_t             *p = put(buf, VERSION, 1);
+    p                      = put(p, a->index, 1);
+    p                      = put(p, a->vendor, 2);
+    p                      = put(put(p, a->fabric, 8), a->node, 8);
+    p                      = put_bytes(p, a->root, MT_POINT);
+    p                      = put_bytes(p, a->ipk, MT_KEY);
+    p                      = put_bytes(p, a->label, sizeof a->label);
+    for (unsigned i = 0; i < MT_RULES; i++) {
+        const struct mt_rule *r = &mt_rules[app][i];
+        p                       = put(put(p, r->privilege, 1), r->auth, 1);
+        for (unsigned k = 0; k < MT_SUBJECTS; k++) {
+            p = put(p, r->subjects[k], 8);
+        }
+        for (unsigned k = 0; k < MT_TARGETS; k++) {
+            p = put(p, r->targets[k].cluster, 4);
+            p = put(p, r->targets[k].endpoint, 2);
+            p = put(p, r->targets[k].has, 1);
+        }
+    }
+    return (size_t)(p - buf);
+}
+
+static bool app_get(uint8_t app, size_t n) {
+    struct mt_app *a = &mt_apps[app];
+    const uint8_t *p = buf + 1;
+    uint8_t        index;
+    if (n != APP_LEN || buf[0] != VERSION) {
+        return false;
+    }
+    index = (uint8_t)get(&p, 1);
+    if (index == 0u || index > 254u || mt_app_by_index(index) != NULL) {
+        return false;
+    }
+    a->vendor = (uint16_t)get(&p, 2);
+    a->fabric = get(&p, 8);
+    a->node   = get(&p, 8);
+    memcpy(a->root, p, MT_POINT);
+    memcpy(a->ipk, p + MT_POINT, MT_KEY);
+    memcpy(a->label, p + MT_POINT + MT_KEY, sizeof a->label - 1u);
+    p += MT_POINT + MT_KEY + sizeof a->label;
+    for (unsigned i = 0; i < MT_RULES; i++) {
+        struct mt_rule *r = &mt_rules[app][i];
+        r->privilege      = (uint8_t)get(&p, 1);
+        r->auth           = (uint8_t)get(&p, 1);
+        for (unsigned k = 0; k < MT_SUBJECTS; k++) {
+            r->subjects[k] = get(&p, 8);
+        }
+        for (unsigned k = 0; k < MT_TARGETS; k++) {
+            r->targets[k].cluster  = (uint32_t)get(&p, 4);
+            r->targets[k].endpoint = (uint16_t)get(&p, 2);
+            r->targets[k].has      = (uint8_t)get(&p, 1);
+        }
+    }
+    a->index = index;
+    mt_app_derive(a);
+    return true;
+}
+
+/* --- Endpoints ------------------------------------------------------------------ */
+uint8_t         mt_last_index;
+static uint16_t next_endpoint = 2;
+static uint16_t left; /* so many may be given out: the record says they are used */
+static bool     more; /* they are not enough */
+
+/* It starts again after 65532 of them. */
+static uint16_t after(uint16_t e, unsigned n) {
+    return (uint16_t)(2u + (e - 2u + n) % 0xFFFCu);
+}
+
+uint16_t mt_endpoint_new(void) {
+    while (left != 0u) {
+        uint16_t e     = next_endpoint;
+        bool     taken = false;
+        next_endpoint  = after(e, 1);
+        left--;
+        for (unsigned i = 0; i < MT_PLACES; i++) {
+            taken |= mt_places[i].endpoint == e;
+        }
+        if (!taken) {
+            return e;
+        }
+    }
+    if (!more) {
+        more = true;
+        mt_keep_table();
+    }
+    return 0;
+}
+
+static size_t table_put(void) {
+    uint8_t *p = put(put(buf, VERSION, 1), mt_last_index, 1);
+    p          = put(p, after(next_endpoint, more ? AHEAD : left), 2);
+    for (unsigned i = 0; i < MT_PLACES; i++) {
+        p = put(p, mt_places[i].endpoint, 2);
+        p = put(p, mt_places[i].who & ~MT_SHOWN, 2);
+    }
+    return (size_t)(p - buf);
+}
+
+static void table_get(size_t n) {
+    const uint8_t *p = buf + 1;
+    if (n != TABLE_LEN || buf[0] != VERSION) {
+        return;
+    }
+    mt_last_index = (uint8_t)get(&p, 1);
+    next_endpoint = (uint16_t)get(&p, 2);
+    for (unsigned i = 0; i < MT_PLACES; i++) {
+        mt_places[i].endpoint = (uint16_t)get(&p, 2);
+        mt_places[i].who      = (uint16_t)get(&p, 2);
+    }
+}
+
+/* --- What is still to be written or removed ------------------------------------- */
+/* A bit for each: the records to remove, by app, the app's own first, as the
+ * others are nobody's without it; then the apps to write; then the table. */
+#define FORGET(app, what) (3u * (app) + (what))
+#define WRITE_APP(app)    (FORGET(MT_APPS, 0) + (app))
+#define WRITE_TABLE       WRITE_APP(MT_APPS)
+#define JOBS              (WRITE_TABLE + 1u)
+#define BIT(i)            ((uint32_t)1 << (i))
+_Static_assert(MATTER_RECORD_APP == 0 && MATTER_RECORDS == 3, "FORGET()");
+#define RETRY_MS 5000u
+
+static uint32_t want, failed, retry_at;
+static uint8_t  doing = JOBS; /* JOBS: nothing */
+static size_t   doing_n;
+static bool     doing_more;
+
+static void wants(uint32_t bits) {
+    want |= bits;
+    failed &= ~bits;
+}
+
+void mt_keep_table(void) {
+    wants(BIT(WRITE_TABLE));
+}
+
+void mt_keep_app(uint8_t app) {
+    /* One that is still pairing is kept when that is done, and all at once. */
+    if (app != mt_failsafe.app && !mt_app_is_leaving(app)) {
+        wants(BIT(WRITE_APP(app)));
+    }
+}
+
+void mt_keep_paired(uint8_t app) {
+    wants(BIT(WRITE_APP(app)));
+}
+
+void mt_keep_drop(uint8_t app) {
+    want &= ~BIT(WRITE_APP(app));
+    failed &= ~BIT(WRITE_APP(app));
+}
+
+enum mt_status mt_keep_result(uint8_t app) {
+    uint32_t b = BIT(WRITE_APP(app));
+    return (failed & b) != 0u                            ? MT_S_FAILURE
+           : (want & b) != 0u || doing == WRITE_APP(app) ? MT_S_AGAIN
+                                                         : MT_S_OK;
+}
+
+void mt_keep_forget(uint8_t app) {
+    mt_keep_drop(app);
+    wants(7u * BIT(FORGET(app, 0)));
+}
+
+bool mt_keep_is_forgotten(uint8_t app) {
+    return (want & 7u * BIT(FORGET(app, 0))) == 0u
+           && (doing == JOBS || doing >= WRITE_APP(0) || doing / 3u != app);
+}
+
+static bool begin(void) {
+    uint32_t now = mt_due(retry_at) ? want : want & ~failed;
+    if (now == 0u) {
+        return false;
+    }
+    doing = 0;
+    while ((now & BIT(doing)) == 0u) {
+        doing++;
+    }
+    want &= ~BIT(doing);
+    if (doing == WRITE_TABLE) {
+        doing_more = more;
+        doing_n    = table_put();
+    } else if (doing >= WRITE_APP(0)) {
+        doing_n = app_put((uint8_t)(doing - WRITE_APP(0)));
+    }
+    return true;
+}
+
+bool mt_keep_poll(bool answered) {
+    if (doing == JOBS && (answered || !begin())) {
+        return false;
+    }
+    const struct matter_part part = {buf, doing_n};
+    enum matter_io           io;
+    if (doing < WRITE_APP(0)) {
+        io = mt_store_write(doing / 3u, (enum matter_record)(doing % 3u), NULL, 0);
+    } else if (doing == WRITE_TABLE) {
+        io = mt_store_write(TABLE_APP, MATTER_RECORD_APP, &part, 1);
+    } else {
+        io = mt_store_write((uint8_t)(doing - WRITE_APP(0)), MATTER_RECORD_APP, &part, 1);
+    }
+    if (io == MATTER_IO_BUSY) {
+        return true;
+    }
+    if (io == MATTER_IO_FAILED) {
+        matter_port_log("a record could not be written, tried again soon", doing);
+        want |= BIT(doing);
+        failed |= BIT(doing);
+        retry_at = mt_now + RETRY_MS;
+    } else {
+        failed &= ~BIT(doing);
+        if (doing == WRITE_TABLE && doing_more) {
+            left = AHEAD;
+            more = false;
+        }
+    }
+    mt_wipe(buf, sizeof buf);
+    doing = JOBS;
+    return true;
+}
+
+uint32_t mt_keep_next(void) {
+    return job.state == OPEN        ? 10u
+           : (want & ~failed) != 0u ? 0u
+           : want == 0u             ? UINT32_MAX
+           : mt_due(retry_at)       ? 0u
+                                    : retry_at - mt_now;
+}
+
+/* --- At the start ---------------------------------------------------------------- */
+bool mt_ready;
+
+bool mt_keep_load(void) {
+    static uint8_t app, tries;
+    size_t         n;
+    enum matter_io io = mt_store_read(app, MATTER_RECORD_APP, buf, sizeof buf, &n);
+    if (io == MATTER_IO_BUSY) {
+        return false;
+    }
+    if (io == MATTER_IO_FAILED && ++tries < 3u) {
+        return true;
+    }
+    tries = 0;
+    if (io == MATTER_IO_FAILED) {
+        /* It stays there: the next start may be able to read it. */
+        matter_port_log("a record could not be read", app);
+    } else if (app == TABLE_APP) {
+        table_get(n);
+    } else if (!app_get(app, n)) {
+        /* What a pairing left that the power ended, or a removal. */
+        mt_keep_forget(app);
+    }
+    mt_wipe(buf, sizeof buf);
+    if (app++ == TABLE_APP) {
+        app      = 0;
+        mt_ready = true;
+        matter_port_log("ready, apps", matter_apps_count());
+        mt_mdns_announce();
+    }
+    return true;
+}

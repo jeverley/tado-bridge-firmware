@@ -1,3 +1,4 @@
+#define _GNU_SOURCE /* memmem() */
 /* The Matter stack (matter/): its cryptography and certificates against the
  * public test data of the Matter SDK, and all of it against a small app that
  * pairs, connects, reads, sets rooms, is told of changes and sends nonsense.
@@ -50,17 +51,19 @@ void matter_port_log(const char *what, uint32_t value) {
 static struct {
     uint8_t p[MATTER_RECORD_MAX];
     size_t  n;
-} records[MT_APPS][MATTER_RECORDS];
+} records[MT_APPS + 1u][MATTER_RECORDS];
 static unsigned busy; /* so many calls before one is done */
 static unsigned calls;
 static bool     broken;
+static unsigned budget = UINT32_MAX; /* so many records, then the power goes */
 enum matter_io
 matter_port_read(unsigned app, enum matter_record what, void *out, size_t max, size_t *n) {
     if (calls++ < busy) {
         return MATTER_IO_BUSY;
     }
     calls = 0;
-    CHECK(app < MT_APPS && records[app][what].n <= max);
+    CHECK(app < MT_APPS || (app == MT_APPS && what == MATTER_RECORD_APP));
+    CHECK(records[app][what].n <= max);
     *n = records[app][what].n;
     memcpy(out, records[app][what].p, *n);
     return broken ? MATTER_IO_FAILED : MATTER_IO_DONE;
@@ -72,6 +75,10 @@ enum matter_io matter_port_write(unsigned                  app,
     if (calls++ < busy) {
         return MATTER_IO_BUSY;
     }
+    if (budget == 0u) {
+        return MATTER_IO_BUSY;
+    }
+    budget -= budget != UINT32_MAX;
     calls    = 0;
     size_t k = 0;
     if (broken) {
@@ -90,8 +97,9 @@ enum matter_io matter_port_write(unsigned                  app,
 static struct {
     uint8_t p[MATTER_MTU];
     size_t  n;
-} sent, told;         /* told: over mDNS */
-static unsigned lose; /* one of so many datagrams is lost */
+} sent, told;              /* told: over mDNS */
+static int      told_mode; /* who lets an app pair: 1 the owner, 2 an app */
+static unsigned lose;      /* one of so many datagrams is lost */
 static unsigned sent_count;
 static bool     is_news(const uint8_t *p, size_t n); /* a report that the bridge began */
 void matter_port_send(const struct matter_addr *to, bool mdns, const void *data, size_t n) {
@@ -99,7 +107,13 @@ void matter_port_send(const struct matter_addr *to, bool mdns, const void *data,
     if (mdns) {
         CHECK(to->port != 0u);
         memcpy(told.p, data, n);
-        told.n = n;
+        told.n           = n;
+        const uint8_t *m = memmem(data,
+                                  n,
+                                  "\x04"
+                                  "CM=",
+                                  4);
+        told_mode        = m != NULL ? m[4] - '0' : told_mode;
     } else if (n != (*(const uint8_t *)data == 0u ? 34u : 26u) && (lose == 0u || dice(lose) != 0u)
                && !is_news(data, n)) {
         /* An acknowledgement alone has 34 bytes, or 26 without encryption. */
@@ -145,8 +159,14 @@ static struct {
     uint32_t ctr;
     unsigned count;
 } news;
-static bool is_news(const uint8_t *data, size_t n) {
+static uint8_t last_out[MATTER_MTU]; /* the last one of all, for whom it may be */
+static size_t  last_out_n;
+static bool    is_news(const uint8_t *data, size_t n) {
     uint8_t m[MATTER_MTU], no[13] = {0};
+    if (data != last_out) {
+        memcpy(last_out, data, n);
+        last_out_n = n;
+    }
     if (data[0] != 0u || get_le(data + 1, 2) == 0u || app.node == 0u) {
         return false;
     }
@@ -169,10 +189,13 @@ static bool is_news(const uint8_t *data, size_t n) {
 
 /* Lets the bridge work until it waits. */
 static void settle(void) {
-    for (unsigned i = 0; i < 2000u && matter_poll(now); i++) {
+    for (unsigned i = 0; i < 4000u && (matter_poll(now) || mt_store_is_open()); i++) {
     }
 }
 
+static void    thanks(bool secure);
+static bool    overtaken; /* without encryption, by an acknowledgement sent after it */
+static bool    deaf;      /* sends once, and does not look for an answer */
 static uint8_t message[MATTER_MTU];
 static size_t  message_n;
 /* Sends one message, and gives the content of the answer; NULL if none. */
@@ -212,7 +235,15 @@ say(bool secure, bool first, uint16_t proto, uint8_t op, const uint8_t *p, size_
         app.plain_ctr++;
     }
     message_n = all;
-    sent.n    = 0;
+    if (overtaken && !secure && !first) {
+        thanks(false);
+    }
+    sent.n = 0;
+    if (deaf) {
+        (void)matter_receive(&us, m, all);
+        settle();
+        return NULL;
+    }
     for (unsigned tries = 0; tries < 60u && sent.n == 0u; tries++) {
         if (lose == 0u || dice(lose) != 0u) {
             (void)matter_receive(&us, m, all);
@@ -249,6 +280,12 @@ say(bool secure, bool first, uint16_t proto, uint8_t op, const uint8_t *p, size_
     return m + head;
 }
 
+/* The next message comes while the bridge has another one to work on. */
+static bool ack_late, answer_late;
+static void keep_busy(void) {
+    uint8_t other[100] = {1};
+    CHECK(matter_receive(&us, other, sizeof other));
+}
 /* The last word on an answer: the bridge need not send it again. */
 static void thanks(bool secure) {
     uint8_t p[34], no[13] = {0};
@@ -271,7 +308,13 @@ static void thanks(bool secure) {
     } else {
         app.plain_ctr++;
     }
-    (void)matter_receive(&us, p, n);
+    if (ack_late && !secure && app.peer != 0u) {
+        ack_late = false;
+        keep_busy();
+        CHECK(matter_receive(&us, p, n));
+    } else {
+        (void)matter_receive(&us, p, n);
+    }
     settle();
 }
 
@@ -296,6 +339,7 @@ static void hash_part(mbedtls_sha256_context *h, const void *p, size_t n) {
     (void)mbedtls_sha256_update(h, p, n);
 }
 
+static unsigned rounds_are = 1000;
 /* The app's side of SPAKE2+. True once there is a connection. */
 static bool pase(uint32_t code) {
     uint8_t                m[200], random[32], w0[MT_PRIV], w1[MT_PRIV], hash[MT_HASH];
@@ -342,7 +386,7 @@ static bool pase(uint32_t code) {
             }
         }
     }
-    CHECK_EQ(rounds, 1000);
+    CHECK_EQ(rounds, rounds_are);
     CHECK(mt_spake_secrets(code, salt, salt_n, rounds, w0, w1));
     uint8_t x[MT_PRIV], X[MT_POINT], Y[MT_POINT], t[MT_POINT], Z[MT_POINT], V[MT_POINT];
     CHECK(mt_p256_key(x, X) && mt_p256_mul(w0, mt_spake_m, t) && mt_p256_add(X, t, false, X));
@@ -405,6 +449,8 @@ struct answer {
     unsigned         status;
     struct mt_reader fields;
 };
+static bool          follows; /* it comes after a word that it will */
+static unsigned      cluster_status;
 static struct answer command_at(
     uint16_t endpoint, uint32_t cluster, uint32_t id, const uint8_t *fields, size_t fields_n) {
     uint8_t          m[1100];
@@ -413,7 +459,7 @@ static struct answer command_at(
     mt_writer_init(&w, m, sizeof m);
     mt_put_start(&w, MT_ANON, MT_STRUCT);
     mt_put_bool(&w, 0, false);
-    mt_put_bool(&w, 1, false);
+    mt_put_bool(&w, 1, follows);
     mt_put_start(&w, 2, MT_ARRAY);
     mt_put_start(&w, MT_ANON, MT_STRUCT);
     mt_put_start(&w, 0, MT_LIST);
@@ -430,11 +476,14 @@ static struct answer command_at(
     mt_put_end(&w);
     CHECK(!w.full);
     size_t         op;
-    const uint8_t *p = say(true, true, 1, 8, m, w.n, &op);
+    const uint8_t *p = say(true, !follows, 1, 8, m, w.n, &op);
     if (p == NULL) {
         return a;
     }
     struct mt_reader r, list, one, in, x;
+    if (op == 1u && mt_open(&r, p, message_n, MT_STRUCT) && mt_next(&r)) {
+        a.status = 0x1000u + (unsigned)r.value;
+    }
     if (op == 9u && mt_open(&r, p, message_n, MT_STRUCT)) {
         while (mt_next(&r)) {
             if (r.tag == 1 && mt_enter(&r, &list) && mt_next(&list) && mt_enter(&list, &one)
@@ -450,7 +499,8 @@ static struct answer command_at(
                         a.status = 0;
                         CHECK(mt_enter(&in, &a.fields));
                     } else if (in.tag == 1 && mt_enter(&in, &x) && mt_next(&x)) {
-                        a.status = (unsigned)x.value;
+                        a.status       = (unsigned)x.value;
+                        cluster_status = mt_next(&x) ? (unsigned)x.value : 0u;
                     }
                 }
             }
@@ -842,11 +892,10 @@ put_path(struct mt_writer *w, int tag, uint16_t endpoint, uint32_t cluster, uint
 static const uint8_t all_right[] = {0x15, 0x24, 0x00, 0x00, 0x24, 0xff, 0x0c, 0x18};
 
 /* Reads, and counts the attributes and what was refused. */
-static unsigned read_all(uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
+static const uint8_t *
+read_begin(uint16_t endpoint, uint32_t cluster, uint32_t attribute, size_t *op) {
     uint8_t          m[80];
     struct mt_writer w;
-    unsigned         n = 0;
-    uint32_t         id;
     mt_writer_init(&w, m, sizeof m);
     mt_put_start(&w, MT_ANON, MT_STRUCT);
     mt_put_start(&w, 0, MT_ARRAY);
@@ -855,8 +904,13 @@ static unsigned read_all(uint16_t endpoint, uint32_t cluster, uint32_t attribute
     mt_put_bool(&w, 3, false);
     mt_put_uint(&w, 255, 12);
     mt_put_end(&w);
+    return say(true, true, 1, 2, m, w.n, op);
+}
+static unsigned read_all(uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
+    unsigned       n = 0;
+    uint32_t       id;
     size_t         op;
-    const uint8_t *p = say(true, true, 1, 2, m, w.n, &op);
+    const uint8_t *p = read_begin(endpoint, cluster, attribute, &op);
     refused = chunks = 0;
     for (;;) {
         bool more, quiet;
@@ -945,7 +999,20 @@ static void answer_news(uint8_t op, const uint8_t *p, size_t n) {
     put_le(no + 5, app.node, 8);
     CHECK(mt_seal(app.to, no, m, 8, m + 8, 10u + n));
     news.n = 0;
-    (void)matter_receive(&us, m, 18u + n + MT_TAG);
+    if (answer_late) {
+        answer_late     = false;
+        uint8_t mine[2] = {m[1], m[2]};
+        keep_busy();
+        m[1] ^= 0x55;
+        CHECK(!matter_receive(&us, m, 18u + n + MT_TAG)); /* of no connection */
+        memcpy(m + 1, mine, 2);
+        CHECK(matter_receive(&us, m, 18u + n + MT_TAG));
+        /* There are two places. */
+        CHECK(matter_receive(&us, m, 18u + n + MT_TAG));
+        CHECK(!matter_receive(&us, m, 18u + n + MT_TAG));
+    } else {
+        (void)matter_receive(&us, m, 18u + n + MT_TAG);
+    }
     settle();
 }
 
@@ -1069,7 +1136,7 @@ static void remove_app(void) {
     settle();
     CHECK_EQ(matter_apps_count(), 0);
     for (unsigned i = 0; i < MT_APPS; i++) {
-        CHECK_EQ(records[i][0].n + records[i][1].n, 0);
+        CHECK_EQ(records[i][0].n + records[i][1].n + records[i][2].n, 0);
     }
     for (unsigned i = 0; i < MT_SESSIONS; i++) {
         CHECK_EQ(mt_sessions[i].state, MT_FREE);
@@ -1191,7 +1258,7 @@ static void test_unfinished(void) {
     now += 61000;
     settle();
     CHECK_EQ(matter_apps_count(), 0);
-    CHECK_EQ(records[0][0].n + records[0][1].n, 0);
+    CHECK_EQ(records[0][0].n + records[0][1].n + records[0][2].n, 0);
     /* A certificate for another key is refused, and the next app can pair. */
     new_app();
     CHECK(pase(code_of(code_text)));
@@ -2076,9 +2143,820 @@ static void test_mdns(void) {
     CHECK_EQ(told.n, 0);
 }
 
+/* --- Over a restart ----------------------------------------------------------- */
+/* The variables of the whole stack (tests/host/Makefile), as they were before it
+ * began. What the framework and the storage hold stays. */
+extern uint8_t  __start_mt_zero[], __stop_mt_zero[], __start_mt_data[], __stop_mt_data[];
+static uint8_t *pristine;
+/* Not memcpy(): the sanitizer's own space between two variables is in it. */
+__attribute__((no_sanitize("address"), noinline)) static void
+copy(volatile uint8_t *to, const volatile uint8_t *from, size_t n) {
+    while (n-- > 0u) {
+        *to++ = *from++;
+    }
+}
+static void remember(void) {
+    size_t zero = (size_t)(__stop_mt_zero - __start_mt_zero),
+           data = (size_t)(__stop_mt_data - __start_mt_data);
+    pristine    = malloc(zero + data);
+    copy(pristine, __start_mt_zero, zero);
+    copy(pristine + zero, __start_mt_data, data);
+}
+static void restart(void) {
+    size_t zero = (size_t)(__stop_mt_zero - __start_mt_zero);
+    copy(__start_mt_zero, pristine, zero);
+    copy(__start_mt_data, pristine + zero, (size_t)(__stop_mt_data - __start_mt_data));
+    calls  = 0;
+    news.n = 0;
+    now += 5000;
+    CHECK(!matter_is_ready() && matter_apps_count() == 0u);
+    matter_init(now);
+    settle();
+}
+
+static unsigned records_of(unsigned a) {
+    return (records[a][0].n != 0u) + (records[a][1].n != 0u) + (records[a][2].n != 0u);
+}
+
+/* Several apps and connections. The one that is `app` is number `crowd_at`. */
+static struct {
+    struct app app;
+    uint8_t    pub[MT_POINT];
+} crowd[20];
+static unsigned crowd_at;
+static void     be(unsigned i) {
+    crowd[crowd_at].app = app;
+    memcpy(crowd[crowd_at].pub, csr_pub, MT_POINT);
+    crowd_at = i;
+    app      = crowd[i].app;
+    memcpy(csr_pub, crowd[i].pub, MT_POINT);
+}
+
+/* The rule that this app has everything, or something less. */
+static void put_rule(struct mt_writer *w, int tag, unsigned may, uint64_t who, unsigned targets) {
+    mt_put_start(w, tag, MT_STRUCT);
+    mt_put_uint(w, 1, may);
+    mt_put_uint(w, 2, 2);
+    mt_put_start(w, 3, MT_ARRAY);
+    mt_put_uint(w, MT_ANON, who);
+    mt_put_end(w);
+    if (targets == 0u) {
+        mt_put_null(w, 4);
+    } else {
+        mt_put_start(w, 4, MT_ARRAY);
+        for (unsigned i = 0; i < targets; i++) {
+            mt_put_start(w, MT_ANON, MT_STRUCT);
+            mt_put_null(w, 0);
+            mt_put_uint(w, 1, 2u + i);
+            mt_put_null(w, 2);
+            mt_put_end(w);
+        }
+        mt_put_end(w);
+    }
+    mt_put_uint(w, 254, 1);
+    mt_put_end(w);
+}
+static uint8_t  rules_buf[600];
+static unsigned write_rules(unsigned n, unsigned may, uint64_t who, unsigned targets) {
+    struct mt_writer w;
+    mt_writer_init(&w, rules_buf, sizeof rules_buf);
+    mt_put_start(&w, 2, MT_ARRAY);
+    for (unsigned i = 0; i < n; i++) {
+        put_rule(
+            &w, MT_ANON, i == 0u ? MT_ADMIN : may, i == 0u ? OURS : who, i == 0u ? 0 : targets);
+    }
+    mt_put_end(&w);
+    CHECK(!w.full);
+    return write_raw(0, 0x1F, 0, &w);
+}
+
+static unsigned rules_count(unsigned a) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < MT_RULES; i++) {
+        n += mt_rules[a][i].privilege != 0u;
+    }
+    return n;
+}
+
+static int label(const char *s) {
+    uint8_t          m[40];
+    struct mt_writer w;
+    mt_writer_init(&w, m, sizeof m);
+    mt_put_string(&w, 0, s);
+    return result(command(0x3E, 9, m, w.n));
+}
+
+static void start_anew(void) {
+    memset(records, 0, sizeof records);
+    home_reset();
+    CHECK(home_do("room 1 Lounge") && home_do("valve 1 1") && home_do("serial 1 VA0123456789")
+          && home_do("temp 1 2000") && home_do("room 2 Kitchen") && home_do("wall 2 2")
+          && home_do("serial 2 RU0123456780") && home_do("valve 3 1")
+          && home_do("serial 3 VA0123456781") && home_do("water on"));
+    restart();
+    CHECK_EQ(matter_apps_count(), 0);
+}
+
+static void test_restart(void) {
+    struct mt_place was[MT_PLACES];
+    start_anew();
+    window_open();
+    pair_and_connect();
+    CHECK_EQ(records_of(0), 3);
+    CHECK_EQ(label("Home"), 0);
+    CHECK_EQ(write_rules(3, MT_OPERATE, 0x77, 2), 0);
+    CHECK_EQ(rules_count(0), 3);
+    CHECK(read_all(1, 0x1D, 3) != 0u);
+    unsigned rooms = fact(1, 0x1D, 3)->items;
+    CHECK_EQ(rooms, 6); /* two rooms, three devices and the hot water */
+    struct mt_app  a        = mt_apps[0];
+    struct mt_rule rules[4] = {{.privilege = 0}};
+    memcpy(rules, mt_rules[0], sizeof rules);
+    memcpy(was, mt_places, sizeof was);
+    /* The devices are known a moment after the start. Until then an app gets no
+     * answer: without them it would forget them. */
+    home_unknown = true;
+    restart();
+    CHECK(matter_is_ready() && matter_apps_count() == 1u && !matter_window_is_open());
+    CHECK(memcmp(&a, &mt_apps[0], sizeof a) == 0);
+    CHECK(memcmp(rules, mt_rules[0], sizeof rules) == 0);
+    unsigned n = sent_count;
+    (void)matter_receive(&us, message, 60);
+    settle();
+    CHECK_EQ(sent_count, n);
+    CHECK_EQ(matter_next_ms(now), 10);
+    home_unknown = false;
+    settle();
+    CHECK(memcmp(was, mt_places, sizeof was) == 0);
+    CHECK(connect(true));
+    CHECK(read_all(1, 0x1D, 3) != 0u);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
+    CHECK(read_all(0, 0x3E, MT_ANY) > 10u); /* its certificates among them */
+    /* A bridge that lost its radio network: the wait ends, nothing is forgotten,
+     * and its rooms and devices are the same once they are there again. */
+    home_unknown = true;
+    restart();
+    now += 11000;
+    settle();
+    CHECK(connect(true));
+    CHECK(read_all(1, 0x1D, 3) != 0u);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, 3);
+    home_unknown = false;
+    now += 1000;
+    settle();
+    CHECK(read_all(1, 0x1D, 3) != 0u);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
+    CHECK(memcmp(was, mt_places, sizeof was) == 0);
+    /* What is new gets an endpoint that nothing had, also right after a start, and
+     * so does what comes in place of something that left. */
+    uint16_t last = 0;
+    for (unsigned i = 0; i < 4u; i++) {
+        for (unsigned k = 0; k < MT_PLACES; k++) {
+            last = mt_places[k].endpoint > last ? mt_places[k].endpoint : last;
+        }
+        CHECK(home_do("leave 3") && home_do("gone 2"));
+        settle();
+        CHECK(home_do("valve 3 1") && home_do("serial 3 VA0123456700") && home_do("room 2 Study"));
+        settle();
+        CHECK(mt_places[1].endpoint > last && mt_places[MT_ROOMS + 3u].endpoint > last);
+        memcpy(was, mt_places, sizeof was);
+        restart();
+        CHECK(memcmp(was, mt_places, sizeof was) == 0);
+    }
+    /* A second time a removed app is not there either, and a new one has another
+     * number. */
+    CHECK(connect(true));
+    remove_app();
+    CHECK_EQ(records_of(0), 0);
+    restart();
+    CHECK_EQ(matter_apps_count(), 0);
+    CHECK(!connect(true));
+    window_open();
+    pair_and_connect();
+    CHECK_EQ(mt_apps[0].index, a.index + 1);
+}
+
+/* The power goes after so many records were written or removed: `budget`. */
+static uint16_t newest_endpoint(void) {
+    uint16_t e = 0;
+    for (unsigned i = 0; i < MT_PLACES; i++) {
+        e = mt_places[i].endpoint > e ? mt_places[i].endpoint : e;
+    }
+    return e;
+}
+
+static void test_power_cut(void) {
+    unsigned whole = 0, none = 0;
+    /* An app may have seen a new room before the table with it was written. The
+     * number of that room is not given to another one after the power cut. */
+    start_anew();
+    uint16_t old = newest_endpoint();
+    budget       = 0;
+    CHECK(home_do("room 3 Study"));
+    settle();
+    uint16_t seen = newest_endpoint();
+    CHECK(seen > old);
+    CHECK(home_do("gone 3") && home_do("room 4 Attic"));
+    budget = UINT32_MAX;
+    restart();
+    CHECK(newest_endpoint() > seen);
+    /* What an app says of itself before its pairing is finished is not kept
+     * without the rest. */
+    start_anew();
+    window_open();
+    new_app();
+    CHECK(pase(code_of(code_text)) && arm(60) == 0 && attest_and_request()
+          && result(certificates_give(true)) == 0 && connect(true));
+    CHECK_EQ(label("Early"), 0);
+    now += 100;
+    settle();
+    restart();
+    CHECK_EQ(matter_apps_count(), 0);
+    CHECK_EQ(records_of(0), 0);
+    for (unsigned k = 0; k < 9u; k++) {
+        start_anew();
+        busy   = 2;
+        budget = k;
+        CHECK(matter_window_open(now, 900, code_text, qr_text));
+        settle();
+        new_app();
+        bool done = false;
+        if (pase(code_of(code_text)) && arm(60) == 0 && attest_and_request()
+            && result(certificates_give(true)) == 0 && connect(true)) {
+            done = result(command(0x30, 4, NULL, 0)) == 0;
+        }
+        budget = UINT32_MAX;
+        busy   = 0;
+        restart();
+        settle();
+        if (matter_apps_count() == 0u) {
+            CHECK(!done); /* it was not told that it is paired */
+            CHECK_EQ(records_of(0), 0);
+            none++;
+        } else {
+            CHECK(connect(true));
+            CHECK_EQ(rules_count(0), 1);
+            CHECK_EQ(records_of(0), 3);
+            whole++;
+        }
+    }
+    CHECK(whole > 1u && none > 2u);
+    /* While it writes its rules: the old ones or the new ones. */
+    unsigned news_ones = 0;
+    for (unsigned k = 0; k < 3u; k++) {
+        CHECK(connect(true));
+        CHECK_EQ(write_rules(2, MT_VIEW, 0x50, 0), 0);
+        busy         = 2;
+        budget       = k;
+        unsigned got = write_rules(4, MT_VIEW, 0x50, 1);
+        budget       = UINT32_MAX;
+        busy         = 0;
+        restart();
+        CHECK(rules_count(0) == 4u || (rules_count(0) == 2u && got != 0u));
+        news_ones += rules_count(0) == 4u;
+    }
+    CHECK_EQ(news_ones, 2);
+    /* While it removes itself: once it has its answer, it is gone for good. */
+    for (unsigned k = 0; k < 4u; k++) {
+        uint8_t          m[8];
+        struct mt_writer w;
+        if (matter_apps_count() == 0u) {
+            window_open();
+            pair_and_connect();
+        }
+        CHECK(connect(true));
+        CHECK_EQ(read_all(0, 0x3E, 5), 1);
+        mt_writer_init(&w, m, sizeof m);
+        mt_put_uint(&w, 0, last_value);
+        busy     = 2;
+        budget   = k;
+        int gone = result(command(0x3E, 10, m, w.n));
+        now += 3000;
+        settle();
+        budget = UINT32_MAX;
+        busy   = 0;
+        restart();
+        CHECK_EQ(gone, k == 0u ? -1 : 0);
+        CHECK_EQ(matter_apps_count(), k == 0u);
+        CHECK_EQ(records_of(0), k == 0u ? 3 : 0);
+    }
+}
+
+/* Storage that fails is asked again, and an app is not told that all is well. */
+static void test_storage_fails(void) {
+    start_anew();
+    window_open();
+    new_app();
+    CHECK(pase(code_of(code_text)));
+    CHECK_EQ(arm(60), 0);
+    CHECK(attest_and_request());
+    CHECK_EQ(result(certificates_give(true)), 0);
+    CHECK(connect(true));
+    broken = true;
+    CHECK_EQ(command(0x30, 4, NULL, 0).status, MT_S_FAILURE);
+    broken = false;
+    now += 6000;
+    settle();
+    CHECK_EQ(records_of(0), 2); /* it is not kept behind the app's back */
+    CHECK_EQ(result(command(0x30, 4, NULL, 0)), 0);
+    CHECK_EQ(records_of(0), 3);
+    broken = true;
+    CHECK_EQ(command(0x3E, 9, (const uint8_t *)"\x2C\x00\x01X", 4).status, MT_S_FAILURE);
+    CHECK_EQ(write_rules(2, MT_VIEW, 5, 0), 0x1000u + MT_S_FAILURE);
+    CHECK_EQ(read_all(0, 0x3E, 5), 1);
+    uint8_t          m[8];
+    struct mt_writer w;
+    mt_writer_init(&w, m, sizeof m);
+    mt_put_uint(&w, 0, last_value);
+    CHECK_EQ(command(0x3E, 10, m, w.n).status, MT_S_FAILURE);
+    CHECK_EQ(matter_apps_count(), 1);
+    broken = false;
+    now += 6000;
+    settle();
+    restart();
+    CHECK(strcmp(mt_apps[0].label, "X") == 0 && rules_count(0) == 2u);
+    /* At a start that cannot read, nothing is removed. */
+    broken = true;
+    restart();
+    CHECK_EQ(matter_apps_count(), 0);
+    broken = false;
+    restart();
+    CHECK_EQ(matter_apps_count(), 1);
+    /* A record that is not one of ours is no app. */
+    records[0][0].p[0] ^= 0x40u;
+    restart();
+    CHECK_EQ(matter_apps_count() + records_of(0), 0);
+}
+
+/* --- Rules ---------------------------------------------------------------------- */
+/* Several parts in one message: the whole list first if `all`, then so many more. */
+static uint8_t  many[MATTER_MTU];
+static unsigned write_parts(bool first, bool all, unsigned n, unsigned may, bool more) {
+    struct mt_writer w;
+    struct mt_reader r, list, one, st;
+    size_t           op;
+    unsigned         bad = 0;
+    mt_writer_init(&w, many, 1100);
+    mt_put_start(&w, MT_ANON, MT_STRUCT);
+    mt_put_bool(&w, 0, false);
+    mt_put_bool(&w, 1, false);
+    mt_put_start(&w, 2, MT_ARRAY);
+    for (unsigned i = all ? 0u : 1u; i <= n; i++) {
+        mt_put_start(&w, MT_ANON, MT_STRUCT);
+        mt_put_start(&w, 1, MT_LIST);
+        mt_put_uint(&w, 2, 0);
+        mt_put_uint(&w, 3, 0x1F);
+        mt_put_uint(&w, 4, 0);
+        if (i != 0u) {
+            mt_put_null(&w, 5);
+        }
+        mt_put_end(&w);
+        if (i == 0u) {
+            mt_put_start(&w, 2, MT_ARRAY);
+            mt_put_end(&w);
+        } else {
+            put_rule(&w, 2, may, OURS, 0);
+        }
+        mt_put_end(&w);
+    }
+    mt_put_end(&w);
+    mt_put_bool(&w, 3, more);
+    mt_put_uint(&w, 255, 12);
+    mt_put_end(&w);
+    CHECK(!w.full);
+    const uint8_t *p = say(true, first, 1, 6, many, w.n, &op);
+    if (p == NULL || op != 7u || !mt_open(&r, p, message_n, MT_STRUCT) || !mt_next(&r)
+        || !mt_enter(&r, &list)) {
+        thanks(true);
+        return 0xFFFF;
+    }
+    while (mt_next(&list)) {
+        CHECK(mt_enter(&list, &one) && mt_next(&one) && mt_next(&one) && mt_enter(&one, &st)
+              && mt_next(&st));
+        bad = st.value != 0u ? (unsigned)st.value : bad;
+    }
+    if (!more) {
+        thanks(true);
+    }
+    return bad;
+}
+
+static void test_rules_written(void) {
+    start_anew();
+    window_open();
+    pair_and_connect();
+    /* As the official controller does it: emptied, then rule by rule. */
+    CHECK_EQ(write_parts(true, true, 2, MT_ADMIN, false), 0);
+    CHECK_EQ(rules_count(0), 2);
+    /* In several messages, and nothing is in force before the last one. */
+    CHECK_EQ(write_parts(true, true, 0, 0, true), 0);
+    CHECK_EQ(rules_count(0), 2);
+    CHECK_EQ(write_parts(false, false, 3, MT_ADMIN, true), 0);
+    CHECK_EQ(rules_count(0), 2);
+    CHECK_EQ(write_parts(false, false, 1, MT_ADMIN, false), 0);
+    CHECK_EQ(rules_count(0), 4);
+    /* One more is one too many, and then all stays as it was. */
+    CHECK_EQ(write_parts(true, false, 1, MT_ADMIN, false), MT_S_EXHAUSTED);
+    CHECK_EQ(write_parts(true, true, 5, MT_ADMIN, false), MT_S_EXHAUSTED);
+    CHECK_EQ(rules_count(0), 4);
+    /* Added to those that there are. */
+    CHECK_EQ(write_rules(1, 0, 0, 0), 0);
+    CHECK_EQ(write_parts(true, false, 1, MT_VIEW, false), 0);
+    CHECK_EQ(rules_count(0), 2);
+    CHECK_EQ(mt_rules[0][1].privilege, MT_VIEW);
+    /* Half a list, and the app is gone: the next one starts anew. */
+    CHECK_EQ(write_parts(true, true, 0, 0, true), 0);
+    now += 31000;
+    settle();
+    CHECK_EQ(write_parts(true, false, 1, MT_ADMIN, false), 0);
+    CHECK_EQ(rules_count(0), 3);
+    /* Another connection waits its turn, and no other list is touched. */
+    CHECK_EQ(write_parts(true, true, 0, 0, true), 0);
+    struct app first = app;
+    CHECK(connect(true));
+    CHECK_EQ(write_rules(1, 0, 0, 0), MT_S_BUSY);
+    CHECK_EQ(rules_count(0), 3);
+    first.plain_ctr = app.plain_ctr;
+    app             = first;
+    CHECK_EQ(write_parts(false, false, 1, MT_ADMIN, false), 0);
+    CHECK_EQ(rules_count(0), 1);
+    /* What the standard does not allow. */
+    static const struct {
+        uint8_t  p[24];
+        size_t   n;
+        unsigned status;
+    } wrong[] = {
+#define RULE(may, auth, ...) \
+    {0x36, 0x02, 0x15, 0x24, 0x01, may, 0x24, 0x02, auth, __VA_ARGS__, 0x18, 0x18}
+        {RULE(6, 2, 0x34, 0x03, 0x34, 0x04), 15, MT_S_CONSTRAINT},       /* no such right */
+        {RULE(5, 1, 0x34, 0x03, 0x34, 0x04), 15, MT_S_CONSTRAINT},       /* the setup code */
+        {RULE(5, 3, 0x34, 0x03, 0x34, 0x04), 15, MT_S_CONSTRAINT},       /* groups manage */
+        {RULE(5, 2, 0x36, 0x03, 0x04, 0x00, 0x18), 16, MT_S_CONSTRAINT}, /* node 0 */
+        {RULE(5, 2, 0x34, 0x03, 0x36, 0x04, 0x15, 0x18, 0x18), 18, MT_S_CONSTRAINT}, /* no target */
+        {{0x24, 0x02, 0x01}, 3, MT_S_WRONG_TYPE},
+    };
+    for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        struct mt_writer w = {.p = value, .n = wrong[i].n, .max = sizeof value};
+        memcpy(value, wrong[i].p, wrong[i].n);
+        CHECK_EQ(write_raw(0, 0x1F, 0, &w), wrong[i].status);
+    }
+    CHECK_EQ(rules_count(0), 1);
+    CHECK_EQ(write_rules(2, MT_VIEW, 1, MT_TARGETS + 1u), MT_S_EXHAUSTED);
+    CHECK_EQ(write_uint(0, 0x1F, 2, 1), MT_S_NO_WRITE);
+    /* The rules are what counts: a room to look at, and no more. */
+    CHECK_EQ(write_rules(2, MT_OPERATE, 0x77, 1), 0);
+    mt_rules[0][0].subjects[0] = 0x99;
+    mt_rules[0][1].subjects[0] = OURS;
+    CHECK(read_all(2, 0x1D, MT_ANY) != 0u);
+    CHECK_EQ(read_all(3, 0x1D, MT_ANY), 0);
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2100), 0);
+    CHECK_EQ(write_int(3, THERMOSTAT, TARGET, 2100), MT_S_DENIED);
+    CHECK_EQ(write_rules(1, 0, 0, 0), MT_S_DENIED);
+}
+
+/* --- A window from an app ---------------------------------------------------------- */
+static unsigned      timed_ms; /* 0: the command does not say that it is timed */
+static struct answer command_timed(uint32_t cluster, uint32_t id, const uint8_t *p, size_t n) {
+    static const uint8_t soon[] = {0x15, 0x25, 0x00, 0x88, 0x13, 0x24, 0xff, 0x0c, 0x18}; /* 5 s */
+    size_t               op;
+    const uint8_t       *a = say(true, true, 1, 10, soon, sizeof soon, &op);
+    CHECK(a != NULL && op == 1u);
+    now += timed_ms;
+    follows          = true;
+    struct answer an = command(cluster, id, p, n);
+    follows          = false;
+    return an;
+}
+
+static uint8_t window_buf[200];
+static size_t  window_fields(uint32_t code, unsigned seconds, unsigned verifier, unsigned rounds) {
+    uint8_t              v[MT_PRIV + MT_POINT + 1u] = {0}, w1[MT_PRIV];
+    static const uint8_t salt[MT_SALT_MAX]          = "Another app's salt, 32 bytes";
+    struct mt_writer     w;
+    CHECK(mt_spake_secrets(code, salt, sizeof salt, rounds, v, w1)
+          && mt_p256_mul_base(w1, v + MT_PRIV));
+    mt_writer_init(&w, window_buf, sizeof window_buf);
+    mt_put_uint(&w, 0, seconds);
+    mt_put_bytes(&w, 1, v, verifier);
+    mt_put_uint(&w, 2, 0xABC);
+    mt_put_uint(&w, 3, rounds);
+    mt_put_bytes(&w, 4, salt, sizeof salt);
+    CHECK(!w.full);
+    return w.n;
+}
+
+/* The app that is connected lets another one pair, which does. */
+static void pair_another(uint32_t code, unsigned as) {
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(code, 180, 97, 2000)).status, 0);
+    CHECK(matter_window_is_open());
+    be(as);
+    new_app();
+    rounds_are = 2000;
+    CHECK(pase(code));
+    rounds_are = 1000;
+    CHECK_EQ(arm(60), 0);
+    CHECK(attest_and_request());
+    CHECK_EQ(result(certificates_give(true)), 0);
+    CHECK(connect(true));
+    CHECK_EQ(result(command(0x30, 4, NULL, 0)), 0);
+    CHECK(!matter_window_is_open());
+}
+
+static void test_window(void) {
+    start_anew();
+    window_open();
+    CHECK(connect(false) == false);
+    pair_and_connect();
+    size_t n = window_fields(1234567, 180, 97, 1000);
+    CHECK_EQ(command(0x3C, 0, window_buf, n).status, MT_S_NEED_TIMED);
+    timed_ms = 6000;
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, 0x1000u + MT_S_TIMEOUT);
+    timed_ms = 0;
+    CHECK_EQ(command_timed(0x3C, 2, NULL, 0).status, MT_S_FAILURE);
+    CHECK_EQ(cluster_status, 4);
+    n = window_fields(1234567, 180, 96, 1000);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, MT_S_FAILURE);
+    CHECK_EQ(cluster_status, 3);
+    n = window_fields(1234567, 180, 98, 1000);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, MT_S_FAILURE);
+    n = window_fields(1234567, 180, 97, 999);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, MT_S_FAILURE);
+    n = window_fields(1234567, 179, 97, 1000);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, MT_S_INVALID_COMMAND);
+    n = window_fields(1234567, 901, 97, 1000);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, MT_S_INVALID_COMMAND);
+    CHECK(!matter_window_is_open());
+    CHECK_EQ(read_all(0, 0x3C, 0), 1);
+    CHECK_EQ(last_value, 0);
+    n      = window_fields(1234567, 180, 97, 1000);
+    told.n = 0;
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, 0);
+    CHECK_EQ(told_mode, 2);
+    CHECK_EQ(read_all(0, 0x3C, MT_ANY), 8);
+    CHECK_EQ(fact(0, 0x3C, 0)->value, 1);
+    CHECK_EQ(fact(0, 0x3C, 1)->value, mt_apps[0].index);
+    CHECK_EQ(fact(0, 0x3C, 2)->value, 0xFFF1);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, MT_S_FAILURE);
+    CHECK_EQ(cluster_status, 2);
+    CHECK(!matter_window_open(now, 900, code_text, qr_text)); /* one at a time */
+    CHECK_EQ(command_timed(0x3C, 2, NULL, 0).status, 0);
+    CHECK(!matter_window_is_open());
+    /* It shuts by itself, and with the app that was let in. */
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, 0);
+    now += 181000;
+    settle();
+    CHECK(!matter_window_is_open());
+    /* The owner's own is not told to be an app's. */
+    window_open();
+    CHECK_EQ(told_mode, 1);
+    CHECK_EQ(read_all(0, 0x3C, 0), 1);
+    CHECK_EQ(last_value, 0);
+    CHECK_EQ(command_timed(0x3C, 2, NULL, 0).status, 0);
+    /* Closed while another is half way: nothing of that one stays. */
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, 0);
+    be(1);
+    new_app();
+    CHECK(pase(1234567));
+    CHECK_EQ(arm(60), 0);
+    be(0);
+    CHECK_EQ(command_timed(0x3C, 2, NULL, 0).status, 0);
+    CHECK(!mt_failsafe.armed);
+    pair_another(7654321, 1);
+    CHECK_EQ(matter_apps_count(), 2);
+}
+
+/* --- Five apps ----------------------------------------------------------------------- */
+static unsigned sessions_of(unsigned a) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < MT_SESSIONS; i++) {
+        n += mt_sessions[i].state == MT_CASE && mt_sessions[i].app == a;
+    }
+    return n;
+}
+
+/* Every connection hears of a change, whichever it is that the bridge tells next. */
+static unsigned all_hear(unsigned connections) {
+    unsigned heard = 0;
+    for (unsigned t = 0; t < 400u; t++) {
+        for (unsigned i = 0; news.n == 0u && last_out_n > 26u && i < connections; i++) {
+            be(i); /* only the keys tell whose it is */
+            (void)is_news(last_out, last_out_n);
+        }
+        last_out_n = 0;
+        if (news.n != 0u) {
+            heard++;
+            CHECK(hear(0) == 1);
+            t = 0;
+        }
+        now += 50;
+        settle();
+    }
+    return heard;
+}
+
+/* The bridge misses a message as it is busy. The app acknowledges the bridge's
+ * own again, and only then repeats its message, which has the older number. */
+static void test_overtaken(void) {
+    start_anew();
+    window_open();
+    overtaken = true;
+    pair_and_connect();
+    overtaken = false;
+    /* An app that goes away while it connects does not hold up others for long. */
+    deaf = true;
+    CHECK(!connect(true));
+    deaf = false;
+    CHECK(mt_shake.exch != NULL);
+    now += 20100;
+    settle();
+    CHECK(mt_shake.exch == NULL);
+    CHECK(connect(true));
+}
+
+/* The last word of a new connection is acknowledged just when the bridge has a
+ * message to work on: another app can connect all the same. */
+static void test_acknowledged_while_busy(void) {
+    start_anew();
+    window_open();
+    pair_and_connect();
+    settle();
+    ack_late = true;
+    CHECK(connect(true));
+    CHECK(!ack_late);
+    CHECK(mt_shake.exch == NULL);
+    unsigned n = sent_count;
+    now += 5000;
+    settle();
+    CHECK_EQ(sent_count, n); /* nothing is said again */
+
+    /* The same for a report: the app says once that it has it. */
+    CHECK(subscribe(1000) != 0u);
+    CHECK(home_do("temp 1 2110"));
+    answer_late = true;
+    CHECK(hear(3000) > 0);
+    CHECK(!answer_late);
+    CHECK(!mt_exch_ours_is_open());
+    n = news.count;
+    now += 5000;
+    settle();
+    CHECK_EQ(news.count, n);
+    CHECK_EQ(subs_count(), 1);
+}
+
+static void test_five(void) {
+    start_anew();
+    crowd_at = 0;
+    window_open();
+    pair_and_connect();
+    /* Each new one is let in by the one before. */
+    for (unsigned i = 1; i < MT_APPS; i++) {
+        pair_another(1111 * i, i);
+    }
+    CHECK_EQ(matter_apps_count(), 5);
+    CHECK_EQ(records_of(4), 3);
+    CHECK_EQ(records[MT_APPS][0].n, 328);
+    /* A sixth has no place, and leaves nothing behind. */
+    be(0);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(99, 180, 97, 1000)).status, 0);
+    be(16);
+    new_app();
+    CHECK(pase(99));
+    CHECK(attest_and_request());
+    CHECK_EQ(certificates_give(true).status, MT_S_EXHAUSTED);
+    now += 61000;
+    settle();
+    CHECK_EQ(matter_apps_count(), 5);
+    be(0);
+    CHECK_EQ(command_timed(0x3C, 2, NULL, 0).status, 0);
+    /* All read everything at the same time. Two parts are out, and wait for
+     * their apps. A message that cannot be answered until then does not keep
+     * those apps from being heard. */
+    size_t op;
+    for (unsigned i = 0; i < 5u; i++) {
+        be(i);
+        deaf = i >= 2u;
+        CHECK((read_begin(MT_ANY_EP, MT_ANY, MT_ANY, &op) == NULL) == deaf);
+    }
+    unsigned reads = 0;
+    for (unsigned i = 0; i < MT_READS; i++) {
+        reads += mt_reads[i].exch != NULL;
+    }
+    CHECK_EQ(reads, 5);
+    struct app a = app;
+    CHECK(say(true, true, 1, 2, all_right, 0, &op) == NULL);
+    CHECK(mt_rx.n != 0u);
+    app = a;
+    be(0);
+    (void)say(true, false, 1, 1, all_right, sizeof all_right, &op);
+    CHECK_EQ(mt_rx.n, 0);
+    /* The next place goes to an app that has had no part yet. */
+    be(1);
+    (void)say(true, false, 1, 1, all_right, sizeof all_right, &op);
+    CHECK(!mt_reads[2].ready);
+    deaf = false;
+    now += 31000; /* they all go away */
+    settle();
+    /* Three connections each, and a report on each. */
+    for (unsigned i = 0; i < 5u; i++) {
+        be(i);
+        for (unsigned k = 0; k < 3u; k++) {
+            a = app;
+            be(k * 5u + i);
+            app = a;
+            memcpy(csr_pub, crowd[i].pub, MT_POINT);
+            if (k == 0u) {
+                mt_sessions_close((uint8_t)i, NULL);
+            }
+            CHECK(connect(true));
+            CHECK(subscribe_to(true, 0, 1000, 1, 2, THERMOSTAT, 0) != 0u);
+        }
+    }
+    CHECK_EQ(subs_count(), MT_SUBS);
+    for (unsigned i = 0; i < 5u; i++) {
+        CHECK_EQ(sessions_of(i), 3);
+    }
+    be(0);
+    CHECK(home_do("temp 1 2110"));
+    settle();
+    CHECK_EQ(all_hear(15), 15);
+    /* One that connects again and again takes no other's place. */
+    be(15);
+    app = crowd[2].app;
+    memcpy(csr_pub, crowd[2].pub, MT_POINT);
+    for (unsigned i = 0; i < 12u; i++) {
+        CHECK(connect(true));
+        now += 10;
+    }
+    for (unsigned i = 0; i < 5u; i++) {
+        CHECK_EQ(sessions_of(i), i == 2u ? 4 : 3);
+    }
+    /* There is always one place for pairing. */
+    mt_app_remove(4);
+    settle();
+    CHECK(connect(true) && connect(true) && connect(true) && sessions_of(2) == 7u);
+    /* One of another app is used least, and still stays. */
+    uint8_t idle = 0;
+    while (mt_sessions[idle].app != 0u) {
+        idle++;
+    }
+    mt_subs_end(idle);
+    be(3);
+    CHECK(connect(true));        /* one more than three, while there is room */
+    CHECK_EQ(sessions_of(3), 4); /* and the app that has most gives one back */
+    CHECK_EQ(sessions_of(2), 6);
+    CHECK_EQ(sessions_of(0), 3);
+    window_open();
+    be(17);
+    new_app();
+    CHECK(pase(code_of(code_text)));
+    CHECK_EQ(sessions_of(0) + sessions_of(1), 6);
+    now += 61000;
+    settle();
+    matter_window_close();
+    settle();
+    /* All of them are there after a restart, each with its own. */
+    be(0);
+    CHECK_EQ(label("One"), 0);
+    be(1);
+    CHECK_EQ(label("One"), 10);
+    CHECK_EQ(label("Two"), 0);
+    be(3);
+    CHECK_EQ(write_rules(3, MT_VIEW, 0x31, 0), 0);
+    restart();
+    CHECK_EQ(matter_apps_count(), 4);
+    for (unsigned i = 0; i < 4u; i++) {
+        be(i);
+        CHECK(connect(true));
+        CHECK_EQ(read_all(0, 0x3E, 5), 1);
+        CHECK_EQ(last_value, mt_apps[i].index);
+        CHECK_EQ(rules_count(i), i == 3u ? 3 : 1);
+    }
+    CHECK(strcmp(mt_apps[0].label, "One") == 0 && strcmp(mt_apps[1].label, "Two") == 0);
+    /* An app sees that the others have rules, but not which, and changes its own. */
+    be(0);
+    CHECK_EQ(write_rules(2, MT_VIEW, 0x66, 0), 0);
+    CHECK_EQ(rules_count(0) * 100u + rules_count(1) * 10u + rules_count(3), 213);
+    /* Two removed at the same moment are both gone. */
+    uint8_t          m[8];
+    struct mt_writer w;
+    for (unsigned i = 1; i < 4u; i++) {
+        mt_writer_init(&w, m, sizeof m);
+        mt_put_uint(&w, 0, mt_apps[i].index);
+        CHECK_EQ(result(command(0x3E, 10, m, w.n)), 0);
+    }
+    now += 3000;
+    settle();
+    CHECK_EQ(matter_apps_count(), 1);
+    CHECK_EQ(records_of(1) + records_of(2) + records_of(3) + records_of(4), 0);
+    restart();
+    CHECK_EQ(matter_apps_count(), 1);
+    CHECK(connect(true));
+}
+
 int main(void) {
     test_known();
     test_certificates_broken();
+    remember();
     matter_init(now);
     test_pairing();
     test_rules();
@@ -2107,6 +2985,15 @@ int main(void) {
     test_quiet();
     test_hot_water();
     test_full_home();
+    news.n = 0;
+    test_restart();
+    test_power_cut();
+    test_storage_fails();
+    test_rules_written();
+    test_window();
+    test_overtaken();
+    test_acknowledged_while_busy();
+    test_five();
     news.n = 0;
     CHECK(connect(true));
     remove_app();
