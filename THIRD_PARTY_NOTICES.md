@@ -71,6 +71,10 @@ Ported from freedo (Go and Arduino sources) to C. Apache-2.0, with changes noted
     LCSC libraries and from Espressif libraries. Their terms are the terms of those
     sources and are not set by this notice.
 
+## Matter SDK (connectedhomeip)
+
+Copyright (c) 2020-2026 Project CHIP Authors. Apache-2.0. Only public test data is taken from it, no code: the test certificates, their key and the test certification declaration in `matter/mt_attest.c`, used only by images built with `MATTER=1` (`docs/matter.md`), and the certificates and the verifier in `tests/host/matter/vectors.h`. Each file names its sources.
+
 ## HomeKit ADK
 
 Copyright (c) 2015-2019 The HomeKit ADK Contributors. Apache-2.0; the submodule has no NOTICE file. Used only by images built with `HOMEKIT=1` (`docs/homekit.md`). `src/homekit/hap_crypto_mbedtls3.c` is derived from the ADK's `PAL/Crypto/MbedTLS/HAPMbedTLS.c`, changed for the mbedTLS 3.6 API as its header notes. `src/homekit/hk_db.c` is derived from its Lightbulb sample's `DB.c`, with a copy of its Accessory Information service for the device accessories. `patches/HomeKitADK/0001-events.patch` changes `HAP/HAP.h`, `HAP/HAPIPAccessoryServer.h` and `HAP/HAPIPAccessoryServer.c`, and `patches/HomeKitADK/0002-folded-header.patch` the last of them, in a copy made at build time; each change is marked `tado-bridge-firmware:` in the patched files.

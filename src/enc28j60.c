@@ -139,12 +139,12 @@
 #define ERXFCON_CRCEN 0x20u
 #define ERXFCON_BCEN  0x01u
 #define ERXFCON_MCEN  0x02u
-/* The receive filter. A HOMEKIT=1 image adds every multicast frame, for
- * mDNS (224.0.0.251, 01:00:5e:00:00:fb): the hash filter would pass that
+/* The receive filter. A HOMEKIT=1 or MATTER=1 image adds every multicast frame,
+ * for mDNS (224.0.0.251, 01:00:5e:00:00:fb) and all of IPv6: the hash filter would pass that
  * address alone, but its bit cannot be checked off the bench, and a wrong
  * one would leave mDNS deaf without a trace. lwIP drops the groups it has
  * not joined. */
-#if HOMEKIT
+#if HOMEKIT || MATTER
 #define ERXFCON_VALUE (ERXFCON_UCEN | ERXFCON_CRCEN | ERXFCON_MCEN | ERXFCON_BCEN)
 #else
 #define ERXFCON_VALUE (ERXFCON_UCEN | ERXFCON_CRCEN | ERXFCON_BCEN)

@@ -1,0 +1,662 @@
+/* Messages: their heads, their encryption, acknowledging and sending again. */
+#include "mt.h"
+
+#include <string.h>
+
+uint32_t            mt_now;
+struct mt_session   mt_sessions[MT_SESSIONS];
+struct mt_exch      mt_exchanges[MT_EXCHANGES];
+struct mt_rx        mt_rx;
+static struct mt_tx tx[MT_TX];
+static uint32_t     plain_ctr; /* of what is sent without encryption */
+
+/* Room before a message's content: flags, connection, counter, the node it
+ * goes to; then flags, kind, conversation, protocol, acknowledged counter. */
+#define HEAD_MAX (8u + 8u + 6u + 4u)
+#define TRIES    5u
+#define FIRST_MS 1100u /* a peer's longest pause between listening, and a tenth */
+
+/* The flags of a message and of what is in it. */
+#define F_SOURCE  0x04u
+#define F_TO_NODE 0x01u
+#define X_FIRST   0x01u /* from the side that began */
+#define X_ACK     0x02u
+#define X_ANSWER  0x04u /* wants to be acknowledged */
+#define X_EXTRA   0x08u
+#define X_VENDOR  0x10u
+
+static uint32_t get32(const uint8_t *p) {
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+static uint16_t get16(const uint8_t *p) {
+    return (uint16_t)(p[0] | p[1] << 8);
+}
+static uint8_t *put(uint8_t *p, uint64_t v, unsigned n) {
+    for (unsigned i = 0; i < n; i++) {
+        *p++ = (uint8_t)(v >> (8u * i));
+    }
+    return p;
+}
+
+static struct mt_session *session_of(const struct mt_exch *e) {
+    return e->session == MT_NO_SESSION ? NULL : &mt_sessions[e->session];
+}
+
+static void nonce(uint8_t out[13], uint8_t flags, uint32_t ctr, uint64_t source) {
+    out[0] = flags;
+    (void)put(put(out + 1, ctr, 4), source, 8);
+}
+
+/* --- Connections ----------------------------------------------------------- */
+void mt_session_free(struct mt_session *s) {
+    uint8_t i = (uint8_t)(s - mt_sessions);
+    for (unsigned k = 0; k < MT_EXCHANGES; k++) {
+        if (mt_exchanges[k].used && mt_exchanges[k].session == i) {
+            mt_exch_free(&mt_exchanges[k]);
+        }
+    }
+    mt_wipe(s, sizeof *s);
+}
+
+struct mt_session *mt_session_new(void) {
+    struct mt_session *s = NULL;
+    for (unsigned i = 0; i < MT_SESSIONS; i++) {
+        struct mt_session *c = &mt_sessions[i];
+        if (c->state == MT_FREE) {
+            s = c;
+            break;
+        }
+        /* Else the one that has been quiet for longest, which its app opens
+         * again when it wants. Not the one that is pairing. */
+        if (c->state == MT_CASE && (s == NULL || (int32_t)(c->used - s->used) < 0)) {
+            s = c;
+        }
+    }
+    if (s == NULL) {
+        return NULL;
+    }
+    mt_session_free(s);
+    s->state = MT_OPENING;
+    s->app   = MT_NO_APP;
+    s->used  = mt_now;
+    for (bool taken = true; taken;) {
+        matter_port_random(&s->id, sizeof s->id);
+        taken = s->id == 0u;
+        for (unsigned i = 0; i < MT_SESSIONS; i++) {
+            taken |= &mt_sessions[i] != s && mt_sessions[i].state != MT_FREE
+                     && mt_sessions[i].id == s->id;
+        }
+    }
+    return s;
+}
+
+void mt_session_keys(struct mt_session *s, const uint8_t keys[3 * MT_KEY]) {
+    memcpy(s->in, keys, MT_KEY);
+    memcpy(s->out, keys + MT_KEY, MT_KEY);
+    memcpy(s->challenge, keys + 2u * MT_KEY, MT_KEY);
+    matter_port_random(&s->tx_ctr, sizeof s->tx_ctr);
+    s->tx_ctr  = (s->tx_ctr & 0x0FFFFFFFu) + 1u;
+    s->rx_max  = 0;
+    s->rx_seen = UINT32_MAX;
+    s->used    = mt_now;
+}
+
+void mt_sessions_close(uint8_t app, const struct mt_session *but) {
+    for (unsigned i = 0; i < MT_SESSIONS; i++) {
+        if (mt_sessions[i].state != MT_FREE && mt_sessions[i].app == app
+            && &mt_sessions[i] != but) {
+            mt_session_free(&mt_sessions[i]);
+        }
+    }
+}
+
+/* Each counter once. They may come up to 32 out of order. */
+static bool counter_is_new(struct mt_session *s, uint32_t ctr) {
+    int32_t ahead = (int32_t)(ctr - s->rx_max);
+    if (s->rx_max == 0u && s->rx_seen == UINT32_MAX) {
+        ahead = INT32_MAX; /* the first of all */
+    }
+    if (ahead > 0) {
+        s->rx_seen = ahead >= 32 ? 0u : s->rx_seen << ahead;
+        if (ahead <= 32) {
+            s->rx_seen |= 1u << (ahead - 1);
+        }
+        s->rx_max = ctr;
+        return true;
+    }
+    if (ahead == 0 || ahead < -32) {
+        return false;
+    }
+    uint32_t bit = 1u << (-ahead - 1);
+    if ((s->rx_seen & bit) != 0u) {
+        return false;
+    }
+    s->rx_seen |= bit;
+    return true;
+}
+
+/* --- Conversations --------------------------------------------------------- */
+void mt_exch_free(struct mt_exch *e) {
+    for (unsigned i = 0; i < MT_TX; i++) {
+        if (tx[i].exch == e) {
+            tx[i].exch = NULL;
+        }
+    }
+    for (unsigned i = 0; i < MT_READS; i++) {
+        if (mt_reads[i].exch == e) {
+            mt_reads[i].exch = NULL;
+        }
+    }
+    if (mt_shake.exch == e) {
+        mt_shake.exch = NULL;
+    }
+    if (mt_rx.exch == e) {
+        mt_rx.exch = NULL;
+        mt_rx.n    = 0;
+    }
+    memset(e, 0, sizeof *e);
+}
+
+bool mt_msg_is_waiting(const struct mt_exch *e) {
+    for (unsigned i = 0; i < MT_TX; i++) {
+        if (tx[i].exch == e) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static struct mt_exch *exch_find(uint8_t session, uint16_t id) {
+    for (unsigned i = 0; i < MT_EXCHANGES; i++) {
+        struct mt_exch *e = &mt_exchanges[i];
+        if (e->used && e->session == session && e->id == id) {
+            return e;
+        }
+    }
+    return NULL;
+}
+
+static struct mt_exch *exch_new(uint8_t session, uint16_t id) {
+    for (unsigned i = 0; i < MT_EXCHANGES; i++) {
+        struct mt_exch *e = &mt_exchanges[i];
+        if (!e->used) {
+            memset(e, 0, sizeof *e);
+            e->used    = true;
+            e->used_at = mt_now;
+            e->session = session;
+            e->id      = id;
+            e->read    = MT_NO_READ;
+            return e;
+        }
+    }
+    return NULL;
+}
+
+/* --- Sending --------------------------------------------------------------- */
+static struct mt_tx *tx_new(struct mt_exch *e) {
+    for (unsigned i = 0; i < MT_TX; i++) {
+        if (tx[i].exch == NULL) {
+            tx[i].exch     = e;
+            tx[i].building = true;
+            return &tx[i];
+        }
+    }
+    return NULL;
+}
+
+struct mt_tx *mt_msg_begin(struct mt_exch *e, struct mt_writer *w) {
+    struct mt_tx *t = tx_new(e);
+    if (t != NULL) {
+        mt_writer_init(w, t->buf + HEAD_MAX, sizeof t->buf - HEAD_MAX - MT_TAG);
+    }
+    return t;
+}
+
+void mt_msg_cancel(struct mt_tx *t) {
+    t->exch = NULL;
+}
+
+/* Puts the heads before n bytes at `content` and encrypts. There is room for
+ * the heads before it and for the tag after it. Gives the message. */
+static uint8_t *finish(struct mt_exch *e,
+                       uint8_t        *content,
+                       size_t         *n,
+                       uint16_t        proto,
+                       uint8_t         op,
+                       bool            reliable,
+                       uint32_t       *ctr) {
+    struct mt_session *s     = session_of(e);
+    size_t             plain = 6u + (e->ack_due ? 4u : 0u), head = 8u + (s == NULL ? 8u : 0u);
+    uint8_t           *body = content - plain, *msg = body - head, *p;
+    *ctr = s == NULL ? plain_ctr++ : s->tx_ctr++;
+    p    = put(msg, s == NULL ? F_TO_NODE : 0u, 1);
+    p    = put(p, s == NULL ? 0u : s->peer_id, 2);
+    p    = put(p, 0, 1);
+    p    = put(p, *ctr, 4);
+    if (s == NULL) {
+        p = put(p, mt_shake.peer, 8);
+    }
+    /* All conversations are begun by the apps, until there are subscriptions. */
+    p = put(p, (e->ack_due ? X_ACK : 0u) | (reliable ? X_ANSWER : 0u), 1);
+    p = put(p, op, 1);
+    p = put(p, e->id, 2);
+    p = put(p, proto, 2);
+    if (e->ack_due) {
+        (void)put(p, e->ack, 4);
+        e->ack_due = false;
+    }
+    size_t all = plain + *n;
+    if (s != NULL) {
+        uint8_t  no[13];
+        uint64_t source = s->state == MT_CASE ? mt_apps[s->app].node : 0u;
+        nonce(no, 0, *ctr, source);
+        if (!mt_seal(s->out, no, msg, head, body, all)) {
+            return NULL;
+        }
+        all += MT_TAG;
+        s->used = mt_now;
+    }
+    *n = head + all;
+    return msg;
+}
+
+static const struct matter_addr *addr_of(const struct mt_exch *e) {
+    const struct mt_session *s = session_of(e);
+    return s != NULL ? &s->addr : &mt_shake.addr;
+}
+
+void mt_msg_send(struct mt_tx *t, uint16_t proto, uint8_t op, size_t n) {
+    uint8_t *msg = finish(t->exch, t->buf + HEAD_MAX, &n, proto, op, true, &t->ctr);
+    if (msg == NULL) {
+        t->exch = NULL;
+        return;
+    }
+    t->building      = false;
+    t->start         = (uint16_t)(msg - t->buf);
+    t->n             = (uint16_t)n;
+    t->tries         = 1;
+    t->at            = mt_now + FIRST_MS;
+    t->exch->used_at = mt_now;
+    matter_port_send(addr_of(t->exch), false, msg, n);
+}
+
+void mt_msg_ack(struct mt_exch *e) {
+    if (!e->ack_due) {
+        return;
+    }
+    uint8_t  buf[HEAD_MAX + MT_TAG];
+    size_t   n = 0;
+    uint32_t ctr;
+    uint8_t *msg = finish(e, buf + HEAD_MAX, &n, MT_PROTO_SECURE, MT_OP_ACK, false, &ctr);
+    if (msg != NULL) {
+        matter_port_send(addr_of(e), false, msg, n);
+    }
+}
+
+bool mt_status_report(struct mt_exch *e, uint16_t code) {
+    struct mt_writer w;
+    struct mt_tx    *t = mt_msg_begin(e, &w);
+    if (t == NULL) {
+        return false;
+    }
+    uint8_t b[10];
+    size_t  n = 8;
+    (void)put(put(put(b,
+                      code == MT_OK || code == MT_CLOSE ? 0u
+                      : code == MT_BUSY                 ? 4u
+                                                        : 1u,
+                      2),
+                  MT_PROTO_SECURE,
+                  4),
+              code,
+              2);
+    if (code == MT_BUSY) { /* when to try again, in ms */
+        (void)put(b + 8, 2000, 2);
+        n = 10;
+    }
+    mt_put_raw(&w, b, n);
+    e->closing = true;
+    mt_msg_send(t, MT_PROTO_SECURE, MT_OP_STATUS, w.n);
+    return true;
+}
+
+/* --- Receiving ------------------------------------------------------------- */
+static void acknowledged(const struct mt_exch *e, uint32_t ctr) {
+    for (unsigned i = 0; i < MT_TX; i++) {
+        if (tx[i].exch == e && !tx[i].building && tx[i].ctr == ctr) {
+            tx[i].exch = NULL;
+        }
+    }
+}
+
+/* A message on a connection that does nothing but acknowledge one of ours. It
+ * is taken in also while another message is being worked on: that one may be
+ * waiting for the very place that this frees. */
+#define ACK_LEN (8u + 6u + 4u + MT_TAG)
+static bool only_acknowledges(const uint8_t *data, size_t n) {
+    uint8_t p[ACK_LEN], no[13];
+    if (n != ACK_LEN || data[0] != 0u || data[3] != 0u) {
+        return false;
+    }
+    memcpy(p, data, n);
+    for (uint8_t i = 0; i < MT_SESSIONS; i++) {
+        struct mt_session *s = &mt_sessions[i];
+        if (s->state < MT_PASE || s->id != get16(p + 1)) {
+            continue;
+        }
+        nonce(no, 0, get32(p + 4), s->peer);
+        if (!mt_unseal(s->in, no, p, 8, p + 8, ACK_LEN - 8u - MT_TAG) || p[9] != MT_OP_ACK
+            || get16(p + 12) != MT_PROTO_SECURE
+            || (p[8] & (X_ACK | X_FIRST)) != (X_ACK | X_FIRST)) {
+            return false;
+        }
+        struct mt_exch *e = exch_find(i, get16(p + 10));
+        if (e != NULL && counter_is_new(s, get32(p + 4))) {
+            acknowledged(e, get32(p + 14));
+            if (e->closing && !mt_msg_is_waiting(e)) {
+                mt_exch_free(e);
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+bool matter_receive(const struct matter_addr *from, const void *data, size_t n) {
+    if (mt_rx.n != 0u) {
+        return only_acknowledges(data, n);
+    }
+    if (n == 0u || n > sizeof mt_rx.buf) {
+        return false;
+    }
+    memcpy(mt_rx.buf, data, n);
+    mt_rx.from = *from;
+    mt_rx.n    = n;
+    mt_rx.step = 0;
+    mt_rx.exch = NULL;
+    return true;
+}
+
+/* The heads, the encryption and the counters. True if there is a message to
+ * work on, which is then in mt_rx. */
+static bool take(void) {
+    uint8_t *p = mt_rx.buf, *end = p + mt_rx.n;
+    if (mt_rx.n < 8u) {
+        return false;
+    }
+    uint8_t  flags = p[0], security = p[3];
+    uint16_t id = get16(p + 1);
+    mt_rx.ctr   = get32(p + 4);
+    p += 8;
+    /* Version 0; no groups, no private heads, no extensions. */
+    if ((flags & 0xF0u) != 0u || security != 0u) {
+        return false;
+    }
+    uint64_t source = 0;
+    if ((flags & F_SOURCE) != 0u) {
+        if (end - p < 8) {
+            return false;
+        }
+        source = get32(p) | (uint64_t)get32(p + 4) << 32;
+        p += 8;
+    }
+    size_t to = (flags & 3u) == 1u ? 8u : (flags & 3u) == 2u ? 2u : 0u;
+    if ((flags & 3u) == 3u || (size_t)(end - p) < to) {
+        return false;
+    }
+    p += to;
+    struct mt_session *s  = NULL;
+    uint8_t            si = MT_NO_SESSION;
+    if (id != 0u) {
+        for (uint8_t i = 0; i < MT_SESSIONS; i++) {
+            if (mt_sessions[i].state >= MT_PASE && mt_sessions[i].id == id) {
+                s  = &mt_sessions[i];
+                si = i;
+            }
+        }
+        if (s == NULL || end - p < (int)MT_TAG) {
+            return false;
+        }
+        uint8_t no[13];
+        nonce(no, security, mt_rx.ctr, s->peer);
+        end -= MT_TAG;
+        if (!mt_unseal(s->in, no, mt_rx.buf, (size_t)(p - mt_rx.buf), p, (size_t)(end - p))) {
+            return false;
+        }
+        s->used = mt_now;
+        s->addr = mt_rx.from;
+    }
+    if (end - p < 6) {
+        return false;
+    }
+    uint8_t x   = p[0];
+    mt_rx.op    = p[1];
+    uint16_t ex = get16(p + 2);
+    mt_rx.proto = get16(p + 4);
+    p += 6;
+    if ((x & (X_EXTRA | X_VENDOR)) != 0u) {
+        return false;
+    }
+    uint32_t ack = 0;
+    if ((x & X_ACK) != 0u) {
+        if (end - p < 4) {
+            return false;
+        }
+        ack = get32(p);
+        p += 4;
+    }
+    bool            first = (x & X_FIRST) != 0u;
+    struct mt_exch *e     = first ? exch_find(si, ex) : NULL;
+    bool            fresh;
+    if (s != NULL) {
+        fresh = counter_is_new(s, mt_rx.ctr);
+    } else {
+        /* Without encryption only the messages that pair or connect mean
+         * anything, and one side at a time can. */
+        bool begins = mt_rx.proto == MT_PROTO_SECURE
+                      && (mt_rx.op == MT_OP_PBKDF_REQ || mt_rx.op == MT_OP_SIGMA1);
+        if (!first || (flags & F_SOURCE) == 0u) {
+            return false;
+        }
+        if (e != NULL && source != mt_shake.peer) {
+            e = NULL;
+        }
+        if (e == NULL) {
+            if (!begins || mt_shake.exch != NULL) {
+                /* Another is at it. The app tries again by itself. */
+                return false;
+            }
+            mt_shake.last = mt_rx.ctr - 1u;
+        }
+        mt_shake.peer = source;
+        mt_shake.addr = mt_rx.from;
+        fresh         = (int32_t)(mt_rx.ctr - mt_shake.last) > 0;
+        if (fresh) {
+            mt_shake.last = mt_rx.ctr;
+        }
+    }
+    if (e != NULL && (x & X_ACK) != 0u) {
+        acknowledged(e, ack);
+        if (e->closing && !mt_msg_is_waiting(e)) {
+            if ((x & X_ANSWER) != 0u) {
+                e->ack     = mt_rx.ctr;
+                e->ack_due = true;
+                mt_msg_ack(e);
+            }
+            mt_exch_free(e);
+            return false;
+        }
+    }
+    if (mt_rx.proto == MT_PROTO_SECURE && mt_rx.op == MT_OP_ACK) {
+        return false;
+    }
+    bool new_one = e == NULL && fresh && first;
+    if (new_one) {
+        e = exch_new(si, ex);
+    }
+    if (e == NULL) {
+        /* A copy of a message whose conversation is over: acknowledged again,
+         * as the first acknowledgement may be lost. */
+        if (s != NULL && first && !fresh && (x & X_ANSWER) != 0u
+            && (e = exch_new(si, ex)) != NULL) {
+            e->ack     = mt_rx.ctr;
+            e->ack_due = true;
+            mt_msg_ack(e);
+            mt_exch_free(e);
+        }
+        return false;
+    }
+    if (s == NULL && new_one) {
+        mt_shake.exch = e;
+    }
+    if ((x & X_ANSWER) != 0u) {
+        e->ack     = mt_rx.ctr;
+        e->ack_due = true;
+    }
+    if (!fresh) {
+        mt_msg_ack(e);
+        return false;
+    }
+    e->used_at   = mt_now;
+    mt_rx.exch   = e;
+    mt_rx.data   = p;
+    mt_rx.data_n = (size_t)(end - p);
+    return true;
+}
+
+static bool secure_message(void) {
+    if (mt_rx.exch->session == MT_NO_SESSION) {
+        return mt_rx.op >= MT_OP_SIGMA1 && mt_rx.op < MT_OP_STATUS ? mt_case_message()
+                                                                   : mt_pase_message();
+    }
+    /* On a connection: only that it ends. */
+    if (mt_rx.op == MT_OP_STATUS && mt_rx.data_n >= 8u && get16(mt_rx.data + 6) == MT_CLOSE) {
+        mt_session_free(&mt_sessions[mt_rx.exch->session]);
+        return true;
+    }
+    mt_msg_ack(mt_rx.exch);
+    mt_exch_free(mt_rx.exch);
+    return true;
+}
+
+static void send_again(void) {
+    for (unsigned i = 0; i < MT_TX; i++) {
+        struct mt_tx *t = &tx[i];
+        if (t->exch == NULL || t->building || !mt_due(t->at)) {
+            continue;
+        }
+        if (t->tries == TRIES) {
+            matter_port_log("no answer to a message, conversation", t->exch->id);
+            if (t->exch == mt_shake.exch) {
+                mt_shake_end(false);
+            } else {
+                mt_exch_free(t->exch);
+            }
+            continue;
+        }
+        /* 1.6 times longer each time, and up to a quarter more by chance. */
+        uint32_t wait = FIRST_MS, r;
+        for (unsigned k = 1; k < t->tries; k++) {
+            wait = wait * 8u / 5u;
+        }
+        matter_port_random(&r, sizeof r);
+        t->at = mt_now + wait + r % (wait / 4u);
+        t->tries++;
+        matter_port_send(addr_of(t->exch), false, t->buf + t->start, t->n);
+    }
+}
+
+/* An app that goes away in the middle of a conversation leaves its place to
+ * others after this time. */
+#define SILENT_MS 30000u
+static void forget_silent(void) {
+    for (unsigned i = 0; i < MT_EXCHANGES; i++) {
+        struct mt_exch *e = &mt_exchanges[i];
+        if (e->used && e != mt_shake.exch && mt_due(e->used_at + SILENT_MS)) {
+            mt_exch_free(e);
+        }
+    }
+}
+
+void matter_init(uint32_t now_ms) {
+    mt_now = now_ms;
+    mt_tables_keep();
+    matter_port_random(&plain_ctr, sizeof plain_ctr);
+    plain_ctr = (plain_ctr & 0x0FFFFFFFu) + 1u;
+    mbedtls_sha256_init(&mt_shake.hash);
+    mt_failsafe.app = mt_failsafe.owner = MT_NO_APP;
+    matter_port_random(&mt_version, sizeof mt_version);
+}
+
+bool matter_poll(uint32_t now_ms) {
+    mt_now = now_ms;
+    if (mt_im_is_building()) {
+        return mt_im_poll();
+    }
+    send_again();
+    /* A message first, as its sender waits. While it takes several passes,
+     * no other is taken in. */
+    if (mt_rx.n != 0u) {
+        if (mt_rx.exch == NULL && !take()) {
+            mt_rx.n = 0;
+            return true;
+        }
+        bool done = true;
+        if (mt_rx.proto == MT_PROTO_SECURE) {
+            done = secure_message();
+        } else if (mt_rx.proto == MT_PROTO_IM && mt_rx.exch->session != MT_NO_SESSION) {
+            done = mt_im_message();
+        } else {
+            mt_exch_free(mt_rx.exch);
+        }
+        if (done) {
+            if (mt_rx.exch != NULL) {
+                mt_msg_ack(mt_rx.exch);
+            }
+            mt_rx.exch = NULL;
+            mt_rx.n    = 0;
+        } else if (mt_rx.exch != NULL) {
+            mt_msg_ack(mt_rx.exch); /* before the long steps, not after */
+        }
+        return true;
+    }
+    if (mt_shake.next != 0u && mt_due(mt_shake.until)) {
+        mt_shake_end(false);
+    }
+    if (mt_failsafe.armed && mt_due(mt_failsafe.until)) {
+        matter_port_log("a pairing was not finished in time", 0);
+        mt_failsafe_undo();
+    }
+    forget_silent();
+    mt_window_poll();
+    return mt_app_poll() || mt_window_step() || mt_im_poll() || mt_mdns_poll();
+}
+
+static uint32_t sooner(uint32_t least, uint32_t at) {
+    uint32_t left = mt_due(at) ? 0u : at - mt_now;
+    return left < least ? left : least;
+}
+
+uint32_t matter_next_ms(uint32_t now_ms) {
+    mt_now        = now_ms;
+    uint32_t next = mt_mdns_next();
+    uint32_t w    = mt_window_next();
+    next          = w < next ? w : next;
+    for (unsigned i = 0; i < MT_TX; i++) {
+        if (tx[i].exch != NULL && !tx[i].building) {
+            next = sooner(next, tx[i].at);
+        }
+    }
+    for (unsigned i = 0; i < MT_EXCHANGES; i++) {
+        if (mt_exchanges[i].used && &mt_exchanges[i] != mt_shake.exch) {
+            next = sooner(next, mt_exchanges[i].used_at + SILENT_MS);
+        }
+    }
+    if (mt_shake.next != 0u) {
+        next = sooner(next, mt_shake.until);
+    }
+    if (mt_failsafe.armed) {
+        next = sooner(next, mt_failsafe.until);
+    }
+    return next;
+}

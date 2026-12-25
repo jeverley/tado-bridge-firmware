@@ -50,6 +50,11 @@ void  tls_free(void *p);
 #define MBEDTLS_MD_C
 #define MBEDTLS_CIPHER_C
 #define MBEDTLS_GCM_C
+#if defined(MATTER) && MATTER /* docs/matter.md: messages, keys, the setup code */
+#define MBEDTLS_CCM_C
+#define MBEDTLS_HKDF_C
+#define MBEDTLS_PKCS5_C
+#endif
 
 /* 48 bytes of conditioned entropy per (re)seed, 1.5 x the 256-bit security
  * strength, so CTR_DRBG asks for no separate nonce (good_nonce_len(),

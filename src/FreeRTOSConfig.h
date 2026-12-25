@@ -46,8 +46,9 @@ void            fw_panic(const char *what, const char *file, int line);
  * moves about 0.6 KB from the heap to .bss. */
 #define configSUPPORT_STATIC_ALLOCATION 1
 /* The task stacks come out of it. A HomeKit image's net task has 1 KB more
- * (NET_STACK_WORDS, src/app.c), and the heap grows by as much. */
-#define configTOTAL_HEAP_SIZE            ((size_t)((HOMEKIT ? 33 : 32) * 1024))
+ * (NET_STACK_WORDS, src/app.c), and the heap grows by as much. A Matter image
+ * has no TLS and gives 8 KB back, for the tables of docs/matter.md. */
+#define configTOTAL_HEAP_SIZE            ((size_t)((HOMEKIT ? 33 : MATTER ? 24 : 32) * 1024))
 #define configAPPLICATION_ALLOCATED_HEAP 0
 #define configUSE_NEWLIB_REENTRANT                                                         \
     0 /* no errno per task; log.c serialises printf, and bridge_log() formats integers and \

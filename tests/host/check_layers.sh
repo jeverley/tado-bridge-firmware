@@ -27,6 +27,11 @@ for part in model messaging storage coordinator; do
     refuse "$part may not use the pages, which an image may leave out" "$root/bridge/$part" \
         '(status|config)/|(status|config)_page\.h'
 done
+# Matter's stack knows no board, no operating system and not the network's code
+# (docs/matter.md), so that another board can use it as it is.
+found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*include' "$root/matter" \
+    | grep -vE '"(matter(_port)?|mt(_[a-z]+)?|mbedtls/[a-z0-9_]+)\.h"|<(std(bool|def|int)|string)\.h>')
+[ -z "$found" ] || { echo "check_layers: matter/ may use only mbedTLS and matter_port.h:"; echo "$found"; fail=1; }
 # What an image has is chosen by which files are built (cmake/CMakeLists.txt),
 # so the framework and the server's connection never ask.
 found=$(grep -rnE --include='*.[ch]' '^[[:space:]]*#[[:space:]]*(el)?if.*(BRIDGE_MODEL|STATUS_PAGE([^_]|$))' \

@@ -1,0 +1,29 @@
+#ifndef NODE_H
+#define NODE_H
+
+/* The Matter stack over the bridge's own lwIP options and glue
+ * (src/matter/matter_lwip.c), with an Ethernet port that its user makes.
+ * Everything in it follows from the seed and the steps: the same ones give
+ * the same frames, on this computer and on a Cortex-M4 (replay.c). */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* The user's: a frame that goes out, and a line for the log. */
+void node_out(const uint8_t *frame, size_t n);
+void node_log(const char *what, unsigned long value);
+
+void node_init(uint32_t now, uint64_t seed);
+/* A frame that came in, or n = 0 for a timer, and one step of the stack. */
+void node_step(uint32_t now, const uint8_t *frame, size_t n);
+/* Milliseconds until the next step. */
+uint32_t node_next(uint32_t now);
+/* Lets an app pair: logs the code. */
+void        node_pair(uint32_t now);
+extern char node_code[], node_qr[];
+
+/* What mbedTLS took of the heap at most, since the last call. */
+size_t node_heap_peak(void);
+
+#endif

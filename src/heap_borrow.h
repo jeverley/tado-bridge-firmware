@@ -18,7 +18,12 @@
  * handshake, and the 3256 bytes a handshake needs beyond a connection), so
  * one buffer is lent with 1 KB or more to spare, and both at once only just. [I]: to be measured on
  * the bench. */
+#if defined(MATTER) && MATTER
+/* With Matter: a step of its cryptography, 3456 bytes at most, and 1 KB. */
+#define HEAP_BORROW_KEEP 4480u
+#else
 #define HEAP_BORROW_KEEP 9216u
+#endif
 
 /* n bytes, not cleared, or NULL. Any task. */
 void *heap_borrow(size_t n);

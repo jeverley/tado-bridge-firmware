@@ -40,7 +40,8 @@
 /* 6 KB: lwIP input down to the driver (#13), then TLS (#15). HomeKit's pair
  * setup runs here too and would leave about 600 B of it [I], so its images
  * have 7 KB (and as much more heap, src/FreeRTOSConfig.h). To be measured
- * on the bench ("alive:" line, after pairing). */
+ * on the bench ("alive:" line, after pairing). Matter's pairing takes about
+ * 2.7 KB of it (docs/matter.md, "Measured in step M1") [I]. */
 #define NET_STACK_WORDS (HOMEKIT ? 1792 : 1536)
 
 static TaskHandle_t h_radio, h_net, h_hk;

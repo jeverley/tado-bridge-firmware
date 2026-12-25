@@ -477,6 +477,19 @@ set(HK_SESSIONS 1 CACHE STRING "HomeKit connections at once (1 or 2)")
 if(NOT HK_SESSIONS MATCHES "^[12]$")
     message(FATAL_ERROR "HK_SESSIONS '${HK_SESSIONS}' must be 1 or 2")
 endif()
+# Matter (docs/matter.md, matter/): the bridge as a Matter node, with no server
+# and in place of HomeKit. Passed to every application source as MATTER=0 or 1.
+# From the top-level Makefile: `make SERVER_MODE=none MATTER=1`.
+set(MATTER 0 CACHE STRING "Matter, with SERVER_MODE=none (0 or 1)")
+if(NOT MATTER MATCHES "^[01]$")
+    message(FATAL_ERROR "MATTER '${MATTER}' must be 0 or 1")
+endif()
+if(MATTER AND (HOMEKIT_DEF OR NOT SERVER_MODE_NONE_DEF))
+    message(FATAL_ERROR "MATTER=1 needs SERVER_MODE=none and HOMEKIT=0")
+endif()
+if(MATTER)
+    message("Matter: ON (MATTER=1), step M1: to be measured, not for use in a home")
+endif()
 # The ADK is built from a copy in the build directory with patches/HomeKitADK
 # applied, so the submodule stays as Apple published it. The copy is made
 # again whenever a patch or the submodule's commit changes.
@@ -715,7 +728,7 @@ if(BRIDGE_MODEL_DEF)
         ../src/board/model.c
         ../src/board/storage.c
     )
-    if(NOT HOMEKIT_DEF)
+    if(NOT HOMEKIT_DEF AND NOT MATTER)
         target_sources(${BINARY} PRIVATE ../src/board/no_protocol.c)
     endif()
 endif()
@@ -813,6 +826,41 @@ if(HOMEKIT_DEF)
 else()
     set(MBEDTLS_CONFIG "tado_mbedtls_config.h")
 endif()
+# Matter (MATTER=1): the stack, this board's side of it, what it needs of mbedTLS
+# on top of the rest, and lwIP's IPv6.
+if(MATTER)
+    set(MATTER_MBEDTLS_SRCS
+        ${MBEDTLS_DIR}/library/ccm.c
+        ${MBEDTLS_DIR}/library/hkdf.c
+        ${MBEDTLS_DIR}/library/pkcs5.c
+    )
+    target_sources(${BINARY} PRIVATE
+        ../matter/mt_app.c
+        ../matter/mt_attest.c
+        ../matter/mt_case.c
+        ../matter/mt_cert.c
+        ../matter/mt_crypto.c
+        ../matter/mt_im.c
+        ../matter/mt_mdns.c
+        ../matter/mt_msg.c
+        ../matter/mt_pase.c
+        ../matter/mt_root.c
+        ../matter/mt_tables.c
+        ../matter/mt_tlv.c
+        ../src/matter/matter_board.c
+        ../src/matter/matter_lwip.c
+        ${MATTER_MBEDTLS_SRCS}
+        ${LWIP_DIR}/src/core/ipv6/ethip6.c
+        ${LWIP_DIR}/src/core/ipv6/icmp6.c
+        ${LWIP_DIR}/src/core/ipv6/inet6.c
+        ${LWIP_DIR}/src/core/ipv6/ip6.c
+        ${LWIP_DIR}/src/core/ipv6/ip6_addr.c
+        ${LWIP_DIR}/src/core/ipv6/mld6.c
+        ${LWIP_DIR}/src/core/ipv6/nd6.c
+    )
+    set_source_files_properties(${MATTER_MBEDTLS_SRCS} PROPERTIES COMPILE_OPTIONS -Wno-undef)
+    target_include_directories(${BINARY} PRIVATE ../matter/include)
+endif()
 # Only the framework's own files see its other headers.
 get_target_property(FRAMEWORK_SRCS ${BINARY} SOURCES)
 list(FILTER FRAMEWORK_SRCS INCLUDE REGEX "^\\.\\./bridge/")
@@ -845,6 +893,7 @@ target_compile_definitions(${BINARY} PRIVATE
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
     HOMEKIT=${HOMEKIT_DEF}
+    MATTER=${MATTER}
     BRIDGE_MODEL=${BRIDGE_MODEL_DEF}
     STATUS_PAGE=${STATUS_PAGE}
     BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}

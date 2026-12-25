@@ -1,16 +1,16 @@
 # Matter
 
-Status: **a design, waiting for the fork owner's yes. No code is written.** It adds Matter to the bridge with no server (`SERVER_MODE=none`), in place of HomeKit, so that Home Assistant and other apps can run the home over the local network.
+Status: **step M1 is built and measured, and it passes. The next step waits for the fork owner.** Pairing and encrypted connections work on a computer, no room shows yet, and nothing was flashed. With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
 
 Tags follow `README.md`, plus **[V build]** for a size read from a linked image and **[V host]** for something run on a computer. Sources outside the repository are listed at the end, with the version read on 24 December 2026, and cited as (S1) and so on.
 
 ## In short
 
-- **It probably fits the original bridge, and that is not proven.** Full features need about 131 KB of flash, where 210 KB is free, and about 17.5 KB of memory, where about 31 KB can be made free. Only the flash for cryptography and the cost of IPv6 are measured. If every estimate is half as much again, it still fits, with about 6 KB of memory to spare.
-- **The first step is made to find out.** It builds the hardest parts alone, and measures them, before any room is shown.
+- **It fits the original bridge, by what step M1 measured.** With all features added up again and half as much again on what is still an estimate, about 8 KB of fixed memory, 7.5 KB of heap and 80 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("Measured in step M1").
+- **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, connect again and read from it, at the speed of the bridge's processor.
 - **Rooms fit Matter well.** Hot water fits as a switch only.
 - **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. Build them last, and keep a Schedule tab on the config page as well.
-- **Matter needs four things from the framework** that it does not have. They are the owner's to decide ("What Matter asks of the framework").
+- **Matter needs three things from the framework** that it does not have. The framework session builds them ("What Matter asks of the framework").
 
 ## How the home shows in Matter
 
@@ -175,20 +175,125 @@ flowchart LR
 
 **The radio.** One step of the cryptography takes up to 366 ms on the bridge (`design.md:573-575`) **[V]**. The radio task has the higher priority and is not held up. The framework shares the network task and does wait, so Matter does one step at a time and lets the rest run between them. A new connection takes about 1.5 to 2 seconds of work **[I]**. After a power cut, 15 of them take about half a minute, one after another.
 
-**Left out on purpose:** group messages (one command to many devices at once), which the standard asks of thermostats and plugs. They would cost about 8 to 10 KB of flash and 1 KB of memory (estimates). Apps that command one room at a time do not need them **[I]**. Also left out are updates over Matter and faster reconnection.
+**Left out on purpose:** group messages (one command to many devices at once), which the standard asks of thermostats and plugs. They would cost about 8 to 10 KB of flash and 1 KB of memory (estimates), and the budget keeps that as an option. Apps that command one room at a time do not need them **[I]**. Also left out are updates over Matter and faster reconnection.
 
 ## What Matter asks of the framework
 
-None of these exists in `bridge.h`. Each is for the owner to decide.
+The owner agreed to A, B and C in principle (24 December 2026). The framework session builds them on `framework-library`, once M1 has passed. D is not needed, as hot water stays a switch.
 
-| | What | Why |
-| :--- | :--- | :--- |
-| A | **A place for larger records,** in unused external flash | Five apps need about 6.5 KB. The present storage holds 3,680 bytes in all (`bridge/storage/kvs.h:58`). It is a new area that the firmware writes, so it needs the safety review |
-| B | **A place on the config page** for a protocol to show its code and its apps | The page is the framework's, and should not know of Matter |
-| C | **"Is this device quiet?"** and the same for a room | So that the limit is decided once, for every protocol |
-| D | **Hot water's target,** optional | Only if hot water should be more than a switch |
+### A. A place for larger records
+
+| | What Matter needs |
+| :--- | :--- |
+| Records | 16 places: three for each of five apps, and one for the table of rooms and devices |
+| Sizes | An app's root certificate, up to 400 bytes. The bridge's certificates and key for that app, up to 836. The app's name, numbers and rules, up to 400. The table, up to 340. **Each record up to 1,024 bytes, about 8.5 KB in all** |
+| Writing | Replaces one record. After a power cut it is the old one or the new one, never a part. The data comes in up to three pieces, which stay in memory until it is done |
+| Not waiting | Reading and writing answer "done", "not yet" or "failed". On "not yet" Matter calls again, so the network task never waits for the flash, and one is under way at a time |
+| How long | Under 1 second for reading and 5 seconds for writing, as an app waits for the answer |
+| Reading | Straight into the caller's memory, as a new connection reads the certificates each time |
+| Removing | One record. And all of them on a factory reset and on "forget the controllers", over a power cut too, through `local_protocol_reset_request()` |
+| How often | Only when an app is paired, removed or changes its rules, and when a room or device comes or goes. No counter is written regularly |
+| Secret | The records hold private keys. They must not show in a log, a backup of the settings or on the page |
+
+The shape Matter calls today is `matter_port_read()` and `matter_port_write()` (`matter/include/matter_port.h`). The present storage holds 3,680 bytes in all (`bridge/storage/kvs.h:58`). The new area is one that the firmware writes, so it needs the safety review.
+
+### B. A place on the config page
+
+It should not know of Matter, so that another protocol can use it. All of it is only for an unlocked page.
+
+| | What the page needs from the protocol |
+| :--- | :--- |
+| Show | The protocol's name. Whether the window is open, and the seconds left. While it is open, a code of 11 digits and the text for a QR code, up to 22 characters |
+| Do | Open the window for 15 minutes, close it. Opening takes about a second, so the code comes with the next answer |
+| List | Up to five apps, each with a number and a name of up to 32 bytes that the app chose. The name can be empty, and must be shown as text and never as HTML |
+| Remove | One app by its number. It is gone at once for new connections, and from storage a moment later |
+
+The code must not be in the page's log, and not be sent once the window is closed. Drawing the QR code in the browser is optional, as the digits are enough.
+
+### C. Is it quiet?
+
+| | What Matter needs |
+| :--- | :--- |
+| A device | One of three answers: heard, quiet, or not known yet. "Not known yet" is for the time after a restart, before a device had its chance to speak |
+| A room | Quiet only if every device in it is quiet. Not known yet if none was heard and one is not known yet |
+| A change | The same notice that `bridge.h` gives for other changes, also when a device goes quiet by the clock alone |
+| The limit | The framework's to choose, once for every protocol |
+
+## Measured in step M1
+
+What M1 can do: be found over IPv6, pair one app with a setup code, make encrypted connections, answer what an app reads about the bridge itself, and remove the app. Changing and subscribing are refused until M2. The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
+
+### Does it fit
+
+| | Flash | Fixed memory | Heap free at rest |
+| :--- | ---: | ---: | ---: |
+| Free without Matter | 214,744 | 17,052 | 20,450 **[I]** |
+| M1, with all tables at full size | -57,744 | -14,948 | 0 |
+| Heap given back, 32 KB to 24 KB | 0 | +8,192 | -8,192 |
+| **Free in the M1 image** | **157,000** | **10,296** | **12,258** |
+| Still to come, M2 to M6 (estimate) | -49,152 | -1,200 | 0 |
+| Half as much again on that estimate | -24,576 | -600 | 0 |
+| The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
+| **Left with full features** | **83,272** | **8,496** | **7,778** |
+| **Needed to pass** | **20,480** | **4,096** | **2,048** |
+| Option: group messages (estimate) | -10,240 | -1,024 | 0 |
+
+Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Three images without Matter (the default, `HOMEKIT=1`, and no server) were compared with the ones from before M1, and keep their size to the byte.
+
+The heap at rest is worked out from the code and not read on a bridge **[I]**. An older bench figure agrees.
+
+### The tables
+
+| | Bytes | The design's estimate |
+| :--- | ---: | ---: |
+| 3 message buffers | 3,780 | 3,840 |
+| 16 connections, 112 each | 1,792 | 2,020 |
+| Rules, 256 for each of five apps | 1,280 | 1,200 |
+| 15 subscriptions, 64 each | 960 | 1,440 |
+| Schedules | 960 | 970 |
+| Five apps, 160 each | 800 | 720 |
+| One pairing or connection being made | 760 | 1,800 |
+| Setup code, undoing a failed pairing, and the like | 520 | 420 |
+| Events | 520 | 512 |
+| What has changed | 336 | 600 |
+| Rooms, devices and hot water | 324 | 440 |
+| Long reads under way | 272 | 300 |
+| 8 conversations | 128 | 320 |
+| Being found | 60 | 300 |
+| IPv6, multicast and the rest | about 2,460 | 2,568 |
+| **All** | **14,948** | **17,450** |
+
+### The network task's stack
+
+It has 6 KB, and HomeKit needed 1 KB more. **Matter needs no more.**
+
+| | The deepest step | Matter's part | With the task's own part |
+| :--- | :--- | ---: | ---: |
+| Pairing | The app's certificates are checked | 2,004 | 2,680 |
+| A new connection | The same, for the app's signature | 1,348 | 2,020 |
+| All other messages | | 916 or less | 1,590 |
+
+Matter's part comes from recorded pairings, played again on an emulated Cortex-M4 with the bridge's compiler options **[V host]**. The emulated bridge sent the same bytes as the program on the computer. The task's own part is added from the image: 464 bytes of the task, and about 204 for a switch to another task **[I]**. A line for the log takes about 1 KB, but not in those steps. So more than 3 KB stay free. The heap's highest use, 3,456 bytes, was measured in the same way.
+
+### How it was tested
+
+- **Against real controllers,** in a virtual machine with IPv6: Home Assistant's Matter server 1.6.2, with its option for test certificates, and the official SDK's Python controller 2025.7.0. Both pair and read, and the official one also connects again and removes the bridge.
+- **At the bridge's speed,** with 350 ms added to each step, more than most take: about 23 seconds to pair with the official controller and 38 with Home Assistant's server, both on a slow virtual machine.
+- **On every test run,** `tests/host/test_matter.c`: public certificates and values of the SDK, an app that pairs and connects, lost messages, slow and failing storage, wrong codes, pairings that stop in the middle, and 26,000 random or damaged messages from the network.
+
+The tests found three faults, now fixed. Acknowledgements were lost while a long step ran, so that pairing stopped. Home Assistant's root certificate has the number 0, which was refused. An app that went away in the middle of a long read kept its place for good.
+
+### What only a bridge can show
+
+- The lowest free heap and stack, in the log's `alive:` line.
+- Multicast on the real Ethernet chip, and the radio's timing beside the cryptography.
+- An address from a router's IPv6 network. The tests used only the local one that every IPv6 device has.
+
+**The M1 image must not be flashed.** It keeps nothing over a restart, cannot store an app's certificates, and writes its setup code to the debug log.
 
 ## Budget
+
+This is the estimate from before M1. "Measured in step M1" replaces it.
 
 ### What is free
 
@@ -261,7 +366,7 @@ Each step ends with its tests passing and new sizes in this file.
 
 | | What is built | How it is tested |
 | :--- | :--- | :--- |
-| M1 | IPv6, pairing and encrypted connections only, for one app | On a computer, against Home Assistant's Matter server and the official test tool, and measured in the bridge's image. **Then stop, and show the owner the numbers** |
+| M1, **built** | IPv6, pairing and encrypted connections only, for one app | On a computer, against Home Assistant's Matter server and the official test tool, and measured in the bridge's image. **Then stop, and show the owner the numbers** |
 | M2 | Rooms: read, change, subscribe, and endpoints that are never reused | The same, with a pretend home. Rooms made, renamed and removed while an app watches |
 | M3 | Devices, battery, quiet devices, hot water | The same |
 | M4 | Five apps, 15 connections and subscriptions, kept over a restart | Five controllers at once, and a restart in the middle of a write |
@@ -270,7 +375,7 @@ Each step ends with its tests passing and new sizes in this file.
 | M7 | Security review and random bad messages | A separate reviewer, before anything is flashed |
 | M8 | A first run on a bridge | After the safety review, on channel 16 only |
 
-**M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. If not, work stops, and the owner chooses fewer features or the ESP32-S3.
+**M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. It passes.
 
 **What needs no hardware:** all of M1 to M7, as the stack runs on a computer, and the sizes come from linking. **What only a bridge can show:** the radio's timing beside the cryptography, multicast on the real Ethernet chip, and the lowest free heap and stack.
 
@@ -282,15 +387,17 @@ The same `matter/` folder would run there, with another port, so M1 is not waste
 - **It cannot do schedules yet.** Issue 923, from 2024, was about the older weekly commands and is closed. Issue 1929 is the one that matters and is still open: reading gives an empty list, and writing gives "not implemented". A fix is under review (S9) **[D]**. The official project has had schedules since October 2026 (S10) **[D]**.
 - Matter runs on the first core, as the radio has the second (`esp32-radio.md`). Changes would then be handed to the framework's task through a queue.
 
-## Questions for the owner
+## The owner's answers
 
-| | Question | Recommendation |
+Of 24 December 2026.
+
+| | Question | Answer |
 | :--- | :--- | :--- |
-| Q1 | Start M1? | Yes. It answers whether the rest fits |
-| Q2 | Should the framework get A, B and C? | Yes to all three. M1 needs none of them, so they can wait for its result |
+| Q1 | Start M1? | Yes, with the network task's stack in the budget and all tables at full size. Then stop and show the numbers |
+| Q2 | Should the framework get A, B and C? | In principle yes. The framework session builds them once M1 has passed |
 | Q3 | Is hot water as a switch enough? | Yes, for now |
-| Q4 | Are Matter schedules built? | Yes, last, and a Schedule tab on the config page as well |
-| Q5 | Is it fine to leave out group messages? | Yes. The bridge is not certified either way |
+| Q4 | Are Matter schedules built? | Yes, last. The Schedule tab on the config page is for the framework session |
+| Q5 | Is it fine to leave out group messages? | For now, and they stay in the budget as an option. The owner decides after M1 |
 
 ## Sources
 

@@ -1,0 +1,532 @@
+/* Reading and commands (the standard's Interaction Model). Writing and
+ * subscriptions are for the next step (docs/matter.md, "Steps"). */
+#include "mt.h"
+
+#include <string.h>
+
+#define REVISION 12u  /* of the Interaction Model */
+#define T_END    0xFF /* the tag that every message ends with */
+
+enum {
+    OP_STATUS    = 1,
+    OP_READ      = 2,
+    OP_SUBSCRIBE = 3,
+    OP_REPORT    = 5,
+    OP_WRITE     = 6,
+    OP_INVOKE    = 8,
+    OP_ANSWER    = 9,
+    OP_TIMED     = 10
+};
+
+struct mt_read mt_reads[MT_READS];
+
+static const struct mt_cluster *cluster_find(uint16_t endpoint, uint32_t id) {
+    if (endpoint < MT_ENDPOINTS) {
+        for (unsigned i = 0; i < mt_clusters_n[endpoint]; i++) {
+            if (mt_clusters[endpoint][i].id == id) {
+                return &mt_clusters[endpoint][i];
+            }
+        }
+    }
+    return NULL;
+}
+
+static bool finish(struct mt_tx *t, struct mt_writer *w, uint8_t op) {
+    mt_put_uint(w, T_END, REVISION);
+    mt_put_end(w);
+    if (w->full) {
+        mt_msg_cancel(t);
+        return false;
+    }
+    mt_msg_send(t, MT_PROTO_IM, op, w->n);
+    return true;
+}
+
+static bool status(struct mt_exch *e, enum mt_status s, bool last) {
+    struct mt_writer w;
+    struct mt_tx    *t = mt_msg_begin(e, &w);
+    if (t == NULL) {
+        return false;
+    }
+    mt_put_start(&w, MT_ANON, MT_STRUCT);
+    mt_put_uint(&w, 0, (uint64_t)s);
+    e->closing = last;
+    (void)finish(t, &w, OP_STATUS);
+    return true;
+}
+
+/* --- Reading ---------------------------------------------------------------- */
+static bool path_read(const struct mt_reader *in, struct mt_path *p) {
+    struct mt_reader r;
+    *p = (struct mt_path){MT_ANY, MT_ANY, MT_ANY_EP};
+    if (in->type != MT_LIST || !mt_enter(in, &r)) {
+        return false;
+    }
+    while (mt_next(&r)) {
+        if (r.tag == 2 && mt_is_uint(&r, 0xFFFE)) {
+            p->endpoint = (uint16_t)r.value;
+        } else if (r.tag == 3 && mt_is_uint(&r, 0xFFFFFFFE)) {
+            p->cluster = (uint32_t)r.value;
+        } else if (r.tag == 4 && mt_is_uint(&r, 0xFFFFFFFE)) {
+            p->attribute = (uint32_t)r.value;
+        } else if (r.tag >= 2 && r.tag <= 5) {
+            return false; /* one item of a list is not to be read alone */
+        }
+    }
+    return !r.bad;
+}
+
+static bool read_message(void) {
+    struct mt_read  *k = NULL;
+    struct mt_reader r, in;
+    for (unsigned i = 0; i < MT_READS; i++) {
+        if (mt_reads[i].exch == NULL) {
+            k = &mt_reads[i];
+        }
+    }
+    if (k == NULL) {
+        return status(mt_rx.exch, MT_S_BUSY, true);
+    }
+    memset(k, 0, sizeof *k);
+    enum mt_status s = MT_S_OK;
+    if (!mt_open(&r, mt_rx.data, mt_rx.data_n, MT_STRUCT)) {
+        return status(mt_rx.exch, MT_S_INVALID_ACTION, true);
+    }
+    while (s == MT_S_OK && mt_next(&r)) {
+        if (r.tag == 0 && r.type == MT_ARRAY && mt_enter(&r, &in)) {
+            while (s == MT_S_OK && mt_next(&in)) {
+                if (k->n == MT_PATHS) {
+                    s = MT_S_EXHAUSTED;
+                } else if (!path_read(&in, &k->paths[k->n++])) {
+                    s = MT_S_INVALID_ACTION;
+                }
+            }
+            r.bad |= in.bad;
+        } else if (r.tag == 3 && r.type == MT_BOOL) {
+            k->own_only = r.value != 0u;
+        }
+        /* Events: there are none yet. Versions of data that the app has:
+         * it gets all of it again, which is allowed. */
+    }
+    if (r.bad || s != MT_S_OK) {
+        return status(mt_rx.exch, r.bad ? MT_S_INVALID_ACTION : s, true);
+    }
+    k->exch          = mt_rx.exch;
+    k->ready         = true;
+    mt_rx.exch->read = (uint8_t)(k - mt_reads);
+    return true;
+}
+
+static void
+put_path(struct mt_writer *w, int tag, uint16_t ep, uint32_t cluster, uint32_t id, bool item) {
+    mt_put_start(w, tag, MT_LIST);
+    mt_put_uint(w, 2, ep);
+    mt_put_uint(w, 3, cluster);
+    mt_put_uint(w, 4, id);
+    if (item) {
+        mt_put_null(w, 5); /* one more item at the end */
+    }
+    mt_put_end(w);
+}
+
+/* What every cluster has: which attributes and commands, and its revision. */
+static bool global(const struct mt_cluster *c, uint32_t id, struct mt_writer *w) {
+    if (id < 0xFFF8u || id == 0xFFFAu) {
+        return false;
+    }
+    if (id >= 0xFFFCu) {
+        mt_put_uint(w, 2, id == 0xFFFDu ? c->revision : c->features);
+        return true;
+    }
+    mt_put_start(w, 2, MT_ARRAY);
+    if (id == 0xFFFBu) {
+        for (unsigned i = 0; i < c->n_attributes; i++) {
+            mt_put_uint(w, MT_ANON, MT_ID(c->attributes[i]));
+        }
+        for (uint32_t g = 0xFFF8u; g <= 0xFFFDu; g++) {
+            if (g != 0xFFFAu) {
+                mt_put_uint(w, MT_ANON, g);
+            }
+        }
+    } else {
+        const uint8_t *p = id == 0xFFF9u ? c->commands : c->answers;
+        for (unsigned i = 0; i < (id == 0xFFF9u ? c->n_commands : c->n_answers); i++) {
+            mt_put_uint(w, MT_ANON, p[i]);
+        }
+    }
+    mt_put_end(w);
+    return true;
+}
+
+/* The attribute at place i of a cluster, the five of every cluster after its
+ * own; MT_ANY past the last. */
+static uint32_t attribute_at(const struct mt_cluster *c, unsigned i) {
+    static const uint16_t all[] = {0xFFF8, 0xFFF9, 0xFFFB, 0xFFFC, 0xFFFD};
+    if (i < c->n_attributes) {
+        return c->attributes[i];
+    }
+    i -= c->n_attributes;
+    return i < 5u ? all[i] : MT_ANY;
+}
+
+static bool matches(const struct mt_path *p, uint32_t id) {
+    return p->attribute == MT_ANY || p->attribute == id;
+}
+
+static void error_put(struct mt_writer *w, const struct mt_path *p, enum mt_status s) {
+    mt_put_start(w, MT_ANON, MT_STRUCT);
+    mt_put_start(w, 0, MT_STRUCT);
+    put_path(w, 0, p->endpoint, p->cluster, p->attribute, false);
+    mt_put_start(w, 1, MT_STRUCT);
+    mt_put_uint(w, 0, (uint64_t)s);
+    mt_put_end(w);
+    mt_put_end(w);
+    mt_put_end(w);
+}
+
+/* One attribute, or one item of it. */
+static enum mt_status one(struct mt_read          *k,
+                          const struct mt_session *s,
+                          const struct mt_cluster *c,
+                          uint32_t                 attribute,
+                          struct mt_writer        *w) {
+    bool           own = attribute < 0xFFF8u, list = own && (attribute & MT_IS_LIST) != 0u;
+    uint32_t       id = own ? MT_ID(attribute) : attribute;
+    enum mt_status r  = MT_S_OK;
+    mt_put_start(w, MT_ANON, MT_STRUCT);
+    mt_put_start(w, 1, MT_STRUCT);
+    mt_put_uint(w, 0, mt_version);
+    put_path(w, 1, k->endpoint, c->id, id, list && k->item != 0u);
+    struct mt_ask a = {s, k->endpoint, w, k->own_only};
+    if (list && k->item == 0u) { /* first an empty list, then its items */
+        mt_put_start(w, 2, MT_ARRAY);
+        mt_put_end(w);
+    } else if (own) {
+        r = c->read(&a, (uint16_t)id, 2, list ? k->item - 1u : 0u);
+    } else {
+        (void)global(c, id, w);
+    }
+    mt_put_end(w);
+    mt_put_end(w);
+    if (r == MT_S_OK && list) {
+        k->item++;
+    } else if (r == MT_S_OK) {
+        r = MT_S_END;
+    }
+    return r;
+}
+
+/* The end of a report: closing the array, "more follows", the revision. */
+#define TAIL 16u
+
+/* The report being put together, over several passes if storage is asked. What
+ * is read goes straight to its place in the message. */
+static struct {
+    struct mt_read  *k;
+    struct mt_tx    *t;
+    struct mt_writer w;
+} building;
+
+bool mt_im_is_building(void) {
+    return building.k != NULL;
+}
+
+/* Fills one message. False if it could not begin or waits for storage. */
+static bool report(struct mt_read *k) {
+    struct mt_session *s = &mt_sessions[k->exch->session];
+    struct mt_writer   w;
+    struct mt_tx      *t = building.t;
+    size_t             max, empty = 2u + 1u; /* the two starts below */
+    if (building.k != NULL) {
+        w = building.w;
+    } else {
+        t = mt_msg_begin(k->exch, &w);
+        if (t == NULL) {
+            return false;
+        }
+        w.max -= TAIL;
+        mt_put_start(&w, MT_ANON, MT_STRUCT);
+        mt_put_start(&w, 1, MT_ARRAY);
+    }
+    building.k = NULL;
+    building.t = NULL;
+    max        = w.max + TAIL;
+    for (; k->path < k->n; k->path++, k->endpoint = k->cluster = k->attribute = 0, k->item = 0) {
+        const struct mt_path *p = &k->paths[k->path];
+        bool all = p->endpoint == MT_ANY_EP || p->cluster == MT_ANY || p->attribute == MT_ANY;
+        if (!all) {
+            const struct mt_cluster *c = cluster_find(p->endpoint, p->cluster);
+            enum mt_status           e = p->endpoint >= MT_ENDPOINTS ? MT_S_NO_ENDPOINT
+                                         : c == NULL                 ? MT_S_NO_CLUSTER
+                                                                     : MT_S_NO_ATTRIBUTE;
+            for (unsigned i = 0; c != NULL && attribute_at(c, i) != MT_ANY; i++) {
+                uint32_t at = attribute_at(c, i);
+                if ((at < 0xFFF8u ? MT_ID(at) : at) == p->attribute) {
+                    e = mt_may(s,
+                               p->endpoint,
+                               p->cluster,
+                               at < 0xFFF8u && (at & MT_IS_ADMIN) != 0u ? MT_ADMIN : MT_VIEW)
+                            ? MT_S_OK
+                            : MT_S_DENIED;
+                }
+            }
+            if (e != MT_S_OK) {
+                size_t n = w.n;
+                error_put(&w, p, e);
+                if (w.full) {
+                    w.n    = n;
+                    w.full = false;
+                    goto full;
+                }
+                continue;
+            }
+        }
+        for (; k->endpoint < MT_ENDPOINTS; k->endpoint++, k->cluster = 0) {
+            if (p->endpoint != MT_ANY_EP && p->endpoint != k->endpoint) {
+                continue;
+            }
+            for (; k->cluster < mt_clusters_n[k->endpoint]; k->cluster++, k->attribute = 0) {
+                const struct mt_cluster *c = &mt_clusters[k->endpoint][k->cluster];
+                if (p->cluster != MT_ANY && p->cluster != c->id) {
+                    continue;
+                }
+                for (;; k->attribute++, k->item = 0) {
+                    uint32_t at = attribute_at(c, k->attribute);
+                    if (at == MT_ANY) {
+                        break;
+                    }
+                    bool admin = at < 0xFFF8u && (at & MT_IS_ADMIN) != 0u;
+                    if (!matches(p, at < 0xFFF8u ? MT_ID(at) : at)
+                        || !mt_may(s, k->endpoint, c->id, admin ? MT_ADMIN : MT_VIEW)) {
+                        continue;
+                    }
+                    for (;;) {
+                        size_t         n = w.n;
+                        enum mt_status r = one(k, s, c, at, &w);
+                        if (r == MT_S_AGAIN) {
+                            w.n        = n;
+                            building.k = k;
+                            building.t = t;
+                            building.w = w;
+                            return false;
+                        }
+                        if (w.full) {
+                            w.n    = n;
+                            w.full = false;
+                            if (n == empty) { /* would never fit */
+                                break;
+                            }
+                            if (k->item != 0u && r == MT_S_OK) {
+                                k->item--; /* this one again */
+                            }
+                            goto full;
+                        }
+                        if (r != MT_S_OK) {
+                            if (r == MT_S_END && (at >= 0xFFF8u || (at & MT_IS_LIST) == 0u)) {
+                                break; /* a value: done */
+                            }
+                            w.n = n; /* past a list's last item */
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    k->done = true;
+full:
+    w.max = max;
+    mt_put_end(&w);
+    if (!k->done) {
+        mt_put_bool(&w, 3, true);
+    } else {
+        mt_put_bool(&w, 4, true); /* no answer is needed */
+        k->exch->closing = true;
+        k->exch->read    = MT_NO_READ;
+        k->exch          = NULL;
+    }
+    return finish(t, &w, OP_REPORT);
+}
+
+bool mt_im_poll(void) {
+    for (unsigned i = 0; i < MT_READS; i++) {
+        struct mt_read *k = &mt_reads[i];
+        /* The next part goes once the app has said that it wants it, which
+         * is when the one before is off the table. */
+        if (building.k == k
+            || (building.k == NULL && k->exch != NULL && k->ready && !mt_msg_is_waiting(k->exch))) {
+            k->ready = false;
+            if (!report(k)) {
+                k->ready = building.k == NULL && k->exch != NULL;
+                return building.k != NULL;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+/* --- Commands --------------------------------------------------------------- */
+static bool invoke_message(void) {
+    struct mt_reader  r, in, cmd, path;
+    struct mt_command c;
+    bool              quiet = false, found = false, has_ref = false;
+    uint32_t          cluster = MT_ANY, command = MT_ANY, ref = 0;
+    uint16_t          endpoint = MT_ANY_EP;
+    memset(&c, 0, sizeof c);
+    if (!mt_open(&r, mt_rx.data, mt_rx.data_n, MT_STRUCT)) {
+        return status(mt_rx.exch, MT_S_INVALID_ACTION, true);
+    }
+    while (mt_next(&r)) {
+        if (r.tag == 0 && r.type == MT_BOOL) {
+            quiet = r.value != 0u;
+        } else if (r.tag == 2 && r.type == MT_ARRAY && mt_enter(&r, &in)) {
+            while (mt_next(&in)) {
+                if (found || !mt_enter(&in, &cmd)) {
+                    r.bad = true; /* one at a time, as MaxPathsPerInvoke says */
+                    break;
+                }
+                found = true;
+                while (mt_next(&cmd)) {
+                    if (cmd.tag == 0 && cmd.type == MT_LIST && mt_enter(&cmd, &path)) {
+                        while (mt_next(&path)) {
+                            if (path.tag == 0 && mt_is_uint(&path, 0xFFFE)) {
+                                endpoint = (uint16_t)path.value;
+                            } else if (path.tag == 1 && mt_is_uint(&path, 0xFFFFFFFE)) {
+                                cluster = (uint32_t)path.value;
+                            } else if (path.tag == 2 && mt_is_uint(&path, 0xFFFFFFFE)) {
+                                command = (uint32_t)path.value;
+                            }
+                        }
+                        r.bad |= path.bad;
+                    } else if (cmd.tag == 1 && cmd.type == MT_STRUCT) {
+                        (void)mt_enter(&cmd, &c.fields);
+                    } else if (cmd.tag == 2 && mt_is_uint(&cmd, 0xFFFF)) {
+                        has_ref = true;
+                        ref     = (uint32_t)cmd.value;
+                    }
+                }
+                r.bad |= cmd.bad;
+            }
+            r.bad |= in.bad;
+        }
+    }
+    if (r.bad || !found || endpoint == MT_ANY_EP || cluster == MT_ANY || command == MT_ANY) {
+        return status(mt_rx.exch, MT_S_INVALID_ACTION, true);
+    }
+    struct mt_session *s = &mt_sessions[mt_rx.exch->session];
+    struct mt_exch    *e = mt_rx.exch;
+    struct mt_writer   w;
+    struct mt_tx      *t = mt_msg_begin(e, &w);
+    if (t == NULL) {
+        return false;
+    }
+    mt_put_start(&w, MT_ANON, MT_STRUCT);
+    mt_put_bool(&w, 0, false);
+    mt_put_start(&w, 1, MT_ARRAY);
+    size_t                   at = w.n;
+    const struct mt_cluster *k  = cluster_find(endpoint, cluster);
+    enum mt_status           st = MT_S_OK;
+    if (endpoint >= MT_ENDPOINTS) {
+        st = MT_S_NO_ENDPOINT;
+    } else if (k == NULL) {
+        st = MT_S_NO_CLUSTER;
+    } else {
+        st = MT_S_NO_COMMAND;
+        for (unsigned i = 0; i < k->n_commands; i++) {
+            if (k->commands[i] == command) {
+                /* Every command of the bridge itself is for administrators. */
+                st = mt_may(s, endpoint, cluster, MT_ADMIN) ? MT_S_OK : MT_S_DENIED;
+            }
+        }
+    }
+    if (st == MT_S_OK) {
+        /* As if it had an answer of its own; else it is written again below.
+         * The answer's number has always the same size, and is put in then. */
+        mt_put_start(&w, MT_ANON, MT_STRUCT);
+        mt_put_start(&w, 0, MT_STRUCT);
+        mt_put_start(&w, 0, MT_LIST);
+        mt_put_uint(&w, 0, endpoint);
+        mt_put_uint(&w, 1, cluster);
+        size_t number = w.n + 2u;
+        mt_put_uint(&w, 2, 0);
+        mt_put_end(&w);
+        mt_put_start(&w, 1, MT_STRUCT);
+        c.ask    = (struct mt_ask){s, endpoint, &w, false};
+        c.answer = MT_ANY;
+        st       = k->invoke(&c, (uint8_t)command);
+        if (st == MT_S_AGAIN) {
+            mt_msg_cancel(t);
+            mt_rx.step = 1; /* it has begun */
+            return false;
+        }
+        if (mt_rx.exch == NULL) { /* it ended the connection */
+            return true;
+        }
+        if (st == MT_S_OK && c.answer != MT_ANY) {
+            w.p[number] = (uint8_t)c.answer;
+            mt_put_end(&w);
+            if (has_ref) {
+                mt_put_uint(&w, 2, ref);
+            }
+            mt_put_end(&w);
+            mt_put_end(&w);
+            at = 0;
+        }
+    }
+    if (at != 0u) {
+        w.n    = at;
+        w.full = false;
+        mt_put_start(&w, MT_ANON, MT_STRUCT);
+        mt_put_start(&w, 1, MT_STRUCT);
+        mt_put_start(&w, 0, MT_LIST);
+        mt_put_uint(&w, 0, endpoint);
+        mt_put_uint(&w, 1, cluster);
+        mt_put_uint(&w, 2, command);
+        mt_put_end(&w);
+        mt_put_start(&w, 1, MT_STRUCT);
+        mt_put_uint(&w, 0, (uint64_t)st);
+        mt_put_end(&w);
+        if (has_ref) {
+            mt_put_uint(&w, 2, ref);
+        }
+        mt_put_end(&w);
+        mt_put_end(&w);
+    }
+    mt_put_end(&w);
+    e->closing = true;
+    if (quiet) {
+        mt_msg_cancel(t);
+        mt_msg_ack(e);
+        mt_exch_free(e);
+        return true;
+    }
+    if (!finish(t, &w, OP_ANSWER)) {
+        return status(e, MT_S_EXHAUSTED, true);
+    }
+    return true;
+}
+
+bool mt_im_message(void) {
+    struct mt_exch  *e = mt_rx.exch;
+    struct mt_reader r;
+    switch (mt_rx.op) {
+        case OP_READ:
+            return e->read != MT_NO_READ || read_message();
+        case OP_INVOKE:
+            return invoke_message();
+        case OP_TIMED: /* the command that follows is then not late: it comes at once */
+            return status(e, MT_S_OK, false);
+        case OP_STATUS:
+            if (e->read != MT_NO_READ && mt_open(&r, mt_rx.data, mt_rx.data_n, MT_STRUCT)
+                && mt_next(&r) && r.tag == 0 && mt_is_uint(&r, 0)) {
+                mt_reads[e->read].ready = true;
+                return true;
+            }
+            mt_msg_ack(e);
+            mt_exch_free(e);
+            return true;
+        default:
+            return status(e, MT_S_INVALID_ACTION, true);
+    }
+}

@@ -12,6 +12,10 @@
 
 #include <stdint.h>
 
+#ifndef MATTER /* the build option (cmake/CMakeLists.txt); most host tests have none */
+#define MATTER 0
+#endif
+
 #if HOMEKIT
 #include "homekit/hk_config.h"
 #endif
@@ -31,9 +35,11 @@ uint32_t rng_u32(void);
 
 /* Protocols. IPv4 only: the bridge talks IPv4 to tanoclo (docs/server-api.md);
  * the radio side's IPv6 is handled by our own 6LoWPAN code (docs/design.md
- * "Software stack"). */
+ * "Software stack"). Matter is IPv6 alone (docs/matter.md): then the bridge has
+ * an address of its own making for the local network, and one for each network
+ * that a router announces. */
 #define LWIP_IPV4                1
-#define LWIP_IPV6                0
+#define LWIP_IPV6                MATTER
 #define LWIP_ARP                 1
 #define LWIP_ETHERNET            1
 #define LWIP_ICMP                1
@@ -52,6 +58,21 @@ uint32_t rng_u32(void);
  * (src/enc28j60.c MCEN). Otherwise ERXFCON passes unicast and broadcast
  * only. */
 #define LWIP_IGMP HOMEKIT
+#if MATTER
+#define LWIP_IPV6_MLD             1 /* multicast, which IPv6 itself needs too */
+#define LWIP_IPV6_AUTOCONFIG      1
+#define LWIP_IPV6_REASS           0
+#define LWIP_IPV6_FRAG            0
+#define LWIP_IPV6_FORWARD         0
+#define LWIP_IPV6_NUM_ADDRESSES   4
+#define LWIP_ND6_NUM_NEIGHBORS    12 /* five apps, each at up to two addresses, routers */
+#define LWIP_ND6_NUM_DESTINATIONS 12
+#define LWIP_ND6_NUM_PREFIXES     4
+#define LWIP_ND6_NUM_ROUTERS      3
+#define LWIP_ND6_QUEUEING         1
+#define MEMP_NUM_ND6_QUEUE        4
+#define MEMP_NUM_MLD6_GROUP       8 /* one for each address, all nodes, mDNS */
+#endif
 
 /* No fragmentation: TCP keeps to the MSS, DNS answers over UDP stay within
  * 512 bytes (RFC 1035 4.2.1), DHCP within 576. Saves the reassembly buffers. */
@@ -78,8 +99,8 @@ uint32_t rng_u32(void);
 #define PBUF_POOL_SIZE 6
 #define ETH_PAD_SIZE   2 /* align the IP header to 4 bytes after the 14-byte Ethernet header */
 #define MEMP_NUM_PBUF  4
-/* DHCP, DNS, one spare; mDNS; the time (SERVER_MODE=none) */
-#define MEMP_NUM_UDP_PCB (3 + HOMEKIT + SERVER_MODE_NONE)
+/* DHCP, DNS, one spare; mDNS; the time (SERVER_MODE=none); Matter and its mDNS */
+#define MEMP_NUM_UDP_PCB (3 + HOMEKIT + SERVER_MODE_NONE + 2 * MATTER)
 /* The server connection and one spare; with no server, the update's
  * (src/update_direct/coord_update_port.c). The page on port 80 takes the
  * spare one (src/web/web_tcp.c). HomeKit adds its own. A listener

@@ -32,6 +32,9 @@
 #include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/etharp.h"
+#if MATTER
+#include "lwip/ethip6.h"
+#endif
 #include "lwip/init.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
@@ -277,6 +280,11 @@ static err_t eth_netif_init(struct netif *nif) {
     nif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
 #if HOMEKIT
     nif->flags |= NETIF_FLAG_IGMP; /* mDNS joins 224.0.0.251 (src/homekit/hk_sd.c) */
+#endif
+#if MATTER
+    nif->flags |= NETIF_FLAG_MLD6;
+    netif_set_ip6_autoconfig_enabled(nif, 1); /* an address on each network a router announces */
+    nif->output_ip6 = ethip6_output;
 #endif
     nif->output     = etharp_output;
     nif->linkoutput = eth_output;
@@ -552,6 +560,9 @@ void net_task_run(void) {
     netif_add(&eth, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4, NULL, eth_netif_init, netif_input);
     netif_set_default(&eth);
     netif_set_up(&eth);
+#if MATTER
+    netif_create_ip6_linklocal_address(&eth, 1);
+#endif
     if (dhcp_start(&eth) != ERR_OK) { /* waits for link up */
         fw_panic("dhcp_start", __FILE__, __LINE__);
     }
