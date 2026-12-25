@@ -27,14 +27,29 @@ static const struct mt_app *nth_app(const struct mt_ask *a, unsigned n, bool own
 static const uint16_t descriptor_a[] = {
     0 | LIST, 1 | LIST, 2 | LIST, 3 | LIST | MT_TELLS(MT_C_PARTS)};
 enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    /* The bridge itself; the aggregator; a room is at once something behind a
-     * bridge, a thermostat and a sensor of humidity. */
-    static const uint16_t types[][2] = {
-        {0x0016, 3}, {0x000E, 2}, {0x0013, 3}, {0x0301, 4}, {0x0307, 2}};
+    /* The bridge itself; the aggregator; a room, at once something behind a
+     * bridge, a thermostat and a sensor of humidity; a device, with sensors of
+     * temperature and humidity and a battery; the hot water, a switch. */
+    static const uint16_t    types[][2] = {{0x0016, 3},
+                                           {0x000E, 2},
+                                           {0x0013, 3},
+                                           {0x0301, 4},
+                                           {0x0307, 2},
+                                           {0x0013, 3},
+                                           {0x0302, 2},
+                                           {0x0307, 2},
+                                           {0x0011, 1},
+                                           {0x0013, 3},
+                                           {0x010A, 3}};
+    unsigned                 first      = a->spot < MT_ROOMS_AT     ? a->spot
+                                          : a->spot < MT_DEVICES_AT ? 2u
+                                          : a->spot < MT_WATER_AT   ? 5u
+                                                                    : 9u;
+    unsigned                 many = first < 2u ? 1u : first == 2u ? 3u : first == 5u ? 4u : 2u;
     unsigned                 n;
     const struct mt_cluster *c = mt_clusters_at(a->spot, &n);
-    if (id == 0u && i < (a->spot < 2u ? 1u : 3u)) {
-        const uint16_t *t = types[a->spot < 2u ? a->spot : 2u + i];
+    if (id == 0u && i < many) {
+        const uint16_t *t = types[first + i];
         mt_put_start(a->w, tag, MT_STRUCT);
         mt_put_uint(a->w, 0, t[0]);
         mt_put_uint(a->w, 1, t[1]);

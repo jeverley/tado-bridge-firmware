@@ -1,0 +1,42 @@
+#ifndef MT_HOME_H
+#define MT_HOME_H
+
+/* What mt_home.c, mt_room.c and mt_device.c share: the parts of the home, by
+ * the framework's bridge.h. */
+
+#include "bridge.h"
+#include "mt.h"
+
+#define MT_NAME_MAX 32u /* an app's most, without an end */
+
+/* The target of a room's schedule at this time, 0.01 C. */
+#define MT_NO_PLAN INT16_MIN
+extern int16_t mt_plans[MT_ROOMS]; /* as last looked at */
+int16_t        mt_planned(const struct bridge_zone *z);
+/* It has reported its battery, or that it is low. */
+bool mt_battery_is_known(const struct bridge_device *d);
+
+extern const struct mt_cluster mt_room[], mt_device[], mt_water[];
+extern const uint8_t           mt_room_n, mt_device_n, mt_water_n;
+
+/* The clusters that they have in common, as lines of those tables. */
+extern const uint16_t mt_parts_a[4], mt_identify_a[2], mt_humidity_a[3];
+extern const uint8_t  mt_identify_c[1];
+enum mt_status        mt_identify(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+enum mt_status mt_identify_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
+enum mt_status mt_identify_do(struct mt_command *c, uint8_t command);
+enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+enum mt_status mt_about_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
+enum mt_status mt_humidity(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+
+#define MT_HOME_FIRST                                                                           \
+    MT_ONLY_READ(0x001D, 2, 0, mt_parts_a, mt_descriptor), {                                    \
+        0x0003, 0, 4, MT_MANAGE, mt_identify_a, mt_identify_c, NULL, MT_N(mt_identify_a), 1, 0, \
+            mt_identify, mt_identify_do, mt_identify_write                                      \
+    }
+/* Whether it can be reached, and a text that is only this one's. */
+#define MT_ABOUT_REST   0x11 | MT_TELLS(MT_C_ABOUT), 0x12
+#define MT_ABOUT(a, wr) {0x0039, 0, 4, 0, a, NULL, NULL, MT_N(a), 0, 0, mt_about, NULL, wr}
+#define MT_HUMIDITY     MT_ONLY_READ(0x0405, 3, 0, mt_humidity_a, mt_humidity)
+
+#endif

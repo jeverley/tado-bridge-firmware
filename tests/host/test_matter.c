@@ -733,7 +733,7 @@ static struct fact {
     unsigned         items; /* of a list */
     uint64_t         set;   /* of a list of numbers, a bit for each up to 63 */
     char             text[70];
-} facts[1200];
+} facts[5000];
 static unsigned facts_n;
 static unsigned refused, chunks;
 static uint64_t last_value;
@@ -1501,10 +1501,10 @@ static void test_rooms_change(void) {
     CHECK_EQ(fact(4, THERMOSTAT, 0xFFFB)->items, 16);
     CHECK(fact(2, THERMOSTAT, 0) == NULL);
     CHECK(home_do("room 3 Office"));
-    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(hear(1000), 2);
     CHECK(strcmp(fact(4, ABOUT, 5)->text, "Office") == 0);
     CHECK_EQ(write_name(4, "Den"), 0);
-    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(hear(1000), 2);
     CHECK(strcmp(fact(4, ABOUT, 5)->text, "Den") == 0);
     CHECK(home_do("gone 3"));
     CHECK(hear(1000) > 0);
@@ -1525,7 +1525,7 @@ static void test_rooms_change(void) {
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
     CHECK(strcmp(fact(6, ABOUT, 5)->text, "Attic") == 0);
     /* Its devices are away for a time: it comes back as what it was. */
-    CHECK(home_do("quiet 4"));
+    CHECK(home_do("leave 4"));
     CHECK(hear(1000) > 0);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
     CHECK(home_do("room 4 Attic"));
@@ -1672,6 +1672,270 @@ static void test_subscriptions(void) {
     CHECK_EQ(hear(1000), 1);
 }
 
+/* --- Devices and hot water --------------------------------------------------- */
+#define TEMPERATURE 0x402u
+#define HUMIDITY    0x405u
+#define POWER       0x2Fu
+#define SWITCH      0x6u
+
+/* The endpoint with that name, from what was last read, or 0. */
+static uint16_t named(const char *name) {
+    for (unsigned i = 0; i < facts_n; i++) {
+        if (facts[i].cluster == ABOUT && facts[i].attribute == 5u
+            && strcmp(facts[i].text, name) == 0) {
+            return facts[i].endpoint;
+        }
+    }
+    return 0;
+}
+
+/* What the app is told until nothing more comes: names are looked at each second. */
+static int hear_all(void) {
+    int n = 0, k;
+    settle();
+    while ((k = hear(2500)) > 0) {
+        n += k;
+    }
+    return n;
+}
+/* After that, what the home has now. */
+static void look(void) {
+    facts_n = 0;
+    CHECK(read_all(MT_ANY_EP, ABOUT, MT_ANY) > 0u);
+}
+static long parts_n(void) {
+    (void)read_all(1, 0x1D, 3);
+    return fact(1, 0x1D, 3) != NULL ? (long)fact(1, 0x1D, 3)->items : -1;
+}
+
+static void test_devices(void) {
+    CHECK(connect(true) && subscribe(60) != 0u);
+    CHECK_EQ(parts_n(), 2); /* the two rooms */
+    CHECK(home_do("room 1 Lounge") && home_do("valve 20 1") && home_do("serial 20 VA0123456789"));
+    CHECK(hear_all() > 40);
+    look();
+    uint16_t trv = named("Lounge TRV");
+    CHECK(trv != 0u && parts_n() == 3);
+    facts_n = 0;
+    CHECK(read_all(trv, MT_ANY, MT_ANY) > 40u);
+    CHECK_EQ(fact(trv, 0x1D, 0)->items, 4);
+    CHECK_EQ(fact(trv, 0x1D, 1)->items, 6);
+    CHECK(strcmp(fact(trv, ABOUT, 3)->text, "Smart Radiator Thermostat") == 0);
+    CHECK(strcmp(fact(trv, ABOUT, 0xF)->text, "VA0123456789") == 0);
+    /* Nothing is known of it yet, and that makes nothing unavailable. */
+    CHECK(is_now(trv, TEMPERATURE, 0) == -1 && is_now(trv, HUMIDITY, 0) == -1);
+    CHECK(is_now(trv, POWER, 0x0C) == -1 && is_now(trv, POWER, 0x0E) == 0);
+    CHECK(is_now(trv, ABOUT, 0x11) == 1);
+    CHECK(fact(trv, POWER, 0x1F)->items == 1u && is_now(trv, POWER, 0x1F) == trv);
+    CHECK_EQ(is_now(trv, POWER, 0xFFFC), 2);
+    /* Its own readings, which are not the room's. */
+    CHECK(home_do("temp 20 2215") && home_do("humidity 20 3900"));
+    CHECK_EQ(hear(1000), 2);
+    CHECK(is_now(trv, TEMPERATURE, 0) == 2215 && is_now(trv, HUMIDITY, 0) == 3900);
+    CHECK(home_do("temp 20 -150"));
+    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(is_now(trv, TEMPERATURE, 0), -150);
+    /* The battery: 75 % of two cells, then low, by its level and by its motor. */
+    CHECK(home_do("battery 20 2800"));
+    CHECK(hear_all() >= 3);
+    CHECK_EQ(read_all(trv, POWER, 0x0C), 1);
+    CHECK_EQ(last_value, 150);
+    CHECK(home_do("fault 20 13"));
+    CHECK_EQ(hear(1000), 3);
+    CHECK(is_now(trv, POWER, 0x0E) == 2 && is_now(trv, POWER, 0x0F) == 1);
+    CHECK(home_do("fault 20 0"));
+    CHECK_EQ(hear(1000), 3);
+    CHECK(is_now(trv, POWER, 0x0E) == 0 && is_now(trv, POWER, 0x0F) == 0);
+    /* A new battery that reads as full is told, though nothing was known before
+     * reads as full to the framework too. */
+    CHECK(home_do("wall 21 1") && hear_all() > 40);
+    look();
+    uint16_t wall = named("Lounge wall thermostat");
+    CHECK(home_do("battery 21 4600") && hear(2500) == 3);
+    CHECK_EQ(is_now(wall, POWER, 0x0C), 200); /* told, not only read */
+    CHECK_EQ(read_all(wall, POWER, 0x0C), 1);
+    CHECK_EQ(last_value, 200);
+    /* Its serial comes later: it is the same device. */
+    CHECK(home_do("serial 21 RU0123456789") && hear_all() > 0);
+    look();
+    CHECK(named("Lounge wall thermostat") == wall
+          && strcmp(fact(wall, ABOUT, 0xF)->text, "RU0123456789") == 0);
+    /* A second of a kind has a number, and a name follows the room's. */
+    CHECK(home_do("valve 22 1") && home_do("serial 22 VA1123456789") && hear_all() > 40);
+    look();
+    uint16_t second = named("Lounge TRV 2");
+    CHECK(second != 0u && named("Lounge TRV") == trv);
+    CHECK(home_do("room 1 Bedroom of the two children a\xc3\xa9\xc3\xa9") && hear_all() > 0);
+    look();
+    CHECK(named("Bedroom of the two childre TRV 2") == second);
+    CHECK(named("Bedroom of the t wall thermostat") == wall);
+    CHECK(home_do("room 1 Bedroom of the two children \xc3\xa9\xc3\xa9"));
+    CHECK(home_do("room 1 123456789012345678901234 \xc3\xa9\xc3\xa9") && hear_all() > 0);
+    look();
+    CHECK(named("123456789012345678901234 TRV 2") == second);
+    CHECK(home_do("room 1 Lounge") && hear_all() > 0);
+    /* It moves to another room: the same device under another name. */
+    CHECK(home_do("valve 22 2") && hear_all() > 0);
+    look();
+    CHECK(strcmp(fact(second, ABOUT, 5)->text, zone(2)->name) != 0 && parts_n() == 5);
+    CHECK(strstr(fact(second, ABOUT, 5)->text, " TRV") != NULL);
+    /* In no room for a time, and back. */
+    CHECK(home_do("loose 22") && hear_all() > 0 && parts_n() == 4);
+    CHECK(home_do("temp 22 2000") && home_do("valve 22 1") && hear_all() > 40);
+    look();
+    CHECK(named("Lounge TRV 2") == second && parts_n() == 5);
+    CHECK_EQ(read_all(second, TEMPERATURE, 0), 1);
+    CHECK_EQ(last_value, 2000);
+    /* An app cannot name it, and there is nothing to set. */
+    CHECK_EQ(write_name(second, "Mine"), MT_S_NO_WRITE);
+    CHECK_EQ(write_int(second, TEMPERATURE, 0, 2000), MT_S_NO_WRITE);
+    CHECK_EQ(write_int(second, THERMOSTAT, TARGET, 2000), MT_S_NO_CLUSTER);
+    /* Another device in its slot is another one, also between two looks, and
+     * also when the first never said its serial. */
+    CHECK(home_do("leave 22") && home_do("valve 22 1") && home_do("serial 22 VA2123456789"));
+    CHECK(hear_all() > 40);
+    look();
+    uint16_t third = named("Lounge TRV 2");
+    CHECK(third != 0u && third != second && fact(second, ABOUT, 5) == NULL);
+    CHECK_EQ(read_all(second, ABOUT, 5), 0);
+    CHECK(home_do("leave 22") && hear_all() > 0 && home_do("valve 22 1") && hear_all() > 40);
+    look();
+    uint16_t fourth = named("Lounge TRV 2");
+    CHECK(fourth != 0u && fourth != third);
+    CHECK(home_do("loose 22") && hear_all() > 0 && home_do("valve 22 1") && hear_all() > 40);
+    look();
+    CHECK(named("Lounge TRV 2") != 0u && named("Lounge TRV 2") != fourth);
+    CHECK(home_do("leave 22") && hear_all() > 0);
+}
+
+/* Quiet by the framework's rule: the device goes, and its room only once it has
+ * no device that speaks. */
+static void test_quiet(void) {
+    look();
+    uint16_t trv = named("Lounge TRV"), wall = named("Lounge wall thermostat"), lounge = 2;
+    CHECK(home_do("heard 1") && home_do("heard 20") && home_do("heard 21"));
+    (void)hear_all();
+    CHECK(home_do("quiet 20"));
+    CHECK(hear(1000) > 0 && fact(trv, ABOUT, 0x11) != NULL);
+    CHECK_EQ(is_now(trv, ABOUT, 0x11), 0);
+    (void)hear_all();
+    look();
+    CHECK(is_now(lounge, ABOUT, 0x11) == 1 && is_now(wall, ABOUT, 0x11) == 1);
+    /* What is known of it stays to be read. */
+    CHECK_EQ(read_all(trv, TEMPERATURE, 0), 1);
+    CHECK_EQ((long)(int64_t)last_value, -150);
+    CHECK(home_do("quiet 21") && home_do("quiet 1") && hear_all() > 0);
+    look();
+    CHECK(is_now(lounge, ABOUT, 0x11) == 0 && is_now(wall, ABOUT, 0x11) == 0);
+    /* A change is still the framework's to take or refuse. */
+    CHECK_EQ(write_int(lounge, THERMOSTAT, TARGET, 2000), 0);
+    (void)hear_all();
+    CHECK(home_do("heard 21") && hear(1000) > 0);
+    CHECK(is_now(lounge, ABOUT, 0x11) == 1 && is_now(wall, ABOUT, 0x11) == 1);
+    (void)hear_all();
+    CHECK(home_do("heard 20") && home_do("heard 1") && hear_all() > 0);
+}
+
+static unsigned turn(uint16_t endpoint, uint8_t command) {
+    return command_at(endpoint, SWITCH, command, NULL, 0).status;
+}
+static void test_hot_water(void) {
+    CHECK(home_do("water off") && hear_all() > 20);
+    look();
+    uint16_t water = named("Hot water");
+    CHECK(water != 0u && parts_n() == 5);
+    facts_n = 0;
+    CHECK(read_all(water, MT_ANY, MT_ANY) > 20u);
+    CHECK_EQ(fact(water, 0x1D, 0)->items, 2);
+    CHECK(is_now(water, SWITCH, 0) == 0 && is_now(water, ABOUT, 0x11) == 1);
+    unsigned n = home_sent;
+    CHECK_EQ(turn(water, 0), 0); /* off already: its schedule goes on */
+    CHECK_EQ(home_sent, n);
+    CHECK_EQ(turn(water, 1), 0);
+    CHECK(bridge_hot_water_get()->on && home_sent == n + 1u);
+    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(is_now(water, SWITCH, 0), 1);
+    CHECK_EQ(turn(water, 2), 0);
+    CHECK(!bridge_hot_water_get()->on);
+    CHECK_EQ(hear(1000), 1);
+    CHECK(home_do("water on")); /* its schedule did */
+    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(is_now(water, SWITCH, 0), 1);
+    CHECK_EQ(turn(water, 3), MT_S_NO_COMMAND);
+    CHECK_EQ(write_uint(water, SWITCH, 0, 0), MT_S_NO_WRITE);
+    CHECK_EQ(turn(2, 1), MT_S_NO_CLUSTER);
+    home_refuse = true;
+    CHECK_EQ(turn(water, 0), MT_S_FAILURE);
+    CHECK(bridge_hot_water_get()->on);
+    home_refuse              = false;
+    struct mt_rule was       = mt_rules[0][0];
+    mt_rules[0][0].privilege = MT_VIEW;
+    CHECK_EQ(turn(water, 0), MT_S_DENIED);
+    mt_rules[0][0] = was;
+    (void)hear_all();
+    CHECK_EQ(write_name(water, "Cylinder"), 0);
+    CHECK(strcmp(bridge_hot_water_name_get(), "Cylinder") == 0);
+    CHECK_EQ(hear(1000), 2); /* with it goes whether it can be reached */
+    CHECK_EQ(write_name(water, ""), MT_S_CONSTRAINT);
+    CHECK_EQ(write_name(water, "Cylinder"), 0);
+    CHECK_EQ(hear(1000), -1);
+    CHECK_EQ(read_all(water, ABOUT, 5), 1);
+    CHECK(strcmp(fact(water, ABOUT, 5)->text, "Cylinder") == 0);
+    /* The home has none, then the same one again. */
+    CHECK(home_do("water none") && hear_all() > 0);
+    CHECK_EQ(turn(water, 1), MT_S_NO_ENDPOINT);
+    CHECK(home_do("water off") && hear_all() > 20);
+    look();
+    CHECK_EQ(named("Cylinder"), water);
+}
+
+/* All that a home can have: 16 rooms, 64 devices less the one that no line can
+ * name, and hot water. An app reads it and is told of a change. */
+static void test_full_home(void) {
+    char line[40];
+    for (unsigned i = 1; i <= 16u; i++) {
+        snprintf(line, sizeof line, "room %u Room number %u", i, i);
+        CHECK(home_do(line));
+    }
+    for (unsigned i = 1; i < BRIDGE_DEVICES_MAX; i++) {
+        snprintf(
+            line, sizeof line, "%s %u %u", i <= 16u ? "wall" : "valve", i, (i - 1u) % 16u + 1u);
+        CHECK(home_do(line));
+        snprintf(line, sizeof line, "serial %u VA%010u", i, i * 7919u);
+        CHECK(home_do(line));
+        snprintf(line, sizeof line, "temp %u %u", i, 1500u + i);
+        CHECK(home_do(line));
+    }
+    CHECK(connect(true));
+    news.n  = 0; /* what the connection before was still told */
+    facts_n = 0;
+    CHECK(subscribe(60) != 0u);
+    CHECK(facts_n > 80u * 40u && first_count > facts_n); /* a list is told by its items */
+    CHECK_EQ(fact(1, 0x1D, 3)->items, 80);
+    CHECK_EQ(fact(0, 0x1D, 3)->items, 81);
+    uint16_t last = named("Room number 15 TRV 3");
+    CHECK(last != 0u && is_now(last, TEMPERATURE, 0) == 1563);
+    unsigned same = 0;
+    for (unsigned i = 0; i < facts_n; i++) { /* each has a name and a text of its own */
+        for (unsigned k = 0; k < i && facts[i].cluster == ABOUT; k++) {
+            same += facts[k].cluster == ABOUT && facts[k].attribute == facts[i].attribute
+                    && (facts[i].attribute == 5u || facts[i].attribute == 0x12u)
+                    && strcmp(facts[i].text, facts[k].text) == 0;
+        }
+    }
+    CHECK_EQ(same, 0);
+    (void)hear_all();
+    CHECK(home_do("temp 63 2222"));
+    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(is_now(last, TEMPERATURE, 0), 2222);
+    for (unsigned i = 1; i <= 16u; i++) {
+        snprintf(line, sizeof line, "gone %u", i);
+        CHECK(home_do(line));
+    }
+    CHECK(home_do("water none") && hear_all() > 0);
+    CHECK_EQ(parts_n(), 0);
+}
+
 /* Messages of a room that are changed at random. */
 static void test_rooms_nonsense(void) {
     static const uint8_t set[] = {0x15, 0x28, 0x00, 0x28, 0x01, 0x36, 0x02, 0x15, 0x37, 0x01, 0x24,
@@ -1812,6 +2076,11 @@ int main(void) {
     test_subscriptions();
     test_rooms_nonsense();
     test_told_lossy();
+    news.n = 0;
+    test_devices();
+    test_quiet();
+    test_hot_water();
+    test_full_home();
     news.n = 0;
     CHECK(connect(true));
     remove_app();

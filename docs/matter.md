@@ -1,16 +1,16 @@
 # Matter
 
-Status: **steps M1 and M2 are built and measured, and it still fits.** Each room shows as a thermostat that an app can read, watch and set. All of it runs on a computer only, and nothing was flashed. The next steps wait for the framework ("Steps"). With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
+Status: **steps M1 to M3 are built and measured, and it still fits.** Each room shows as a thermostat that an app can read, watch and set, each device with its readings and battery, and the hot water as a switch. All of it runs on a computer only, and nothing was flashed. What the next steps need from the framework is there ("Steps"). With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
 
 Tags follow `README.md`, plus **[V build]** for a size read from a linked image and **[V host]** for something run on a computer. Sources outside the repository are listed at the end, with the version read on 24 December 2026, and cited as (S1) and so on.
 
 ## In short
 
 - **It fits the original bridge, by what is measured so far.** With all features added up again and half as much again on what is still an estimate, about 8 KB of fixed memory, 7.5 KB of heap and 84 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
-- **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its rooms as they are made, renamed and removed, and set them, at the speed of the bridge's processor.
+- **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its rooms and devices as they come, change and go, and set them, at the speed of the bridge's processor.
 - **Rooms fit Matter well.** Hot water fits as a switch only.
 - **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. Build them last, and keep a Schedule tab on the config page as well.
-- **Matter needs three things from the framework** that it does not have. The framework session builds them ("What Matter asks of the framework").
+- **Matter needed three things from the framework,** and it has them now (`local-apps.md`).
 
 ## How the home shows in Matter
 
@@ -29,7 +29,7 @@ flowchart TD
 | In the home | In Matter | In Home Assistant (S1) |
 | :--- | :--- | :--- |
 | A room | A Bridged Node that is a Thermostat (heating only), with humidity on the same endpoint | A device with a climate entity, which shows the humidity too, a humidity sensor and a temperature sensor |
-| A TRV, wall thermostat or other device | A Bridged Node with a temperature sensor, a humidity sensor and a battery, each only if the device has it | A device with those sensors, and a low battery warning |
+| A TRV, wall thermostat or other device | A Bridged Node with a temperature sensor, a humidity sensor and a battery | A device with those sensors, the battery's level and a low battery warning |
 | Hot water, if the home has it | A Bridged Node that is an on/off plug-in unit | A switch |
 
 Rooms and devices are separate because a room's values are not one device's (`README.md`, "Project decisions"). All are directly under the Aggregator. Alexa needs endpoint 1 to be the Aggregator or the main device, and only finds devices on port 5540 (S2) **[D]**, so both are fixed that way.
@@ -38,7 +38,7 @@ Matter does not list humidity among a thermostat's own parts, only as something 
 
 **Hot water is a switch** because the bridge can say only whether it is used and on (`bridge/include/bridge.h:127-131`). Home Assistant's water heater entity needs a temperature that is not empty (S1, `water_heater.py`, `discovery.py`) **[D]**, and the framework has none to give. Its weekly schedule therefore stays off Matter.
 
-## Rooms that come, change and go
+## Rooms and devices that come, change and go
 
 | In the home | In Matter |
 | :--- | :--- |
@@ -53,7 +53,19 @@ So Matter keeps a counter that only goes up, and a small table from each room an
 
 Matter never makes or deletes rooms.
 
-**Built in M2.** The table of rooms is compared with the framework's on every pass of the network task. The framework has no notice for a new name, so Matter keeps a check sum of each room's name. Until M4 the table is not kept over a restart. An app that writes back the shortened name it read changes nothing, so a long name on the config page is not cut by accident.
+| In the home | In Matter |
+| :--- | :--- |
+| A TRV or other device joins a room | It gets the next unused endpoint |
+| It moves to another room | It keeps its endpoint, and its name follows the room |
+| It is in no room for a time | Its endpoint goes, and is the same one when it comes back |
+| It is removed from the home | Its endpoint goes for good, also when the next device takes its place in the bridge's list |
+| The home has no hot water, and then has it again | The same endpoint, as there is only one |
+
+**A device is told from the next one by its serial.** The bridge's list of devices uses a place again, and `bridge.h` has no mark for that. A device that has not said its serial yet, and is in no room, gets a new endpoint when it comes back, as nothing shows that it is the same one.
+
+**A device is named by its room and what it is,** "Lounge TRV", with a number from the second of a kind in a room. The framework's own name has the model and the serial, which is more than the 32 bytes that an app has room for. Those show in their own places. An app can rename a room and the hot water, but not a device, as the framework keeps no name for one.
+
+**Built in M2.** The table of rooms is compared with the framework's on every pass of the network task. The framework has no notice for a new name, so Matter keeps a check sum of each name. Until M4 the table is not kept over a restart. An app that writes back the shortened name it read changes nothing, so a long name on the config page is not cut by accident.
 
 ## Target, off and the schedule
 
@@ -66,23 +78,27 @@ Matter never makes or deletes rooms.
 
 **"Follow the schedule" is a preset.** Home Assistant offers no automatic mode for a thermostat that only heats, and does show presets, with the name the device gives (S1, `climate.py`) **[D]**. So each room has one fixed preset called "Schedule". It is active while the room follows its schedule. After a manual change none is active, and Home Assistant shows "none". Choosing "none" keeps the target as it is now, as a manual change. A room without a schedule has no such preset, and Home Assistant shows only "none".
 
-Two cases need care, as apps often send what is already so:
+Three cases need care, as apps often send what is already so:
 
 - **"Heat" to a room that already heats** changes nothing, so the room goes on following its schedule.
 - **A target always is a manual change,** also when it is the same as now, because that is how a person holds a room at it. It turns on a room that is off.
 
+- **Hot water that is told what it already is** goes on with its schedule, as a room does.
+
+A switch has no place for "follow the schedule again", so an app cannot give the hot water back to its schedule. A change from an app ends at the next block. If the hot water is set to hold a manual change until it is changed, nothing in this image can end it yet. The Schedule tab on the config page is the place for that, and schedules only come with it or with M6.
+
 When a manual change ends (at the next block, or once it is changed) has no place in the standard. It stays the framework's setting.
 
-Matter gives the limits of 5 to 25 °C that the framework has, passes each change on, and returns the framework's answer. `bridge.h` has no name for these limits, so Matter holds its own copy, as HomeKit does (`matter/mt_room.c`). A valid change counts as done once the framework has it, even if a TRV cannot be told yet.
+Matter gives the limits of 5 to 25 °C that the framework has, passes each change on, and returns the framework's answer. A valid change counts as done once the framework has it, even if a TRV cannot be told yet.
 
 ## Readings, battery and quiet devices
 
 - **Temperature and humidity** come from the room's measuring device. Before the first report the value is empty, which the standard allows.
 - **Heating now** is shown from the room's `heating`.
-- **Battery** is the framework's percentage and its low mark. A wired device shows none.
-- **A quiet device** is shown as not reachable, and Home Assistant then shows its entities as unavailable (S1, `entity.py`) **[D]**. A room is not reachable only when all its devices are quiet. Otherwise one flat battery would stop the owner changing a room that still works. Until C is there (M3), a room always shows as reachable.
+- **Battery** is the framework's percentage and its low mark. Until a device has reported it, the percentage is empty. The framework itself says 100 % then. A wireless receiver has no battery, and is not shown.
+- **A quiet device** is shown as not reachable, and Home Assistant then shows its entities as unavailable (S1, `entity.py`) **[D]**. A room is not reachable only when all its devices are quiet. Otherwise one flat battery would stop the owner changing a room that still works.
 
-`bridge_device_heard_get()` gives the time since a device was heard, and leaves the limit to its caller (`bridge/include/bridge.h:167-169`). That limit is a rule, so the framework should own it. After a restart nothing has been heard yet, and that should count as not known, not as quiet.
+**When a device is quiet is the framework's rule,** the same for every protocol: nothing was heard of it for 90 minutes (`local-apps.md`, "C. Is a device quiet?"). After a restart nothing is known for a while, and that shows as reachable. An app can still set a room that is quiet, and the framework takes the change or refuses it. The hot water always shows as reachable, as the framework gives no answer for it.
 
 ## Pairing
 
@@ -186,7 +202,7 @@ flowchart LR
 
 ## What Matter asks of the framework
 
-The owner agreed to A, B and C in principle (24 December 2026). The framework session builds them on `framework-library`, design first, and that branch is then merged into `matter`. M3 waits for C, M4 for A and M5 for B. D is not needed, as hot water stays a switch.
+The owner agreed to A, B and C in principle (24 December 2026). **All three are built,** and are in this branch since 25 December: `local-apps.md` has their design. What follows is what Matter asked for. C is in use since M3. A is for M4 and B for M5, and neither is in the Matter image yet. D is not needed, as hot water stays a switch.
 
 ### A. A place for larger records
 
@@ -228,7 +244,7 @@ The code must not be in the page's log, and not be sent once the window is close
 
 ## What is measured
 
-What M1 and M2 can do: be found over IPv6, pair one app with a setup code, make encrypted connections, and remove the app. An app can read and watch each room's temperature, humidity, target, mode, heating and name, and set the target, off or heat, the name and "follow the schedule". The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
+What M1 to M3 can do: be found over IPv6, pair one app with a setup code, make encrypted connections, and remove the app. An app can read and watch each room's temperature, humidity, target, mode, heating and name, and set the target, off or heat, the name and "follow the schedule". It can watch each device's temperature, humidity, battery and whether it is quiet, and watch and switch the hot water. The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
 
 ### Does it fit
 
@@ -238,17 +254,19 @@ What M1 and M2 can do: be found over IPv6, pair one app with a setup code, make 
 | M1, with all tables at full size | -57,744 | -14,948 | 0 |
 | Heap given back, 32 KB to 24 KB | 0 | +8,192 | -8,192 |
 | M2, rooms | -6,556 | -116 | 0 |
-| **Free in the M2 image** | **150,444** | **10,180** | **12,258** |
-| Still to come, M3 to M6 (estimate) | -42,596 | -1,084 | 0 |
-| Half as much again on that estimate | -21,298 | -542 | 0 |
+| The framework's new parts since then | -2,484 | -4 | 0 |
+| M3, devices and hot water | -2,100 | -128 | 0 |
+| **Free in the M3 image** | **145,860** | **10,048** | **12,258** |
+| Still to come, M4 to M6 (estimate) | -40,496 | -956 | 0 |
+| Half as much again on that estimate | -20,248 | -478 | 0 |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **86,550** | **8,554** | **7,778** |
+| **Left with full features** | **85,116** | **8,614** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 | Option: group messages (estimate) | -10,240 | -1,024 | 0 |
 
-Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Three images without Matter (the default, `HOMEKIT=1`, and no server) were compared with the ones from before M1, and keep their size to the byte.
+Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: the default one has kept its size to the byte since before M1. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash.
 
-What is still to come is the estimate made after M1, less only what M2 really used. M2 was probably expected to use more than that, so the rest is on the safe side **[I]**.
+What is still to come is the estimate made after M1, less only what M2 and M3 really used. They were probably expected to use more than that, so the rest is on the safe side **[I]**. The framework's own growth since M1 is a line of its own: quiet devices, and the part of the config page for apps. The records are only in an image that asks for them, as M4 will. They cost 780 bytes of flash and 196 of fixed memory, measured without Matter, and count as part of what is still to come.
 
 The heap at rest is worked out from the code and not read on a bridge **[I]**. An older bench figure agrees.
 
@@ -266,12 +284,12 @@ The heap at rest is worked out from the code and not read on a bridge **[I]**. A
 | Setup code, undoing a failed pairing, and the like | 520 | 420 |
 | Events | 520 | 512 |
 | What has changed | 419 | 600 |
-| Rooms, devices and hot water | 388 | 440 |
+| Rooms, devices and hot water | 522 | 440 |
 | Long reads under way | 292 | 300 |
 | 8 conversations | 128 | 320 |
 | Being found | 60 | 300 |
 | IPv6, multicast and the rest | about 2,460 | 2,568 |
-| **All** | **15,064** | **17,450** |
+| **All** | **15,192** | **17,450** |
 
 ### The network task's stack
 
@@ -281,19 +299,26 @@ It has 6 KB, and HomeKit needed 1 KB more. **Matter needs no more.**
 | :--- | :--- | ---: | ---: |
 | Pairing | The app's certificates are checked | 2,004 | 2,680 |
 | A new connection | The same, for the app's signature | 1,436 | 2,110 |
-| All other messages, rooms included | | 916 or less | 1,590 |
+| All other messages | | 916 or less | 1,590 |
 
-The numbers are the highest of M1 and M2. Matter's part comes from recorded runs, played again on an emulated Cortex-M4 with the bridge's compiler options **[V host]**. The emulated bridge sent the same bytes as the program on the computer. The task's own part is added from the image: 464 bytes of the task, and about 204 for a switch to another task **[I]**. A line for the log takes about 1 KB, but not in those steps. So more than 3 KB stay free. What the framework itself needs to carry out a change is not in these numbers, as the recorded runs use a pretend home. A change would need 1 KB more there than here to reach the depth of pairing. The heap's highest use, 3,456 bytes, was measured in the same way.
+The numbers are the highest of M1 to M3. Matter's part comes from recorded runs, played again on an emulated Cortex-M4 with the bridge's compiler options **[V host]**. The emulated bridge sent the same bytes as the program on the computer. The task's own part is added from the image: 464 bytes of the task, and about 204 for a switch to another task **[I]**. A line for the log takes about 1 KB, but not in those steps. So more than 3 KB stay free. What the framework itself needs to carry out a change is not in these numbers, as the recorded runs use a pretend home. A change would need 1 KB more there than here to reach the depth of pairing. The heap's highest use, 3,456 bytes, was measured in the same way.
 
 ### How it was tested
 
 - **Against real controllers,** in a virtual machine with IPv6: Home Assistant's Matter server 1.6.2, with its option for test certificates, and the official SDK's Python controller 2025.7.0. Both pair and read, and the official one also connects again and removes the bridge.
 - **At the bridge's speed,** with 350 ms added to each step, more than most take: about 23 seconds to pair with the official controller and 38 with Home Assistant's server, both on a slow virtual machine.
 - **With rooms, against the same two (M2).** A pretend home on the framework's own model starts with two rooms. While the app watches, a temperature changes, a room is made, renamed on the config page, renamed by the app, given a target, turned off and removed, and a new room then takes its number. Each change reached the app: values within about 2 seconds, and a new room or a rename right after it within 6, all with the 350 ms added to each step. The new room got an endpoint of its own. A target of 30 °C was refused. After more than a minute of silence with Home Assistant's server the next change still arrived.
-- **In Home Assistant itself.** What its server had stored was loaded into the Matter integration of Home Assistant 2026.10.4. Each room is a device with a climate entity: off and heat, 5 to 25 °C, humidity, and the preset "Schedule" where the room has a schedule. The messages that it sends for a target, off and both presets are ones that the tests cover. This was not one live run, as the server and Home Assistant were tried one after the other.
-- **On every test run,** `tests/host/test_matter.c`: public certificates and values of the SDK, an app that pairs and connects, lost messages, slow and failing storage, wrong codes, pairings that stop in the middle, and 26,000 random or damaged messages from the network. For rooms also every value and change, changes in the middle of a long report, 15 subscriptions, apps that go away, and random messages to the rooms.
+- **With devices and hot water, against the same two (M3).** The pretend home starts with two rooms, a wall thermostat, two TRVs and hot water. While the app watches, a TRV's temperature and battery change, its battery gets low and is fine again, it goes quiet and is heard again, and the only TRV of a room does the same. The hot water is switched from the app and from home, and renamed. A TRV is added, moved to the other room and removed, another takes its place, and the hot water goes and comes back. Each change reached the app: values within about 2 seconds, and a new device within 6. The new TRV got an endpoint of its own, and the hot water its old one.
+- **With a full home,** 16 rooms, 63 devices and hot water: Home Assistant's server pairs, reads all 80 parts below the bridge (4,386 values), and a change arrives in 0.2 seconds. This run had only 20 ms added to each step.
+- **In Home Assistant itself.** What its server had stored was loaded into the Matter integration of Home Assistant 2026.10.4. Each room is a device with a climate entity: off and heat, 5 to 25 °C, humidity, and the preset "Schedule" where the room has a schedule. Each TRV and wall thermostat is a device with its model, serial, temperature, humidity and battery, and the hot water is a switch. A quiet TRV shows as unavailable, and its room, where another device still speaks, does not. The messages that it sends for a target, off and both presets are ones that the tests cover. This was not one live run, as the server and Home Assistant were tried one after the other.
+- **On every test run,** `tests/host/test_matter.c`: public certificates and values of the SDK, an app that pairs and connects, lost messages, slow and failing storage, wrong codes, pairings that stop in the middle, and 26,000 random or damaged messages from the network. For rooms also every value and change, changes in the middle of a long report, 15 subscriptions, apps that go away, and random messages to the rooms. For devices every reading, a battery that is low by its level or its motor, moving, leaving and coming back, another device in the same place, quiet devices and rooms, the hot water, and a full home.
 
 The tests found three faults, now fixed. Acknowledgements were lost while a long step ran, so that pairing stopped. Home Assistant's root certificate has the number 0, which was refused. An app that went away in the middle of a long read kept its place for good.
+
+### What is left out
+
+- **Groups and scenes for the hot water's switch.** The standard asks for both, and for a timer, in a switch of this kind (S3, `OnOffPlug-inUnit.xml`) **[D]**. Groups belong to group messages, which wait for the owner's answer after M6. Home Assistant uses none of them. Another app may want them **[I]**.
+- **Events.** The standard also wants a notice in the list of events when a device can no longer be reached. The value itself changes and is told, which is what Home Assistant uses (S1, `entity.py`) **[D]**.
 
 ### What only a bridge can show
 
@@ -380,14 +405,14 @@ Each step ends with its tests passing and new sizes in this file.
 | :--- | :--- | :--- |
 | M1, **built** | IPv6, pairing and encrypted connections only, for one app | On a computer, against Home Assistant's Matter server and the official test tool, and measured in the bridge's image. **Then stop, and show the owner the numbers** |
 | M2, **built** | Rooms: read, change, subscribe, and endpoints that are never reused | The same, with a pretend home. Rooms made, renamed and removed while an app watches |
-| M3, waits for C | Devices, battery, quiet devices, hot water | The same |
-| M4, waits for A | Five apps with their access rules, 15 connections and subscriptions, kept over a restart | Five controllers at once, and a restart in the middle of a write |
-| M5, waits for B | "Add an app" and the list of apps on the config page | In a browser on a computer |
+| M3, **built** | Devices, battery, quiet devices, hot water | The same |
+| M4 | Five apps with their access rules, 15 connections and subscriptions, kept over a restart | Five controllers at once, and a restart in the middle of a write |
+| M5 | "Add an app" and the list of apps on the config page | In a browser on a computer |
 | M6 | Schedules | From the Matter Server app's page. The translation is also tested with random weeks, both ways |
 | M7 | Security review and random bad messages | A separate reviewer, before anything is flashed |
 | M8 | A first run on a bridge | After the safety review, on channel 16 only |
 
-**M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. It passes, and still does after M2.
+**M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. It passes, and still does after M3.
 
 **What needs no hardware:** all of M1 to M7, as the stack runs on a computer, and the sizes come from linking. **What only a bridge can show:** the radio's timing beside the cryptography, multicast on the real Ethernet chip, and the lowest free heap and stack.
 
@@ -420,7 +445,7 @@ Q1 to Q5 are of 24 December 2026, Q6 to Q8 came after M1.
 | :--- | :--- | :--- |
 | S1 | [Home Assistant's Matter integration](https://github.com/home-assistant/core/tree/dev/homeassistant/components/matter) | `fbfbe487` |
 | S2 | [matter.js, overview of the apps](https://github.com/matter-js/matter.js/blob/main/docs/ECOSYSTEMS.md) | 24 December 2026 |
-| S3 | [The standard's data model, 1.6.1](https://github.com/project-chip/connectedhomeip/tree/master/data_model/1.6.1): `Thermostat.xml` (cluster and device type), `BasicInformationCluster.xml`, `OperationalCredentialCluster.xml` | `5a205d1e` |
+| S3 | [The standard's data model, 1.6.1](https://github.com/project-chip/connectedhomeip/tree/master/data_model/1.6.1): `Thermostat.xml` (cluster and device type), `OnOffPlug-inUnit.xml`, `BasicInformationCluster.xml`, `OperationalCredentialCluster.xml` | `5a205d1e` |
 | S4 | [Matter server](https://github.com/matter-js/matterjs-server) 1.6.2, `CHANGELOG.md:23` and `README.md`, and its [Home Assistant app](https://github.com/home-assistant/addons/tree/master/matter_server) 9.4.0, which contains it | `9df552b1` |
 | S5 | [Tasmota on Matter](https://github.com/tasmota/docs/blob/development/docs/Matter.md) | 24 December 2026 |
 | S6 | [SmartThings drivers](https://github.com/SmartThingsCommunity/SmartThingsEdgeDrivers), `matter-thermostat` | 22 December 2026 |

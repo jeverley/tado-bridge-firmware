@@ -229,11 +229,14 @@ void                      mt_failsafe_undo(void);
  * which holds the rest, then a line for each room, each device and the hot
  * water. A room's line is its slot in the framework. An app knows a spot by
  * its endpoint, a number that is never given to another room or device. */
-#define MT_ROOMS   16u /* BRIDGE_ZONES_MAX and BRIDGE_DEVICES_MAX of bridge.h */
-#define MT_DEVICES 64u
-#define MT_PLACES  (MT_ROOMS + MT_DEVICES + 1u)
-#define MT_SPOTS   (2u + MT_PLACES)
-#define MT_NO_SPOT 0xFFu
+#define MT_ROOMS      16u /* BRIDGE_ZONES_MAX and BRIDGE_DEVICES_MAX of bridge.h */
+#define MT_DEVICES    64u
+#define MT_PLACES     (MT_ROOMS + MT_DEVICES + 1u)
+#define MT_SPOTS      (2u + MT_PLACES)
+#define MT_NO_SPOT    0xFFu
+#define MT_ROOMS_AT   2u
+#define MT_DEVICES_AT (MT_ROOMS_AT + MT_ROOMS)
+#define MT_WATER_AT   (MT_DEVICES_AT + MT_DEVICES)
 struct mt_place {
     uint16_t endpoint; /* 0: free */
     uint16_t who;      /* whom it was given to, and MT_SHOWN while an app may see it */
@@ -242,24 +245,27 @@ struct mt_place {
 extern struct mt_place mt_places[MT_PLACES];
 extern uint16_t        mt_next_endpoint;
 
-/* mt_room.c */
+/* mt_home.c */
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
 uint8_t                  mt_spot_of(uint16_t endpoint); /* or MT_NO_SPOT */
 const struct mt_cluster *mt_clusters_at(unsigned spot, unsigned *n);
-void                     mt_rooms_poll(void); /* takes what changed from the framework */
+void                     mt_home_poll(void); /* takes what changed from the framework */
 
 /* What can change at a spot. Attributes that change together share a number,
  * and MT_C_NEW is all of them. The numbers of the bridge itself come first. */
 enum { MT_C_RULES = 1, MT_C_APPS, MT_C_PARTS, MT_C_GENERAL, MT_C_NETWORK };
 enum {
-    MT_C_NAME = 1,
+    MT_C_ABOUT = 1, /* its name, and whether it can be reached */
     MT_C_TEMP,
     MT_C_HUMIDITY,
     MT_C_TARGET,
     MT_C_MODE,
     MT_C_HEATING,
     MT_C_PLAN,
-    MT_C_NEW
+    MT_C_NEW,
+    /* These have none of a room's others: */
+    MT_C_BATTERY = MT_C_TARGET, /* of a device */
+    MT_C_ON      = MT_C_TARGET  /* of the hot water */
 };
 #define MT_IS_NEW 0x80u /* the last one's bit */
 

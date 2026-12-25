@@ -623,7 +623,7 @@ void matter_init(uint32_t now_ms) {
     for (unsigned i = 0; i < MT_READS; i++) {
         mt_reads[i].sub = MT_NO_SUB;
     }
-    mt_rooms_poll();
+    mt_home_poll();
 }
 
 bool matter_poll(uint32_t now_ms) {
@@ -632,7 +632,7 @@ bool matter_poll(uint32_t now_ms) {
         return mt_im_poll();
     }
     send_again();
-    mt_rooms_poll(); /* before a message, so that its answer has it */
+    mt_home_poll(); /* before a message, so that its answer has it */
     /* A message first, as its sender waits. While it takes several passes,
      * no other is taken in. */
     if (mt_rx.n != 0u) {
