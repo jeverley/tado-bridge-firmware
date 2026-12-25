@@ -485,15 +485,16 @@ static void test_home(void) {
     zones[4] = (struct bridge_zone){.used = true, .zone = 9, .measuring = BRIDGE_DEVICE_NONE, .name = "B\xC3\xBCro"};
     controller = 6;
     present[5] = present[6] = true;
-    devices[5] = (struct bridge_device){.zone = 3, .kind = BRIDGE_KIND_VALVE, .flags = BRIDGE_DEVICE_LOW};
+    devices[5] = (struct bridge_device){.zone = 3, .kind = BRIDGE_KIND_VALVE, .flags = BRIDGE_DEVICE_LOW,
+                                        .reach = BRIDGE_REACH_QUIET};
     devices[6] = (struct bridge_device){.kind = BRIDGE_KIND_RECEIVER};
     const char *s = home();
     CHECK(strstr(s, "[{\"id\":3,\"name\":\"Lou\\\"n\\\\ge  \",\"measuring\":5,\"controller\":6},"
                     "{\"id\":9,\"name\":\"B\xC3\xBCro\",\"measuring\":null,\"controller\":6}]") != NULL);
     CHECK(strstr(s, "[{\"id\":5,\"kind\":\"valve\",\"serial\":\"XX0000000005\",\"room\":3,\"offset\":-1000,"
-                    "\"heard_s\":4294967295,\"low\":true,\"due\":false,\"needs\":[]},") != NULL);
+                    "\"heard_s\":4294967295,\"quiet\":true,\"low\":true,\"due\":false,\"needs\":[]},") != NULL);
     CHECK(strstr(s, "{\"id\":6,\"kind\":\"receiver\",\"serial\":\"XX0000000006\",\"offset\":-1000,"
-                    "\"heard_s\":4294967295,\"low\":false,\"due\":false,\"needs\":[],\"controls\":false,"
+                    "\"heard_s\":4294967295,\"quiet\":false,\"low\":false,\"due\":false,\"needs\":[],\"controls\":false,"
                     "\"interface\":65535,\"water_max\":75}]") != NULL);
     CHECK(strstr(s, "\"hot_water\":{\"name\":\"Hot water\",\"device\":63,\"control\":null}}") != NULL);
 
@@ -504,7 +505,7 @@ static void test_home(void) {
     needs         = BRIDGE_DEVICE_NEEDS_INTERFACE | BRIDGE_DEVICE_NEEDS_REPORTS;
     s             = home();
     CHECK(strstr(s, "\"controller\":\"unknown\"") != NULL);
-    CHECK(strstr(s, "{\"id\":6,\"kind\":\"receiver\",\"low\":false,\"due\":false,"
+    CHECK(strstr(s, "{\"id\":6,\"kind\":\"receiver\",\"quiet\":false,\"low\":false,\"due\":false,"
                     "\"needs\":[\"interface\",\"reports\"]}]") != NULL);
     controller_rc = BRIDGE_CONTROLLER_NOT_READY;
     CHECK(strstr(home(), "\"controller\":\"lost\"") != NULL);

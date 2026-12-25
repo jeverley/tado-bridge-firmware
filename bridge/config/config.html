@@ -243,8 +243,11 @@ function number(words, now, unit, min, max, step, then) {
 }
 const button = (words, then) => el("button", {textContent: words, onclick: then});
 const soft = (text, more) => el("p", {className: "soft " + (more || ""), textContent: text});
-function ago(s) {
-  return s < 120 ? "just now" : s < 7200 ? Math.floor(s / 60) + " minutes ago" : Math.floor(s / 3600) + " hours ago";
+const long = s => s < 7200 ? Math.floor(s / 60) + " minutes" : Math.floor(s / 3600) + " hours";
+const ago = s => s < 120 ? "just now" : long(s) + " ago";
+function silence(d) {
+  return "Not heard " + (d.heard_s === undefined ? "since the bridge started" : "for " + long(d.heard_s)) + ". Check its "
+    + ({receiver: "power", thermostat: "batteries or power"}[d.kind] || "batteries") + ".";
 }
 /* A Zone Controller also waits for the thermostat that measures one of its rooms. It is that one
  * that has to be told how it is connected then. */
@@ -256,6 +259,7 @@ function need(d, n) {
 function states(d) {
   const all = inRoom(d) ? d.needs.map(n => soft(need(d, n), "needs"))
     : [soft(tab === "heating" ? "Put it in a room first, under Devices." : "Put it in a room first.", "needs")];
+  if (d.quiet) all.unshift(soft(silence(d), "needs"));
   if (d.due) all.push(soft("Updating. It has not read the last change yet."));
   if (d.low) all.push(soft("Its battery is low.", "needs"));
   return all;
@@ -281,7 +285,7 @@ function drawRooms() {
 function drawDevices() {
   const cards = home.devices.map(d => {
     const parts = [el("div", {className: "top"}, el("h2", {textContent: label(d)}), button("Remove", () => remove(d)))];
-    if (d.heard_s !== undefined) parts.push(soft("Heard " + ago(d.heard_s)));
+    if (d.heard_s !== undefined && !d.quiet) parts.push(soft("Heard " + ago(d.heard_s)));
     parts.push(...states(d));
     if (d.kind !== "receiver") {
       const rooms = home.rooms.map(r => [r.id, r.name]);
@@ -317,6 +321,7 @@ function drawHeating() {
   water.push(choose("Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), "No hot water tank"), v => change("hot_water_device", v)));
   if (h.device !== undefined && h.device !== null) water.push(choose("Controlled from", h.control === undefined ? "?" : chosen(h.control),
     pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "The bridge alone"), v => change("hot_water_control", v)));
+  if ((device(h.device) || {}).quiet) water.push(soft("What switches the tank is not heard, so the hot water may not change.", "needs"));
   return [...cards, el("section", {}, ...water)];
 }
 function runs(s) {

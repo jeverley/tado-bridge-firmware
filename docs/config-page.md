@@ -40,6 +40,7 @@ flowchart LR
 | :--- | :--- |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
 | Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Say how it is connected to the boiler" |
+| Not heard for some hours | The bridge has heard nothing from it for 90 minutes, or since it started (`BRIDGE_REACH_QUIET`). It says what to check: the batteries, or the power of a receiver. The hot water's card says so too if it is what switches the tank |
 | Battery low | It said so itself |
 
 Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
@@ -125,7 +126,7 @@ Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, wi
 | Of | Has |
 | :--- | :--- |
 | A room | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"` |
-| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `room`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
+| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `room`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
 | The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |
