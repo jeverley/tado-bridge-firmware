@@ -5,10 +5,10 @@
 
 #include <string.h>
 
-/* The longest is a new room: "room_new", a device with its serial and a name of 40 bytes. */
-_Static_assert(CHANGE_TEXT_MAX > 9u + 3u + BRIDGE_SERIAL_MAX + BRIDGE_ZONE_NAME_MAX, "it fits");
+/* The longest is a week, two digits for each byte: "schedule_set", a room and the week. */
+_Static_assert(CHANGE_TEXT_MAX > 13u + 3u + 2u * BRIDGE_SCHEDULE_MAX, "it fits");
 
-static const char *word(enum bridge_rc rc) {
+const char *config_change_word(enum bridge_rc rc) {
     static const char *const WORDS[] = {
         [BRIDGE_OK]                   = "ok",
         [BRIDGE_NOT_HERE]             = "not_here",
@@ -87,37 +87,69 @@ enum what {
     HOT_WATER_CONTROL,
     APP_WINDOW,
     APP_REMOVE,
+    SCHEDULE_SET,
+    SCHEDULE_CLEAR,
+    SCHEDULE_UNTIL_CHANGED,
+    SCHEDULE_FOLLOW,
+    TIME_ZONE,
 };
 
 /* What each is made with: r a room's number, d a device, D a device or "none", s a name, y "yes" or
  * "no", o an offset, i an interface, w a temperature, O "open" or "close",
- * a an app's number. */
+ * a an app's number, h a week in hexadecimal digits. */
 static const struct {
     const char *name, *with;
 } CHANGES[] = {
-    [ROOM_NAME]         = {"room_name", "rs"},
-    [ROOM_MEASURING]    = {"room_measuring", "rd"},
-    [ROOM_CONTROLLER]   = {"room_controller", "rD"},
-    [ROOM_NEW]          = {"room_new", "ds"},
-    [DEVICE_ROOM]       = {"device_room", "dr"},
-    [DEVICE_OFFSET]     = {"device_offset", "do"},
-    [DEVICE_REMOVE]     = {"device_remove", "d"},
-    [DEVICE_CONTROLS]   = {"device_controls", "dy"},
-    [BOILER_INTERFACE]  = {"boiler_interface", "di"},
-    [BOILER_WATER_MAX]  = {"boiler_water_max", "dw"},
-    [HOT_WATER_DEVICE]  = {"hot_water_device", "D"},
-    [HOT_WATER_CONTROL] = {"hot_water_control", "D"},
-    [APP_WINDOW]        = {"app_window", "O"},
-    [APP_REMOVE]        = {"app_remove", "a"},
+    [ROOM_NAME]              = {"room_name", "rs"},
+    [ROOM_MEASURING]         = {"room_measuring", "rd"},
+    [ROOM_CONTROLLER]        = {"room_controller", "rD"},
+    [ROOM_NEW]               = {"room_new", "ds"},
+    [DEVICE_ROOM]            = {"device_room", "dr"},
+    [DEVICE_OFFSET]          = {"device_offset", "do"},
+    [DEVICE_REMOVE]          = {"device_remove", "d"},
+    [DEVICE_CONTROLS]        = {"device_controls", "dy"},
+    [BOILER_INTERFACE]       = {"boiler_interface", "di"},
+    [BOILER_WATER_MAX]       = {"boiler_water_max", "dw"},
+    [HOT_WATER_DEVICE]       = {"hot_water_device", "D"},
+    [HOT_WATER_CONTROL]      = {"hot_water_control", "D"},
+    [APP_WINDOW]             = {"app_window", "O"},
+    [APP_REMOVE]             = {"app_remove", "a"},
+    [SCHEDULE_SET]           = {"schedule_set", "rh"},
+    [SCHEDULE_CLEAR]         = {"schedule_clear", "r"},
+    [SCHEDULE_UNTIL_CHANGED] = {"schedule_until_changed", "ry"},
+    [SCHEDULE_FOLLOW]        = {"schedule_follow", "r"},
+    [TIME_ZONE]              = {"time_zone", "s"},
 };
 #define CHANGES_N (sizeof CHANGES / sizeof CHANGES[0])
 
 struct with {
-    uint8_t     dev;
-    bool        gone; /* the device is another one by now */
-    int32_t     v;    /* the room, or the number */
-    const char *name;
+    uint8_t        dev;
+    bool           gone; /* the device is another one by now */
+    bool           yes;
+    int32_t        v; /* the room, or the number */
+    const char    *name;
+    const uint8_t *week;
+    size_t         week_n;
 };
+
+static int digit(char c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+}
+
+/* The bytes take the place of their digits. */
+static bool week_read(char *s, struct with *w) {
+    uint8_t *to = (uint8_t *)s;
+    w->week     = to;
+    for (; *s; s += 2) {
+        const int a = digit(s[0]);
+        const int b = a < 0 ? -1 : digit(s[1]);
+        if (b < 0 || w->week_n == BRIDGE_SCHEDULE_MAX) {
+            return false;
+        }
+        to[w->week_n++] = (uint8_t)(a << 4 | b);
+    }
+    return w->week_n != 0;
+}
 
 static bool with_read(char as, char *s, struct with *w) {
     switch (as) {
@@ -137,8 +169,10 @@ static bool with_read(char as, char *s, struct with *w) {
             w->name = s;
             return true;
         case 'y':
-            w->v = strcmp(s, "yes") == 0;
-            return w->v || strcmp(s, "no") == 0;
+            w->yes = strcmp(s, "yes") == 0;
+            return w->yes || strcmp(s, "no") == 0;
+        case 'h':
+            return week_read(s, w);
         case 'r':
             return number_read(s, 0, (int32_t)BRIDGE_ZONE_NUMBER_MAX, &w->v);
         case 'o':
@@ -171,7 +205,17 @@ static enum bridge_rc app_remove(uint16_t id) {
     return apps != NULL ? apps->remove(id) : BRIDGE_NOT_HERE;
 }
 
-static enum bridge_rc make(enum what what, const struct with *w, uint8_t *room) {
+/* The framework says only that it was not sent. */
+static enum bridge_rc follow(uint8_t zone) {
+    bool                 until;
+    const enum bridge_rc rc = bridge_schedule_until_changed_get(zone, &until);
+    if (rc == BRIDGE_NO_ZONE || rc == BRIDGE_NO_SCHEDULE) {
+        return rc;
+    }
+    return bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0) ? BRIDGE_OK : BRIDGE_BUSY;
+}
+
+static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms, uint8_t *room) {
     const uint8_t zone = (uint8_t)w->v;
     switch (what) {
         case ROOM_NAME: /* room 0 is the hot water */
@@ -190,7 +234,7 @@ static enum bridge_rc make(enum what what, const struct with *w, uint8_t *room) 
         case DEVICE_REMOVE:
             return bridge_device_remove(w->dev);
         case DEVICE_CONTROLS:
-            return bridge_device_controls_set(w->dev, w->v != 0);
+            return bridge_device_controls_set(w->dev, w->yes);
         case BOILER_INTERFACE:
             return bridge_controller_interface_set(w->dev, (uint16_t)w->v);
         case BOILER_WATER_MAX:
@@ -201,6 +245,16 @@ static enum bridge_rc make(enum what what, const struct with *w, uint8_t *room) 
             return bridge_hot_water_control_set(w->dev);
         case APP_WINDOW:
             return app_window(w->v != 0);
+        case SCHEDULE_SET:
+            return bridge_schedule_set(zone, w->week, w->week_n);
+        case SCHEDULE_CLEAR:
+            return bridge_schedule_clear(zone);
+        case SCHEDULE_UNTIL_CHANGED:
+            return bridge_schedule_until_changed_set(zone, w->yes);
+        case SCHEDULE_FOLLOW:
+            return follow(zone);
+        case TIME_ZONE:
+            return bridge_time_zone_set(w->name, now_ms);
         default:
             return app_remove((uint16_t)w->v);
     }
@@ -215,7 +269,7 @@ static char *line_next(char **rest) {
     return line;
 }
 
-bool config_change_make(char *text, struct config_result *out) {
+bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
     char       *rest = text;
     const char *name = line_next(&rest);
     struct with w    = {.dev = BRIDGE_DEVICE_NONE};
@@ -235,9 +289,10 @@ bool config_change_make(char *text, struct config_result *out) {
     if (rest != NULL) {
         return false; /* more than it takes */
     }
-    out->room               = 0;
-    const enum bridge_rc rc = w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, &out->room);
-    out->word               = word(rc);
-    out->room               = rc == BRIDGE_OK ? out->room : 0;
+    out->room = 0;
+    const enum bridge_rc rc =
+        w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->room);
+    out->word = config_change_word(rc);
+    out->room = rc == BRIDGE_OK ? out->room : 0;
     return true;
 }

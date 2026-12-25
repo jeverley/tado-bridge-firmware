@@ -25,7 +25,7 @@ if(coordinator)
         coordinator/utc_clock.c coordinator/zone_config.c
         storage/flash_pair.c storage/schedule_store.c
         config/config_change.c config/config_home.c config/config_html.S config/config_lock.c
-        config/config_page.c config/config_status.c)
+        config/config_page.c config/config_schedule.c config/config_status.c)
     if(records)
         list(APPEND srcs storage/records.c)
     endif()

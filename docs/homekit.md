@@ -219,7 +219,7 @@ In tado mode the Target Heating Cooling State maps to overlays (Off and Heat) an
 
 ## Schedules
 
-A local protocol can write schedules only with no server (`bridge.md`, "Schedules"; `schedules.md`). Auto in HomeKit then means that the room follows its week. An image with a server does not offer Auto. Nothing can enter a week until H7c ([`companion.md`](companion.md)), so until then choosing Auto is refused.
+A local protocol can write schedules only with no server (`bridge.md`, "Schedules"; `schedules.md`). Auto in HomeKit then means that the room follows its week. An image with a server does not offer Auto. A week is entered on the config page ([`schedule-page.md`](schedule-page.md)). Choosing Auto for a room without one is refused.
 
 ## Stages
 

@@ -327,6 +327,15 @@ bool zone_hot_water_set(bool on) {
     return true;
 }
 
+void zone_hot_water_reach_update(uint8_t dev) {
+    const uint8_t reach =
+        dev < BRIDGE_DEVICES_MAX ? bridge_device_get(dev)->reach : (uint8_t)BRIDGE_REACH_UNKNOWN;
+    if (hot_water.used && hot_water.reach != reach) {
+        hot_water.reach = reach;
+        hot_water.changed |= BRIDGE_CHANGE_REACH;
+    }
+}
+
 uint8_t bridge_hot_water_changes_take(void) {
     uint8_t c         = hot_water.changed;
     hot_water.changed = 0;
@@ -354,7 +363,8 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
             ok = zone == 0 && zone_hot_water_set(value != 0);
             break;
         case BRIDGE_COMMAND_RESUME:
-            ok = zone_follows_set(zone, true);
+            /* The hot water has no such mark: its device says when it is back. */
+            ok = zone == 0 ? hot_water.used : zone_follows_set(zone, true);
             break;
         default:
             ok = false;

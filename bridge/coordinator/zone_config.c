@@ -123,6 +123,8 @@ static uint8_t last_zone;                   /* the number that a new zone's come
 static char    hot_name[BRIDGE_ZONE_NAME_MAX];
 static uint8_t others_n, other; /* devices that could control, and are not above */
 static bool    due_unsaved;     /* one has read all, and the record does not say so */
+static bool refused; /* one that spoke of the hot water was told at refused_ms that there is none */
+static uint32_t refused_ms;
 
 static uint64_t bit(uint8_t dev) {
     return (uint64_t)1 << dev;
@@ -1029,7 +1031,7 @@ static bool option(const struct coap_msg *m, unsigned want, const uint8_t **v, s
 }
 
 /* N in h/<home>/<z or c>/<N>/<what>, EXCHANGE_HOT_WATER for zone 0, or
- * NO_ZONE. */
+ * NO_ZONE. With what NULL it can be any. */
 static uint8_t number_path(const struct coap_msg *m, char plane, const char *what) {
     size_t         pos = 0, vl;
     unsigned       num = 0, n = 0, z = 0;
@@ -1050,7 +1052,7 @@ static uint8_t number_path(const struct coap_msg *m, char plane, const char *wha
                 z  = z * 10u + (unsigned)(v[i] - '0');
             }
         } else if (n == 4u) {
-            ok = vl == strlen(what) && memcmp(v, what, vl) == 0;
+            ok = what == NULL || (vl == strlen(what) && memcmp(v, what, vl) == 0);
         } else {
             ok = n == 1u;
         }
@@ -1929,6 +1931,27 @@ enum zone_config_rc zone_config_hot_water_set(uint8_t dev) {
     return ZONE_CONFIG_OK;
 }
 
+bool zone_config_hot_water_refuse(uint8_t dev, const struct coap_msg *m, uint32_t now_ms) {
+    if (number_path(m, 'z', NULL) != EXCHANGE_HOT_WATER) {
+        return false;
+    }
+    begin();
+    if (hot != HOT_NONE) {
+        return false;
+    }
+    /* One that is still to read its documents hears it anyway. One with documents of a server's
+     * keeps them until the owner makes a change that concerns it: new ones could take the boiler
+     * from a thermostat that was not seen to drive it yet. */
+    const uint8_t c = place_of(dev);
+    if (c < CONTROLLERS && (ours & bit(dev)) && !(due & bit(dev))
+        && (!refused || now_ms - refused_ms >= ZONE_CONFIG_REFUSE_MS)) {
+        refused    = true;
+        refused_ms = now_ms;
+        controller_edited(c);
+    }
+    return true;
+}
+
 bool zone_config_hot_water_get(uint8_t *dev) {
     begin();
     *dev = hot >= HOT_FIRST ? controller_dev((uint8_t)(hot - HOT_FIRST)) : BRIDGE_DEVICE_NONE;
@@ -2188,8 +2211,8 @@ void zone_config_boot(void) {
     others_n   = 0;
     memset(slot_zone, 0, sizeof slot_zone);
     memset(told, 0, sizeof told);
-    tell_timed = looked = dirty = due_unsaved = false;
-    tell_next                                 = 0;
+    tell_timed = looked = dirty = due_unsaved = refused = false;
+    tell_next                                           = 0;
     /* All of it, or nothing. */
     if (!controllers_load() || !saved_get(ZONE_CONFIG_KEY, &len) || !saved_is_good(len)) {
         memset(controllers, ID_NOT_SET, sizeof controllers);

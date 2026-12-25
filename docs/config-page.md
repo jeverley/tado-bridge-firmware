@@ -1,6 +1,6 @@
 # The config page: rooms and devices in a browser
 
-Design, 2026-12-24. **Built: steps S1 to S3,** so all but schedules. Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
+Design, 2026-12-24. **Built: steps S1 to S3, and the schedules** ([`schedule-page.md`](schedule-page.md)). Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -25,6 +25,7 @@ flowchart LR
 | :--- | :--- |
 | Rooms | Rename a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room or in a new one, set its temperature offset, remove it |
+| Schedules | Give each room and the hot water a weekly schedule, and set the time zone ([`schedule-page.md`](schedule-page.md)) |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
 | Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
 
@@ -34,26 +35,28 @@ flowchart LR
 
 **Rooms follow the tado app** (fork owner, 2026-12-24): a room is made with its first device and goes with its last. So there is no empty room, and no button to delete one.
 
-**Each device shows one of four states:**
+**Each device says what is open,** which can be more than one of these. One that is up to date says nothing.
 
 | State | Meaning |
 | :--- | :--- |
-| Up to date | Nothing to say |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
 | Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Say how it is connected to the boiler" |
+| Not heard for some hours | The bridge has heard nothing from it for 90 minutes, or since it started (`BRIDGE_REACH_QUIET`). It says what to check: the batteries, or the power of a receiver. The hot water's card says so too if it is what switches the tank |
+| Battery low | It said so itself |
 
-Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
+Targets and modes stay with HomeKit and Matter.
 
 ## A change
 
 One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning, as the states above and the list of rooms show what follows.
 
-**The page asks "Are you sure?" before three changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks "Are you sure?" before four changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
 | Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
 | Move or remove the last device of a room | The room goes, and its schedule too |
+| Say that there is no hot water tank any more | Its schedule goes too |
 | Remove an app | It has to be paired again to come back |
 
 The framework has no function for this. The page knows it from what it lists: the controllers, and how many devices a room has.
@@ -70,6 +73,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `GET /api/unlock` | Waiting, unlocked, or locked | Yes |
 | `POST /api/lock` | Locks again | Yes |
 | `GET /api/home` | All rooms and devices with their settings and states | Yes |
+| `GET /api/schedules`, `GET /api/schedule/3` | The schedules, and one room's week ([`schedule-page.md`](schedule-page.md)) | Yes |
 | `POST /api/change` | One change from the list below | Yes |
 
 | Change | With | Function |
@@ -88,6 +92,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
 | `app_window` | `open`, for a new code, or `close` | The protocol's (`bridge_apps.h`) |
 | `app_remove` | The app's `id` | The protocol's |
+| `schedule_set` and others, `time_zone` | [`schedule-page.md`](schedule-page.md) has them | |
 
 - **Answers are JSON,** made in small pieces as they are sent. A change is sent as a few lines of text, which are easy to read in little memory.
 - **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
@@ -125,7 +130,7 @@ Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, wi
 | Of | Has |
 | :--- | :--- |
 | A room | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"` |
-| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `room`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
+| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `room`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
 | The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |
@@ -134,7 +139,7 @@ A device's `id` is its place in the bridge's list. Another device can get it onc
 
 ### How to send a change
 
-The body of `POST /api/change` is a line for the change's name and one for each thing it is made with, in the order of the table above. It is at most 95 bytes, with its `Content-Length` and no line end after the last line.
+The body of `POST /api/change` is a line for the change's name and one for each thing it is made with, in the order of the table above. It is at most 559 bytes, as a week needs most of that, with its `Content-Length` and no line end after the last line.
 
 ```
 boiler_interface
@@ -204,7 +209,7 @@ stateDiagram-v2
 - **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 28 KB of flash, 21 KB of it the page, and 220 bytes of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 22 KB of memory left, and 9 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash, 38 KB of it the page, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
@@ -219,7 +224,7 @@ A board with no button cannot unlock the page. There is no other way in until on
 
 ## Schedules
 
-An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
+They are entered here, on a tab of their own ([`schedule-page.md`](schedule-page.md)). An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
 
 ## Steps
 
@@ -228,7 +233,7 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 | S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3, built | The page | Tried in a browser against the framework on a computer |
-| Later | Schedules | Its own design |
+| P1 and P2, built | Schedules | [`schedule-page.md`](schedule-page.md) |
 
 S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The room rules do, and come before it as a change of their own.
 

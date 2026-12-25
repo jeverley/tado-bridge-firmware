@@ -45,7 +45,7 @@ part page 0 $core core/uplink_hold.c $model status/status_page.c
 part none 1 $core $model $coordinator
 part records 1 $core $model $coordinator storage/records.c
 part config 1 $core $model $coordinator config/config_change.c config/config_home.c \
-    config/config_html.S config/config_lock.c config/config_page.c config/config_status.c
+    config/config_html.S config/config_lock.c config/config_page.c config/config_schedule.c config/config_status.c
 for p in core model page none records config; do
     x=$(others $p)
     [ -z "$x" ] || bad "$p needs more than the board:" $x

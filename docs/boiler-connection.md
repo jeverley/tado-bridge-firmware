@@ -2,7 +2,7 @@
 
 What tado does about the connection between the boiler and a device that switches it, and what this bridge does with no server. For V3+ and older; tado X is left out. Nothing here was tried on hardware.
 
-**Marks:** **[D]** what the tado app does, or what tado's help pages (by article number) and its manuals for professional installers say; **[I]** our inference. The manuals are version 3.2: 104210 (wired thermostat), 104204 (receiver), 104172 (receiver with hot water control), and the older 101961 (extension kit).
+**Marks:** **[D]** what the tado app or tado's app for installers does, or what tado's help pages (by article number) and its manuals for professional installers say; **[I]** our inference. The manuals are version 3.2: 104210 (wired thermostat), 104204 (receiver), 104172 (receiver with hot water control), and the older 101961 (extension kit).
 
 ## In short
 
@@ -36,13 +36,15 @@ The code is what an installer picks in the menu on the device (104210, steps 4 a
 
 - **By the owner:** the tado app asks for the old controller or the boiler and shows the steps. It sends which one was chosen, and the server knows the connections of each boiler **[D]**. tado then configures the device by itself (3387234) **[D]**.
 - **By an installer:** in the menu on the device. It takes up to 2 minutes to load, and saving is followed by a download (101961) **[D]**. So it most likely needs the server **[I]**.
+- **By an installer, from afar:** tado's app for installers scans the bridge's code, offers the connections, and hot water control as an option, and has the server set them **[D]**. This also works for a device that is already in the home **[D]**.
 - **Later,** for a new boiler, the devices are configured again in the same way (3657753) **[D]**. The device is not removed. Its room and schedule should stay **[I]**.
 
 ## How tado checks it
 
 - The manual has the heating turned to maximum for 3 minutes, then off again **[D]**.
 - **E10** on a device means that the wires do not match the setting (3405531) **[D]**.
-- The app does not say that a boiler no longer answers **[D]**. A thermostat that loses it goes on with its last readings, so unchanged ones prove nothing **[I]**.
+- **tado's app for installers has a check.** It shows the temperature of the water that leaves the boiler, or says that the digital connection could not be verified and that no data can be read from the boiler **[D]**.
+- The owner's app does not say that a boiler no longer answers **[D]**. A thermostat that loses it goes on with its last readings, so unchanged ones prove nothing **[I]**.
 
 ## The highest water temperature
 
@@ -76,7 +78,7 @@ The app shows a temperature if the server says that the home's hot water can hav
 2. A receiver with hot water control has relays alone, by its manual, so it is not asked. If its number is not a relay's, the page offers to set one.
 3. Ask for a confirmation. A thermostat loads other software for another number. With a wrong one the heating stops, or the boiler may stay on, as a relay keeps its last state.
 4. Offer the highest water temperature for OpenTherm, and for any other connection that lacks one (`water_max` in the device's needs), with tado's ranges beside it: 50 to 60 °C for a boiler, 35 to 45 °C for underfloor heating.
-5. For OpenTherm with no readings, say "No data from the boiler. Check the wiring and the connection."
+5. **Not built yet.** For OpenTherm with no readings, say "No data from the boiler. Check the wiring and the connection."
 
 ## Not known
 

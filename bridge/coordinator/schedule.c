@@ -322,6 +322,13 @@ enum schedule_rc schedule_time_zone_get(char out[BRIDGE_TIME_ZONE_MAX]) {
     return SCHEDULE_NO_TIME_ZONE;
 }
 
+bool schedule_local_get(uint32_t unix_s, uint8_t *day, uint16_t *minute) {
+    if (tz_known) {
+        time_zone_local_get(&tz, unix_s, day, minute);
+    }
+    return tz_known;
+}
+
 bool schedule_time_zone_changes_take(void) {
     const bool was = tz_changed;
     tz_changed     = false;

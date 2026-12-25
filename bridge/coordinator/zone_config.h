@@ -136,6 +136,13 @@ bool zone_config_document_answer(uint8_t                dev,
                                  uint8_t                out[ZONE_CONFIG_ANSWER_MAX],
                                  size_t                *len);
 
+/* A device speaks of the hot water, though the owner said that the home has none: with its factory
+ * settings, or as it has not read its documents yet. The model is not to take it, so that no app
+ * shows a hot water that is not there. If it has this bridge's documents it is told to read them,
+ * as they have none, at most this often, as one that goes on with it would never rest. */
+#define ZONE_CONFIG_REFUSE_MS 3600000u
+bool zone_config_hot_water_refuse(uint8_t dev, const struct coap_msg *m, uint32_t now_ms);
+
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
  * bridge's documents. by_owner: the owner removed it, so they get them in any

@@ -1,6 +1,6 @@
 # Schedules with no server
 
-Design, 2026-12-22. Its first step, H7a, is built and tested on the host only: the bridge runs each zone's week. **Nothing can enter a week yet**: that is H7c. The devices' copy (H7b) is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server owns the week.
+Design, 2026-12-22. Its first step, H7a, is built and tested on the host only: the bridge runs each zone's week. A week is entered on the config page's Schedules tab ([`schedule-page.md`](schedule-page.md)). Entering one from Home Assistant is H7c. The devices' copy (H7b) is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server owns the week.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. `:nnn` is a line of `freedo/docs/PROTOCOL.md`. Nothing here has been tried on a device by us.
 

@@ -61,7 +61,7 @@ void board_random_get(uint8_t *out, size_t n) {
     memset(out, ++x, n);
 }
 static unsigned changes;
-bool config_change_make(char *text, struct config_result *out) {
+bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
     CHECK(strcmp(text, "a change") == 0);
     changes++;
     *out = (struct config_result){"ok", 7};
@@ -70,6 +70,15 @@ bool config_change_make(char *text, struct config_result *out) {
 #define PIECES 80u
 size_t config_home_next(unsigned *at, char *out) {
     return *at == PIECES ? 0 : (size_t)snprintf(out, PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
+}
+size_t config_schedules_next(unsigned *at, uint32_t now_ms, char *out) {
+    return 0;
+}
+const char *config_schedule_read(uint8_t room, uint8_t *week, size_t *n) {
+    return "busy";
+}
+size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
+    return 0;
 }
 size_t config_status_text(char *out) {
     return (size_t)snprintf(out, PAGE_PIECE_MAX, "how it is\n");
@@ -147,7 +156,7 @@ static void turn(unsigned ms) {
 /* --- A client ------------------------------------------------------------------------ */
 struct client {
     struct tcp_pcb *pcb;
-    char            text[32768];
+    char            text[65536];
     size_t          n;
     bool            up, end, lost, deaf;
 };

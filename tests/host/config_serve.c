@@ -4,16 +4,25 @@
  *   new        the same devices, none of them in a room yet
  *   none       nothing paired
  *   app        an app pairs with the code that shows
+ *   hand       someone changes the first room at its device
+ *   tank       someone switches the hot water at its device
  *   deaf       the devices stop reading what they are told; again, and they go on */
 #define ZONE_RANDOM_MAIN zone_random_main
 int zone_random_main(int argc, char **argv);
 /* A device that is removed leaves the network, as on the bridge. */
 #define board_device_remove board_device_remove_stub
+/* The bridge's commands and its schedules go to the devices. */
+#define command_send           command_send_stub
+#define command_schedule_write command_schedule_write_stub
 #include "test_zone_random.c"
 #undef board_device_remove
+#undef command_send
+#undef command_schedule_write
 
 #include "bridge_apps.h"
 #include "config_page.h"
+#include "coordinator/schedule.h"
+#include "coordinator/utc_clock.h"
 
 #include <arpa/inet.h>
 #include <poll.h>
@@ -68,6 +77,52 @@ static enum bridge_rc apps_remove(uint16_t id) {
     return BRIDGE_NO_APP;
 }
 static const struct bridge_apps protocol = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
+
+/* The device answers at once that it has it. */
+static bool confirmed(bool ok) {
+    struct coap_msg p;
+    uint8_t         a[16];
+    if (ok && coap_parse(sent.b, sent.len, &p)) {
+        const uint8_t ack[4] = {0x60, 0x44, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
+        addr(a, sent.iid[7]);
+        (void)exchange_reply_receive(a, ack, sizeof ack, ms() / 1000u);
+    }
+    return ok;
+}
+bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+    return confirmed(exchange_program_set(zone, on, c100, resume, ms() / 1000u));
+}
+bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
+    return what == BRIDGE_COMMAND_RESUME ? schedule_resume(zone, ms()) == SCHEDULE_OK
+                                         : confirmed(exchange_command_send(zone, what, value, ms() / 1000u));
+}
+
+/* Each room and the hot water tell their state once, and the schedules run by this computer's clock. */
+static void schedules_run(void) {
+    struct exchange_program p;
+    uint8_t                 dev;
+    for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        const struct bridge_zone *z = bridge_zone_slot_get(i);
+        if (z->used && z->measuring != BRIDGE_DEVICE_NONE && !exchange_program_get(z->zone, &p)) {
+            cloud_room_write(z->measuring, z->zone, 0);
+        }
+    }
+    if (bridge_hot_water_device_get(&dev) == BRIDGE_OK && dev != BRIDGE_DEVICE_NONE && !exchange_program_get(0, &p)) {
+        struct msg m = {0};
+        tlv(&m, 0x6160, 1, 1);
+        tlv(&m, 0x6180, 0, 1);
+        tlv(&m, 0x6020, 2, 1);
+        tlv(&m, 0x61E0, 0, 1);
+        tlv(&m, 0x6240, 0, 1);
+        tlv(&m, 0x62E0, 0, 1);
+        request(&m, 0x03, "z/s", "id=0", (const uint8_t *)"\x05", 1);
+        down(dev, &m);
+    }
+    uint32_t utc = (uint32_t)time(NULL);
+    (void)utc_clock_set(utc, ms());
+    schedule_poll(ms(), &utc);
+    (void)schedule_store_run();
+}
 
 static void one_reports(uint8_t d) {
     char p[32];
@@ -139,6 +194,9 @@ int main(int argc, char **argv) {
         perror("config_serve");
         return 1;
     }
+    memset(schedule_flash, 0xFF, sizeof schedule_flash);
+    schedule_store_boot(true);
+    schedule_boot();
     home_make(true);
     bridge_apps_set(&protocol);
     printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
@@ -159,6 +217,12 @@ int main(int argc, char **argv) {
             } else if (strcmp(line, "app\n") == 0 && window_at != 0 && apps_n < 5u) {
                 apps[apps_n++] = (struct bridge_app){(uint16_t)++app_id, "New app"};
                 window_at      = 0;
+            } else if (strcmp(line, "hand\n") == 0) {
+                const uint8_t z = bridge_zone_slot_get(0)->zone;
+                (void)command_send(z, BRIDGE_COMMAND_TARGET, 2350);
+                (void)zone_target_set(z, 2350); /* as bridge_command_send() */
+            } else if (strcmp(line, "tank\n") == 0) {
+                (void)bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, !bridge_hot_water_get()->on);
             } else if (strcmp(line, "deaf\n") == 0) {
                 deaf = !deaf;
             } else {
@@ -176,6 +240,7 @@ int main(int argc, char **argv) {
             }
         }
         leaving = 0;
+        schedules_run();
         if (ms() - last >= 1000u) {
             last = ms();
             passes(1);

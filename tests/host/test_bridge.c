@@ -849,6 +849,16 @@ static void test_remove(void) {
     bridge_schedule_block_put(week + 2, 0, 500);
     CHECK_EQ(bridge_schedule_set(0, week, sizeof week), BRIDGE_OK);
     polls(120000);
+    /* Switched by hand, and back to its schedule, which says on. */
+    struct bridge_schedule_now says;
+    CHECK(bridge_schedule_now_get(0, &says) == BRIDGE_OK && says.on && !says.manual);
+    if (BRIDGE_SEND) {
+        CHECK(bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0) && !bridge_hot_water_get()->on);
+        CHECK(bridge_schedule_now_get(0, &says) == BRIDGE_OK && says.manual);
+        CHECK(bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0));
+        CHECK(bridge_schedule_now_get(0, &says) == BRIDGE_OK && says.on && !says.manual);
+        CHECK(bridge_hot_water_get()->on);
+    }
     /* A start that lost what was learned, but not the schedules, keeps this one
      * until it is known that there is no hot water. */
     uint8_t held_week[BRIDGE_SCHEDULE_MAX];
@@ -1138,6 +1148,52 @@ static void test_controller_missing(void) {
 }
 #endif
 
+#if BRIDGE_COORDINATOR
+static void hot_water_report(uint8_t slot) {
+    make(COAP_PUT, "h/424242/z/0/act", NULL, 0x61E0, 1, 0);
+    (void)up(slot, ms);
+}
+
+/* The owner said that there is no hot water, and a receiver speaks of it, as one with its factory
+ * settings may. It is not shown, and the receiver is told to read its documents, which have none. */
+static void test_no_hot_water(void) {
+    uint8_t dev = 0;
+    memset(list, 0, sizeof list);
+    polls(120000);
+    device(42, 0, false);
+    make(COAP_PUT, "d/BP1234567890/sen", NULL, 0x012D, 2100, 0);
+    (void)up(42, ms);
+    make(COAP_PUT, "h/424242/c/1/act", NULL, 0x40A0, 10, 0);
+    (void)up(42, ms);
+    make(COAP_PUT, "h/424242/hvac/codes", NULL, 0x015D, 112, 0);
+    (void)up(42, ms);
+    polls(1000);
+    /* Nobody has said anything yet: it is taken. */
+    hot_water_report(42);
+    polls(1000);
+    CHECK(bridge_hot_water_device_get(&dev) == BRIDGE_OK && dev == 42);
+    CHECK_EQ(bridge_hot_water_device_set(BRIDGE_DEVICE_NONE), BRIDGE_OK);
+    CHECK_EQ(bridge_controller_water_max_set(42, 50), BRIDGE_OK);
+    CHECK(bridge_device_is_due(42));
+    /* It has not read that yet. */
+    hot_water_report(42);
+    make(COAP_PUT, "h/424242/z/0/overlay", NULL, 0x6240, 2, 0x6260, 1, 0);
+    (void)up(42, ms);
+    CHECK(bridge_hot_water_get() == NULL);
+    polls(300000);
+    CHECK(bridge_hot_water_get() == NULL);
+    CHECK(bridge_hot_water_device_get(&dev) == BRIDGE_OK && dev == BRIDGE_DEVICE_NONE);
+    /* The same receiver may be the one after all. */
+    CHECK_EQ(bridge_hot_water_device_set(42), BRIDGE_OK);
+    hot_water_report(42);
+    make(COAP_PUT, "z/s", "id=0", 0x6160, 1, 0x6180, 0, 0x6020, 2, 0x61E0, 1, 0x62E0, 0, 0);
+    down(42);
+    CHECK(bridge_hot_water_get() != NULL);
+    list[42].d.removed = true;
+    polls(120000);
+}
+#endif
+
 int main(void) {
     test_boot();
 #if !BRIDGE_COORDINATOR
@@ -1157,6 +1213,7 @@ int main(void) {
     test_remove();
 #if BRIDGE_COORDINATOR
     test_controller_missing();
+    test_no_hot_water();
 #endif
     test_reset();
     test_older_time();

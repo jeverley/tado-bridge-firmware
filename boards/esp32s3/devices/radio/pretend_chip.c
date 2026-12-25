@@ -228,9 +228,20 @@ void radio_gdo_irqs_setup(void) {
 void pretend_chip_poll(void) {
     static uint32_t            ticket;
     static bool                done;
+    static TickType_t          since;
     enum bridge_pairing_result rc;
     uint32_t                   secs;
     if (done || !all_sent) {
+        return;
+    }
+    /* What the last frame said passes through other tasks, which can take a while on a busy
+     * computer. After 20 s it is shown as it is. */
+    const struct bridge_device *d = bridge_device_get(0);
+    if (since == 0) {
+        since = xTaskGetTickCount() | 1u;
+    }
+    if ((d->kind != BRIDGE_KIND_VALVE || d->zone == 0)
+        && xTaskGetTickCount() - since < pdMS_TO_TICKS(20000)) {
         return;
     }
     if (ticket == 0) {
@@ -254,7 +265,6 @@ void pretend_chip_poll(void) {
         chip.stx_count,
         chip.tx_fifo_writes,
         chip.misuse + chip.forbidden);
-    const struct bridge_device *d = bridge_device_get(0); /* it told so in the last frame */
     LOG("air: device 0 is %s, in zone %u",
         d->kind == BRIDGE_KIND_VALVE ? "a valve" : "not known",
         (unsigned)d->zone);

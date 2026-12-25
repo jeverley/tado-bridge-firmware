@@ -114,6 +114,7 @@ static void device(struct text *t, uint8_t dev) {
     if (bridge_device_heard_get(dev, &ago_s)) {
         add(t, ",\"heard_s\":%lu", (unsigned long)ago_s);
     }
+    add(t, ",\"quiet\":%s", yes_no(d->reach == BRIDGE_REACH_QUIET));
     add(t, ",\"low\":%s", yes_no(d->flags & BRIDGE_DEVICE_LOW));
     add(t, ",\"due\":%s", yes_no(bridge_device_is_due(dev)));
     needs(t, dev);

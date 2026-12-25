@@ -109,8 +109,34 @@ flowchart TD
 ## Hot water
 
 - **It is a room of its own in the app,** made and removed with the device that switches it, with no choice of either **[D]**.
-- **Its page only lists its devices:** the one that switches it and the one to control it from, which can be the same thermostat **[D]**. Neither can be chosen there.
 - **What switches it** can be a wall thermostat, a receiver or an extension kit **[D]**. The server decides, most likely by how the device was installed **[I]**. Here the owner says so.
+
+**Setting it up**
+
+- **The app itself never asks** whether there is a tank, or what to control the hot water from **[D]**. The steps of the installation instructions come from the server, so a question there cannot be ruled out.
+- **It cannot be added or taken away later in the app,** other than by removing the device that switches it **[D]**. tado's app for installers can turn on "Hot Water control" for a device that is already in the home **[D]**, and so can the installer menu on the device ([`boiler-connection.md`](boiler-connection.md)).
+
+**Its page**
+
+- **It lists every device that the server names for it,** what it is controlled from first **[D]**. It does not check that there is one for each job, so two that switch it would both show **[D]**. That the server never gives two is likely, as a home has one receiver at most **[I]**.
+- **Some devices have a text and some have none** **[D]**:
+
+| Device | What the page says of it |
+| :--- | :--- |
+| Wall thermostat that switches it, and that it is controlled from | It controls the hot water, whose settings can be seen and changed on it |
+| Wall thermostat that it is only controlled from | The settings can be seen and changed on it |
+| Extension kit that switches it | It controls the hot water |
+| Wireless receiver, wireless temperature sensor | Nothing |
+
+**A change made on the device**
+
+- **On the device,** a second press of the button leads to the hot water, and the arrows change its temperature or turn it on and off (help 3405564) **[D]**. No timer for it is named there.
+- **How long it lasts is a setting of the hot water,** the same as a room has **[D]**: until the next automatic change, for a time of 1 minute or more, or until someone ends it. More changes do not start the time again. What a new home has is up to the server. This bridge has two choices, for hot water with a schedule as for a room: until the next block, or until changed ([`schedules.md`](schedules.md)).
+
+**Offline**
+
+- **The server says whether the hot water is offline** **[D]**. By which device is not known, most likely the one that switches it **[I]**. This bridge goes by that one ([`local-apps.md`](local-apps.md)).
+- **The app then names one device,** by the first of these that fits **[D]**: the only one in the home that is offline, whatever its job; the bridge; the one that switches the hot water.
 
 ## Removing a device
 

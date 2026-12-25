@@ -2147,6 +2147,47 @@ static void test_ask(void) {
     CHECK(device_slot_iid_get(6, iid) && memcmp(sent.iid, iid, 8) == 0);
 }
 
+/* The hot water goes by the device that switches it, and not by the sensor that it is
+ * controlled from. */
+static void test_hot_water_reach(void) {
+    const uint32_t t = 1000;
+    struct msg     m = {0};
+    fresh();
+    request(&m, 0x03, "d/RU0123456789/sen", NULL, NULL, 0);
+    up(4, &m, t);
+    request(&m, 0x03, "d/SU0123456789/sen", NULL, NULL, 0);
+    up(5, &m, t);
+    device_heard(4, t);
+    device_heard(5, t);
+    exchange_poll(t, false); /* no hot water: nothing to tell */
+    CHECK_EQ(bridge_hot_water_changes_take(), 0);
+    zone_hot_water_add();
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    system_hot_water_device_set(5); /* only what it is controlled from is known */
+    exchange_poll(t + 1u, false);
+    CHECK(h->reach == BRIDGE_REACH_UNKNOWN && bridge_hot_water_changes_take() == 0);
+    system_hot_water_device_set(4);
+    exchange_poll(t + 2u, false);
+    CHECK_EQ(h->reach, BRIDGE_REACH_HEARD);
+    CHECK_EQ(bridge_hot_water_changes_take(), BRIDGE_CHANGE_REACH);
+    exchange_poll(t + 3u, false);
+    CHECK_EQ(bridge_hot_water_changes_take(), 0);
+    /* The one that switches it loses its power, and the sensor speaks on. */
+    device_heard(5, t + BRIDGE_QUIET_S);
+    exchange_poll(t + BRIDGE_QUIET_S + 60u, false);
+    CHECK_EQ(h->reach, BRIDGE_REACH_QUIET);
+    CHECK(zone_hot_water_set(true));
+    CHECK_EQ(bridge_hot_water_changes_take(), BRIDGE_CHANGE_REACH | BRIDGE_CHANGE_ON);
+    /* Its power is back. */
+    device_heard(4, t + 2u * BRIDGE_QUIET_S);
+    exchange_poll(t + 2u * BRIDGE_QUIET_S, false);
+    CHECK(h->reach == BRIDGE_REACH_HEARD && h->on);
+    /* It is gone, and nothing is known of another. */
+    system_hot_water_none();
+    exchange_poll(t + 2u * BRIDGE_QUIET_S + 1u, false);
+    CHECK_EQ(h->reach, BRIDGE_REACH_UNKNOWN);
+}
+
 int main(void) {
     test_push();
     test_empty_state();
@@ -2173,6 +2214,7 @@ int main(void) {
     test_reports();
     test_zone_state();
     test_hot_water();
+    test_hot_water_reach();
     test_rooms_full();
     test_layout();
     test_command_room();

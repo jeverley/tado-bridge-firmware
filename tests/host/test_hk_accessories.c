@@ -458,6 +458,19 @@ static void test_reads_and_events(void) {
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 20.0f, NULL) != kHAPError_None && cmd.n == 7);
     wrq.accessory = empty;
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 20.0f, NULL) != kHAPError_None && cmd.n == 7);
+    /* Auto for a room that is gone must not reach the hot water, which is zone 0. */
+    zone_hot_water_add();
+    const HAPAccessory *stale[] = {other, empty};
+    for (size_t i = 0; i < 2u; i++) {
+        mrq.accessory = stale[i];
+        CHECK(ts->callbacks.handleWrite(
+                  NULL, &mrq, kHAPCharacteristicValue_TargetHeatingCoolingState_Auto, NULL)
+              != kHAPError_None);
+        CHECK(ts->callbacks.handleWrite(
+                  NULL, &mrq, kHAPCharacteristicValue_TargetHeatingCoolingState_Off, NULL)
+              != kHAPError_None);
+    }
+    CHECK_EQ(cmd.n, 7);
 
     /* Events: each bit raises only the accessory's own characteristics. */
     memset(&raised, 0, sizeof raised);

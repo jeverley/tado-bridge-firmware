@@ -229,7 +229,15 @@ static void test_commands(void) {
     CHECK(bridge_command_send(2, BRIDGE_COMMAND_TARGET, 1900) && !bridge_zone_get(2)->follows);
     CHECK(zone_follows_set(2, true) && bridge_command_send(2, BRIDGE_COMMAND_MODE, 1));
     CHECK(!bridge_zone_get(2)->follows);
-    CHECK(!bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0) && !bridge_command_send(7, BRIDGE_COMMAND_RESUME, 0));
+    CHECK(!bridge_command_send(7, BRIDGE_COMMAND_RESUME, 0));
+    /* The hot water too, which stays as it is until its device answers. */
+    on = bridge_hot_water_get()->on;
+    CHECK(bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0) && bridge_hot_water_get()->on == on);
+    cmd.refuse = true;
+    CHECK(!bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0) && bridge_hot_water_get()->on == on);
+    cmd.refuse = false;
+    zone_hot_water_remove();
+    CHECK(!bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0));
 }
 
 /* --- Devices --------------------------------------------------------------------------- */

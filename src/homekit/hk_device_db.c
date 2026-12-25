@@ -215,6 +215,11 @@ static HAPError write_target_state(HAPAccessoryServerRef                    *s,
                                    void                                     *ctx) {
     (void)s;
     (void)ctx;
+    /* The hot water is zone 0 and can follow its schedule too, so a room that is
+     * gone must not be sent as 0. */
+    if (room_of(rq->accessory) == NULL) {
+        return kHAPError_InvalidState;
+    }
     /* Auto is to follow the schedule (docs/schedules.md): refused for a room with
      * none. */
     if (v == kHAPCharacteristicValue_TargetHeatingCoolingState_Auto) {
