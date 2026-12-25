@@ -30,12 +30,12 @@ static inline bool mt_due(uint32_t at) {
 }
 
 /* --- Connections ----------------------------------------------------------- */
-enum { MT_FREE, MT_OPENING, MT_PASE, MT_CASE };
+enum { MT_FREE, MT_OPENING, MT_PASE, MT_CASE, MT_GROUP };
 
 struct mt_session {
     uint8_t            in[MT_KEY], out[MT_KEY];
     uint8_t            challenge[MT_KEY]; /* proves to this app what the bridge is */
-    uint64_t           peer;              /* its node; 0 while pairing */
+    uint64_t           peer;              /* its node; 0 while pairing; or the group */
     struct matter_addr addr;
     uint16_t           id, peer_id;
     uint32_t           tx_ctr;
@@ -46,7 +46,12 @@ struct mt_session {
     uint8_t            app; /* its place in mt_apps[], or MT_NO_APP */
 };
 #define MT_NO_APP 0xFFu
-extern struct mt_session mt_sessions[MT_SESSIONS];
+/* The last place is of no connection: it says for whom the group message is that is being
+ * worked on (mt_group.c). */
+#define MT_GROUP_SESSION MT_SESSIONS
+extern struct mt_session mt_sessions[MT_SESSIONS + 1u];
+/* Each counter once. They may come up to 32 out of order. */
+bool mt_counter_is_new(uint32_t *max, uint32_t *seen, uint32_t ctr);
 
 /* A conversation of messages. */
 struct mt_exch {
@@ -215,7 +220,7 @@ extern struct mt_app mt_apps[MT_APPS];
 #define MT_SUBJECTS 4u
 #define MT_TARGETS  3u
 enum { MT_VIEW = 1, MT_PROXY_VIEW, MT_OPERATE, MT_MANAGE, MT_ADMIN };
-enum { MT_AUTH_PASE = 1, MT_AUTH_CASE = 2 };
+enum { MT_AUTH_PASE = 1, MT_AUTH_CASE = 2, MT_AUTH_GROUP = 3 };
 struct mt_rule {
     uint64_t subjects[MT_SUBJECTS]; /* 0: none */
     struct {
@@ -296,7 +301,15 @@ void                     mt_home_poll(void); /* takes what changed from the fram
 
 /* What can change at a spot. Attributes that change together share a number,
  * and MT_C_NEW is all of them. The numbers of the bridge itself come first. */
-enum { MT_C_RULES = 1, MT_C_APPS, MT_C_PARTS, MT_C_GENERAL, MT_C_NETWORK, MT_C_WINDOW };
+enum {
+    MT_C_RULES = 1,
+    MT_C_APPS,
+    MT_C_PARTS,
+    MT_C_GENERAL,
+    MT_C_NETWORK,
+    MT_C_WINDOW,
+    MT_C_GROUPS
+};
 enum {
     MT_C_ABOUT = 1, /* its name, and whether it can be reached */
     MT_C_TEMP,
@@ -393,6 +406,9 @@ enum mt_status {
 };
 
 bool mt_im_message(void);
+/* It is an app's word that it has a part of its answer and wants the next one. */
+bool mt_im_wants_more(const struct mt_exch *e, uint8_t op, const uint8_t *p, size_t n);
+void mt_im_more(const struct mt_exch *e);
 bool mt_im_poll(void);        /* long answers; true if it did something */
 bool mt_im_is_building(void); /* one waits for storage: nothing else is to run */
 /* Whether there is anything that the subscription has not been told. */
@@ -460,6 +476,47 @@ void mt_unique(char text[17], uint16_t endpoint);
 #define MT_ONLY_READ(id, rev, feat, a, rd) \
     {id, feat, rev, 0, a, NULL, NULL, MT_N(a), 0, 0, rd, NULL, NULL}
 
+/* mt_group.c: groups of rooms, and the keys of messages to them. For one app the standard's least
+ * of key sets, and of groups what one room can be in. The rows are for all apps together, enough
+ * for two. A room or the hot water is a bit of `members`.
+ * Kept as they are here: a change of a row needs another VERSION in mt_keep.c. */
+#define MT_GROUPS      4u
+#define MT_KEYSETS     2u /* and the one for connecting */
+#define MT_EPOCHS      3u
+#define MT_GROUP_ROWS  (2u * MT_GROUPS)
+#define MT_KEYSET_ROWS (2u * MT_KEYSETS)
+struct mt_group {
+    uint16_t id;  /* 0: free, and all else is 0 too */
+    uint16_t set; /* 0: it has no key */
+    uint32_t members : 24;
+    uint32_t app : 8;
+};
+struct mt_keyset {
+    uint64_t from[MT_EPOCHS];
+    uint8_t  key[MT_EPOCHS][MT_KEY]; /* as derived */
+    uint16_t hash[MT_EPOCHS];        /* a message says by it which key it is under */
+    uint16_t id;                     /* 0: free */
+    uint8_t  n, app;
+};
+extern struct mt_group  mt_groups[MT_GROUP_ROWS];
+extern struct mt_keyset mt_keysets[MT_KEYSET_ROWS];
+/* Its head: always with its sender and its group. A longer message than the most is dropped. */
+#define MT_GROUP_FLAGS 0x06u
+#define MT_GROUP_HEAD  18u
+#define MT_GROUP_MAX   128u
+/* It is one, under a key that is here, and new. Nothing changes by asking. */
+bool                  mt_group_would_open(const uint8_t *p, size_t n);
+bool                  mt_group_open(uint8_t *p, size_t n); /* and its session is set */
+bool                  mt_group_has(unsigned spot);         /* the group of the message */
+bool                  mt_group_may(uint32_t cluster, uint32_t id);
+void                  mt_group_spot_free(unsigned spot);
+void                  mt_groups_forget(uint8_t app);
+extern const uint16_t mt_keys_a[4];
+extern const uint8_t  mt_keys_c[4], mt_keys_g[2];
+enum mt_status        mt_keys(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+enum mt_status        mt_keys_do(struct mt_command *c, uint8_t command);
+enum mt_status        mt_keys_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
+
 /* mt_attest.c: what proves to an app what the bridge is. */
 extern const uint8_t  mt_dac[], mt_pai[], mt_cd[], mt_dac_key[MT_PRIV];
 extern const uint16_t mt_dac_n, mt_pai_n, mt_cd_n;
@@ -500,6 +557,7 @@ bool     mt_keep_has_turn(uint8_t app);
 bool     mt_keep_names_have_turn(void);
 bool     mt_keep_pairing_has_turn(void);
 bool     mt_keep_weeks_have_turn(void);
+bool     mt_keep_groups_have_turn(void);
 void     mt_keep_new(uint8_t app);
 void     mt_keep_table(void);
 bool     mt_keep_poll(bool answered);

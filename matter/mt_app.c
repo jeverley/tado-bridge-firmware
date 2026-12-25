@@ -46,8 +46,8 @@ uint8_t mt_app_find(const uint8_t destination[MT_HASH], const uint8_t random[32]
     return MT_NO_APP;
 }
 
-/* A subject is a node, or a group of nodes (0xFFFFFFFD, number, version): of
- * those the version counts too, and a later one will do. */
+/* A subject is, for a message to a group, the group. Else it is a node, or a group of nodes
+ * (0xFFFFFFFD, number, version): of those the version counts too, and a later one will do. */
 static bool subject_is(uint64_t subject, const struct mt_session *s) {
     if (subject == s->peer) {
         return true;
@@ -85,12 +85,12 @@ bool mt_may(const struct mt_session *s, uint16_t endpoint, uint32_t cluster, uin
     if (s->state == MT_PASE) {
         return true; /* whoever knows the setup code sets the bridge up */
     }
-    if (s->state != MT_CASE || s->app >= MT_APPS) {
+    if ((s->state != MT_CASE && s->state != MT_GROUP) || s->app >= MT_APPS) {
         return false;
     }
     for (unsigned i = 0; i < MT_RULES; i++) {
         const struct mt_rule *r = &mt_rules[s->app][i];
-        if (r->privilege == 0u || r->auth != MT_AUTH_CASE
+        if (r->privilege == 0u || r->auth != (s->state == MT_GROUP ? MT_AUTH_GROUP : MT_AUTH_CASE)
             || (r->privilege == MT_PROXY_VIEW ? privilege != MT_VIEW : r->privilege < privilege)
             || !target_is(r, endpoint, cluster)) {
             continue;
@@ -180,6 +180,7 @@ void mt_app_remove(uint8_t app) {
     mt_sessions_close(app, NULL);
     mt_wipe(a, sizeof *a);
     memset(mt_rules[app], 0, sizeof mt_rules[app]);
+    mt_groups_forget(app);
     mt_keep_forget(app);
     mt_touch(0, MT_C_RULES);
     mt_touch(0, MT_C_APPS);

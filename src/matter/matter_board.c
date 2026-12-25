@@ -97,6 +97,7 @@ enum matter_io matter_port_write(unsigned                  app,
                                  enum matter_record        what,
                                  const struct matter_part *parts,
                                  unsigned                  n) {
+    _Static_assert(MATTER_PARTS_MAX <= BRIDGE_RECORD_PARTS_MAX, "parts");
     struct bridge_part p[BRIDGE_RECORD_PARTS_MAX] = {{NULL, 0}};
     if (n == 0u) {
         return answer(bridge_record_remove(place(app, what)));

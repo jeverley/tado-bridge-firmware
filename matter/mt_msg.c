@@ -4,7 +4,7 @@
 #include <string.h>
 
 uint32_t            mt_now;
-struct mt_session   mt_sessions[MT_SESSIONS];
+struct mt_session   mt_sessions[MT_SESSIONS + 1u];
 struct mt_exch      mt_exchanges[MT_EXCHANGES];
 struct mt_rx        mt_rx;
 static struct mt_tx tx[MT_TX];
@@ -138,7 +138,7 @@ void mt_session_keys(struct mt_session *s, const uint8_t keys[3 * MT_KEY]) {
 }
 
 void mt_sessions_close(uint8_t app, const struct mt_session *but) {
-    for (unsigned i = 0; i < MT_SESSIONS; i++) {
+    for (unsigned i = 0; i <= MT_GROUP_SESSION; i++) {
         if (mt_sessions[i].state != MT_FREE && mt_sessions[i].app == app
             && &mt_sessions[i] != but) {
             mt_session_free(&mt_sessions[i]);
@@ -146,29 +146,36 @@ void mt_sessions_close(uint8_t app, const struct mt_session *but) {
     }
 }
 
-/* Each counter once. They may come up to 32 out of order. */
-static bool counter_is_new(struct mt_session *s, uint32_t ctr) {
-    int32_t ahead = (int32_t)(ctr - s->rx_max);
-    if (s->rx_max == 0u && s->rx_seen == UINT32_MAX) {
-        ahead = INT32_MAX; /* the first of all */
-    }
+bool mt_counter_is_new(uint32_t *max, uint32_t *seen, uint32_t ctr) {
+    int32_t ahead = (int32_t)(ctr - *max);
     if (ahead > 0) {
-        s->rx_seen = ahead >= 32 ? 0u : s->rx_seen << ahead;
+        *seen = ahead >= 32 ? 0u : *seen << ahead;
         if (ahead <= 32) {
-            s->rx_seen |= 1u << (ahead - 1);
+            *seen |= 1u << (ahead - 1);
         }
-        s->rx_max = ctr;
+        *max = ctr;
         return true;
     }
     if (ahead == 0 || ahead < -32) {
         return false;
     }
     uint32_t bit = 1u << (-ahead - 1);
-    if ((s->rx_seen & bit) != 0u) {
+    if ((*seen & bit) != 0u) {
         return false;
     }
-    s->rx_seen |= bit;
+    *seen |= bit;
     return true;
+}
+
+/* Of a connection, where the first may have any number. The numbers of one do not go round, so
+ * that this state is the one at first only. */
+static bool counter_is_new(struct mt_session *s, uint32_t ctr) {
+    if (s->rx_max == 0u && s->rx_seen == UINT32_MAX) {
+        s->rx_max  = ctr;
+        s->rx_seen = 0;
+        return true;
+    }
+    return mt_counter_is_new(&s->rx_max, &s->rx_seen, ctr);
 }
 
 /* --- Conversations --------------------------------------------------------- */
@@ -427,12 +434,31 @@ static bool plain_acknowledges(const uint8_t *p) {
  * for 2 to 4 seconds. */
 static struct {
     struct matter_addr from;
-    uint8_t            n, buf[64];
+    uint8_t            n, at, buf[64]; /* at: the order in which they came */
 } later[MT_TX];
+static uint8_t came;
+
+/* And one longer message: what an app asks for, as Home Assistant's to read something has 65 bytes
+ * and is sent five times in 8 seconds, or a message to a group. That one comes once only, from most
+ * senders, so it takes the place of the other. */
+static struct {
+    struct matter_addr from;
+    uint8_t            n, at, buf[MT_GROUP_MAX];
+    bool               to_group;
+} later_long;
+
+static void keep_long(const struct matter_addr *from, const uint8_t *data, size_t n, bool group) {
+    memcpy(later_long.buf, data, n);
+    later_long.from     = *from;
+    later_long.n        = (uint8_t)n;
+    later_long.at       = came++;
+    later_long.to_group = group;
+}
 
 /* What it acknowledges counts at once. The rest of it waits. */
-static bool while_busy(const struct matter_addr *from, const uint8_t *data, size_t n) {
-    uint8_t p[sizeof later[0].buf], no[13];
+__attribute__((noinline)) static bool
+while_busy(const struct matter_addr *from, const uint8_t *data, size_t n) {
+    uint8_t p[sizeof later_long.buf], no[13];
     if (n == PLAIN_LEN) {
         return plain_acknowledges(data);
     }
@@ -464,32 +490,43 @@ static bool while_busy(const struct matter_addr *from, const uint8_t *data, size
             acknowledged(e, get32(x + 6));
         }
     }
-    for (unsigned k = 0; !alone && k < MT_TX; k++) {
+    /* The word on which a long answer goes on counts at once too. With five apps that read at the
+     * same time there are more of them than places, and one app could have bad luck each time. */
+    if (e != NULL && e != mt_rx.exch && (x[0] & (X_ACK | X_ANSWER)) == (X_ACK | X_ANSWER)
+        && (x[0] & (X_EXTRA | X_VENDOR)) == 0u && get16(x + 4) == MT_PROTO_IM
+        && mt_im_wants_more(e, x[1], x + 10, n - head - 10u - MT_TAG)
+        && counter_is_new(s, get32(p + 4))) {
+        s->used    = mt_now;
+        s->addr    = *from;
+        e->used_at = mt_now;
+        e->ack     = get32(p + 4);
+        e->ack_due = true;
+        mt_im_more(e);
+        mt_msg_ack(e);
+        return true;
+    }
+    if (!alone && n > sizeof later[0].buf) { /* a short one would keep these out */
+        if (later_long.n == 0u) {
+            keep_long(from, data, n, false);
+            return true;
+        }
+        if (later_long.n == n && memcmp(later_long.buf, data, n) == 0) {
+            return true; /* the same one, sent again */
+        }
+    }
+    for (unsigned k = 0; !alone && n <= sizeof later[0].buf && k < MT_TX; k++) {
         if (later[k].n == 0u) {
             memcpy(later[k].buf, data, n);
             later[k].from = *from;
             later[k].n    = (uint8_t)n;
+            later[k].at   = came++;
             return true;
         }
     }
     return alone;
 }
 
-static void take_kept(void) {
-    for (unsigned k = 0; mt_rx.n == 0u && k < MT_TX; k++) {
-        size_t n   = later[k].n;
-        later[k].n = 0;
-        if (n != 0u) {
-            (void)matter_receive(&later[k].from, later[k].buf, n);
-        }
-    }
-}
-
-bool matter_receive(const struct matter_addr *from, const void *data, size_t n) {
-    take_kept();
-    if (mt_rx.n != 0u) {
-        return while_busy(from, data, n);
-    }
+static bool begin_with(const struct matter_addr *from, const void *data, size_t n) {
     if (n == 0u || n > sizeof mt_rx.buf || !mt_ready) {
         return false;
     }
@@ -501,12 +538,67 @@ bool matter_receive(const struct matter_addr *from, const void *data, size_t n) 
     return true;
 }
 
+/* The oldest first: of two targets that an app sends the last one has to stay. */
+static void take_kept(void) {
+    if (mt_rx.n != 0u) {
+        return;
+    }
+    uint8_t                   none = 0, *n = &none, age = 0;
+    const uint8_t            *data = NULL;
+    const struct matter_addr *from = NULL;
+    for (unsigned k = 0; k < MT_TX; k++) {
+        if (later[k].n != 0u && (uint8_t)(came - later[k].at) > age) {
+            age  = (uint8_t)(came - later[k].at);
+            n    = &later[k].n;
+            data = later[k].buf;
+            from = &later[k].from;
+        }
+    }
+    if (later_long.n != 0u && (uint8_t)(came - later_long.at) > age) {
+        n    = &later_long.n;
+        data = later_long.buf;
+        from = &later_long.from;
+    }
+    if (from != NULL) {
+        (void)begin_with(from, data, *n);
+        *n = 0;
+    }
+}
+
+bool matter_receive(const struct matter_addr *from, const void *data, size_t n) {
+    take_kept();
+    if (mt_rx.n != 0u) {
+        /* Only a real one: a forged one would take the place of others. */
+        if ((later_long.n == 0u || !later_long.to_group) && mt_group_would_open(data, n)) {
+            keep_long(from, data, n, true);
+            return true;
+        }
+        return while_busy(from, data, n);
+    }
+    return begin_with(from, data, n);
+}
+
 /* Whoever pairs or connects answers within a second or two. One that does not may have
  * nothing in mind but the place: then someone else has it. */
 #define QUIET_MS 4000u
 static bool gives_way(void) {
     return mt_due(mt_shake.exch->used_at + QUIET_MS)
            && memcmp(mt_shake.addr.ip, mt_rx.from.ip, sizeof mt_rx.from.ip) != 0;
+}
+
+/* A message to a group. It has no conversation: whatever is asked, nothing is sent back. */
+static bool take_group(void) {
+    uint8_t *x = mt_rx.buf + MT_GROUP_HEAD;
+    if (!mt_group_open(mt_rx.buf, mt_rx.n) || x[0] != X_FIRST) {
+        return false;
+    }
+    mt_rx.op    = x[1];
+    mt_rx.proto = get16(x + 4);
+    mt_rx.exch =
+        mt_rx.proto == MT_PROTO_IM ? exch_new(MT_GROUP_SESSION, get16(x + 2), false) : NULL;
+    mt_rx.data   = x + 6;
+    mt_rx.data_n = mt_rx.n - MT_GROUP_HEAD - 6u - MT_TAG;
+    return mt_rx.exch != NULL;
 }
 
 /* The heads, the encryption and the counters. True if there is a message to
@@ -520,7 +612,10 @@ static bool take(void) {
     uint16_t id = get16(p + 1);
     mt_rx.ctr   = get32(p + 4);
     p += 8;
-    /* Version 0; no groups, no private heads, no extensions. */
+    if (security != 0u) {
+        return take_group();
+    }
+    /* Version 0; on a connection no private heads, and no extensions. */
     size_t head = head_of(flags);
     if (head == 0u || mt_rx.n < head || security != 0u) {
         return false;

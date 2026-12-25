@@ -40,6 +40,10 @@ void tls_free(void *p) {
 void matter_port_mac(uint8_t mac[6]) {
     memcpy(mac, "\x02\0\0\0\0\x01", 6);
 }
+static unsigned groups_told; /* that other addresses are to be joined */
+void            matter_port_groups_changed(void) {
+    groups_told++;
+}
 bool matter_port_address(unsigned i, uint8_t ip[16]) {
     memset(ip, 0, 16);
     ip[0]  = 0xfe;
@@ -88,6 +92,7 @@ enum matter_io matter_port_write(unsigned                  app,
     if (broken) {
         return MATTER_IO_FAILED;
     }
+    CHECK(n <= MATTER_PARTS_MAX);
     for (unsigned i = 0; i < n; i++) {
         CHECK(k + parts[i].n <= MATTER_RECORD_MAX);
         memcpy(records[app][what].p + k, parts[i].p, parts[i].n);
@@ -218,9 +223,12 @@ static void settle(void) {
     }
 }
 
-static void    thanks(bool secure);
-static bool    overtaken; /* without encryption, by an acknowledgement sent after it */
-static bool    deaf;      /* sends once, and does not look for an answer */
+static void thanks(bool secure);
+static bool overtaken; /* without encryption, by an acknowledgement sent after it */
+static bool deaf;      /* sends once, and does not look for an answer */
+static bool hasty;     /* and the bridge does not work on it yet */
+/* Some apps put node numbers in the head: the first byte of the message says which. */
+static uint8_t names;
 static uint8_t message[MATTER_MTU];
 static size_t  message_n;
 /* For test_matter_random.c: hears every message before it is encrypted. */
@@ -234,11 +242,12 @@ say(bool secure, bool first, uint16_t proto, uint8_t op, const uint8_t *p, size_
         overhears(secure, proto, op, p, n);
     }
     app.exch = first ? (uint16_t)(app.exch + 1u) : app.exch;
-    m[0]     = secure ? 0 : 4;
+    head     = 8u + ((names & 4u) != 0u ? 8u : 0u) + ((names & 1u) != 0u ? 8u : 0u);
+    memset(m, 0x5A, head);
+    m[0] = secure ? names : 4;
     put_le(m + 1, secure ? app.peer_session : 0u, 2);
     m[3] = 0;
     put_le(m + 4, secure ? app.ctr : app.plain_ctr, 4);
-    head = 8;
     if (!secure) {
         put_le(m + 8, 0x1122334455667788u, 8);
         head = 16;
@@ -271,7 +280,9 @@ say(bool secure, bool first, uint16_t proto, uint8_t op, const uint8_t *p, size_
     sent.n = 0;
     if (deaf) {
         (void)matter_receive(&us, m, all);
-        settle();
+        if (!hasty) {
+            settle();
+        }
         return NULL;
     }
     for (unsigned tries = 0; tries < 60u && sent.n == 0u; tries++) {
@@ -1039,10 +1050,8 @@ static uint32_t subscribe(uint16_t most) {
     return subscribe_to(false, 0, most, 1, MT_ANY_EP, MT_ANY, MT_ANY);
 }
 
-/* The app's message in a conversation that the bridge began. Some apps put node numbers in the
- * head: the first byte of the message says which. */
-static uint8_t names;
-static void    answer_news(uint8_t op, const uint8_t *p, size_t n) {
+/* The app's message in a conversation that the bridge began. */
+static void answer_news(uint8_t op, const uint8_t *p, size_t n) {
     uint8_t m[100], no[13] = {0};
     size_t  head = 8u + ((names & 4u) != 0u ? 8u : 0u) + ((names & 1u) != 0u ? 8u : 0u);
     memset(m, 0x5A, head);
@@ -1452,7 +1461,7 @@ static void test_rooms(void) {
     CHECK_EQ(parts(0), 1u << 1 | 1u << 2 | 1u << 3);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
     CHECK_EQ(fact(2, 0x1D, 0)->items, 3);
-    CHECK_EQ(fact(2, 0x1D, 1)->items, 5);
+    CHECK_EQ(fact(2, 0x1D, 1)->items, 6);
     CHECK_EQ(is_now(2, 0x1D, 3), 0);
     CHECK(strcmp(fact(2, ABOUT, 5)->text, "Lounge") == 0);
     CHECK(strcmp(fact(2, ABOUT, 0x12)->text, fact(3, ABOUT, 0x12)->text) != 0);

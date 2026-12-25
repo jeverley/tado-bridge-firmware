@@ -112,6 +112,7 @@ static enum mt_status turn(struct mt_command *c, uint8_t command) {
 
 const struct mt_cluster mt_water[] = {
     MT_HOME_FIRST,
+    MT_IN_GROUPS,
     MT_ABOUT(water_about_a, mt_about_write),
     {0x0006,
      0,

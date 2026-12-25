@@ -9,6 +9,8 @@
 #define _GNU_SOURCE
 #define WEEK_MAIN week_main
 #include "test_matter_week.c"
+#define GROUP_IN_ANOTHER
+#include "test_matter_group.c"
 
 #include <sanitizer/asan_interface.h>
 
@@ -38,7 +40,7 @@ static void collects(bool secure, uint16_t proto, uint8_t op, const uint8_t *p, 
 
 /* --- Senders ------------------------------------------------------------------------------ */
 enum { ADMIN_APP, LOOKS, PAIRING, SENDERS }; /* places in `crowd` */
-enum { STRANGER = SENDERS, RAW, OLD, FINDS, OWNER, WAITS, KINDS };
+enum { STRANGER = SENDERS, RAW, OLD, FINDS, OWNER, WAITS, TO_GROUP, KINDS };
 /* One step of an input: its kind, an operation, bits, a length of 2 bytes, the bytes. */
 #define STEP_HEAD 5u
 enum { SAME_TALK = 1, HURRIED = 2, OTHER_PROTO = 4 };
@@ -156,6 +158,7 @@ static struct {
     uint32_t   now;
     uint8_t    pub[MT_POINT];
     uint8_t    crowd[sizeof crowd], records[sizeof records];
+    uint32_t   group_ctr;
 } was;
 
 static void remember_all(void) {
@@ -164,8 +167,9 @@ static void remember_all(void) {
     stack_was   = malloc(zero + data);
     copy(stack_was, __start_mt_zero, zero);
     copy(stack_was + zero, __start_mt_data, data);
-    was.app = app;
-    was.now = now;
+    was.app       = app;
+    was.now       = now;
+    was.group_ctr = from.ctr;
     memcpy(was.pub, csr_pub, MT_POINT);
     memcpy(was.crowd, crowd, sizeof crowd);
     memcpy(was.records, records, sizeof records);
@@ -175,8 +179,9 @@ static void back_to_start(void) {
     ASAN_UNPOISON_MEMORY_REGION(mt_rx.buf, sizeof mt_rx.buf);
     copy(__start_mt_zero, stack_was, zero);
     copy(__start_mt_data, stack_was + zero, (size_t)(__stop_mt_data - __start_mt_data));
-    app = was.app;
-    now = was.now;
+    app      = was.app;
+    now      = was.now;
+    from.ctr = was.group_ctr;
     memcpy(csr_pub, was.pub, MT_POINT);
     memcpy(crowd, was.crowd, sizeof crowd);
     memcpy(records, was.records, sizeof records);
@@ -189,12 +194,16 @@ static void back_to_start(void) {
 
 static unsigned weeks; /* that were written by an input */
 static bool     one_input(const uint8_t *d, size_t n) {
-    struct mt_rule rules[MT_APPS][MT_RULES];
-    bool           trusted = false, rests = true;
-    const uint8_t *input   = d;
-    const size_t   input_n = n;
+    struct mt_rule   rules[MT_APPS][MT_RULES];
+    struct mt_group  groups[MT_GROUP_ROWS];
+    struct mt_keyset keysets[MT_KEYSET_ROWS];
+    bool             trusted = false, rests = true;
+    const uint8_t   *input   = d;
+    const size_t     input_n = n;
     back_to_start();
     memcpy(rules, mt_rules, sizeof rules);
+    memcpy(groups, mt_groups, sizeof groups);
+    memcpy(keysets, mt_keysets, sizeof keysets);
     const unsigned weeks_before = weeks, sent_before = home_sent, apps = matter_apps_count();
     while (n >= STEP_HEAD) {
         unsigned kind = d[0] % KINDS, op = d[1], bits = d[2];
@@ -236,6 +245,13 @@ static bool     one_input(const uint8_t *d, size_t n) {
             } else {
                 (void)home_do(bits % 2u != 0u ? "temp 1 2110" : "leave 3");
             }
+        } else if (kind == TO_GROUP) {
+            /* From one who has the group's key. */
+            static uint8_t m[1400];
+            trusted       = true;
+            from.security = (uint8_t)((bits & 1u) << 7);
+            from.ctr += bits >> 4;
+            deliver(m, seal(m, (uint8_t)op, d, len > 1200u ? 1200u : len));
         } else {
             now += op * 300u;
         }
@@ -268,6 +284,8 @@ static bool     one_input(const uint8_t *d, size_t n) {
         CHECK_EQ(home_sent, sent_before);
         CHECK_EQ(matter_apps_count(), apps);
         CHECK(memcmp(rules, mt_rules, sizeof rules) == 0);
+        CHECK(memcmp(groups, mt_groups, sizeof groups) == 0);
+        CHECK(memcmp(keysets, mt_keysets, sizeof keysets) == 0);
         CHECK(memcmp(was.records, records, sizeof records) == 0);
     }
     return trusted;
@@ -299,7 +317,8 @@ static void still_well(bool trusted) {
     pair_as(code_of(code_text));
 }
 
-static void begin_all(void) {
+static unsigned group_from, group_to; /* those of the corpus that are about groups */
+static void     begin_all(void) {
     test_known();
     remember();
     home_reset();
@@ -331,12 +350,28 @@ static void begin_all(void) {
     full_day_and_week();
     refused_weeks();
     steps();
+    sets();
+    maps_and_members();
+    group_from = corpus_n;
+    to_all_rooms();
+    nothing_else();
+    group_to = corpus_n;
     /* Then the home that they come to: an app, one of the same that may only look, one pairing. */
     start_anew();
     crowd_at = ADMIN_APP;
     window_open();
     pair_and_connect();
     CHECK_EQ(label("Home"), 0);
+    epochs();
+    CHECK_EQ(read_all(MT_ANY_EP, ABOUT, 5) != 0u, 1);
+    water = named("Hot water");
+    set_up();
+    for (unsigned i = 0; i < 16u; i++) {
+        epoch[0][i] ^= 0xA5u;
+    }
+    CHECK_EQ(set_one(42), 0);
+    is_secret(epoch[0], MT_KEY);
+    is_secret(set_of(0)->key[0], MT_KEY);
     uint8_t *codes = records[0][MATTER_RECORD_CREDS].p;
     is_secret(codes + 4, MT_PRIV);
     is_secret(app.ipk, MT_KEY);
@@ -500,6 +535,9 @@ static bool random_input(void) {
         }
         while (kind == STRANGER && m->secure && dice(8) != 0u) {
             m = &corpus[dice(corpus_n)];
+        }
+        while (kind == TO_GROUP && m->op != 6u && m->op != 8u) {
+            m = &corpus[group_from + dice(group_to - group_from)];
         }
         uint8_t *p   = d + n + STEP_HEAD;
         size_t   len = m->n;

@@ -43,6 +43,11 @@ bool mt_field(const struct mt_command *c, int tag, struct mt_reader *r) {
     return false;
 }
 
+/* Whoever sent a message to a group hears nothing of it. */
+static bool is_group(const struct mt_exch *e) {
+    return e->session == MT_GROUP_SESSION;
+}
+
 static bool finish(struct mt_tx *t, struct mt_writer *w, uint8_t op) {
     mt_put_uint(w, T_END, REVISION);
     mt_put_end(w);
@@ -55,6 +60,10 @@ static bool finish(struct mt_tx *t, struct mt_writer *w, uint8_t op) {
 }
 
 static bool status(struct mt_exch *e, enum mt_status s, bool last) {
+    if (is_group(e)) {
+        mt_exch_free(e);
+        return true;
+    }
     struct mt_writer w;
     struct mt_tx    *t = mt_msg_begin(e, &w);
     if (t == NULL) {
@@ -544,10 +553,16 @@ static void write_one(const struct mt_session *s,
                       const struct mt_reader  *version,
                       const struct mt_reader  *v,
                       struct mt_writer        *w) {
-    bool any = p->endpoint == MT_ANY_EP;
+    bool any = p->endpoint == MT_ANY_EP, group = s->state == MT_GROUP;
+    if (group && (!any || !mt_group_may(p->cluster, p->attribute))) {
+        return;
+    }
     for (unsigned spot = 0; spot < MT_SPOTS; spot++) {
         if (!any) {
             spot = mt_spot_of(p->endpoint);
+        }
+        if (group && !mt_group_has(spot)) {
+            continue;
         }
         struct mt_path           at = {p->cluster, p->attribute, 0, false};
         const struct mt_cluster *c  = cluster_find(spot, p->cluster);
@@ -681,6 +696,10 @@ static bool write_message(void) {
     if (r.bad || list.type == MT_END || !write_each(&list, NULL)) {
         return status(e, MT_S_INVALID_ACTION, true);
     }
+    if (is_group(e)) {
+        quiet = true;
+        more  = false;
+    }
     enum mt_status s = in_time(e, timed);
     if (s != MT_S_OK) {
         return status(e, s, true);
@@ -699,7 +718,10 @@ static bool write_message(void) {
     written.t     = t;
     written.w     = w;
     written.quiet = quiet && !more;
-    if (!more && mt_rules_end(e)) {
+    /* What is kept of an app: its rules once they are whole, and its groups. */
+    uint8_t app  = mt_sessions[e->session].app;
+    bool    kept = !more && mt_rules_end(e);
+    if (kept || (app < MT_APPS && mt_keep_result(app) == MT_S_AGAIN)) {
         mt_rx.step = 1;
         return false;
     }
@@ -713,6 +735,35 @@ static bool write_message(void) {
 }
 
 /* --- Commands --------------------------------------------------------------- */
+static bool takes(const struct mt_cluster *k, uint32_t command) {
+    for (unsigned i = 0; i < k->n_commands; i++) {
+        if (k->commands[i] == command) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The same command to each room of a group that the group may tell it to. What each would answer
+ * is written over by the next one's. On its own, so that pairing does not carry its stack. */
+__attribute__((noinline)) static void invoke_group(const struct mt_command *all,
+                                                   uint32_t                 cluster,
+                                                   uint32_t                 command,
+                                                   struct mt_writer        *w) {
+    for (uint8_t spot = 0; mt_group_may(cluster, command) && spot < MT_SPOTS; spot++) {
+        const struct mt_cluster *k = mt_group_has(spot) ? cluster_find(spot, cluster) : NULL;
+        const struct mt_session *s = &mt_sessions[MT_GROUP_SESSION];
+        if (k == NULL || !takes(k, command)
+            || !mt_may(s, mt_endpoint_at(spot), cluster, k->needs)) {
+            continue;
+        }
+        struct mt_writer  out = *w;
+        struct mt_command c   = *all;
+        c.ask                 = (struct mt_ask){.session = s, .spot = spot, .w = &out};
+        (void)k->invoke(&c, (uint8_t)command);
+    }
+}
+
 static bool invoke_message(void) {
     struct mt_reader  r, in, cmd, path;
     struct mt_command c;
@@ -759,7 +810,8 @@ static bool invoke_message(void) {
             r.bad |= in.bad;
         }
     }
-    if (r.bad || !found || endpoint == MT_ANY_EP || cluster == MT_ANY || command == MT_ANY) {
+    if (r.bad || !found || (endpoint == MT_ANY_EP) != is_group(mt_rx.exch) || cluster == MT_ANY
+        || command == MT_ANY) {
         return status(mt_rx.exch, MT_S_INVALID_ACTION, true);
     }
     struct mt_session *s  = &mt_sessions[mt_rx.exch->session];
@@ -773,6 +825,12 @@ static bool invoke_message(void) {
     if (t == NULL) {
         return false;
     }
+    if (is_group(e)) {
+        invoke_group(&c, cluster, command, &w);
+        mt_msg_cancel(t);
+        mt_exch_free(e);
+        return true;
+    }
     mt_put_start(&w, MT_ANON, MT_STRUCT);
     mt_put_bool(&w, 0, false);
     mt_put_start(&w, 1, MT_ARRAY);
@@ -784,12 +842,9 @@ static bool invoke_message(void) {
     } else if (k == NULL) {
         st = MT_S_NO_CLUSTER;
     } else {
-        st = MT_S_NO_COMMAND;
-        for (unsigned i = 0; i < k->n_commands; i++) {
-            if (k->commands[i] == command) {
-                st = mt_may(s, endpoint, cluster, k->needs) ? MT_S_OK : MT_S_DENIED;
-            }
-        }
+        st = !takes(k, command)                       ? MT_S_NO_COMMAND
+             : mt_may(s, endpoint, cluster, k->needs) ? MT_S_OK
+                                                      : MT_S_DENIED;
     }
     if (st == MT_S_OK) {
         /* As if it had an answer of its own; else it is written again below.
@@ -882,12 +937,23 @@ static bool timed_message(void) {
 }
 
 /* An app's word on a part of an answer or a report. */
-static bool status_message(void) {
-    struct mt_exch  *e = mt_rx.exch;
+static bool is_good(const uint8_t *p, size_t n) {
     struct mt_reader r;
-    struct mt_read  *k = e->read != MT_NO_READ ? &mt_reads[e->read] : NULL;
-    bool ok = mt_open(&r, mt_rx.data, mt_rx.data_n, MT_STRUCT) && mt_next(&r) && r.tag == 0
-              && mt_is_uint(&r, 0);
+    return mt_open(&r, p, n, MT_STRUCT) && mt_next(&r) && r.tag == 0 && mt_is_uint(&r, 0);
+}
+
+bool mt_im_wants_more(const struct mt_exch *e, uint8_t op, const uint8_t *p, size_t n) {
+    return op == OP_STATUS && e->read != MT_NO_READ && !mt_reads[e->read].done
+           && !mt_reads[e->read].ready && !mt_msg_is_waiting(e) && is_good(p, n);
+}
+void mt_im_more(const struct mt_exch *e) {
+    mt_reads[e->read].ready = true;
+}
+
+static bool status_message(void) {
+    struct mt_exch *e  = mt_rx.exch;
+    struct mt_read *k  = e->read != MT_NO_READ ? &mt_reads[e->read] : NULL;
+    bool            ok = is_good(mt_rx.data, mt_rx.data_n);
     if (k != NULL && ok && !k->done) {
         k->ready = true;
         return true;
@@ -918,6 +984,10 @@ bool mt_im_message(void) {
     struct mt_exch *e = mt_rx.exch;
     if (e->ours && mt_rx.op != OP_STATUS) {
         mt_msg_ack(e);
+        mt_exch_free(e);
+        return true;
+    }
+    if (is_group(e) && mt_rx.op != OP_WRITE && mt_rx.op != OP_INVOKE) {
         mt_exch_free(e);
         return true;
     }

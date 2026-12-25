@@ -71,7 +71,7 @@ uint32_t rng_u32(void);
 #define LWIP_ND6_NUM_ROUTERS      3
 #define LWIP_ND6_QUEUEING         1
 #define MEMP_NUM_ND6_QUEUE        4
-#define MEMP_NUM_MLD6_GROUP       8 /* one for each address, all nodes, mDNS */
+#define MEMP_NUM_MLD6_GROUP       16 /* one for each address, all nodes, mDNS; 8 groups of rooms */
 #endif
 
 /* No fragmentation: TCP keeps to the MSS, DNS answers over UDP stay within

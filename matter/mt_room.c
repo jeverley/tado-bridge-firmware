@@ -48,7 +48,7 @@ static const uint16_t thermostat_a[] = {0 | MT_TELLS(MT_C_TEMP),
                                         0x4E | MT_TELLS(MT_C_MODE),
                                         0x4F | MT_TELLS(MT_C_MODE),
                                         0x50 | MT_IS_LIST | MT_TELLS(MT_C_PLAN),
-                                        0x51 | MT_IS_WHOLE | MT_WRITE(MT_MANAGE)
+                                        MT_SCHEDULES | MT_IS_WHOLE | MT_WRITE(MT_MANAGE)
                                             | MT_TELLS(MT_C_PLAN)};
 static const uint8_t  thermostat_c[] = {0, 5, 6, MT_ATOMIC}, thermostat_r[] = {0xFD};
 
@@ -139,7 +139,7 @@ static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, u
 static enum mt_status
 thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v) {
     const struct bridge_zone *z = mt_room_at(a->spot);
-    if (id == 0x51u) {
+    if (id == MT_SCHEDULES) {
         return mt_week_write(a, v);
     }
     if (id == 0x12u) {
@@ -207,6 +207,7 @@ static const uint16_t about_a[] = {
 
 const struct mt_cluster mt_room[] = {
     MT_HOME_FIRST,
+    MT_IN_GROUPS,
     MT_ABOUT(about_a, mt_about_write),
     {0x0201,
      HAS_HEAT | HAS_PLAN | HAS_WEEK,

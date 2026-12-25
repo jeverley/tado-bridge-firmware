@@ -22,7 +22,8 @@ bool mt_room_is_there(unsigned spot);
 unsigned mt_thermostat_place(uint16_t attribute);
 
 /* mt_week.c: a room's schedule. */
-#define MT_ATOMIC 0xFEu /* the command that begins and ends the writing of one */
+#define MT_ATOMIC    0xFEu /* the command that begins and ends the writing of one */
+#define MT_SCHEDULES 0x51u /* the attribute that has it */
 bool           mt_week_is_there(const struct bridge_zone *z);
 enum mt_status mt_week(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
 enum mt_status mt_week_write(const struct mt_ask *a, const struct mt_reader *v);
@@ -43,6 +44,26 @@ enum mt_status mt_identify_do(struct mt_command *c, uint8_t command);
 enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
 enum mt_status mt_about_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
 enum mt_status mt_humidity(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+
+/* mt_group.c: the groups that a room or the hot water is in. */
+extern const uint16_t mt_groups_a[1];
+extern const uint8_t  mt_groups_c[6], mt_groups_g[4];
+enum mt_status        mt_groups_read(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+enum mt_status        mt_groups_do(struct mt_command *c, uint8_t command);
+#define MT_IN_GROUPS \
+    {0x0004,         \
+     0,              \
+     4,              \
+     MT_OPERATE,     \
+     mt_groups_a,    \
+     mt_groups_c,    \
+     mt_groups_g,    \
+     1,              \
+     6,              \
+     4,              \
+     mt_groups_read, \
+     mt_groups_do,   \
+     NULL}
 
 #define MT_HOME_FIRST                                                                           \
     MT_ONLY_READ(0x001D, 2, 0, mt_parts_a, mt_descriptor), {                                    \

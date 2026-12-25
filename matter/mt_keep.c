@@ -13,7 +13,7 @@ static struct {
     uint8_t            app, what, n;
     void              *out;
     size_t             max, got;
-    struct matter_part parts[3];
+    struct matter_part parts[MATTER_PARTS_MAX];
 } job;
 
 static enum matter_io run(void) {
@@ -91,16 +91,22 @@ mt_store_write(uint8_t app, enum matter_record what, const struct matter_part *p
 }
 
 /* --- The records --------------------------------------------------------------- */
-#define VERSION   1u
+#define VERSION   2u
 #define RULE_LEN  (2u + 8u * MT_SUBJECTS + 7u * MT_TARGETS)
-#define APP_LEN   (4u + 8u + 8u + MT_POINT + MT_KEY + 33u + RULE_LEN * MT_RULES)
+#define APP_LEN   (5u + 8u + 8u + MT_POINT + MT_KEY + 33u + RULE_LEN * MT_RULES)
 #define TABLE_LEN (4u + 4u * MT_PLACES)
+/* An app's record ends with its groups and then its key sets, as they are in memory. The key
+ * sets are parts of their own, so that the copy need not have room for them. */
+#define GROUPS_LEN (MT_GROUPS * sizeof(struct mt_group))
+_Static_assert(1u + MT_KEYSETS <= MATTER_PARTS_MAX, "parts");
+_Static_assert(APP_LEN + GROUPS_LEN + MT_KEYSETS * sizeof(struct mt_keyset) <= MATTER_RECORD_MAX,
+               "one record");
 /* The last place for records is no app's: it has the table of endpoints. */
 #define TABLE_APP MT_APPS
 #define AHEAD     32u /* endpoints that may be given out before the next writing */
 
 /* A copy, so that what it was made from may change while it is written. */
-static uint8_t buf[APP_LEN > TABLE_LEN ? APP_LEN : TABLE_LEN];
+static uint8_t buf[APP_LEN + GROUPS_LEN > TABLE_LEN ? APP_LEN + GROUPS_LEN : TABLE_LEN];
 
 static uint8_t *put(uint8_t *p, uint64_t v, unsigned n) {
     while (n-- > 0u) {
@@ -121,10 +127,19 @@ static uint8_t *put_bytes(uint8_t *p, const void *from, size_t n) {
     return p + n;
 }
 
+static uint8_t sets_of(uint8_t app) {
+    uint8_t n = 0;
+    for (unsigned i = 0; i < MT_KEYSET_ROWS; i++) {
+        n += mt_keysets[i].id != 0u && mt_keysets[i].app == app;
+    }
+    return n;
+}
+
 static size_t app_put(uint8_t app) {
     const struct mt_app *a = &mt_apps[app];
     uint8_t             *p = put(buf, VERSION, 1);
     p                      = put(p, a->index, 1);
+    p                      = put(p, sets_of(app), 1);
     p                      = put(p, a->vendor, 2);
     p                      = put(put(p, a->fabric, 8), a->node, 8);
     p                      = put_bytes(p, a->root, MT_POINT);
@@ -142,17 +157,29 @@ static size_t app_put(uint8_t app) {
             p = put(p, r->targets[k].has, 1);
         }
     }
+    for (unsigned i = 0; i < MT_GROUP_ROWS; i++) {
+        if (mt_groups[i].id != 0u && mt_groups[i].app == app) {
+            p = put_bytes(p, &mt_groups[i], sizeof mt_groups[i]);
+        }
+    }
     return (size_t)(p - buf);
 }
 
-static bool app_get(uint8_t app, size_t n) {
+static bool app_get(uint8_t app, const uint8_t *rec, size_t n) {
     struct mt_app *a = &mt_apps[app];
-    const uint8_t *p = buf + 1;
-    uint8_t        index;
-    if (n != APP_LEN || buf[0] != VERSION) {
+    const uint8_t *p = rec + 1;
+    uint8_t        index, sets;
+    if (n < APP_LEN || rec[0] != VERSION) {
         return false;
     }
     index = (uint8_t)get(&p, 1);
+    sets  = (uint8_t)get(&p, 1);
+    n -= APP_LEN;
+    if (sets > MT_KEYSETS || n < sets * sizeof(struct mt_keyset)
+        || (n -= sets * sizeof(struct mt_keyset)) % sizeof(struct mt_group) != 0u
+        || n / sizeof(struct mt_group) > MT_GROUPS) {
+        return false;
+    }
     if (index == 0u || index > 254u || mt_app_by_index(index) != NULL) {
         return false;
     }
@@ -175,6 +202,32 @@ static bool app_get(uint8_t app, size_t n) {
             r->targets[k].endpoint = (uint16_t)get(&p, 2);
             r->targets[k].has      = (uint8_t)get(&p, 1);
         }
+    }
+    /* There may be fewer rows than there were, if the power went between the record of an app that
+     * took some and the one of the app that gave them up. */
+    const uint8_t *keys = p + n;
+    for (unsigned i = 0; i < MT_GROUP_ROWS && n > 0u; i++) {
+        struct mt_group *g = &mt_groups[i];
+        if (g->id == 0u) {
+            memcpy(g, p, sizeof *g);
+            g->app = app;
+            p += sizeof *g;
+            n -= sizeof *g;
+        }
+    }
+    p = keys;
+    for (unsigned i = 0; i < MT_KEYSET_ROWS && sets > 0u; i++) {
+        struct mt_keyset *k = &mt_keysets[i];
+        if (k->id == 0u) {
+            memcpy(k, p, sizeof *k);
+            k->app = app;
+            k->n   = k->n > MT_EPOCHS ? 0u : k->n; /* as loops go up to it */
+            p += sizeof *k;
+            sets--;
+        }
+    }
+    if (n != 0u || sets != 0u) {
+        matter_port_log("no room for the groups of app", index);
     }
     a->index = index;
     mt_app_derive(a);
@@ -222,9 +275,9 @@ static size_t table_put(void) {
     return (size_t)(p - buf);
 }
 
-static void table_get(size_t n) {
-    const uint8_t *p = buf + 1;
-    if (n != TABLE_LEN || buf[0] != VERSION) {
+static void table_get(const uint8_t *rec, size_t n) {
+    const uint8_t *p = rec + 1;
+    if (n != TABLE_LEN || rec[0] != VERSION) {
         return;
     }
     mt_last_index = (uint8_t)get(&p, 1);
@@ -303,10 +356,12 @@ bool mt_keep_is_stuck(uint8_t app) {
  * run, or in ten minutes for schedules, which the flash stands for years. */
 #define IN_A_ROW       20u
 #define WEEKS_IN_A_ROW 60u
+/* Setting up is one change for each room in each group: 17 in all four are 68. */
+#define GROUPS_IN_A_ROW 120u
 static struct {
     uint32_t at;
     uint8_t  n;
-} often[MT_APPS + 3u];
+} often[MT_APPS + 4u];
 
 static bool has_turn(unsigned who, unsigned most, uint32_t every_ms) {
     uint32_t past = (mt_now - often[who].at) / every_ms;
@@ -335,6 +390,11 @@ bool mt_keep_pairing_has_turn(void) {
  * owner makes them all takes many. */
 bool mt_keep_weeks_have_turn(void) {
     return has_turn(MT_APPS + 2u, WEEKS_IN_A_ROW, 600000u);
+}
+
+/* Groups: of all apps together. */
+bool mt_keep_groups_have_turn(void) {
+    return has_turn(MT_APPS + 3u, GROUPS_IN_A_ROW, 600000u);
 }
 
 /* One that has just paired has a few, whatever the one before it used up. */
@@ -367,14 +427,21 @@ bool mt_keep_poll(bool answered) {
     if (doing == JOBS && (answered || !begin())) {
         return false;
     }
-    const struct matter_part part = {buf, doing_n};
-    enum matter_io           io;
+    struct matter_part parts[MATTER_PARTS_MAX] = {{buf, doing_n}};
+    enum matter_io     io;
     if (doing < WRITE_APP(0)) {
         io = mt_store_write(doing / 3u, (enum matter_record)(doing % 3u), NULL, 0);
     } else if (doing == WRITE_TABLE) {
-        io = mt_store_write(TABLE_APP, MATTER_RECORD_APP, &part, 1);
+        io = mt_store_write(TABLE_APP, MATTER_RECORD_APP, parts, 1);
     } else {
-        io = mt_store_write((uint8_t)(doing - WRITE_APP(0)), MATTER_RECORD_APP, &part, 1);
+        uint8_t  app = (uint8_t)(doing - WRITE_APP(0));
+        unsigned n   = 1;
+        for (unsigned i = 0; i < MT_KEYSET_ROWS; i++) {
+            if (mt_keysets[i].id != 0u && mt_keysets[i].app == app) {
+                parts[n++] = (struct matter_part){&mt_keysets[i], sizeof mt_keysets[i]};
+            }
+        }
+        io = mt_store_write(app, MATTER_RECORD_APP, parts, n);
     }
     if (io == MATTER_IO_BUSY) {
         return true;
@@ -407,10 +474,12 @@ uint32_t mt_keep_next(void) {
 /* --- At the start ---------------------------------------------------------------- */
 bool mt_ready;
 
+/* A record is read to where messages are taken in, which begins once all are read. */
 bool mt_keep_load(void) {
     static uint8_t app, tries;
+    uint8_t       *rec = mt_rx.buf;
     size_t         n;
-    enum matter_io io = mt_store_read(app, MATTER_RECORD_APP, buf, sizeof buf, &n);
+    enum matter_io io = mt_store_read(app, MATTER_RECORD_APP, rec, sizeof mt_rx.buf, &n);
     if (io == MATTER_IO_BUSY) {
         return false;
     }
@@ -422,15 +491,16 @@ bool mt_keep_load(void) {
         /* It stays there: the next start may be able to read it. */
         matter_port_log("a record could not be read", app);
     } else if (app == TABLE_APP) {
-        table_get(n);
-    } else if (!app_get(app, n)) {
+        table_get(rec, n);
+    } else if (!app_get(app, rec, n)) {
         /* What a pairing left that the power ended, or a removal. */
         mt_keep_forget(app);
     }
-    mt_wipe(buf, sizeof buf);
+    mt_wipe(rec, sizeof mt_rx.buf);
     if (app++ == TABLE_APP) {
         app      = 0;
         mt_ready = true;
+        matter_port_groups_changed();
         matter_port_log("ready, apps", matter_apps_count());
         mt_mdns_announce();
     }

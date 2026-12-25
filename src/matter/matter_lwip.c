@@ -56,6 +56,40 @@ static struct udp_pcb *port_open(uint16_t port) {
     return u;
 }
 
+/* Those that messages to groups come to, and that lwIP has joined. Others it has are not
+ * Matter's: they begin otherwise. */
+static bool is_group(const ip6_addr_t *a) {
+    return a->addr[0] == PP_HTONL(0xff350040);
+}
+
+void matter_port_groups_changed(void) {
+    ip6_addr_t        is;
+    uint8_t           ip[16];
+    struct mld_group *next;
+    if (nif == NULL) {
+        return;
+    }
+    ip6_addr_set_zero(&is);
+    for (struct mld_group *g = netif_mld6_data(nif); g != NULL; g = next) {
+        bool wanted = !is_group(&g->group_address);
+        next        = g->next;
+        is          = g->group_address;
+        for (unsigned i = 0; !wanted && matter_group_address(i, ip); i++) {
+            wanted = memcmp(g->group_address.addr, ip, sizeof ip) == 0;
+        }
+        if (!wanted) {
+            (void)mld6_leavegroup_netif(nif, &is);
+        }
+    }
+    for (unsigned i = 0; matter_group_address(i, ip); i++) {
+        memcpy(is.addr, ip, sizeof ip);
+        ip6_addr_assign_zone(&is, IP6_MULTICAST, nif);
+        if (mld6_lookfor_group(nif, &is) == NULL) {
+            (void)mld6_joingroup_netif(nif, &is); /* there is a place for each */
+        }
+    }
+}
+
 bool matter_lwip_init(struct netif *netif) {
     ip6_addr_t group;
     nif      = netif;

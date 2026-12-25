@@ -907,51 +907,6 @@ static enum mt_status apps_do(struct mt_command *c, uint8_t command) {
     return MT_S_OK;
 }
 
-/* --- Group keys: the one that every app has, for connecting ------------------ */
-static const uint16_t keys_a[] = {0 | LIST, 1 | LIST, 2, 3};
-static const uint8_t  keys_c[] = {0, 1, 3, 4}, keys_g[] = {2, 5};
-static enum mt_status group_keys(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    (void)i;
-    if (id < 2u) {
-        return MT_S_END;
-    }
-    mt_put_uint(a->w, tag, id == 2u ? 0u : 1u);
-    return MT_S_OK;
-}
-
-static enum mt_status keys_do(struct mt_command *c, uint8_t command) {
-    struct mt_reader r;
-    if (command == 1u) {
-        if (!field(c, 0, &r) || !mt_is_uint(&r, 0xFFFF)) {
-            return MT_S_INVALID_COMMAND;
-        }
-        if (r.value != 0u || app_of(c->ask.session) == 0u) {
-            return MT_S_FAILURE;
-        }
-        mt_put_start(c->ask.w, 0, MT_STRUCT);
-        mt_put_uint(c->ask.w, 0, 0);
-        mt_put_uint(c->ask.w, 1, 0);
-        for (int i = 2; i < 8; i++) { /* the keys themselves are never told */
-            if (i == 3) {
-                mt_put_uint(c->ask.w, i, 0);
-            } else {
-                mt_put_null(c->ask.w, i);
-            }
-        }
-        mt_put_end(c->ask.w);
-        c->answer = 2;
-        return MT_S_OK;
-    }
-    if (command == 4u) {
-        mt_put_start(c->ask.w, 0, MT_ARRAY);
-        mt_put_uint(c->ask.w, MT_ANON, 0);
-        mt_put_end(c->ask.w);
-        c->answer = 5;
-        return MT_S_OK;
-    }
-    return MT_S_EXHAUSTED;
-}
-
 /* Every command of the bridge itself is for administrators. */
 #define CLUSTER(id, rev, feat, a, cmd, gen, rd, inv) \
     {id, feat, rev, MT_ADMIN, a, cmd, gen, N(a), sizeof(cmd), sizeof(gen), rd, inv, NULL}
@@ -977,7 +932,19 @@ const struct mt_cluster mt_root[] = {
      window_do,
      NULL},
     CLUSTER(0x003E, 1, 0, apps_a, apps_c, apps_g, apps, apps_do),
-    CLUSTER(0x003F, 2, 0, keys_a, keys_c, keys_g, group_keys, keys_do),
+    {0x003F,
+     0,
+     2,
+     MT_ADMIN,
+     mt_keys_a,
+     mt_keys_c,
+     mt_keys_g,
+     N(mt_keys_a),
+     sizeof mt_keys_c,
+     sizeof mt_keys_g,
+     mt_keys,
+     mt_keys_do,
+     mt_keys_write},
 };
 const struct mt_cluster mt_aggregator[] = {
     MT_ONLY_READ(0x001D, 2, 0, descriptor_a, mt_descriptor),

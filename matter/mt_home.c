@@ -120,6 +120,7 @@ static bool place_update(unsigned spot, bool used, bool shown, uint16_t who) {
     bool             was = (p->who & MT_SHOWN) != 0u;
     if (p->endpoint != 0u && (!used || (p->who & ~MT_SHOWN) != who) && (shown || is_known())) {
         *p = (struct mt_place){0, 0};
+        mt_group_spot_free(spot); /* what comes in its place is in no group */
         mt_keep_table();
     }
     if (!shown) {

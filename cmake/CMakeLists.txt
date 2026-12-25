@@ -864,6 +864,7 @@ if(MATTER)
         ../matter/mt_cert.c
         ../matter/mt_crypto.c
         ../matter/mt_device.c
+        ../matter/mt_group.c
         ../matter/mt_home.c
         ../matter/mt_im.c
         ../matter/mt_keep.c

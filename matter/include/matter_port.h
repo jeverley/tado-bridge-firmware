@@ -18,6 +18,9 @@ void matter_port_random(void *out, size_t n);
 void matter_port_mac(uint8_t mac[6]);
 bool matter_port_address(unsigned i, uint8_t ip[16]);
 
+/* matter_group_address() gives others than before. */
+void matter_port_groups_changed(void);
+
 /* One line for the log. Never a key, a code or a name of the home. */
 void matter_port_log(const char *what, uint32_t value);
 
@@ -43,6 +46,8 @@ struct matter_part {
     const void *p;
     size_t      n;
 };
+/* `n` is at most this. */
+#define MATTER_PARTS_MAX 3u
 enum matter_io matter_port_write(unsigned                  app,
                                  enum matter_record        what,
                                  const struct matter_part *parts,
