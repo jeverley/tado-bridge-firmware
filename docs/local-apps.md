@@ -1,6 +1,6 @@
 # What a local protocol gets from the framework
 
-Design, 2026-12-25, approved by the fork owner the same day. **Built: steps P1 and P2.** Matter needs three things that the framework does not have (`matter.md` on the branch `matter`, "What Matter asks of the framework"). None of them knows of Matter, so another protocol can use them too.
+Design, 2026-12-25, approved by the fork owner the same day. **All of it is built,** on the framework's side. Matter's side is on its own branch. Matter needs three things that the framework did not have (`matter.md` on the branch `matter`, "What Matter asks of the framework"). None of them knows of Matter, so another protocol can use them too.
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -66,7 +66,7 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 
 **The code's window goes on if the page locks.** The page locks after 10 minutes without a change, and the owner may still be typing the code. Unlocking the page again shows it again.
 
-**How the page gets it.** The protocol gives the framework a small table of functions at its start: its name, the state of the window, open, close, the list, and remove. With no table the page shows nothing of this.
+**How the page gets it.** The protocol gives the framework a small table of functions at its start: its name, the state of the window, open, close, the list, and remove (`bridge/include/bridge_apps.h`). With no table the page shows nothing of this.
 
 | Request | New |
 | :--- | :--- |
@@ -74,7 +74,8 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 | `POST /api/change` | `app_window` with `open` or `close`, and `app_remove` with the app's `id` |
 
 - **All of it needs the key.** `GET /api/status` says nothing of apps.
-- **An app's name is shown as text,** as an app chooses it. One without a name shows as "App 2".
+- **An app's name is shown as text,** as an app chooses it. One without a name shows as "App 2", by its number.
+- **The code shows as the protocol gives it,** so it can have dashes where its apps show them.
 - **An app's number is not used again until a restart,** so that a late "Remove" cannot reach another app. This is the protocol's to keep.
 - **The gap that is left:** the page is not encrypted, so someone who listens on the home network could read the code and pair first. The owner would see an unknown app in the list and can remove it.
 
@@ -109,7 +110,7 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 | :--- | :--- | :--- |
 | P1, built | C and the names for the limits | Every answer for a device and a room, the change by the clock alone, and a restart |
 | P2, built | A, on both boards | Power cuts at every step of a write and an erase, a full store, a sector that fails, both resets, and the schedules' tests as they are. Then the safety review |
-| P3 | B | The requests against a made-up protocol, refusals without the key, and the page in a browser |
+| P3, built | B | The requests against a made-up protocol, refusals without the key, and the page in a browser |
 
 Nothing here can be tried on hardware yet.
 

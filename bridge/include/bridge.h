@@ -309,6 +309,7 @@ enum bridge_rc {
     BRIDGE_CONTROLLER_NOT_KNOWN,
     /* The zone has one, and it is not in the network. */
     BRIDGE_CONTROLLER_NOT_READY,
+    BRIDGE_NO_APP, /* bridge_apps.h */
 };
 
 /* --- Read: the schedule now ------------------------------------------------ */

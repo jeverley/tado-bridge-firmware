@@ -3,6 +3,7 @@
  *   (nothing)  the bridge's button, pressed briefly
  *   new        the same devices, none of them in a room yet
  *   none       nothing paired
+ *   app        an app pairs with the code that shows
  *   deaf       the devices stop reading what they are told; again, and they go on */
 #define ZONE_RANDOM_MAIN zone_random_main
 int zone_random_main(int argc, char **argv);
@@ -11,6 +12,7 @@ int zone_random_main(int argc, char **argv);
 #include "test_zone_random.c"
 #undef board_device_remove
 
+#include "bridge_apps.h"
 #include "config_page.h"
 
 #include <arpa/inet.h>
@@ -29,6 +31,43 @@ bool            board_device_remove(const uint8_t iid[8]) {
     }
     return false;
 }
+
+/* A made-up protocol: two apps to begin with, five at most, and a code that is made in a second. */
+static uint32_t          ms(void);
+static struct bridge_app apps[5] = {{1, "Home <b>one</b>"}, {2, ""}};
+static unsigned          apps_n = 2, app_id = 2;
+static uint32_t          window_at;
+static uint32_t          apps_window(char code[BRIDGE_APP_CODE_MAX]) {
+    const uint32_t s = (ms() - window_at) / 1000u;
+    strcpy(code, s < 1u ? "" : "1234-567-8901");
+    return window_at != 0 && s < 900u ? 900u - s : 0u;
+}
+static enum bridge_rc apps_open(void) {
+    if (apps_n == 5u) {
+        return BRIDGE_FULL;
+    }
+    window_at = ms();
+    return BRIDGE_OK;
+}
+static void apps_close(void) {
+    window_at = 0;
+}
+static bool apps_at(unsigned i, struct bridge_app *a) {
+    if (i < apps_n) {
+        *a = apps[i];
+    }
+    return i < apps_n;
+}
+static enum bridge_rc apps_remove(uint16_t id) {
+    for (unsigned i = 0; i < apps_n; i++) {
+        if (apps[i].id == id) {
+            memmove(&apps[i], &apps[i + 1u], (--apps_n - i) * sizeof apps[0]);
+            return BRIDGE_OK;
+        }
+    }
+    return BRIDGE_NO_APP;
+}
+static const struct bridge_apps protocol = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
 
 static void one_reports(uint8_t d) {
     char p[32];
@@ -101,6 +140,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     home_make(true);
+    bridge_apps_set(&protocol);
     printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
     fflush(stdout);
     for (;;) {
@@ -116,6 +156,9 @@ int main(int argc, char **argv) {
                 for (uint8_t d = 1; line[1] == 'o' && d < DEVICES; d++) {
                     leaving |= (uint64_t)devices[d].here << d;
                 }
+            } else if (strcmp(line, "app\n") == 0 && window_at != 0 && apps_n < 5u) {
+                apps[apps_n++] = (struct bridge_app){(uint16_t)++app_id, "New app"};
+                window_at      = 0;
             } else if (strcmp(line, "deaf\n") == 0) {
                 deaf = !deaf;
             } else {

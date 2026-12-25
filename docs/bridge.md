@@ -82,6 +82,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `model/device_slot.h`, `.c` | The devices behind the model's slots. A slot reused by another device is cleared from the model before that device's first message is read | The port's device list |
 | Bridge: `board/no_protocol.c` | The calls the core makes on a local protocol, for an image with none | The store |
 | `coordinator/` | `request`, `zone_config`, `schedule`, `utc_clock` and `time_zone`: running with no server (`coordinator.md`) | The other three folders |
+| `bridge_apps.h` | What a local protocol gives the config page of its apps; the two calls are in `bridge.c` (`local-apps.md`) | |
 | `storage/flash_pair.h`, `.c` | Records of two copies each, which a power cut leaves whole: the shared part of the next two | The port's storage |
 | `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | `flash_pair` |
 | `bridge_records.h`, `storage/records.h`, `.c` | A local protocol's own records, with `BRIDGE_RECORDS=1` (`local-apps.md`) | `flash_pair` |

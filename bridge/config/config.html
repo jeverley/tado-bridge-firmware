@@ -28,6 +28,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;
 .row{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:.3rem 1rem;align-items:center;margin-top:.7rem}
 .row>span:last-child{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .soft{color:var(--soft);font-size:.9rem;overflow-wrap:anywhere}
+.code{font-size:1.5rem;letter-spacing:.05em}
 .needs{color:var(--bad)}
 @media(max-width:32rem){.row{grid-template-columns:minmax(0,1fr)}}
 dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text);max-width:26rem;width:calc(100% - 2rem)}
@@ -78,7 +79,9 @@ const WHY = {
   no_network: "No device was ever paired.",
   not_for_room: "This device is never in a room.",
   controller_not_known: "Choose the Zone Controller of the room first.",
-  controller_not_ready: "The Zone Controller of the room is not there. Choose another one."
+  controller_not_ready: "The Zone Controller of the room is not there. Choose another one.",
+  no_app: "That app is gone.",
+  "app_window full": "There is no space for another app. Remove one first."
 };
 const DOOR = {
   checking: "One moment.",
@@ -176,7 +179,7 @@ async function change(...lines) {
   try {
     const r = await call("POST", "change", lines.join("\n"));
     if (r.state) return door(r.state);
-    say(r.result === "ok" ? "Saved" : "Not saved. " + (WHY[r.result] || "Try again."));
+    say(r.result === "ok" ? "Saved" : "Not saved. " + (WHY[lines[0] + " " + r.result] || WHY[r.result] || "Try again."));
   } catch (e) {
     say("The bridge did not answer. Look below whether it was saved.");
   } finally {
@@ -184,6 +187,7 @@ async function change(...lines) {
   }
   shown = "";
   await look();
+  again();
 }
 
 /* The last device of a room takes the room with it. */
@@ -330,11 +334,28 @@ function brief() {
     ["Devices", !s.devices ? "None paired yet" : devices.length ? devices.join(", ") : "All up to date"]];
 }
 const rows = list => list.map(([words, text]) => row(words, text));
+const left = s => s < 60 ? "Less than a minute left." : Math.ceil(s / 60) + " minutes left.";
+/* The apps of a local protocol, such as Matter. An app chose its name itself. */
+function drawApps() {
+  const a = home.apps, parts = [el("h2", {textContent: a.name + " apps"})];
+  if (!a.list.length) parts.push(soft("No app is paired yet."));
+  a.list.forEach(app => {
+    const name = app.name.trim() || "App " + app.id;
+    parts.push(el("div", {className: "row"}, el("span", {textContent: name}), el("span", {}, button("Remove", async () => {
+      if (await ask("Remove " + name + "?", "The app has to be paired again to come back.", [["yes", "Remove"]])) change("app_remove", app.id);
+    }))));
+  });
+  if (a.open_s) parts.push(row("Code", el("span", {className: "code", textContent: a.code || "One moment."}), button("Stop", () => change("app_window", "close"))),
+    soft("Add a new device in the app, and type this code there. " + left(a.open_s)));
+  else parts.push(row("Another app", button("Add an app", () => change("app_window", "open"))));
+  return el("section", {}, ...parts);
+}
 function drawBridge() {
-  if (!status) return [soft("The bridge has not said yet how it is doing.")];
+  const apps = home.apps ? [drawApps()] : [];
+  if (!status) return [soft("The bridge has not said yet how it is doing."), ...apps];
   return [el("section", {}, ...rows([...brief(),
     ["Schedules", {none: "None set", no_time_zone: "Waiting for the time zone", no_time: "Waiting for the time", running: "Running"}[status.schedules]],
-    ["Changes", status.saved ? "All saved" : "The latest are not saved yet"]]))];
+    ["Changes", status.saved ? "All saved" : "The latest are not saved yet"]])), ...apps];
 }
 function draw() {
   if (!home) return;
@@ -355,7 +376,7 @@ async function look() {
   }
   if (state !== "unlocked") door("unlocked");
   home = now;
-  const all = JSON.stringify([now, tab === "bridge" && status], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : v);
+  const all = JSON.stringify([now, tab === "bridge" && status], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();
@@ -385,7 +406,13 @@ async function pass() {
     if (state === "unlocked") say("The bridge does not answer. Trying again.");
     else door("lost");
   }
-  setTimeout(pass, state === "unlocked" ? 10000 : 1000);
+  again();
+}
+/* The next look. While an app can be added its code comes soon, and then the app. */
+let next;
+function again() {
+  clearTimeout(next);
+  next = setTimeout(pass, state !== "unlocked" ? 1000 : home && home.apps && home.apps.open_s ? 2000 : 10000);
 }
 
 $("ask").onclick = async () => {

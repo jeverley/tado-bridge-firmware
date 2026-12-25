@@ -26,7 +26,7 @@ flowchart LR
 | Rooms | Rename a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room or in a new one, set its temperature offset, remove it |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
-| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved |
+| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
 
 **The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no room and no device.
 
@@ -48,12 +48,13 @@ Schedules come later, as they need a screen of their own. Targets and modes stay
 
 One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning, as the states above and the list of rooms show what follows.
 
-**The page asks "Are you sure?" before two changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks "Are you sure?" before three changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
 | Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
 | Move or remove the last device of a room | The room goes, and its schedule too |
+| Remove an app | It has to be paired again to come back |
 
 The framework has no function for this. The page knows it from what it lists: the controllers, and how many devices a room has.
 
@@ -85,6 +86,8 @@ The page is one user of these. A script or Home Assistant could be another.
 | `boiler_water_max` | Zone Controller, 30 to 75 degrees C, or none | `bridge_controller_water_max_set()` |
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
+| `app_window` | `open`, for a new code, or `close` | The protocol's (`bridge_apps.h`) |
+| `app_remove` | The app's `id` | The protocol's |
 
 - **Answers are JSON,** made in small pieces as they are sent. A change is sent as a few lines of text, which are easy to read in little memory.
 - **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
@@ -117,7 +120,7 @@ Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, wi
 
 ### The home
 
-`{"ready":true,"rooms":[...],"devices":[...],"hot_water":{...}}`. What is not known is left out, unless the table says otherwise. `ready` is false while no change could be made (`bridge_zones_check()`).
+`{"ready":true,"rooms":[...],"devices":[...],"hot_water":{...},"apps":{...}}`. What is not known is left out, unless the table says otherwise. `ready` is false while no change could be made (`bridge_zones_check()`).
 
 | Of | Has |
 | :--- | :--- |
@@ -125,6 +128,7 @@ Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, wi
 | A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `room`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
+| The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |
 
 A device's `id` is its place in the bridge's list. Another device can get it once the first is removed, so a change names the device by its serial too **[I]**.
 

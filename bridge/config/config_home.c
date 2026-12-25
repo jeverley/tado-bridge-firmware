@@ -1,6 +1,7 @@
 #include "config/config_home.h"
 
 #include "bridge.h"
+#include "bridge_apps.h"
 #include "config_page.h"
 
 #include <stdarg.h>
@@ -140,17 +141,32 @@ static void hot_water(struct text *t) {
     if (bridge_hot_water_control_get(&dev) == BRIDGE_OK) {
         add_device(t, "control", dev);
     }
-    add(t, "}}\n");
+    add(t, "}");
 }
 
-/* The pieces: the start, each room, the join, each device, the end. */
+static void apps_start(struct text *t, const struct bridge_apps *apps) {
+    char           code[BRIDGE_APP_CODE_MAX] = "";
+    const uint32_t open_s                    = apps->window_get(code);
+    add(t, ",\"apps\":{\"name\":");
+    add_text(t, apps->name);
+    if (open_s != 0) {
+        add(t, ",\"open_s\":%lu,\"code\":", (unsigned long)open_s);
+        add_text(t, code);
+    }
+    add(t, ",\"list\":[");
+}
+
+/* The pieces: the start, each room, the join, each device, the hot water, the apps and the end. */
 #define ROOMS   1u
 #define JOIN    (ROOMS + BRIDGE_ZONES_MAX)
 #define DEVICES (JOIN + 1u)
-#define LAST    (DEVICES + BRIDGE_DEVICES_MAX)
+#define WATER   (DEVICES + BRIDGE_DEVICES_MAX)
+#define APPS    (WATER + 2u) /* after their start */
+#define LAST    (APPS + BRIDGE_APPS_MAX)
 #define MORE    0x8000u /* in *at: the list has something already */
 
 size_t config_home_next(unsigned *at, char *out) {
+    const struct bridge_apps *apps = bridge_apps_get();
     while ((*at & ~MORE) <= LAST) {
         const unsigned i    = *at & ~MORE;
         struct text    t    = {out, 0};
@@ -168,14 +184,27 @@ size_t config_home_next(unsigned *at, char *out) {
         } else if (i == JOIN) {
             add(&t, "],\"devices\":[");
             more = false;
-        } else if (i < LAST) {
+        } else if (i < WATER) {
             if (bridge_device_is_present((uint8_t)(i - DEVICES))) {
                 add(&t, "%s", more ? "," : "");
                 device(&t, (uint8_t)(i - DEVICES));
                 more = true;
             }
-        } else {
+        } else if (i == WATER) {
             hot_water(&t);
+        } else if (i == LAST) {
+            add(&t, "%s}\n", apps != NULL ? "]}" : "");
+        } else if (apps != NULL && i < APPS) {
+            apps_start(&t, apps);
+            more = false;
+        } else if (apps != NULL) {
+            struct bridge_app a = {0};
+            if (apps->get(i - APPS, &a)) {
+                add(&t, "%s{\"id\":%u,\"name\":", more ? "," : "", a.id);
+                add_text(&t, a.name);
+                add(&t, "}");
+                more = true;
+            }
         }
         *at = (i + 1u) | (more ? MORE : 0u);
         if (t.n != 0) {

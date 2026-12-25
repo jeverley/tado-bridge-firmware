@@ -1,6 +1,7 @@
 #include "config/config_change.h"
 
 #include "bridge.h"
+#include "bridge_apps.h"
 
 #include <string.h>
 
@@ -29,6 +30,7 @@ static const char *word(enum bridge_rc rc) {
         [BRIDGE_NOT_FOR_ZONE]         = "not_for_room",
         [BRIDGE_CONTROLLER_NOT_KNOWN] = "controller_not_known",
         [BRIDGE_CONTROLLER_NOT_READY] = "controller_not_ready",
+        [BRIDGE_NO_APP]               = "no_app",
     };
     return WORDS[rc];
 }
@@ -83,10 +85,13 @@ enum what {
     BOILER_WATER_MAX,
     HOT_WATER_DEVICE,
     HOT_WATER_CONTROL,
+    APP_WINDOW,
+    APP_REMOVE,
 };
 
 /* What each is made with: r a room's number, d a device, D a device or "none", s a name, y "yes" or
- * "no", o an offset, i an interface, w a temperature. */
+ * "no", o an offset, i an interface, w a temperature, O "open" or "close",
+ * a an app's number. */
 static const struct {
     const char *name, *with;
 } CHANGES[] = {
@@ -102,6 +107,8 @@ static const struct {
     [BOILER_WATER_MAX]  = {"boiler_water_max", "dw"},
     [HOT_WATER_DEVICE]  = {"hot_water_device", "D"},
     [HOT_WATER_CONTROL] = {"hot_water_control", "D"},
+    [APP_WINDOW]        = {"app_window", "O"},
+    [APP_REMOVE]        = {"app_remove", "a"},
 };
 #define CHANGES_N (sizeof CHANGES / sizeof CHANGES[0])
 
@@ -136,11 +143,32 @@ static bool with_read(char as, char *s, struct with *w) {
             return number_read(s, 0, (int32_t)BRIDGE_ZONE_NUMBER_MAX, &w->v);
         case 'o':
             return number_read(s, INT16_MIN, INT16_MAX, &w->v);
+        case 'O':
+            w->v = strcmp(s, "open") == 0;
+            return w->v || strcmp(s, "close") == 0;
         case 'i':
+        case 'a':
             return number_read(s, 0, UINT16_MAX, &w->v);
         default:
             return number_read(s, 0, UINT8_MAX, &w->v);
     }
+}
+
+static enum bridge_rc app_window(bool open) {
+    const struct bridge_apps *apps = bridge_apps_get();
+    if (apps == NULL) {
+        return BRIDGE_NOT_HERE;
+    }
+    if (open) {
+        return apps->window_open();
+    }
+    apps->window_close();
+    return BRIDGE_OK;
+}
+
+static enum bridge_rc app_remove(uint16_t id) {
+    const struct bridge_apps *apps = bridge_apps_get();
+    return apps != NULL ? apps->remove(id) : BRIDGE_NOT_HERE;
 }
 
 static enum bridge_rc make(enum what what, const struct with *w, uint8_t *room) {
@@ -169,8 +197,12 @@ static enum bridge_rc make(enum what what, const struct with *w, uint8_t *room) 
             return bridge_controller_water_max_set(w->dev, (uint8_t)w->v);
         case HOT_WATER_DEVICE:
             return bridge_hot_water_device_set(w->dev);
-        default:
+        case HOT_WATER_CONTROL:
             return bridge_hot_water_control_set(w->dev);
+        case APP_WINDOW:
+            return app_window(w->v != 0);
+        default:
+            return app_remove((uint16_t)w->v);
     }
 }
 
