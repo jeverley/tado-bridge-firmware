@@ -26,6 +26,7 @@ Before changing code, read the docs for that part, found through `docs/README.md
 - **While working:** the tests of the files that changed.
 - **Before each push of code:** all host tests (`make -C tests/host run`), `tests/host/check_layers.sh`, `tests/host/check_parts.sh`, and the images that the change can affect (fork owner, 2026-12-24), a `HOMEKIT=1` one among them when memory use grows. Add a test for each change of behaviour.
 - **When storage, radio or what a device is sent has changed:** also `tools/ack-path-diff.sh` for each of those images, breaking the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
+- **When Matter code that takes in messages has changed** (`matter/`): also a few minutes of the fuzzer before the push (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out (fork owner, 2026-12-25).
 - **Runs with real apps** (`tests/host/matter/`, about 20 minutes for all) are slow. While working, run only the one that the change affects. Run all of them once, when the code is finished and reviewed, before the push (fork owner, 2026-12-25).
 - **If a late fix changes the code after that,** run again what the fix can affect, and say in the report which runs were not repeated.
 - **Run slow checks side by side** when their timing does not matter for the result.
