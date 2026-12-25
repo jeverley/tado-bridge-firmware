@@ -1826,7 +1826,6 @@ static void test_subscriptions(void) {
 #define TEMPERATURE 0x402u
 #define HUMIDITY    0x405u
 #define POWER       0x2Fu
-#define SWITCH      0x6u
 
 /* The endpoint with that name, from what was last read, or 0. */
 static uint16_t named(const char *name) {
@@ -1986,9 +1985,317 @@ static void test_quiet(void) {
     CHECK(home_do("heard 20") && home_do("heard 1") && hear_all() > 0);
 }
 
-static unsigned turn(uint16_t endpoint, uint8_t command) {
-    return command_at(endpoint, SWITCH, command, NULL, 0).status;
+/* --- Hot water: a water heater --------------------------------------------------- */
+#define BOOST 0x94u
+#define MODES 0x9Eu
+enum { WATER_OFF, WATER_ON, WATER_PLAN };
+static unsigned turn(uint16_t endpoint, bool on) {
+    return write_uint(endpoint, THERMOSTAT, MODE, on ? 4u : 0u);
 }
+static uint8_t          fields_of[64];
+static struct mt_writer start_fields(void) {
+    struct mt_writer w;
+    mt_writer_init(&w, fields_of, sizeof fields_of);
+    return w;
+}
+/* As Home Assistant's "high demand", for so long. */
+static unsigned boost(uint16_t endpoint, uint32_t seconds) {
+    struct mt_writer w = start_fields();
+    mt_put_start(&w, 0, MT_STRUCT);
+    mt_put_uint(&w, 0, seconds);
+    mt_put_end(&w);
+    return command_at(endpoint, BOOST, 0, fields_of, w.n).status;
+}
+static unsigned boost_stop(uint16_t endpoint) {
+    return command_at(endpoint, BOOST, 1, NULL, 0).status;
+}
+/* Its answer: 0 done, 1 no such mode, 2 not sent, 3 not now. */
+static unsigned mode(uint16_t endpoint, unsigned to) {
+    struct mt_writer w = start_fields();
+    mt_put_uint(&w, 0, to);
+    struct answer    a = command_at(endpoint, MODES, 0, fields_of, w.n);
+    struct mt_reader r = a.fields;
+    CHECK(a.command == 1u);
+    CHECK(mt_next(&r) && r.tag == 0 && r.type == MT_UINT);
+    unsigned how = (unsigned)r.value;
+    CHECK(mt_next(&r) == (how != 0u)); /* and why not, in words */
+    return how;
+}
+/* On, boosted, and its mode, as the app was told or has just read. */
+static bool water_is(uint16_t water, bool on, bool boosted, unsigned in) {
+    return is_now(water, THERMOSTAT, MODE) == (on ? 4 : 0)
+           && is_now(water, BOOST, 1) == (on ? 8 : 0) && is_now(water, BOOST, 5) == boosted
+           && is_now(water, MODES, 1) == (long)in && bridge_hot_water_get()->on == on;
+}
+static bool water_shows(uint16_t water, bool on, bool boosted, unsigned in) {
+    facts_n = 0;
+    (void)read_all(water, MT_ANY, MT_ANY);
+    return water_is(water, on, boosted, in);
+}
+/* The app goes on talking meanwhile, so that its connection stays. */
+static void water_waits(unsigned seconds) {
+    uint32_t until = now + 1000u * seconds;
+    while ((int32_t)(until - now) > 0) {
+        (void)hear(1000);
+    }
+}
+
+/* A home without a schedule for it. */
+static void water_by_hand(uint16_t water) {
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    unsigned n = home_sent;
+    CHECK_EQ(turn(water, false), 0); /* off already */
+    CHECK_EQ(home_sent, n);
+    CHECK_EQ(turn(water, true), 0);
+    CHECK(home_sent == n + 1u && hear(1000) > 0);
+    CHECK(water_is(water, true, false, WATER_ON));
+    CHECK_EQ(mode(water, WATER_OFF), 0);
+    CHECK(hear(1000) > 0 && water_is(water, false, false, WATER_OFF));
+    CHECK_EQ(mode(water, WATER_ON), 0);
+    CHECK(water_shows(water, true, false, WATER_ON));
+    n = home_sent;
+    CHECK_EQ(mode(water, WATER_PLAN), 3);
+    CHECK_EQ(mode(water, 3), 1);
+    CHECK_EQ(home_sent, n);
+    (void)hear_all();
+    CHECK(home_do("water off") && hear(1000) > 0); /* at its device */
+    CHECK(water_is(water, false, false, WATER_OFF));
+    /* It has one target, and how warm it is nobody knows. */
+    CHECK_EQ(is_now(water, THERMOSTAT, 0), -9999); /* no news */
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK_EQ(is_now(water, THERMOSTAT, 0), -1);
+    CHECK_EQ(is_now(water, THERMOSTAT, 3), 5500);
+    CHECK_EQ(is_now(water, THERMOSTAT, 4), 5500);
+    CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 5500);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5500), 0);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 2100), MT_S_CONSTRAINT);
+    CHECK_EQ(write_uint(water, THERMOSTAT, TARGET, 5500), MT_S_WRONG_TYPE);
+    CHECK_EQ(write_uint(water, THERMOSTAT, MODE, 1), MT_S_CONSTRAINT);
+    CHECK_EQ(write_int(water, THERMOSTAT, MODE, -1), MT_S_WRONG_TYPE);
+    CHECK_EQ(write_int(water, THERMOSTAT, 0, 5500), MT_S_NO_WRITE);
+    CHECK_EQ(warmer(water, 0, 5), 0); /* it stays as it is */
+    CHECK_EQ(warmer(water, 1, 5), MT_S_INVALID_COMMAND);
+    CHECK_EQ(preset(water, "schedule"), MT_S_NO_COMMAND);
+    CHECK_EQ(home_sent, n);
+    home_refuse = true;
+    CHECK_EQ(turn(water, true), MT_S_FAILURE);
+    CHECK_EQ(mode(water, WATER_ON), 2);
+    CHECK_EQ(boost(water, 60), MT_S_FAILURE);
+    home_refuse = false;
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    /* A boost goes back to what it was, also if it was asked for twice. */
+    CHECK_EQ(boost(water, 10), 0);
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    water_waits(57);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    water_waits(5);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK_EQ(turn(water, true), 0);
+    CHECK_EQ(boost(water, 60), 0);
+    n = home_sent;
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(home_sent == n && water_shows(water, true, false, WATER_ON));
+}
+
+static void water_by_schedule(uint16_t water) {
+    CHECK(home_do("water plan off") && hear_all() > 0);
+    CHECK(water_shows(water, false, false, WATER_PLAN));
+    /* As Home Assistant does it: on, then the boost. */
+    CHECK_EQ(turn(water, true), 0);
+    CHECK_EQ(boost(water, 3600), 0);
+    CHECK(hear_all() > 0);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK_EQ(turn(water, true), 0); /* no change, and the boost goes on */
+    CHECK(water_shows(water, true, true, WATER_ON));
+    water_waits(3602);
+    CHECK(water_shows(water, false, false, WATER_PLAN));
+    /* Another one in the meantime counts from then. */
+    CHECK_EQ(boost(water, 60), 0);
+    water_waits(40);
+    CHECK_EQ(boost(water, 60), 0);
+    water_waits(40);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    /* If its end cannot be sent, it is tried again. */
+    home_refuse = true;
+    water_waits(40);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    home_refuse = false;
+    water_waits(2);
+    CHECK(water_shows(water, false, false, WATER_PLAN));
+    /* Stopped, "eco" in Home Assistant. */
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK_EQ(turn(water, true), 0);
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(water_shows(water, false, false, WATER_PLAN));
+    /* Off stays off, though Home Assistant then stops the boost too. */
+    CHECK(home_do("water plan 6000") && hear_all() > 0);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 6000);
+    CHECK_EQ(is_now(water, THERMOSTAT, 4), 6000);
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK_EQ(turn(water, false), 0);
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    water_waits(70);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK_EQ(mode(water, WATER_PLAN), 0);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    /* Any mode ends it, and so does someone at its device. */
+    for (unsigned m = 0; m < 3u; m++) {
+        CHECK_EQ(boost(water, 60), 0);
+        CHECK_EQ(mode(water, m), 0);
+        CHECK(water_shows(water, m != WATER_OFF, false, m));
+    }
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK(home_do("water off"));
+    water_waits(2);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK(home_do("water plan 5500")); /* the schedule takes over */
+    water_waits(2);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+}
+
+/* Hot water that a boost could leave on, or turn off when it should not. */
+static void water_boost_ends(uint16_t water) {
+    /* The device never got the end. The framework tries for nearly four minutes, asks it, and
+     * hears that it is on by hand. */
+    CHECK(home_do("water plan 0") && home_do("water off"));
+    CHECK_EQ(boost(water, 20), 0);
+    water_waits(22);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    water_waits(230);
+    CHECK(home_do("water on"));
+    water_waits(2);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    /* That is no boost any more: someone at home has it on, soon or much later. */
+    CHECK(home_do("water on"));
+    water_waits(700);
+    CHECK(water_shows(water, true, false, WATER_ON));
+    CHECK(home_do("water off"));
+    CHECK_EQ(boost(water, 20), 0);
+    water_waits(700);
+    CHECK(home_do("water on"));
+    water_waits(20);
+    CHECK(water_shows(water, true, false, WATER_ON) && mt_boost == 0u);
+    /* An app has it on or boosts it again after a boost. */
+    CHECK(home_do("water off"));
+    CHECK_EQ(boost(water, 20), 0);
+    water_waits(222);
+    CHECK_EQ(turn(water, true), 0);
+    water_waits(20);
+    CHECK(water_shows(water, true, false, WATER_ON));
+    CHECK(home_do("water off"));
+    CHECK_EQ(boost(water, 20), 0);
+    water_waits(222);
+    CHECK_EQ(boost(water, 60), 0);
+    water_waits(20);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    /* Its schedule is deleted meanwhile: off, whatever it had on before. */
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(home_do("water plan 5500"));
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(home_do("water plan 0"));
+    water_waits(22);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    /* The app says nothing more after it, not even that it has the answer. */
+    deaf = true;
+    (void)boost(water, 60);
+    deaf = false;
+    for (unsigned i = 0; i < 650u; i++) {
+        now += 100u;
+        settle();
+        CHECK(bridge_hot_water_get()->on || i > 550u);
+    }
+    CHECK(!bridge_hot_water_get()->on);
+    CHECK(connect(true) && subscribe(60) != 0u);
+    /* Off at the device, and boosted before the bridge has looked. */
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK(home_do("water off"));
+    CHECK_EQ(boost(water, 60), 0);
+    water_waits(3);
+    CHECK(water_shows(water, true, true, WATER_ON));
+    /* The home has no hot water for a while, and it is on when it is back. */
+    CHECK(home_do("water none"));
+    settle();
+    CHECK(mt_boost == 0u);
+    CHECK(home_do("water on"));
+    water_waits(100);
+    CHECK(bridge_hot_water_get()->on);
+    (void)hear_all();
+    /* An hour is an hour, however long a pass takes. */
+    CHECK(home_do("water off"));
+    CHECK_EQ(boost(water, 3600), 0);
+    uint32_t began = now;
+    while (bridge_hot_water_get()->on && now - began < 4000000u) {
+        now += 51u;
+        home_run(now);
+        (void)matter_poll(now);
+    }
+    CHECK(now - began >= 3598000u && now - began <= 3602000u);
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
+    /* Twenty in a row and then one in ten minutes, as each is written to the flash. */
+    unsigned done = 0;
+    while (done < 40u && boost(water, 60) == 0u) {
+        CHECK_EQ(boost_stop(water), 0);
+        done++;
+    }
+    CHECK(done > 0u && done <= 20u);
+    CHECK_EQ(boost(water, 60), MT_S_BUSY);
+    CHECK(!bridge_hot_water_get()->on);
+    /* Far in the future, for what follows. */
+    now += 20u * 600000u;
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
+    CHECK(home_do("water plan 5500"));
+    (void)hear_all();
+}
+
+/* What a boost can say, right and wrong. */
+static void water_boost_words(uint16_t water) {
+    enum { NONE, ZERO, REST, WARM, NULLS, TANK, LONG, TEXT, SHOT, CASES };
+    static const unsigned want[CASES] = {MT_S_INVALID_COMMAND,
+                                         MT_S_CONSTRAINT,
+                                         0,
+                                         MT_S_CONSTRAINT,
+                                         0,
+                                         MT_S_INVALID_COMMAND,
+                                         0,
+                                         MT_S_INVALID_COMMAND,
+                                         MT_S_INVALID_COMMAND};
+    for (unsigned k = 0; k < CASES; k++) {
+        struct mt_writer w = start_fields();
+        mt_put_start(&w, 0, MT_STRUCT);
+        if (k == TEXT) {
+            mt_put_string(&w, 0, "60");
+        } else if (k != NONE) {
+            mt_put_uint(&w, 0, k == ZERO ? 0u : k == LONG ? UINT32_MAX : 60u);
+        }
+        if (k == REST) {
+            mt_put_bool(&w, 1, true);
+            mt_put_bool(&w, 2, true);
+            mt_put_int(&w, 3, 5500);
+        } else if (k == SHOT) {
+            mt_put_uint(&w, 1, 1);
+        } else if (k == WARM) {
+            mt_put_int(&w, 3, 6000);
+        } else if (k == NULLS) {
+            mt_put_null(&w, 3);
+        } else if (k == TANK) {
+            mt_put_uint(&w, 4, 50);
+        }
+        mt_put_end(&w);
+        CHECK_EQ(command_at(water, BOOST, 0, fields_of, w.n).status, want[k]);
+        CHECK(water_shows(water, true, want[k] == 0u, want[k] == 0u ? WATER_ON : WATER_PLAN));
+        CHECK_EQ(boost_stop(water), 0);
+    }
+    CHECK_EQ(command_at(water, BOOST, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
+    CHECK_EQ(command_at(water, BOOST, 2, NULL, 0).status, MT_S_NO_COMMAND);
+    CHECK_EQ(command_at(water, MODES, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
+}
+
 static void test_hot_water(void) {
     CHECK(home_do("water off") && hear_all() > 20);
     look();
@@ -1997,30 +2304,20 @@ static void test_hot_water(void) {
     facts_n = 0;
     CHECK(read_all(water, MT_ANY, MT_ANY) > 20u);
     CHECK_EQ(fact(water, 0x1D, 0)->items, 2);
-    CHECK(is_now(water, SWITCH, 0) == 0 && is_now(water, ABOUT, 0x11) == 1);
-    unsigned n = home_sent;
-    CHECK_EQ(turn(water, 0), 0); /* off already: its schedule goes on */
-    CHECK_EQ(home_sent, n);
-    CHECK_EQ(turn(water, 1), 0);
-    CHECK(bridge_hot_water_get()->on && home_sent == n + 1u);
-    CHECK_EQ(hear(1000), 1);
-    CHECK_EQ(is_now(water, SWITCH, 0), 1);
-    CHECK_EQ(turn(water, 2), 0);
-    CHECK(!bridge_hot_water_get()->on);
-    CHECK_EQ(hear(1000), 1);
-    CHECK(home_do("water on")); /* its schedule did */
-    CHECK_EQ(hear(1000), 1);
-    CHECK_EQ(is_now(water, SWITCH, 0), 1);
-    CHECK_EQ(turn(water, 3), MT_S_NO_COMMAND);
-    CHECK_EQ(write_uint(water, SWITCH, 0, 0), MT_S_NO_WRITE);
-    CHECK_EQ(turn(2, 1), MT_S_NO_CLUSTER);
-    home_refuse = true;
-    CHECK_EQ(turn(water, 0), MT_S_FAILURE);
-    CHECK(bridge_hot_water_get()->on);
-    home_refuse              = false;
+    CHECK(is_now(water, ABOUT, 0x11) == 1 && fact(water, MODES, 0)->items == 3u);
+    CHECK_EQ(boost(2, 60), MT_S_NO_CLUSTER);
+    water_by_hand(water);
+    water_by_schedule(water);
+    water_boost_ends(water);
+    water_boost_words(water);
+    CHECK(home_do("water plan 0") && home_do("water on"));
     struct mt_rule was       = mt_rules[0][0];
+    mt_rules[0][0].privilege = MT_OPERATE;
+    CHECK_EQ(mode(water, WATER_ON), 0);
+    CHECK_EQ(boost(water, 60), MT_S_DENIED); /* the standard asks more for these */
+    CHECK_EQ(turn(water, false), MT_S_DENIED);
     mt_rules[0][0].privilege = MT_VIEW;
-    CHECK_EQ(turn(water, 0), MT_S_DENIED);
+    CHECK_EQ(command_at(water, MODES, 0, NULL, 0).status, MT_S_DENIED);
     mt_rules[0][0] = was;
     (void)hear_all();
     CHECK_EQ(write_name(water, "Cylinder"), 0);
@@ -2049,7 +2346,7 @@ static void test_hot_water(void) {
     look();
     uint16_t study = named("Study");
     CHECK(study != 0u && home_do("water on") && hear_all() == 0);
-    n = home_sent;
+    unsigned n = home_sent;
     CHECK(home_do("gone 3"));
     CHECK_EQ(preset(study, "schedule"), MT_S_NO_ENDPOINT);
     CHECK_EQ(preset(study, NULL), MT_S_NO_ENDPOINT);
@@ -2059,7 +2356,7 @@ static void test_hot_water(void) {
     (void)hear_all();
     /* The home has none, then the same one again. */
     CHECK(home_do("water none") && hear_all() > 0);
-    CHECK_EQ(turn(water, 1), MT_S_NO_ENDPOINT);
+    CHECK_EQ(turn(water, true), MT_S_NO_ENDPOINT);
     CHECK(home_do("water off") && hear_all() > 20);
     look();
     CHECK_EQ(named("Cylinder"), water);
@@ -2395,6 +2692,65 @@ static void test_restart(void) {
     CHECK(read_all(1, 0x1D, 3) != 0u);
     CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
     CHECK(memcmp(was, mt_places, sizeof was) == 0);
+    /* The power fails in a boost: the start ends it, once the hot water has spoken. */
+    look();
+    uint16_t water = named("Hot water");
+    CHECK(home_do("water plan off") && boost(water, 3600) == 0u);
+    settle();
+    CHECK(water_shows(water, true, true, WATER_ON));
+    home_unknown = true;
+    restart();
+    CHECK(bridge_hot_water_get()->on);
+    home_unknown = false;
+    now += 2000;
+    settle();
+    CHECK(!bridge_hot_water_get()->on && connect(true));
+    CHECK(water_shows(water, false, false, WATER_PLAN));
+    /* The water goes on only once the flash has it that there is a boost, and the one before
+     * is no longer watched. */
+    CHECK(subscribe(60) != 0u);
+    water_waits(610);
+    CHECK(mt_boost == 0u);
+    budget = 0;
+    CHECK(boost(water, 60) != 0u);
+    for (unsigned i = 0; i < 20u; i++) {
+        now += 100u;
+        settle();
+        CHECK(!bridge_hot_water_get()->on);
+    }
+    budget = UINT32_MAX;
+    restart();
+    now += 2000;
+    settle();
+    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u && connect(true));
+    broken = true;
+    CHECK_EQ(boost(water, 60), MT_S_FAILURE);
+    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u);
+    broken = false;
+    now += 10000;
+    settle();
+    /* After a start the framework has it as off until its device has spoken. An app that turns
+     * it off then is not told that it is done. */
+    CHECK(home_do("water on"));
+    settle();
+    home_unknown = true;
+    restart();
+    CHECK(home_do("water seems off"));
+    now += 11000;
+    settle();
+    home_refuse = true; /* as it knows no owner yet */
+    CHECK(connect(true));
+    CHECK_EQ(turn(water, false), MT_S_FAILURE);
+    CHECK_EQ(boost(water, 60), MT_S_FAILURE);
+    home_refuse = home_unknown = false;
+    CHECK(home_do("water seems on"));
+    CHECK_EQ(turn(water, false), 0);
+    CHECK(!bridge_hot_water_get()->on);
+    restart(); /* and the next has none to end */
+    CHECK(home_do("water on"));
+    now += 2000;
+    settle();
+    CHECK(bridge_hot_water_get()->on && connect(true));
     /* What is new gets an endpoint that nothing had, also right after a start, and
      * so does what comes in place of something that left. */
     uint16_t last = 0;
@@ -3285,7 +3641,7 @@ static void test_five(void) {
     be(2);
     pair_as(code_of(code_text));
     CHECK_EQ(page_count(), 5);
-    CHECK_EQ(records[MT_APPS][0].n, 328);
+    CHECK_EQ(records[MT_APPS][0].n, 329);
     /* A sixth has no place, and leaves nothing behind. */
     be(0);
     CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(99, 180, 97, 1000)).status, 0);

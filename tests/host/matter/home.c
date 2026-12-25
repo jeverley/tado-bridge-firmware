@@ -104,16 +104,21 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *value, size_t n, ui
 
 bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
     *p = held[zone];
-    return zone != 0u && bridge_zone_get(zone) != NULL && !home_unknown;
+    return (zone == 0u ? bridge_hot_water_get() != NULL : bridge_zone_get(zone) != NULL)
+           && !home_unknown;
 }
 
 static bool program_set(uint8_t zone, bool on, int16_t c100, bool resume) {
     struct exchange_program *p = &held[zone];
     p->on                      = on;
-    p->c100_known              = true;
-    p->c100                    = c100;
     p->manual                  = p->manual && !resume;
-    if (!p->manual) {
+    if (on) {
+        p->c100_known = true;
+        p->c100       = c100;
+    }
+    if (!p->manual && zone == 0u) {
+        (void)zone_hot_water_set(on);
+    } else if (!p->manual) {
         (void)zone_mode_set(zone, on);
         if (on) {
             (void)zone_target_set(zone, c100);
@@ -133,7 +138,7 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
         return false;
     }
     home_sent++;
-    if (what == BRIDGE_COMMAND_TARGET || what == BRIDGE_COMMAND_MODE) {
+    if (what != BRIDGE_COMMAND_RESUME) {
         held[zone].manual = true;
         held[zone].changes++;
     }
@@ -176,7 +181,7 @@ enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now 
     const struct exchange_program *p = &held[zone];
     *s                               = (struct bridge_schedule_now){
         .on = p->on, .c100_known = p->c100_known, .c100 = p->c100, .manual = p->manual};
-    return BRIDGE_OK;
+    return home_unknown ? BRIDGE_NOT_KNOWN : BRIDGE_OK;
 }
 
 #define NOON 1767787200u /* a Wednesday, 7 January 2026 */
@@ -201,23 +206,25 @@ static void home_wait(void) {
     home_flash_slow = slow;
 }
 
-/* The same target all week, which the room follows; 0 for no schedule. */
+/* The same target all week, which the room follows; 0 for no schedule, OFF for one that has it off.
+ */
+#define OFF (-1)
 static bool plan(uint8_t zone, int16_t c100) {
     uint8_t week[5] = {0x7F, 1};
-    if (bridge_zone_get(zone) == NULL) {
+    if (zone == 0u ? bridge_hot_water_get() == NULL : bridge_zone_get(zone) == NULL) {
         return false;
     }
     home_wait(); /* for what is being written, or the start */
     if (c100 == 0) {
         (void)schedule_clear(zone);
         home_wait();
-        return zone_follows_set(zone, false);
+        return zone == 0u || zone_follows_set(zone, false);
     }
-    bridge_schedule_block_put(week + 2, 0, (unsigned)c100 / 10u);
+    bridge_schedule_block_put(week + 2, 0, c100 == OFF ? 0u : (unsigned)c100 / 10u);
     held[zone].manual = false;
     bool ok           = schedule_set(zone, week, sizeof week) == SCHEDULE_OK;
     home_wait();
-    return ok && program_set(zone, true, c100, true);
+    return ok && program_set(zone, c100 != OFF, c100 == OFF ? 0 : c100, true);
 }
 
 enum bridge_rc bridge_zones_check(void) {
@@ -330,6 +337,14 @@ static bool do_line(const char *line) {
             return true;
         }
         zone_hot_water_add();
+        if (is(&line, "seems")) {
+            return zone_hot_water_set(strcmp(line, "on") == 0);
+        }
+        if (is(&line, "plan")) {
+            return plan(0, strcmp(line, "off") == 0 ? OFF : (int16_t)strtol(line, NULL, 10));
+        }
+        held[0].manual = true;
+        held[0].changes++;
         return (on || strcmp(line, "off") == 0) && zone_hot_water_set(on);
     }
     if (is(&line, "clock")) { /* without a time zone no schedule can be set */

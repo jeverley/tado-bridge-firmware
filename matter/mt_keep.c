@@ -94,7 +94,7 @@ mt_store_write(uint8_t app, enum matter_record what, const struct matter_part *p
 #define VERSION   2u
 #define RULE_LEN  (2u + 8u * MT_SUBJECTS + 7u * MT_TARGETS)
 #define APP_LEN   (5u + 8u + 8u + MT_POINT + MT_KEY + 33u + RULE_LEN * MT_RULES)
-#define TABLE_LEN (4u + 4u * MT_PLACES)
+#define TABLE_LEN (5u + 4u * MT_PLACES)
 /* An app's record ends with its groups and then its key sets, as they are in memory. The key
  * sets are parts of their own, so that the copy need not have room for them. */
 #define GROUPS_LEN (MT_GROUPS * sizeof(struct mt_group))
@@ -268,6 +268,7 @@ uint16_t mt_endpoint_new(void) {
 static size_t table_put(void) {
     uint8_t *p = put(put(buf, VERSION, 1), mt_last_index, 1);
     p          = put(p, after(next_endpoint, more ? AHEAD : left), 2);
+    p          = put(p, mt_boost, 1);
     for (unsigned i = 0; i < MT_PLACES; i++) {
         p = put(p, mt_places[i].endpoint, 2);
         p = put(p, mt_places[i].who & ~MT_SHOWN, 2);
@@ -282,6 +283,7 @@ static void table_get(const uint8_t *rec, size_t n) {
     }
     mt_last_index = (uint8_t)get(&p, 1);
     next_endpoint = (uint16_t)get(&p, 2);
+    mt_boost      = (uint8_t)get(&p, 1);
     for (unsigned i = 0; i < MT_PLACES; i++) {
         mt_places[i].endpoint = (uint16_t)get(&p, 2);
         mt_places[i].who      = (uint16_t)get(&p, 2);
@@ -361,7 +363,7 @@ bool mt_keep_is_stuck(uint8_t app) {
 static struct {
     uint32_t at;
     uint8_t  n;
-} often[MT_APPS + 4u];
+} often[MT_APPS + 5u];
 
 static bool has_turn(unsigned who, unsigned most, uint32_t every_ms) {
     uint32_t past = (mt_now - often[who].at) / every_ms;
@@ -395,6 +397,12 @@ bool mt_keep_weeks_have_turn(void) {
 /* Groups: of all apps together. */
 bool mt_keep_groups_have_turn(void) {
     return has_turn(MT_APPS + 3u, GROUPS_IN_A_ROW, 600000u);
+}
+
+/* Each boost of the hot water writes the table when it begins and when it is over. The end has
+ * no limit, as it has to come. */
+bool mt_keep_boosts_have_turn(void) {
+    return has_turn(MT_APPS + 4u, IN_A_ROW, 600000u);
 }
 
 /* One that has just paired has a few, whatever the one before it used up. */

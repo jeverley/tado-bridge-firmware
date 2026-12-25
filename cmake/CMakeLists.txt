@@ -878,6 +878,7 @@ if(MATTER)
         ../matter/mt_sub.c
         ../matter/mt_tables.c
         ../matter/mt_tlv.c
+        ../matter/mt_water.c
         ../matter/mt_week.c
         ../src/matter/matter_board.c
         ../src/matter/matter_lwip.c

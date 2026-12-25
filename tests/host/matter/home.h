@@ -25,7 +25,10 @@ void home_reset(void);
  *   fault N 13     what a valve says of its motor
  *   quiet N        nothing of it for hours, while the others speak
  *   heard N        it speaks again
- *   water on       also off, and none for a home without hot water
+ *   water on       also off, as if at its device, and none for a home without hot water
+ *   water seems off  as the framework has it, and on; after a start it is off until its device
+ *                    has spoken
+ *   water plan 5500  its schedule's target all week, off for off, 0 for no schedule
  *   tank N         the receiver that switches the hot water
  *   clock none     no time zone is set; clock set   it is */
 bool home_do(const char *line);

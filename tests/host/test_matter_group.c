@@ -250,7 +250,11 @@ static void group_write(uint32_t cluster, uint32_t id, int32_t v) {
     mt_put_start(&gw, 2, MT_ARRAY);
     mt_put_start(&gw, MT_ANON, MT_STRUCT);
     path_without_endpoint(1, cluster, id, 3);
-    mt_put_int(&gw, 2, v);
+    if (cluster == THERMOSTAT && id == MODE) {
+        mt_put_uint(&gw, 2, (uint32_t)v);
+    } else {
+        mt_put_int(&gw, 2, v);
+    }
     mt_put_end(&gw);
     mt_put_end(&gw);
     mt_put_bool(&gw, 3, false);
@@ -372,12 +376,20 @@ static void to_all_rooms(void) {
     group_write(THERMOSTAT, TARGET, 2100);
     CHECK(both_at(2100));
     CHECK_EQ(home_sent, was + 2u);
-    CHECK(bridge_hot_water_get()->on); /* it is no thermostat */
+    CHECK(bridge_hot_water_get()->on); /* it has its own target */
     group_warmer(5);
     CHECK(both_at(2150));
-    group_command(SWITCH, 0, NULL, 0); /* only the hot water has a switch */
-    CHECK(!bridge_hot_water_get()->on);
-    CHECK_EQ(home_sent, was + 5u);
+    CHECK_EQ(home_sent, was + 4u);
+    group_write(THERMOSTAT, MODE, 0); /* the standard asks more for this */
+    CHECK_EQ(home_sent, was + 4u);
+    CHECK_EQ(rule_for_group(MT_MANAGE, GROUP, 0), 0);
+    group_write(THERMOSTAT, MODE, 0); /* the hot water too */
+    CHECK(!bridge_hot_water_get()->on && !zone(1)->heat && !zone(2)->heat);
+    group_write(THERMOSTAT, MODE, 4);
+    CHECK(bridge_hot_water_get()->on && zone(1)->heat && zone(2)->heat);
+    CHECK_EQ(home_sent, was + 10u);
+    group_command(BOOST, 1, NULL, 0); /* not for a group */
+    CHECK_EQ(home_sent, was + 10u);
     /* One leaves. */
     CHECK_EQ(take_out(3, GROUP), 0);
     group_write(THERMOSTAT, TARGET, 1800);
@@ -435,7 +447,7 @@ static void only_by_a_rule(void) {
     CHECK_EQ(rule_for_group(0, 0, 0), 0);
     unsigned was = home_sent;
     group_write(THERMOSTAT, TARGET, 2300); /* the app's own rule does not count */
-    group_command(SWITCH, 0, NULL, 0);
+    group_warmer(5);
     CHECK_EQ(home_sent, was);
     CHECK_EQ(rule_for_group(MT_VIEW, GROUP, 0), 0);
     group_write(THERMOSTAT, TARGET, 2300);

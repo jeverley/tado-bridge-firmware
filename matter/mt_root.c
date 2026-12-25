@@ -29,7 +29,7 @@ static const uint16_t descriptor_a[] = {
 enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     /* The bridge itself; the aggregator; a room, at once something behind a
      * bridge, a thermostat and a sensor of humidity; a device, with sensors of
-     * temperature and humidity and a battery; the hot water, a switch. */
+     * temperature and humidity and a battery; the hot water, a water heater. */
     static const uint16_t    types[][2] = {{0x0016, 3},
                                            {0x000E, 2},
                                            {0x0013, 3},
@@ -40,7 +40,7 @@ enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsig
                                            {0x0307, 2},
                                            {0x0011, 1},
                                            {0x0013, 3},
-                                           {0x010A, 3}};
+                                           {0x050F, 1}};
     unsigned                 first      = a->spot < MT_ROOMS_AT     ? a->spot
                                           : a->spot < MT_DEVICES_AT ? 2u
                                           : a->spot < MT_WATER_AT   ? 5u

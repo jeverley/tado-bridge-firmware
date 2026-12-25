@@ -600,7 +600,8 @@ static void m1_view_only(void) {
     static const uint8_t up[] = {0x24, 0, 0, 0x20, 1, 10};
     CHECK_EQ(command_at(2, THERMOSTAT, 0, up, sizeof up).status, MT_S_DENIED);
     unsigned              wrong      = 0;
-    static const uint32_t clusters[] = {0x30, 0x3C, 0x3E, 0x3F, 0x1F, 0x28, THERMOSTAT, SWITCH};
+    static const uint32_t clusters[] = {
+        0x30, 0x3C, 0x3E, 0x3F, 0x1F, 0x28, THERMOSTAT, BOOST, MODES};
     for (unsigned e = 0; e < 8u; e++) {
         for (unsigned c = 0; c < 8u; c++) {
             for (unsigned id = 0; id < 16u; id++) {

@@ -1,7 +1,7 @@
 #ifndef MT_HOME_H
 #define MT_HOME_H
 
-/* What mt_home.c, mt_room.c and mt_device.c share: the parts of the home, by
+/* What mt_home.c, mt_room.c, mt_device.c and mt_water.c share: the parts of the home, by
  * the framework's bridge.h. */
 
 #include "bridge.h"
@@ -29,6 +29,10 @@ enum mt_status mt_week(const struct mt_ask *a, uint16_t id, int tag, unsigned i)
 enum mt_status mt_week_write(const struct mt_ask *a, const struct mt_reader *v);
 enum mt_status mt_week_do(struct mt_command *c, uint8_t command);
 void           mt_week_poll(void);
+/* mt_water.c: the hot water. A relay has no target, and 55 C is what the config page gives it. */
+#define MT_WATER_C100 5500
+void mt_water_poll(void);
+void mt_water_gone(void);
 /* It has reported its battery, or that it is low. */
 bool mt_battery_is_known(const struct bridge_device *d);
 

@@ -269,10 +269,10 @@ bool mt_group_has(unsigned spot) {
     return g != NULL && (g->members & bit_of(spot)) != 0u;
 }
 
-/* What a group can be told, by a command or by writing: to set thermostats and to switch. A
+/* What a group can be told, by a command or by writing: to set thermostats. A
  * schedule is written step by step by one app, and each step needs an answer. */
 bool mt_group_may(uint32_t cluster, uint32_t id) {
-    return cluster == 0x0006u || (cluster == 0x0201u && id != MT_ATOMIC && id != MT_SCHEDULES);
+    return cluster == 0x0201u && id != MT_ATOMIC && id != MT_SCHEDULES;
 }
 
 /* --- Group Key Management, of the bridge itself ------------------------------------ */

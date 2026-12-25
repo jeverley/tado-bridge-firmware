@@ -1,5 +1,5 @@
 /* The home as an app sees it: a thermostat for each room, sensors and a battery
- * for each device, and a switch for the hot water, each on an endpoint of its
+ * for each device, and a water heater for the hot water, each on an endpoint of its
  * own. Here is what there is and what they have in common. */
 #include "mt_home.h"
 
@@ -230,6 +230,9 @@ static bool water_poll(void) {
     if (shown) {
         tell(MT_WATER_AT, changed, bits, sizeof bits / sizeof bits[0]);
         renamed(MT_WATER_AT, sum(bridge_hot_water_name_get()));
+        mt_water_poll();
+    } else if (is_known()) {
+        mt_water_gone();
     }
     return parts;
 }

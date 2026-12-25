@@ -1,5 +1,4 @@
-/* A device as an app sees it, with its own readings and its battery, and the hot
- * water, which is a switch: the framework knows only whether it is on. */
+/* A device as an app sees it, with its own readings and its battery. */
 #include "mt_home.h"
 
 #include <string.h>
@@ -88,44 +87,3 @@ const struct mt_cluster mt_device[] = {
     MT_ONLY_READ(0x002F, 3, HAS_BATTERY, power_a, power),
 };
 const uint8_t mt_device_n = MT_N(mt_device);
-
-/* --- Hot water ----------------------------------------------------------------------- */
-static const uint16_t water_about_a[] = {
-    3, 5 | MT_WRITE(MT_MANAGE) | MT_TELLS(MT_C_ABOUT), MT_ABOUT_REST};
-static const uint16_t switch_a[] = {0 | MT_TELLS(MT_C_ON)};
-static const uint8_t  switch_c[] = {0, 1, 2}; /* off, on, the other one */
-
-static enum mt_status is_on(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    (void)id;
-    (void)i;
-    mt_put_bool(a->w, tag, bridge_hot_water_get()->on);
-    return MT_S_OK;
-}
-
-static enum mt_status turn(struct mt_command *c, uint8_t command) {
-    bool was = bridge_hot_water_get()->on, on = command == 2u ? !was : command == 1u;
-    (void)c;
-    /* As with a room, what it already is does not end its schedule. */
-    return on == was || bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, on ? 1 : 0) ? MT_S_OK
-                                                                                     : MT_S_FAILURE;
-}
-
-const struct mt_cluster mt_water[] = {
-    MT_HOME_FIRST,
-    MT_IN_GROUPS,
-    MT_ABOUT(water_about_a, mt_about_write),
-    {0x0006,
-     0,
-     6,
-     MT_OPERATE,
-     switch_a,
-     switch_c,
-     NULL,
-     MT_N(switch_a),
-     sizeof switch_c,
-     0,
-     is_on,
-     turn,
-     NULL},
-};
-const uint8_t mt_water_n = MT_N(mt_water);

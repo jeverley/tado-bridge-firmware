@@ -291,6 +291,10 @@ struct mt_place {
 };
 #define MT_SHOWN 0x8000u
 extern struct mt_place mt_places[MT_PLACES];
+/* Whether the hot water has a boost, and whether it was on before that. Kept with the table. */
+#define MT_BOOST        1u
+#define MT_BOOST_WAS_ON 2u
+extern uint8_t mt_boost;
 
 /* mt_home.c */
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
@@ -558,6 +562,7 @@ bool     mt_keep_names_have_turn(void);
 bool     mt_keep_pairing_has_turn(void);
 bool     mt_keep_weeks_have_turn(void);
 bool     mt_keep_groups_have_turn(void);
+bool     mt_keep_boosts_have_turn(void);
 void     mt_keep_new(uint8_t app);
 void     mt_keep_table(void);
 bool     mt_keep_poll(bool answered);
