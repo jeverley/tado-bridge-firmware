@@ -4,9 +4,9 @@ otadata,  data, ota,     0xe000,   0x2000
 # Two places for the program, so that an update can go back.
 ota_0,    app,  ota_0,   0x10000,  0x300000
 ota_1,    app,  ota_1,   0x310000, 0x300000
-# What the framework keeps: 2 + 34 units of 4 KB (main/storage.c). Not to be
+# What the framework keeps: 2 + 34 + 32 units of 4 KB (main/storage.c). Not to be
 # encrypted, as an erased byte has to read 0xFF.
-bridge,   data, 0x40,    0x610000, 0x24000
+bridge,   data, 0x40,    0x610000, 0x44000
 # The radio's own records: identity, network, counter and device list, 8 units
 # (devices/radio/storage.c). Not to be encrypted either.
-radio,    data, 0x41,    0x634000, 0x8000
+radio,    data, 0x41,    0x654000, 0x8000

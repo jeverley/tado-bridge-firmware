@@ -129,6 +129,15 @@ ifeq ($(filter tanoclo tado none,$(SERVER_MODE)),)
 $(error SERVER_MODE must be tanoclo, tado or none, not '$(SERVER_MODE)')
 endif
 # No server (docs/coordinator.md): the bridge runs its network itself.
+# A local protocol's records in the flash (bridge/include/bridge_records.h):
+# 0 (default) or 1, which a protocol that needs them sets. Only with no server.
+BRIDGE_RECORDS	?= 0
+ifeq ($(filter 0 1,$(BRIDGE_RECORDS)),)
+$(error BRIDGE_RECORDS must be 0 or 1, not '$(BRIDGE_RECORDS)')
+endif
+ifeq ($(BRIDGE_RECORDS)$(filter none,$(SERVER_MODE)),1)
+$(error BRIDGE_RECORDS=1 needs SERVER_MODE=none)
+endif
 ifeq ($(SERVER_MODE)$(BRIDGE_MODEL),none0)
 $(error SERVER_MODE=none needs BRIDGE_MODEL=1, which is then the default)
 endif
@@ -142,7 +151,7 @@ DEVICE_LC		:= $(shell echo $(DEVICE) | tr '[:upper:]' '[:lower:]')
 FAMILY			:= $(shell echo $(DEVICE_LC) | cut -c1-7)
 FAMILY_CMAKE	:= cmake/$(FAMILY).cmake
 LINKER_SCRIPT	:= cmake/$(DEVICE_LC).ld
-DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-model$(BRIDGE_MODEL)-page$(STATUS_PAGE)-send$(BRIDGE_SEND)-hk$(HOMEKIT)-hks$(HK_SESSIONS)-mt$(MATTER)-key$(UPDATE_KEY)$(CA_TAG)
+DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-model$(BRIDGE_MODEL)-page$(STATUS_PAGE)-send$(BRIDGE_SEND)-rec$(BRIDGE_RECORDS)-hk$(HOMEKIT)-hks$(HK_SESSIONS)-mt$(MATTER)-key$(UPDATE_KEY)$(CA_TAG)
 OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 
 .PHONY: all format build cmake clean flash rtt size test identity-tool server-tool
@@ -172,13 +181,13 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 		-DRADIO_TX_ALLOWED=$(RADIO_TX_ALLOWED) -DFW_VERSION=$(FW_VERSION) \
 		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) -DRADIO_ALLOW_CH26=$(RADIO_ALLOW_CH26) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
-		-DSERVER_MODE=$(SERVER_MODE) -UBRIDGE_FRAMEWORK -DBRIDGE_MODEL=$(BRIDGE_MODEL) -DSTATUS_PAGE=$(STATUS_PAGE) -DBRIDGE_SEND=$(BRIDGE_SEND) -DUPDATE_KEY=$(UPDATE_KEY) \
+		-DSERVER_MODE=$(SERVER_MODE) -UBRIDGE_FRAMEWORK -DBRIDGE_MODEL=$(BRIDGE_MODEL) -DSTATUS_PAGE=$(STATUS_PAGE) -DBRIDGE_SEND=$(BRIDGE_SEND) -DBRIDGE_RECORDS=$(BRIDGE_RECORDS) -DUPDATE_KEY=$(UPDATE_KEY) \
 		-DHOMEKIT=$(HOMEKIT) -DHK_SESSIONS=$(HK_SESSIONS) -DMATTER=$(MATTER) \
 		$(if $(CA_PATH),-DSERVER_CA_PEM=$(CA_PATH),-USERVER_CA_PEM) cmake/
 
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
 # RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, BRIDGE_MODEL, STATUS_PAGE,
-# BRIDGE_SEND, HOMEKIT, HK_SESSIONS, MATTER, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
+# BRIDGE_SEND, BRIDGE_RECORDS, HOMEKIT, HK_SESSIONS, MATTER, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
 # (RADIO_ALLOW_CH26 follows from the channel, above)
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)

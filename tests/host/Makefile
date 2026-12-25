@@ -143,6 +143,7 @@ test_mx25r_none_SRCS := $(test_mx25r_SRCS)
 test_mx25r_none_DEPS := $(test_mx25r_DEPS)
 test_mx25r_none_MODEL := 1
 test_mx25r_none_NONE := 1
+test_mx25r_none_RECORDS := 1
 # Bootloader decisions and the image and boot-state formats (#24), against
 # models of the external and internal flash with power cuts.
 test_boot_SRCS := store.c fwimg.c boot/bootctl.c
@@ -326,7 +327,7 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix core/,coap.c relay.c manage.c members.c uplink_hold.c) \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
-    messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c schedule_store.c) \
+    messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c flash_pair.c records.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
     status/status_page.c $(addprefix config/,config_change.c config_home.c config_lock.c config_page.c config_status.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
@@ -343,7 +344,7 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_coord_update identity-tool server-tool
+run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_coord_update identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
@@ -355,6 +356,7 @@ run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tl
 	$(OUT)/test_zone_config || fail=1; \
 	$(OUT)/test_zone_random || fail=1; \
 	$(OUT)/test_schedule || fail=1; \
+	$(OUT)/test_records || fail=1; \
 	$(OUT)/test_configure || fail=1; \
 	$(OUT)/test_configure_server || fail=1; \
 	$(OUT)/test_hap_crypto || fail=1; \
@@ -476,7 +478,7 @@ BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
 $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
-	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< \
+	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
@@ -485,7 +487,7 @@ $(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/c
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
-SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/schedule_store.c
+SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/schedule_store.c
 # What changes the home, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
 $(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
@@ -509,6 +511,12 @@ $(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c t
 $(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+
+# A local protocol's records, on a flash that can lose power.
+RECORDS_SRCS := $(FW)/storage/records.c $(FW)/storage/flash_pair.c
+$(OUT)/test_records: test_records.c test.h $(RECORDS_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
+	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_RECORDS=1 -Wconversion -Wno-sign-conversion \
+	    $< $(RECORDS_SRCS) -o $@
 
 # How a local protocol configures the home: over the coordinator with no server, and
 # beside a server with nothing of it linked.
@@ -684,6 +692,7 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
+	    -DBRIDGE_RECORDS=$(or $(test_$*_RECORDS),0) \
 	    -DHOMEKIT=0 -DBRIDGE_MODEL=$(or $(test_$*_MODEL),0) -DSTATUS_PAGE=$(or $(test_$*_MODEL),0) \
 	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
 	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \

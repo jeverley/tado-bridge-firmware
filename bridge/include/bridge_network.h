@@ -5,11 +5,13 @@
  * What shows the home, such as HomeKit, uses bridge.h, a server's connection
  * bridge_server.h; what the board provides is board_interface.h.
  *
- * Two settings of the build:
+ * Three settings of the build:
  *   BRIDGE_COORDINATOR  1: there is no server, and the framework runs the
  *                          home; 0: it follows what a server does;
  *   BRIDGE_SEND         0: commands are refused, and the schedules only
- *                          log what they would send.
+ *                          log what they would send;
+ *   BRIDGE_RECORDS      1: a local protocol has records of its own, only with
+ *                          no server (bridge_records.h).
  *
  * now_ms is the uptime in ms. It may start again from 0, as 32 bits do after
  * 49.7 days, and be a little older than one the other task has given, as
@@ -57,7 +59,8 @@ bool bridge_flash_is_due(uint32_t now_ms);
 void bridge_flash_run(uint32_t now_ms);
 /* The last step of a reset: the framework's task has dropped what was asked
  * for (bridge_kvs_reset_is_applied()), or does not answer, and this does it.
- * With everything the schedules go too. The bridge restarts next. False if
+ * A local protocol's records (bridge_records.h) go in either case, with
+ * everything the schedules too. The bridge restarts next. False if
  * something could not be erased. */
 bool bridge_reset(bool everything, uint32_t now_ms);
 

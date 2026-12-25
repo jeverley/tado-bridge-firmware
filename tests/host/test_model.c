@@ -563,8 +563,70 @@ static void test_battery(void) {
     CHECK(!device_clear(BRIDGE_DEVICES_MAX));
 }
 
+static uint8_t reach(uint8_t dev) {
+    return bridge_device_get(dev)->reach;
+}
+
+/* Two valves in the hall. The second speaks no more after a while, then the first. */
+static void test_reach(void) {
+    uint32_t t = 1000, ago;
+    zone_reset();
+    device_reset();
+    zone_add(1, "Hall");
+    device_zone_set(0, 1, BRIDGE_KIND_VALVE);
+    device_zone_set(1, 1, BRIDGE_KIND_VALVE);
+    const struct bridge_zone *z = bridge_zone_get(1);
+    /* A start: nothing is known, and it is not said to be quiet. */
+    device_reach_update(t);
+    CHECK(reach(0) == BRIDGE_REACH_UNKNOWN && z->reach == BRIDGE_REACH_UNKNOWN);
+    (void)bridge_device_changes_take(0);
+    (void)bridge_zone_changes_take(0);
+    device_heard(0, t + 60u);
+    CHECK(reach(0) == BRIDGE_REACH_HEARD && z->reach == BRIDGE_REACH_HEARD);
+    CHECK_EQ(bridge_device_changes_take(0), BRIDGE_CHANGE_REACH);
+    CHECK_EQ(bridge_zone_changes_take(0), BRIDGE_CHANGE_REACH);
+    device_heard(0, t + 61u); /* heard again: no news */
+    CHECK(bridge_device_changes_take(0) == 0 && bridge_zone_changes_take(0) == 0);
+    /* The other has not spoken since the start, and its time is up. */
+    device_reach_update(t + BRIDGE_QUIET_S - 1u);
+    CHECK_EQ(reach(1), BRIDGE_REACH_UNKNOWN);
+    device_heard(0, t + BRIDGE_QUIET_S);
+    device_reach_update(t + BRIDGE_QUIET_S + 59u);
+    CHECK_EQ(reach(1), BRIDGE_REACH_QUIET);
+    CHECK_EQ(bridge_device_changes_take(1), BRIDGE_CHANGE_REACH);
+    CHECK(!device_heard_get(1, t + BRIDGE_QUIET_S + 59u, &ago)); /* it never spoke */
+    CHECK(z->reach == BRIDGE_REACH_HEARD && bridge_zone_changes_take(0) == 0);
+    /* The first too, by the clock alone: now the room is quiet. */
+    t += BRIDGE_QUIET_S;
+    device_reach_update(t + BRIDGE_QUIET_S - 1u);
+    CHECK_EQ(reach(0), BRIDGE_REACH_HEARD);
+    device_reach_update(t + BRIDGE_QUIET_S + 59u);
+    CHECK(reach(0) == BRIDGE_REACH_QUIET && z->reach == BRIDGE_REACH_QUIET);
+    CHECK_EQ(bridge_zone_changes_take(0), BRIDGE_CHANGE_REACH);
+    CHECK(device_heard_get(0, t + BRIDGE_QUIET_S, &ago) && ago == BRIDGE_QUIET_S);
+    /* One comes back, and moves to the bath. The hall is quiet again. */
+    device_heard(1, t + 2u * BRIDGE_QUIET_S);
+    CHECK_EQ(z->reach, BRIDGE_REACH_HEARD);
+    zone_add(2, "Bath");
+    device_zone_set(1, 2, BRIDGE_KIND_VALVE);
+    CHECK(z->reach == BRIDGE_REACH_QUIET && bridge_zone_get(2)->reach == BRIDGE_REACH_HEARD);
+    /* Another device in the slot of a quiet one starts afresh, long after the bridge did. */
+    t += 3u * BRIDGE_QUIET_S;
+    device_clear(0);
+    device_reach_update(t);
+    CHECK_EQ(z->reach, BRIDGE_REACH_UNKNOWN); /* a room with no device */
+    t += 5u * BRIDGE_QUIET_S;
+    device_zone_set(0, 1, BRIDGE_KIND_WALL);
+    device_reach_update(t);
+    device_reach_update(t + 60u);
+    CHECK(reach(0) == BRIDGE_REACH_UNKNOWN && z->reach == BRIDGE_REACH_UNKNOWN);
+    device_reach_update(t + BRIDGE_QUIET_S + 60u);
+    CHECK(reach(0) == BRIDGE_REACH_QUIET && z->reach == BRIDGE_REACH_QUIET);
+}
+
 int main(void) {
     test_battery();
+    test_reach();
     test_rooms();
     test_room_changes();
     test_room_values();

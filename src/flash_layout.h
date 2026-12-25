@@ -2,7 +2,7 @@
 #define FLASH_LAYOUT_H
 
 /* External flash (MX25R1635F, 2 MB) layout, docs/design.md "Layout
- * (external flash)". The application erases and programs five areas, one
+ * (external flash)". The application erases and programs eight areas, one
  * at a time (#24): the records (network record and counter log, #37), the
  * boot state, the update slots, the config ETag record (#59) and the
  * device list record (#61). src/mx25r.c panics on any erase or program
@@ -11,11 +11,13 @@
  * device list's writes and erase alone in the device list area,
  * src/devlist.c), the update in the slots or the boot state, so none can
  * reach another's sectors. The identity sectors, the server record
- * sectors (0x10C000-0x10DFFF, #93) and 0x132000-0x1FFFFF lie in no area
+ * sectors (0x10C000-0x10DFFF, #93) and 0x152000-0x1FFFFF lie in no area
  * and are never written by the firmware (#21, #93). The bridge
  * framework's record (0x10E000-0x10FFFF) is written only by a
  * BRIDGE_MODEL=1 image, the zones'
- * schedules (0x110000-0x131FFF) only by a SERVER_MODE=none image.
+ * schedules (0x110000-0x131FFF) only by a SERVER_MODE=none image and a
+ * local protocol's records (0x132000-0x151FFF) only by one built with
+ * BRIDGE_RECORDS=1.
  *
  * Erase unit 4 KB sector, program unit 256-byte page (mx25r1635f.txt:219,
  * 2136-2139, 2308-2316). */
@@ -118,6 +120,12 @@
  * selects the area. Blank in the bench unit's stock image, as above. */
 #define FLASH_SCHEDULES_A 0x110000u
 
+/* A local protocol's records (bridge/include/bridge_records.h): two sectors
+ * for each of 16. They hold private keys. Only an image built with
+ * BRIDGE_RECORDS=1 selects the area. Blank in the bench unit's stock image,
+ * as above. */
+#define FLASH_PROTOCOL_A 0x132000u
+
 /* The writable areas (exclusive ends), src/mx25r.h mx25r_area(). */
 #define FLASH_SLOTS_BEGIN     FLASH_SLOT_CAND                     /* 0x000000 */
 #define FLASH_SLOTS_END       (FLASH_SLOT_PREV + FLASH_SLOT_SIZE) /* 0x100000 */
@@ -133,6 +141,8 @@
 #define FLASH_LOCAL_END       (FLASH_LOCAL_B + FLASH_SECTOR)      /* 0x110000 */
 #define FLASH_SCHEDULES_BEGIN FLASH_SCHEDULES_A                   /* 0x110000 */
 #define FLASH_SCHEDULES_END   (FLASH_SCHEDULES_A + 0x22000u)      /* 0x132000 */
+#define FLASH_PROTOCOL_BEGIN  FLASH_PROTOCOL_A                    /* 0x132000 */
+#define FLASH_PROTOCOL_END    (FLASH_PROTOCOL_A + 0x20000u)       /* 0x152000 */
 
 _Static_assert(FLASH_SLOT_PREV == FLASH_SLOT_CAND + FLASH_SLOT_SIZE, "slots adjacent");
 _Static_assert(FLASH_SLOT_PREV + FLASH_SLOT_SIZE == FLASH_ID_A, "identity after the slots");
@@ -192,5 +202,8 @@ _Static_assert(FLASH_DEVLIST_END <= FLASH_SRV_A && FLASH_SRV_B + FLASH_SECTOR <=
 _Static_assert(FLASH_SCHEDULES_BEGIN == FLASH_LOCAL_END && FLASH_SCHEDULES_END == 0x132000u
                    && FLASH_SCHEDULES_END <= FLASH_SIZE,
                "the schedules at 0x110000-0x131FFF, after the framework's record");
+_Static_assert(FLASH_PROTOCOL_BEGIN == FLASH_SCHEDULES_END && FLASH_PROTOCOL_END == 0x152000u
+                   && FLASH_PROTOCOL_END <= FLASH_SIZE,
+               "a local protocol's records at 0x132000-0x151FFF, after the schedules");
 
 #endif

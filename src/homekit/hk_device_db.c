@@ -233,8 +233,8 @@ static HAPError write_target_state(HAPAccessoryServerRef                    *s,
  * read outside them, and a sensor's fault value or a server's setpoint can be. */
 #define TEMP_MIN     (-10.0f)
 #define TEMP_MAX     60.0f
-#define SETPOINT_MIN 5.0f
-#define SETPOINT_MAX 25.0f
+#define SETPOINT_MIN ((float)BRIDGE_TARGET_C100_MIN / 100.0f)
+#define SETPOINT_MAX ((float)BRIDGE_TARGET_C100_MAX / 100.0f)
 #define HUMIDITY_MAX 100.0f
 
 static float within(int32_t v100, float min, float max) {

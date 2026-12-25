@@ -2,12 +2,23 @@
  * one part. The others are in the model. */
 #include "bridge.h"
 
+#include "bridge_apps.h"
 #include "bridge_internal.h"
 #include "messaging/exchange.h"
 #include "model/device.h"
 #include "model/device_slot.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
+
+static const struct bridge_apps *protocol;
+
+void bridge_apps_set(const struct bridge_apps *apps) {
+    protocol = apps;
+}
+
+const struct bridge_apps *bridge_apps_get(void) {
+    return protocol;
+}
 
 bool bridge_device_is_present(uint8_t dev) {
     uint8_t iid[8];

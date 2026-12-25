@@ -733,6 +733,18 @@ static void test_guard(void) {
     PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_BEGIN), p);
     CHECK(p);
 #endif
+    (void)mx25r_area(MX25R_AREA_PROTOCOL);
+#if BRIDGE_RECORDS
+    CHECK(mx25r_erase_sector(FLASH_PROTOCOL_BEGIN));
+    CHECK(mx25r_erase_sector(FLASH_PROTOCOL_END - FLASH_SECTOR));
+    PANICS((void)mx25r_erase_sector(FLASH_PROTOCOL_END), p);
+    CHECK(p);
+    PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_END - FLASH_SECTOR), p);
+    CHECK(p);
+#else
+    PANICS((void)mx25r_erase_sector(FLASH_PROTOCOL_BEGIN), p);
+    CHECK(p);
+#endif
     PANICS((void)mx25r_erase_sector(FLASH_LOCAL_B), p);
     CHECK(p);
     /* The update's operations select their area and leave the default. */

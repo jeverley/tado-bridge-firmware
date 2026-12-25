@@ -17,7 +17,7 @@ part() {
     shift 2
     for f in "$@"; do
         "${CC:-gcc}" -std=c11 -O1 -fno-stack-protector -DBRIDGE_COORDINATOR="$c" -DBRIDGE_SEND=0 \
-            -DSERVER_MODE_NONE="$c" -DSERVER_MODE_TADO=0 -I"$FW/include" -I"$FW" \
+            -DBRIDGE_RECORDS="$([ "$name" = records ] && echo 1 || echo 0)" -DSERVER_MODE_NONE="$c" -DSERVER_MODE_TADO=0 -I"$FW/include" -I"$FW" \
             -c "$FW/$f" -o "$T/$name-${f//\//_}.o"
         o+=("$T/$name-${f//\//_}.o")
     done
@@ -37,15 +37,16 @@ core="core/coap.c core/members.c core/relay.c core/manage.c"
 model="bridge_network.c command.c bridge.c bridge_configure.c model/device_slot.c model/device.c
     model/zone.c model/system.c messaging/exchange.c storage/snapshot.c storage/kvs.c"
 coordinator="coordinator/request.c coordinator/zone_config.c coordinator/time_zone.c
-    coordinator/schedule.c coordinator/utc_clock.c storage/schedule_store.c"
+    coordinator/schedule.c coordinator/utc_clock.c storage/flash_pair.c storage/schedule_store.c"
 # With a server, and with none.
 part core 0 $core core/uplink_hold.c
 part model 0 $core core/uplink_hold.c $model
 part page 0 $core core/uplink_hold.c $model status/status_page.c
 part none 1 $core $model $coordinator
+part records 1 $core $model $coordinator storage/records.c
 part config 1 $core $model $coordinator config/config_change.c config/config_home.c \
     config/config_html.S config/config_lock.c config/config_page.c config/config_status.c
-for p in core model page none config; do
+for p in core model page none records config; do
     x=$(others $p)
     [ -z "$x" ] || bad "$p needs more than the board:" $x
 done
@@ -53,6 +54,7 @@ board core 25
 board model 35
 board page 35
 board none 30
+board records 30
 board config 30
 [ "$fail" = 0 ] && echo "check_parts: each choice of parts needs the board alone"
 exit "$fail"

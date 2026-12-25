@@ -66,6 +66,8 @@ bool device_clear(uint8_t dev);
 void device_heard(uint8_t dev, uint32_t now_s);
 /* How long ago the last was. False if none came since the start. */
 bool device_heard_get(uint8_t dev, uint32_t now_s, uint32_t *ago_s);
+/* At every pass: looks once a minute for devices that became quiet (enum bridge_reach). */
+void device_reach_update(uint32_t now_s);
 
 /* From the reports. False if dev >= BRIDGE_DEVICES_MAX. */
 bool device_temp_set(uint8_t dev, int16_t c100);

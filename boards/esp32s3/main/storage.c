@@ -1,11 +1,20 @@
 /* The framework's storage (bridge/include/board_interface.h): the partition
- * "bridge", the record's units first and then the schedules'. */
+ * "bridge", the record's units first, then the schedules' and a local
+ * protocol's. */
 #include "board_interface.h"
 
 #include "esp_log.h"
 #include "esp_partition.h"
 
-#define UNITS (BOARD_RECORD_UNITS + BOARD_SCHEDULES_UNITS)
+#define UNITS (BOARD_RECORD_UNITS + BOARD_SCHEDULES_UNITS + BOARD_PROTOCOL_UNITS)
+
+static const struct {
+    uint32_t begin, units;
+} areas[] = {
+    [BOARD_AREA_RECORD]    = {0, BOARD_RECORD_UNITS},
+    [BOARD_AREA_SCHEDULES] = {BOARD_RECORD_UNITS, BOARD_SCHEDULES_UNITS},
+    [BOARD_AREA_PROTOCOL]  = {BOARD_RECORD_UNITS + BOARD_SCHEDULES_UNITS, BOARD_PROTOCOL_UNITS},
+};
 
 static const esp_partition_t *partition(void) {
     static const esp_partition_t *p;
@@ -21,17 +30,13 @@ static const esp_partition_t *partition(void) {
     return p;
 }
 
-static unsigned units(enum board_area a) {
-    return a == BOARD_AREA_RECORD ? BOARD_RECORD_UNITS : BOARD_SCHEDULES_UNITS;
-}
-
 static bool inside(enum board_area a, uint32_t off, size_t n) {
-    const uint32_t size = units(a) * BOARD_FLASH_UNIT;
+    const uint32_t size = areas[a].units * BOARD_FLASH_UNIT;
     return partition() != NULL && off <= size && n <= size - off;
 }
 
 static uint32_t at(enum board_area a, uint32_t off) {
-    return (a == BOARD_AREA_RECORD ? 0u : BOARD_RECORD_UNITS * BOARD_FLASH_UNIT) + off;
+    return areas[a].begin * BOARD_FLASH_UNIT + off;
 }
 
 /* ESP-IDF's driver takes care of this for each call. */
@@ -52,7 +57,7 @@ bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, si
 }
 
 bool board_flash_erase(enum board_area a, unsigned unit) {
-    return unit < units(a) && partition() != NULL
+    return unit < areas[a].units && partition() != NULL
            && esp_partition_erase_range(
                   partition(), at(a, unit * BOARD_FLASH_UNIT), BOARD_FLASH_UNIT)
                   == ESP_OK;

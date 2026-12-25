@@ -52,8 +52,6 @@
 #define CODE_EMPTY         0x00u
 #define TYPE_ACK           2u
 #define TOKEN_LEN          4u
-#define SETPOINT_MIN_C100  500 /* tado's range for heating, 5 to 25 C */
-#define SETPOINT_MAX_C100  2500
 
 /* The last block of each zone (bridge/messaging/exchange.h "Commands"), one per
  * zone and one for the hot water, and the zone's owner. The one-byte tags
@@ -1070,7 +1068,7 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
     const struct bridge_zone *r = bridge_zone_get(z);
     switch (what) {
         case BRIDGE_COMMAND_TARGET:
-            if (value < SETPOINT_MIN_C100 || value > SETPOINT_MAX_C100) {
+            if (value < BRIDGE_TARGET_C100_MIN || value > BRIDGE_TARGET_C100_MAX) {
                 return false;
             }
             /* A new target turns the zone on, as in tado's app. */
@@ -1239,6 +1237,7 @@ void exchange_poll(uint32_t now_s, bool ask) {
         ask_zones(now_s);
     }
     device_battery_update(now_s);
+    device_reach_update(now_s);
 }
 
 bool exchange_reply_receive(const uint8_t  ipv6[16],

@@ -227,6 +227,23 @@ enum bridge_temp_source bridge_zone_temp_source_get(uint8_t zone) {
                                                     : BRIDGE_TEMP_FROM_NONE;
 }
 
+/* One device that speaks is enough: with a flat battery in one valve the others still take a
+ * change. */
+static enum bridge_reach reach_of(uint8_t zone) {
+    bool quiet = false, unknown = false;
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        const struct bridge_device *d = bridge_device_get(i);
+        if (d->zone == zone) {
+            if (d->reach == BRIDGE_REACH_HEARD) {
+                return BRIDGE_REACH_HEARD;
+            }
+            quiet   = quiet || d->reach == BRIDGE_REACH_QUIET;
+            unknown = unknown || d->reach == BRIDGE_REACH_UNKNOWN;
+        }
+    }
+    return quiet && !unknown ? BRIDGE_REACH_QUIET : BRIDGE_REACH_UNKNOWN;
+}
+
 /* The zone's values from its devices (bridge/include/bridge.h, "Where a
  * zone's temperature comes from"). A value whose source goes away keeps
  * its last reading. */
@@ -277,6 +294,11 @@ void zone_climate_update(uint8_t zone) {
     if (heating != r->heating) {
         r->heating = heating;
         ch |= BRIDGE_CHANGE_HEATING;
+    }
+    const uint8_t reach = (uint8_t)reach_of(r->zone);
+    if (reach != r->reach) {
+        r->reach = reach;
+        ch |= BRIDGE_CHANGE_REACH;
     }
     r->changed |= ch;
 }

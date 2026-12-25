@@ -1,6 +1,7 @@
 /* Host test for the config page (bridge/include/config_page.h): who gets in, what a request must
  * have, and the list of a made-up home. */
 #include "bridge.h"
+#include "bridge_apps.h"
 #include "bridge_manage.h"
 #include "config/config_lock.h"
 #include "config_page.h"
@@ -123,6 +124,33 @@ static enum bridge_rc made_is(const char *fmt, ...) {
     vsnprintf(made + n, sizeof made - n, fmt, args);
     va_end(args);
     return says;
+}
+/* A made-up protocol with its apps. */
+static bool              has_apps;
+static uint32_t          window_s;
+static const char       *code = "";
+static struct bridge_app apps[BRIDGE_APPS_MAX];
+static unsigned          apps_n;
+static uint32_t          apps_window(char out[BRIDGE_APP_CODE_MAX]) {
+    strcpy(out, code);
+    return window_s;
+}
+static enum bridge_rc apps_open(void) {
+    return made_is("app open");
+}
+static void apps_close(void) {
+    (void)made_is("app close");
+}
+static bool apps_at(unsigned i, struct bridge_app *out) {
+    *out = apps[i < BRIDGE_APPS_MAX ? i : 0];
+    return i < apps_n;
+}
+static enum bridge_rc apps_remove(uint16_t id) {
+    return made_is("app remove %u", id);
+}
+const struct bridge_apps *bridge_apps_get(void) {
+    static const struct bridge_apps A = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
+    return has_apps ? &A : NULL;
 }
 enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone) {
     *zone = 12;
@@ -482,6 +510,35 @@ static void test_home(void) {
     CHECK(strstr(home(), "\"controller\":\"lost\"") != NULL);
 }
 
+/* A protocol's apps, only if it has any, and never in what anyone may read. */
+static void test_apps(void) {
+    CHECK(strstr(home(), "apps") == NULL);
+    has_apps = true;
+    CHECK(strstr(home(), "},\"apps\":{\"name\":\"Matter\",\"list\":[]}}\n") != NULL);
+    window_s = 899; /* open, and its code is being made */
+    CHECK(strstr(home(), "\"name\":\"Matter\",\"open_s\":899,\"code\":\"\",\"list\":[]") != NULL);
+    code    = "1234-567-8901";
+    apps_n  = 2;
+    apps[0] = (struct bridge_app){1, "Kit\"chen\n"};
+    apps[1] = (struct bridge_app){65535, ""};
+    CHECK(strstr(home(), "\"code\":\"1234-567-8901\",\"list\":[{\"id\":1,\"name\":\"Kit\\\"chen \"},"
+                         "{\"id\":65535,\"name\":\"\"}]}}\n") != NULL);
+    ask("GET /api/home", HOST, "none");
+    CHECK(has("403") && !has("1234") && !has("Matter"));
+    ask_in("GET /api/status HTTP/1.1\r\n\r\n", 5);
+    CHECK(has("200 OK") && !has("1234-") && !has("\"app") && !has("Matter"));
+    /* As many as there can be, with the longest names. */
+    apps_n = BRIDGE_APPS_MAX;
+    for (unsigned i = 0; i < BRIDGE_APPS_MAX; i++) {
+        apps[i].id = (uint16_t)(65520u + i);
+        memset(apps[i].name, '"', BRIDGE_APP_NAME_MAX - 1u);
+    }
+    const char *s = home();
+    CHECK(strstr(s, "{\"id\":65520,") != NULL && strstr(s, "{\"id\":65535,") != NULL);
+    has_apps = false;
+    window_s = 0;
+}
+
 /* How the bridge is doing, for anyone: no key, and no device's serial or room's name. */
 static const char *status(void) {
     const char *s = strstr(ask_in("GET /api/status HTTP/1.1\r\n\r\n", 5), "\r\n\r\n");
@@ -567,6 +624,9 @@ static void test_changes(void) {
         {"boiler_water_max\n5 XX0000000005\n255", "water 5 255"},
         {"hot_water_device\nnone", "hot 255"},
         {"hot_water_control\n7 XX0000000007", "hot control 7"},
+        {"app_window\nopen", "app open"},
+        {"app_window\nclose", "app close"},
+        {"app_remove\n65535", "app remove 65535"},
     };
     static const char *const BAD[] = {
         "",
@@ -589,11 +649,20 @@ static void test_changes(void) {
         "device_controls\n5 XX0000000005\nmaybe",
         "boiler_interface\n5 XX0000000005\n65536",
         "boiler_water_max\n5 XX0000000005\n256",
+        "app_window",
+        "app_window\nyes",
+        "app_window\nopen\n",
+        "app_remove\n65536",
+        "app_remove\n-1",
+        "app_remove\nnone",
     };
-    told = true;
+    told     = true;
+    has_apps = true;
     ask("POST /api/unlock", HOST, "none");
     key_take(change_key);
     CHECK(change("hot_water_device\nnone")[0] == '\0' && has("403")); /* only waiting */
+    CHECK(change("app_window\nopen")[0] == '\0' && has("403"));
+    CHECK(change("app_remove\n1")[0] == '\0' && has("403"));
     config_page_press();
     step(10);
     for (unsigned i = 0; i < sizeof GOOD / sizeof GOOD[0]; i++) {
@@ -619,9 +688,13 @@ static void test_changes(void) {
     CHECK(change("device_remove\n5 XX0000000005")[0] == '\0' && has("no_device"));
     told = true;
 
+    has_apps = false; /* no protocol has any */
+    CHECK(change("app_window\nopen")[0] == '\0' && has("409") && has("not_here"));
+    CHECK(change("app_remove\n1")[0] == '\0' && has("not_here"));
+
     /* Each reason has a word of its own. */
-    char words[21][60] = {{0}};
-    for (unsigned rc = 1; rc <= BRIDGE_CONTROLLER_NOT_READY; rc++) {
+    char words[BRIDGE_NO_APP + 1][60] = {{0}};
+    for (unsigned rc = 1; rc <= BRIDGE_NO_APP; rc++) {
         says = (enum bridge_rc)rc;
         change(longest);
         CHECK(has("409") && !has("room\":") && !has("\"ok\"") && !has("null"));
@@ -674,6 +747,7 @@ int main(void) {
     test_lock_rests();
     test_requests();
     test_home();
+    test_apps();
     test_status();
     test_full();
     test_changes();

@@ -450,6 +450,14 @@ endif()
 if(BRIDGE_SEND AND NOT BRIDGE_MODEL_DEF)
     message(FATAL_ERROR "BRIDGE_SEND=1 needs BRIDGE_MODEL=1: the commands it sends are the model's")
 endif()
+# A local protocol's records in the flash (bridge/include/bridge_records.h).
+set(BRIDGE_RECORDS 0 CACHE STRING "A local protocol has records in the flash (0 or 1)")
+if(NOT BRIDGE_RECORDS MATCHES "^[01]$")
+    message(FATAL_ERROR "BRIDGE_RECORDS '${BRIDGE_RECORDS}' must be 0 or 1")
+endif()
+if(BRIDGE_RECORDS AND NOT SERVER_MODE_NONE_DEF)
+    message(FATAL_ERROR "BRIDGE_RECORDS=1 needs SERVER_MODE=none")
+endif()
 
 ################################################################################
 # HomeKit (docs/homekit.md): ON adds a HomeKit bridge accessory served by
@@ -678,6 +686,7 @@ if(SERVER_MODE_NONE_DEF)
         ../bridge/coordinator/zone_config.c
         ../bridge/coordinator/time_zone.c
         ../bridge/coordinator/schedule.c
+        ../bridge/storage/flash_pair.c
         ../bridge/storage/schedule_store.c
         ../bridge/coordinator/utc_clock.c
         ../src/board/coord_sntp.c
@@ -686,6 +695,9 @@ if(SERVER_MODE_NONE_DEF)
         ../src/update_direct/coord_update_port.c
         ../src/update_direct/coord_update_sig.c
     )
+    if(BRIDGE_RECORDS)
+        target_sources(${BINARY} PRIVATE ../bridge/storage/records.c)
+    endif()
     target_compile_definitions(${BINARY} PRIVATE
         NTP_SERVER="${NTP_SERVER}" UPDATE_KEY="${UPDATE_KEY_LC}")
 else()
@@ -900,6 +912,7 @@ target_compile_definitions(${BINARY} PRIVATE
     STATUS_PAGE=${STATUS_PAGE}
     BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
     BRIDGE_SEND=${BRIDGE_SEND}
+    BRIDGE_RECORDS=${BRIDGE_RECORDS}
     MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"
 )
 

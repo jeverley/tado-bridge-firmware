@@ -15,11 +15,13 @@
 #include "model/zone.h"
 #if BRIDGE_COORDINATOR
 #include "coordinator/zone_config.h"
+#include "storage/schedule_store.h"
 #endif
 #if BRIDGE_COORDINATOR
 #include "messaging/exchange.h"
 #endif
 
+#include "bridge_records.h"
 #include "test.h"
 
 #include <stdarg.h>
@@ -28,9 +30,19 @@
 /* --- The board ---------------------------------------------------------------- */
 static uint8_t record[BOARD_RECORD_UNITS * BOARD_FLASH_UNIT];
 static uint8_t schedules[BOARD_SCHEDULES_UNITS * BOARD_FLASH_UNIT];
-static int     opened = -1; /* the area open for writes */
+#if BRIDGE_RECORDS
+static uint8_t protocols[BOARD_PROTOCOL_UNITS * BOARD_FLASH_UNIT];
+#endif
+static int opened = -1; /* the area open for writes */
 
 static uint8_t *area(enum board_area a, uint32_t off, size_t n) {
+#if BRIDGE_RECORDS
+    if (a == BOARD_AREA_PROTOCOL) {
+        CHECK(off <= sizeof protocols && n <= sizeof protocols - off);
+        return protocols + off;
+    }
+#endif
+    CHECK(a != BOARD_AREA_PROTOCOL);
     const size_t size = a == BOARD_AREA_RECORD ? sizeof record : sizeof schedules;
     CHECK(off <= size && n <= size - off);
     CHECK(BRIDGE_COORDINATOR || a == BOARD_AREA_RECORD);
@@ -355,6 +367,9 @@ static void polls(uint32_t for_ms) {
 static void test_boot(void) {
     memset(record, 0xFF, sizeof record);
     memset(schedules, 0xFF, sizeof schedules);
+#if BRIDGE_RECORDS
+    memset(protocols, 0xFF, sizeof protocols);
+#endif
     CHECK(!bridge_kvs_is_ready());
     bridge_flash_boot(true);
     CHECK(bridge_kvs_is_ready() && lines("no record in the flash") == 1);
@@ -624,6 +639,53 @@ static void test_reset(void) {
     CHECK(bridge_kvs_get(0x40, 1, v, sizeof v, &len, &found) && found && len == 4);
 }
 
+#if BRIDGE_RECORDS
+static size_t record_length(void) {
+    static uint8_t out[BRIDGE_RECORD_MAX];
+    size_t         n = 0;
+    CHECK_EQ(bridge_record_read(7, out, sizeof out, &n), BRIDGE_IO_BUSY);
+    CHECK(bridge_flash_is_due(ms));
+    polls(1000);
+    CHECK_EQ(bridge_record_read(7, out, sizeof out, &n), BRIDGE_IO_DONE);
+    CHECK(n == 0 || memcmp(out, "an app", n) == 0);
+    return n;
+}
+
+/* A protocol's records are there after a restart, and both resets take them, but only one takes the
+ * schedules. */
+static void test_records(void) {
+    const struct bridge_part part = {"an app", 6};
+    for (int everything = 0; everything < 2; everything++) {
+        CHECK(!schedule_store_is_busy());
+        memset(schedule_store_payload_get(), 5, 9);
+        schedule_store_write(0, 9);
+        polls(1000);
+        CHECK_EQ(schedule_store_zone_get(0), 5);
+        CHECK_EQ(record_length(), 0);
+        CHECK_EQ(bridge_record_write(7, &part, 1), BRIDGE_IO_BUSY);
+        polls(1000);
+        CHECK_EQ(bridge_record_write(7, &part, 1), BRIDGE_IO_DONE);
+        logged[0] = '\0';
+        bridge_flash_boot(true);
+        bridge_boot();
+        CHECK_EQ(lines("records: 1 in the flash"), 1);
+        CHECK_EQ(record_length(), 6);
+        CHECK(bridge_reset(everything != 0, ms));
+        logged[0] = '\0';
+        bridge_flash_boot(true);
+        bridge_boot();
+        CHECK_EQ(lines("records: 0 in the flash"), 1);
+        CHECK_EQ(schedule_store_zone_get(0), everything ? SCHEDULE_STORE_NONE : 5);
+        for (size_t i = 0; i < sizeof protocols; i++) {
+            if (protocols[i] != 0xFF) {
+                CHECK(protocols[i] == 0xFF);
+                break;
+            }
+        }
+    }
+}
+#endif
+
 /* A time from a moment before the last call's changes nothing. Taken as a
  * later one it would be 49 days on. */
 static void test_older_time(void) {
@@ -656,9 +718,12 @@ static void test_heard(void) {
     ms += 5400000u;
     bridge_poll(ms);
     CHECK(bridge_device_heard_get(9, &ago) && ago >= 5400u && ago <= 5401u);
+    polls(60000);
+    CHECK_EQ(bridge_device_get(9)->reach, BRIDGE_REACH_QUIET);
     make(COAP_GET, "time", NULL, 0);
     (void)up(9, ms);
     CHECK(bridge_device_heard_get(9, &ago) && ago <= 1u);
+    CHECK_EQ(bridge_device_get(9)->reach, BRIDGE_REACH_HEARD);
     CHECK(!bridge_device_heard_get(BRIDGE_DEVICES_MAX, &ago) && ago == 0);
     device(9, 1, true); /* its slot is another's */
     polls(1000);
@@ -1097,5 +1162,8 @@ int main(void) {
     test_older_time();
     test_heard();
     test_reused_slot();
+#if BRIDGE_RECORDS
+    test_records(); /* last: from a reset on nothing else is kept */
+#endif
     return TEST_REPORT("test_bridge");
 }
