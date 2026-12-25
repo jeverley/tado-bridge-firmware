@@ -15,9 +15,9 @@
  * and are never written by the firmware (#21, #93). The bridge
  * framework's record (0x10E000-0x10FFFF) is written only by a
  * BRIDGE_MODEL=1 image, the zones'
- * schedules (0x110000-0x131FFF) only by a SERVER_MODE=none image and a
- * local protocol's records (0x132000-0x151FFF) only by one built with
- * BRIDGE_RECORDS=1.
+ * schedules (0x110000-0x131FFF) only by a SERVER_MODE=none image. What a
+ * local protocol keeps (0x132000-0x151FFF) is written only by an image that has
+ * one, and erased by the factory reset of every image.
  *
  * Erase unit 4 KB sector, program unit 256-byte page (mx25r1635f.txt:219,
  * 2136-2139, 2308-2316). */
@@ -105,7 +105,7 @@
 
 /* The bridge framework's record, slots A and B (docs/bridge.md,
  * bridge/storage/kvs.h): the key-value store, of what the framework
- * learned and a local protocol's keys. Its own writable area, so its writes
+ * learned. Its own writable area, so its writes
  * can never reach another record. Only an image built with
  * BRIDGE_MODEL=1 selects the area; every other image never writes there. Blank in the bench
  * unit's stock image (docs/design.md, #37 notes: nothing after 0x102FFF holds data, the counter log
@@ -120,10 +120,12 @@
  * selects the area. Blank in the bench unit's stock image, as above. */
 #define FLASH_SCHEDULES_A 0x110000u
 
-/* A local protocol's records (bridge/include/bridge_records.h): two sectors
- * for each of 16. They hold private keys. Only an image built with
- * BRIDGE_RECORDS=1 selects the area. Blank in the bench unit's stock image,
- * as above. */
+/* All that a local protocol keeps, private keys among it. An image has one
+ * protocol at most, so they share the area: two sectors for each of 16 records
+ * (bridge/include/bridge_records.h), or the first two for a key-value store
+ * (bridge/storage/kvs.h), which HomeKit uses. The factory reset of every image
+ * erases the area, so that no app's keys outlive it. Blank in the bench unit's
+ * stock image, as above. */
 #define FLASH_PROTOCOL_A 0x132000u
 
 /* The writable areas (exclusive ends), src/mx25r.h mx25r_area(). */
@@ -204,6 +206,6 @@ _Static_assert(FLASH_SCHEDULES_BEGIN == FLASH_LOCAL_END && FLASH_SCHEDULES_END =
                "the schedules at 0x110000-0x131FFF, after the framework's record");
 _Static_assert(FLASH_PROTOCOL_BEGIN == FLASH_SCHEDULES_END && FLASH_PROTOCOL_END == 0x152000u
                    && FLASH_PROTOCOL_END <= FLASH_SIZE,
-               "a local protocol's records at 0x132000-0x151FFF, after the schedules");
+               "what a local protocol keeps at 0x132000-0x151FFF, after the schedules");
 
 #endif

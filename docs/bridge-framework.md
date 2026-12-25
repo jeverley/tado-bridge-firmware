@@ -7,7 +7,7 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 ## In short
 
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
-- A board provides 36 functions in one header, `board_interface.h`: 25 for the core, which every image has, 10 for the model and 1 for the coordinator (`bridge-interfaces.md`, with the target's diagram).
+- A board provides 37 functions in one header, `board_interface.h`: 25 for the core, which every image has, 10 for the model, 1 for the coordinator and 1 for a local protocol that keeps something (`bridge-interfaces.md`, with the target's diagram).
 - A board calls the framework through one header as well, in the same way with a server and without.
 - A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
@@ -86,7 +86,8 @@ bridge/
     utc_clock           the time
     time_zone           time zone rules
   storage/              what is kept
-    kvs                 the key-value store
+    kvs                 the key-value stores, the framework's and a local protocol's
+    flash_wipe          erasing what a local protocol kept, in every image
     snapshot            saving and restoring the model
     flash_pair          records of two copies each, for the next two
     schedule_store      weekly schedules
@@ -148,7 +149,7 @@ What the parts above the core use of `bridge/include/board_interface.h`, comment
 enum board_area {
     BOARD_AREA_RECORD,    /* 2 units */
     BOARD_AREA_SCHEDULES, /* 34 units: two for each of 16 zones and the hot water */
-    BOARD_AREA_PROTOCOL,  /* 32 units: two for each of 16 records, with BRIDGE_RECORDS=1 alone */
+    BOARD_AREA_PROTOCOL,  /* 32 units: all that a local protocol keeps */
 };
 /* open() comes before an erase or a program, close() after. A program is at most
  * 64 bytes, on a multiple of 64. An erased byte reads 0xFF. */
@@ -157,6 +158,8 @@ void board_flash_close(enum board_area a);
 bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n);
 bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, size_t n);
 bool board_flash_erase(enum board_area a, unsigned unit);
+/* No update is on trial. Only for an image with a local protocol. */
+bool board_image_is_confirmed(void);
 
 /* --- Tasks: around copies of a few microseconds. Never nested ------------------ */
 void board_lock(void);
@@ -232,6 +235,7 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 | `BRIDGE_COORDINATOR` | 1: no server, the framework runs the home. 0: it follows a server, and `configure` answers `BRIDGE_NOT_HERE` |
 | `BRIDGE_SEND` | The firmware's build option of the same name. 0 refuses commands and makes the schedule a dry run |
 | `BRIDGE_RECORDS` | The firmware's build option of the same name. 1 gives a local protocol records that stay over a restart, only with no server (`local-apps.md`). A protocol that needs them sets it |
+| `BRIDGE_PROTOCOL_KVS` | 1 gives a local protocol a key-value store instead, as HomeKit has. `HOMEKIT=1` sets it |
 
 ## On an ESP32
 

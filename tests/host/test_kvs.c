@@ -4,9 +4,9 @@
  * before the settle time; after a cut at any step of a write a boot loads
  * the old contents or the new ones, never anything else; a change made
  * during a write leaves that slot invalid and is written next time; nothing
- * outside the framework's two sectors is ever erased or programmed, and only
- * while the framework's area is selected; no byte is programmed twice without
- * an erase. The module is included whole, so a "reboot" can clear its
+ * outside a store's own two sectors is ever erased or programmed, and only
+ * while its area is selected; a protocol's keys are never in the framework's
+ * sectors, nor the other way round; no byte is programmed twice without an erase. The module is included whole, so a "reboot" can clear its
  * state. */
 #include "storage/kvs.c"
 
@@ -18,16 +18,22 @@
 
 #include <stdlib.h>
 
+/* Most tests use the protocol's store. */
+#define P         (&stores[KVS_PROTOCOL])
+#define SLOT_A    FLASH_PROTOCOL_BEGIN
+#define SLOT_B    (SLOT_A + FLASH_SECTOR)
+
 /* --- Flash model -------------------------------------------------------------- */
 static uint8_t mem[FLASH_SIZE];
 static bool    programmed[FLASH_SIZE];
 
 static struct {
-    bool     area;
-    long     cut_in; /* program/erase steps until the cut; 0: none */
-    bool     dead;
-    bool     prog_fail;
-    unsigned programs, erases, locks;
+    enum mx25r_area area;
+    enum mx25r_area fails; /* no sector of this one erases; the default: none */
+    long            cut_in; /* program/erase steps until the cut; 0: none */
+    bool            dead;
+    bool            prog_fail;
+    unsigned        programs, erases, locks;
     /* The net task's turn during a program cycle: the next program first
      * runs this. */
     void (*during_program)(void);
@@ -38,9 +44,11 @@ static struct {
 } fm;
 
 enum mx25r_area mx25r_area(enum mx25r_area a) {
-    CHECK(a == (fm.area ? MX25R_AREA_RECORDS : MX25R_AREA_LOCAL));
-    fm.area = !fm.area;
-    return a;
+    const enum mx25r_area was = fm.area;
+    CHECK(was == MX25R_AREA_RECORDS ? a == MX25R_AREA_LOCAL || a == MX25R_AREA_PROTOCOL
+                                    : a == MX25R_AREA_RECORDS);
+    fm.area = a;
+    return was;
 }
 
 void board_lock(void) {
@@ -53,8 +61,10 @@ void board_unlock(void) {
     fm.locks--;
 }
 
-static bool in_hk(uint32_t addr, size_t n) {
-    return addr >= FLASH_LOCAL_BEGIN && n <= FLASH_LOCAL_END - addr;
+static bool in_store(uint32_t addr, size_t n) {
+    return fm.area == MX25R_AREA_LOCAL ? addr >= FLASH_LOCAL_BEGIN && n <= FLASH_LOCAL_END - addr
+                                       : fm.area == MX25R_AREA_PROTOCOL && addr >= SLOT_A
+                                             && n <= SLOT_B + FLASH_SECTOR - addr;
 }
 
 static bool cut_now(void) {
@@ -78,7 +88,7 @@ bool store_port_read(uint32_t addr, uint8_t *dst, size_t n) {
 }
 
 bool store_port_program(uint32_t addr, const uint8_t *src, size_t n) {
-    CHECK(fm.area && in_hk(addr, n));
+    CHECK(in_store(addr, n));
     CHECK(n >= 1 && n <= STORE_XFER_MAX && addr % FLASH_PAGE + n <= FLASH_PAGE);
     if (fm.during_program) {
         void (*f)(void)   = fm.during_program;
@@ -105,7 +115,10 @@ bool store_port_program(uint32_t addr, const uint8_t *src, size_t n) {
 }
 
 bool store_port_erase(uint32_t addr) {
-    CHECK(fm.area && in_hk(addr, FLASH_SECTOR) && addr % FLASH_SECTOR == 0);
+    CHECK(in_store(addr, FLASH_SECTOR) && addr % FLASH_SECTOR == 0);
+    if (fm.fails != MX25R_AREA_RECORDS && fm.area == fm.fails) {
+        return false;
+    }
     if (cut_now()) {
         memset(mem + addr, 0x00, FLASH_SECTOR / 2); /* cut mid-erase: garbage */
         return false;
@@ -118,17 +131,24 @@ bool store_port_erase(uint32_t addr) {
 
 /* A reboot: the module's RAM is gone, the flash stays. */
 static void reboot(bool flash, struct kvs_boot_info *info) {
-    memset(arena, 0, sizeof arena);
-    used  = 0;
-    ready = flash_ok = have_newest = false;
-    gen = written_gen = changed_at = 0;
-    newest                         = 0;
-    newest_seq                     = 0;
+    for (unsigned i = 0; i < KVS_STORES; i++) {
+        struct store *k = &stores[i];
+        memset(k->arena, 0, k->size);
+        k->used = 0;
+        k->have_newest = false;
+        k->gen = k->written_gen = k->changed_at = 0;
+        k->newest = 0;
+        k->newest_seq = 0;
+    }
+    ready = flash_ok = false;
     fm.dead                        = false;
     fm.cut_in                      = 0;
     fm.prog_fail                   = false;
-    struct kvs_boot_info i;
-    kvs_boot(flash, info ? info : &i);
+    struct kvs_boot_info i[KVS_STORES];
+    kvs_boot(flash, i);
+    if (info) {
+        *info = i[KVS_PROTOCOL];
+    }
 }
 
 static void blank_flash(void) {
@@ -155,10 +175,10 @@ static uint32_t now = 1000;
 
 static void settle_and_write(void) {
     now += KVS_SETTLE_MS;
-    CHECK(kvs_is_due(now));
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
     uint32_t seq;
-    CHECK_EQ(kvs_run(now, &seq), KVS_WROTE);
-    CHECK(!kvs_is_due(now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now));
 }
 
 struct each_ctx {
@@ -183,7 +203,7 @@ static void test_ops(void) {
     reboot(true, &info);
     CHECK(info.flash && !info.found);
     CHECK(bridge_kvs_is_ready());
-    CHECK(!kvs_is_due(now + 100000)); /* nothing changed */
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + 100000)); /* nothing changed */
 
     uint8_t ltsk[32], pair[70], big[KVS_VALUE_MAX + 1];
     for (unsigned i = 0; i < sizeof ltsk; i++) {
@@ -198,7 +218,7 @@ static void test_ops(void) {
     /* Same value again: no change, nothing to write. */
     settle_and_write();
     CHECK(bridge_kvs_set(0x90, 0x21, ltsk, sizeof ltsk, now));
-    CHECK(!kvs_is_due(now + KVS_SETTLE_MS));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + KVS_SETTLE_MS));
 
     /* Part of a value, compared in place. */
     CHECK(kvs_is_same(0x90, 0x21, sizeof ltsk, 0, ltsk, sizeof ltsk));
@@ -216,9 +236,9 @@ static void test_ops(void) {
     CHECK(has(0x90, 0x21, ltsk, 16));
 
     /* The settle time: not due until KVS_SETTLE_MS after the last change. */
-    CHECK(!kvs_is_due(now + KVS_SETTLE_MS - 1));
-    CHECK(!kvs_is_due(now - 1)); /* a time read before the change */
-    CHECK(kvs_is_due(now + KVS_SETTLE_MS));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + KVS_SETTLE_MS - 1));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now - 1)); /* a time read before the change */
+    CHECK(kvs_is_due(KVS_PROTOCOL, now + KVS_SETTLE_MS));
 
     /* Pairings: each, remove during each, purge. */
     for (uint8_t k = 0; k < 4; k++) {
@@ -252,30 +272,30 @@ static void test_ops(void) {
     for (uint8_t k = 0; k < 16; k++) {
         CHECK(bridge_kvs_set(0xA0, k, pair, sizeof pair, now));
     }
-    size_t before = kvs_used_get();
-    CHECK(before <= KVS_ARENA);
+    size_t before = kvs_used_get(KVS_PROTOCOL);
+    CHECK(before <= KVS_PROTOCOL_ARENA);
     for (unsigned k = 0; k < 256u && bridge_kvs_set(0x40, (uint8_t)k, pair, sizeof pair, now); k++) {
     }
-    size_t full = kvs_used_get();
-    CHECK(full + ENTRY_HDR + sizeof pair > KVS_ARENA);
+    size_t full = kvs_used_get(KVS_PROTOCOL);
+    CHECK(full + ENTRY_HDR + sizeof pair > KVS_PROTOCOL_ARENA);
     CHECK(!bridge_kvs_set(0x41, 0, pair, sizeof pair, now));
-    CHECK_EQ(kvs_used_get(), full);
+    CHECK_EQ(kvs_used_get(KVS_PROTOCOL), full);
 
     /* Written, then a reboot loads exactly it. */
     settle_and_write();
-    uint8_t snapshot[KVS_ARENA];
-    memcpy(snapshot, arena, sizeof snapshot);
-    uint16_t snap_used = used;
+    uint8_t snapshot[KVS_PROTOCOL_ARENA];
+    memcpy(snapshot, P->arena, sizeof snapshot);
+    uint16_t snap_used = P->used;
     reboot(true, &info);
     CHECK(info.found && info.used == snap_used);
-    CHECK(memcmp(arena, snapshot, snap_used) == 0);
+    CHECK(memcmp(P->arena, snapshot, snap_used) == 0);
     CHECK(has(0x00, 0x00, setup, 400));
 
     /* Without the flash: a RAM store that never writes. */
     reboot(false, &info);
-    CHECK(!info.flash && bridge_kvs_is_ready() && kvs_used_get() == 0);
+    CHECK(!info.flash && bridge_kvs_is_ready() && kvs_used_get(KVS_PROTOCOL) == 0);
     CHECK(bridge_kvs_set(0x90, 0x21, ltsk, 32, now));
-    CHECK(!kvs_is_due(now + 100000));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + 100000));
 }
 
 /* After a cut at any step of a write, a boot finds the old contents or the
@@ -296,7 +316,7 @@ static void test_cuts(void) {
         now += KVS_SETTLE_MS;
         fm.cut_in = cut;
         uint32_t                   seq;
-        enum kvs_run_rc      rc       = kvs_run(now, &seq);
+        enum kvs_run_rc      rc       = kvs_run(KVS_PROTOCOL, now, &seq);
         bool                       finished = !fm.dead;
         struct kvs_boot_info info;
         reboot(true, &info);
@@ -335,30 +355,30 @@ static void test_change_during_write(void) {
     now += KVS_SETTLE_MS;
     fm.during_program = net_turn; /* after the header, before the arena's chunks */
     uint32_t seq;
-    CHECK_EQ(kvs_run(now, &seq), KVS_CHANGED);
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_CHANGED);
     /* The interrupted slot is not a record: a boot now finds the first write. */
-    uint8_t keep[KVS_ARENA];
-    memcpy(keep, arena, sizeof keep);
-    uint16_t keep_used = used;
-    uint32_t keep_gen = gen, keep_written = written_gen, keep_changed = changed_at;
-    bool     keep_have   = have_newest;
-    unsigned keep_newest = newest;
-    uint32_t keep_seq    = newest_seq;
+    uint8_t keep[KVS_PROTOCOL_ARENA];
+    memcpy(keep, P->arena, sizeof keep);
+    uint16_t keep_used = P->used;
+    uint32_t keep_gen = P->gen, keep_written = P->written_gen, keep_changed = P->changed_at;
+    bool     keep_have   = P->have_newest;
+    unsigned keep_newest = P->newest;
+    uint32_t keep_seq    = P->newest_seq;
     struct kvs_boot_info info;
     reboot(true, &info);
     CHECK(info.found && absent(0x90, 0x22) && absent(0x90, 0x30));
     /* Back to the running state: the next write carries both changes. */
-    memcpy(arena, keep, sizeof arena);
-    used        = keep_used;
-    gen         = keep_gen;
-    written_gen = keep_written;
-    changed_at  = keep_changed;
-    have_newest = keep_have;
-    newest      = keep_newest;
-    newest_seq  = keep_seq;
-    CHECK(kvs_is_due(now + KVS_SETTLE_MS));
+    memcpy(P->arena, keep, KVS_PROTOCOL_ARENA);
+    P->used        = keep_used;
+    P->gen         = keep_gen;
+    P->written_gen = keep_written;
+    P->changed_at  = keep_changed;
+    P->have_newest = keep_have;
+    P->newest      = keep_newest;
+    P->newest_seq  = keep_seq;
+    CHECK(kvs_is_due(KVS_PROTOCOL, now + KVS_SETTLE_MS));
     now += KVS_SETTLE_MS;
-    CHECK_EQ(kvs_run(now, &seq), KVS_WROTE);
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     reboot(true, &info);
     CHECK(has(0x90, 0x22, v, sizeof v) && has(0x90, 0x30, during_val, sizeof during_val));
 }
@@ -372,13 +392,13 @@ static void test_fail_and_retry(void) {
     now += KVS_SETTLE_MS;
     fm.prog_fail = true;
     uint32_t seq;
-    CHECK_EQ(kvs_run(now, &seq), KVS_FLASH_FAIL);
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_FLASH_FAIL);
     /* Retried after another settle time, not at once. */
-    CHECK(!kvs_is_due(now + 1));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + 1));
     fm.prog_fail = false;
     now += KVS_SETTLE_MS;
-    CHECK(kvs_is_due(now));
-    CHECK_EQ(kvs_run(now, &seq), KVS_WROTE);
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
 }
 
 /* A change undone before its write erases nothing, unless the record it would
@@ -391,26 +411,26 @@ static void test_undone(void) {
     CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
     CHECK(!kvs_is_saved());
     settle_and_write();
-    CHECK(kvs_is_saved() && bridge_kvs_writes_get() == 1u);
+    CHECK(kvs_is_saved() && P->newest_seq == 1u);
     static uint8_t before[sizeof mem];
     memcpy(before, mem, sizeof mem);
     CHECK(bridge_kvs_set(0x90, 0x21, w, sizeof w, now));
     CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
     CHECK(!kvs_is_saved());
     now += KVS_SETTLE_MS;
-    CHECK(kvs_is_due(now));
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
     uint32_t seq;
-    CHECK_EQ(kvs_run(now, &seq), KVS_SAME);
-    CHECK(seq == 1u && kvs_is_saved() && !kvs_is_due(now + 100000u));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_SAME);
+    CHECK(seq == 1u && kvs_is_saved() && !kvs_is_due(KVS_PROTOCOL, now + 100000u));
     CHECK(memcmp(before, mem, sizeof mem) == 0);
     reboot(true, &info);
     CHECK(info.seq == 1u && has(0x90, 0x21, v, sizeof v));
     /* The newest record is damaged since: the same contents are written. */
     CHECK(bridge_kvs_set(0x90, 0x21, w, sizeof w, now));
     CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
-    mem[FLASH_LOCAL_A + 40u] ^= 1u;
+    mem[SLOT_A + 40u] ^= 1u;
     now += KVS_SETTLE_MS;
-    CHECK_EQ(kvs_run(now, &seq), KVS_WROTE);
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     reboot(true, &info);
     CHECK(info.seq == 2u && has(0x90, 0x21, v, sizeof v));
 }
@@ -429,16 +449,16 @@ static void test_fail_backs_off(void) {
             v++;
             CHECK(bridge_kvs_set(0x90, 0x21, &v, 1, now));
         }
-        if (kvs_is_due(now)) {
-            CHECK_EQ(kvs_run(now, &seq), KVS_FLASH_FAIL);
+        if (kvs_is_due(KVS_PROTOCOL, now)) {
+            CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_FLASH_FAIL);
             tries++;
         }
     }
     CHECK(tries > 100u && tries < 160u);
     fm.prog_fail = false;
     now += KVS_RETRY_MAX_MS;
-    CHECK(kvs_is_due(now));
-    CHECK_EQ(kvs_run(now, &seq), KVS_WROTE);
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     CHECK(bridge_kvs_set(0x90, 0x22, &v, 1, now)); /* and back to normal */
     settle_and_write();
 }
@@ -468,6 +488,14 @@ static void paired_store(void) {
     settle_and_write();
 }
 
+/* Writes the framework's store when it is due. */
+static void write_framework(void) {
+    uint32_t seq;
+    now += KVS_SETTLE_MS;
+    CHECK(kvs_is_due(KVS_FRAMEWORK, now));
+    CHECK_EQ(kvs_run(KVS_FRAMEWORK, now, &seq), KVS_WROTE);
+}
+
 static bool slot_has_bytes(uint32_t base, const uint8_t *v, size_t n) {
     for (uint32_t at = base; at + n <= base + FLASH_SECTOR; at++) {
         if (memcmp(mem + at, v, n) == 0) {
@@ -492,10 +520,10 @@ static void test_reset_keeps_setup(void) {
     CHECK(!bridge_kvs_purge(0x00, now));
     CHECK(has(0x00, 0x00, setup_v, sizeof setup_v) && absent(0x90, 0x21) && absent(0xA0, 0x00));
     CHECK(kvs_reset_finish(now));
-    CHECK(!slot_has_bytes(FLASH_LOCAL_A, pairing_v, sizeof pairing_v));
-    CHECK(!slot_has_bytes(FLASH_LOCAL_B, pairing_v, sizeof pairing_v));
-    CHECK(!slot_has_bytes(FLASH_LOCAL_A, ltsk_v, sizeof ltsk_v));
-    CHECK(!slot_has_bytes(FLASH_LOCAL_B, ltsk_v, sizeof ltsk_v));
+    CHECK(!slot_has_bytes(SLOT_A, pairing_v, sizeof pairing_v));
+    CHECK(!slot_has_bytes(SLOT_B, pairing_v, sizeof pairing_v));
+    CHECK(!slot_has_bytes(SLOT_A, ltsk_v, sizeof ltsk_v));
+    CHECK(!slot_has_bytes(SLOT_B, ltsk_v, sizeof ltsk_v));
     struct kvs_boot_info info;
     reboot_all(true, &info);
     CHECK(info.found);
@@ -515,7 +543,7 @@ static void test_reset_everything(void) {
     for (unsigned k = 0; k < 2u; k++) {
         paired_store();
         CHECK(bridge_kvs_set(0x01, 0x03, zones_v, sizeof zones_v, now));
-        settle_and_write();
+        write_framework();
         bridge_kvs_reset_request(k ? all : drop, k ? sizeof all : sizeof drop);
         bridge_kvs_reset_apply(now);
         CHECK(kvs_reset_finish(now));
@@ -526,6 +554,118 @@ static void test_reset_everything(void) {
                      || slot_has_bytes(FLASH_LOCAL_B, zones_v, sizeof zones_v),
                  k == 0u);
     }
+}
+
+/* The framework's sectors never have a protocol's keys, the protocol's never the framework's
+ * record, and each store is written for its own changes alone. */
+static void test_apart(void) {
+    static const uint8_t zones_v[24] = {0x01, 0x5A, 0xC3, 9, 8, 7};
+    paired_store();
+    CHECK(!kvs_is_due(KVS_FRAMEWORK, now + 100000u));
+    CHECK(kvs_is_saved());
+    CHECK(bridge_kvs_set(0x01, 0x03, zones_v, sizeof zones_v, now));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + 100000u) && !kvs_is_saved());
+    CHECK_EQ(kvs_used_get(KVS_FRAMEWORK), ENTRY_HDR + sizeof zones_v);
+    write_framework();
+    CHECK(kvs_is_saved());
+    for (uint32_t s = 0; s < 2u; s++) {
+        CHECK(!slot_has_bytes(FLASH_LOCAL_A + s * FLASH_SECTOR, ltsk_v, sizeof ltsk_v));
+        CHECK(!slot_has_bytes(FLASH_LOCAL_A + s * FLASH_SECTOR, pairing_v, sizeof pairing_v));
+        CHECK(!slot_has_bytes(SLOT_A + s * FLASH_SECTOR, zones_v, sizeof zones_v));
+    }
+    reboot_all(true, NULL);
+    CHECK(has(0x01, 0x03, zones_v, sizeof zones_v) && has(0x90, 0x21, ltsk_v, sizeof ltsk_v));
+    /* One store that cannot be read leaves the other. */
+    memset(mem + SLOT_A, 0, 2u * FLASH_SECTOR);
+    reboot_all(true, NULL);
+    CHECK(has(0x01, 0x03, zones_v, sizeof zones_v) && absent(0x90, 0x21));
+}
+
+/* A record that fits in another image only is said to be there, unless a newer one that fits is. */
+static void test_too_long(void) {
+    static const uint8_t v[4] = {1, 2, 3, 4};
+    struct kvs_boot_info i[KVS_STORES];
+    for (uint32_t seq = 1; seq <= 3u; seq += 2u) {
+        blank_flash();
+        reboot_all(true, NULL);
+        CHECK(bridge_kvs_set(0x01, 0x03, v, sizeof v, now));
+        write_framework(); /* slot A, seq 1 */
+        CHECK(bridge_kvs_set(0x01, 0x04, v, sizeof v, now));
+        write_framework(); /* slot B, seq 2 */
+        put16(mem + FLASH_LOCAL_A + 6, KVS_ARENA + 1u);
+        put32(mem + FLASH_LOCAL_A + 8, seq);
+        reboot_all(true, NULL);
+        kvs_boot(true, i);
+        CHECK(i[KVS_FRAMEWORK].found && i[KVS_FRAMEWORK].seq == 2);
+        CHECK_EQ(i[KVS_FRAMEWORK].too_long, seq == 3u);
+        put16(mem + FLASH_LOCAL_A + 6, KVS_ARENA_MAX + 1u); /* no image's */
+        kvs_boot(true, i);
+        CHECK(!i[KVS_FRAMEWORK].too_long && !i[KVS_PROTOCOL].too_long);
+    }
+}
+
+/* One store's sectors do not erase: the reset says so, and the other store is cleared still. */
+static void test_reset_one_fails(void) {
+    static const uint8_t zones_v[24] = {0x01, 0x5A, 0xC3, 9, 8, 7};
+    static const uint8_t all[]       = {0x90, 0x92, 0xA0, 0x01};
+    for (int k = 0; k < 2; k++) {
+        paired_store();
+        CHECK(bridge_kvs_set(0x01, 0x03, zones_v, sizeof zones_v, now));
+        write_framework();
+        bridge_kvs_reset_request(all, sizeof all);
+        bridge_kvs_reset_apply(now);
+        fm.fails = k ? MX25R_AREA_LOCAL : MX25R_AREA_PROTOCOL;
+        CHECK(!kvs_reset_finish(now));
+        fm.fails = MX25R_AREA_RECORDS;
+        reboot_all(true, NULL);
+        CHECK_EQ(absent(0x01, 0x03), !k);
+        CHECK_EQ(absent(0xA0, 0x00), k);
+        CHECK(has(0x00, 0x00, setup_v, sizeof setup_v));
+    }
+}
+
+/* The protocol's keys go first: with the power gone in the framework's part they are gone. */
+static void test_reset_order(void) {
+    static const uint8_t zones_v[24] = {0x01, 0x5A, 0xC3, 9, 8, 7};
+    static const uint8_t all[]       = {0x90, 0x92, 0xA0, 0x01};
+    bool                 between     = false;
+    for (long cut = 1; cut < 100; cut++) {
+        paired_store();
+        CHECK(bridge_kvs_set(0x01, 0x03, zones_v, sizeof zones_v, now));
+        write_framework();
+        bridge_kvs_reset_request(all, sizeof all);
+        bridge_kvs_reset_apply(now);
+        fm.cut_in       = cut;
+        const bool done = kvs_reset_finish(now);
+        reboot_all(true, NULL);
+        CHECK(!absent(0x01, 0x03) || absent(0xA0, 0x00));
+        between = between || (absent(0xA0, 0x00) && !absent(0x01, 0x03));
+        if (done) {
+            break;
+        }
+    }
+    CHECK(between);
+}
+
+/* What another protocol's image left in the same sectors is not read as a store, and the first
+ * writes go over it. */
+static void test_other_protocol(void) {
+    static const uint8_t record[16] = {'R', 'E', 'C', '1', 1, 0, 200, 0, 9};
+    blank_flash();
+    memset(mem + SLOT_A, 0x5A, 2u * FLASH_SECTOR);
+    memcpy(mem + SLOT_A, record, sizeof record);
+    memcpy(mem + SLOT_B, record, sizeof record);
+    struct kvs_boot_info info;
+    reboot_all(true, &info);
+    CHECK(info.flash && !info.found && info.used == 0);
+    for (uint8_t i = 1; i <= 2u; i++) {
+        CHECK(bridge_kvs_set(0x90, 0x21, &i, 1, now));
+        settle_and_write();
+    }
+    CHECK(!slot_has_bytes(SLOT_A, record, sizeof record));
+    CHECK(!slot_has_bytes(SLOT_B, record, sizeof record));
+    reboot_all(true, &info);
+    CHECK(info.found && info.seq == 2u);
 }
 
 /* A power cut at any step of the reset's flash work: a boot finds the
@@ -559,7 +699,7 @@ static void test_reset_cuts(void) {
  * 2026-12-21). */
 static void test_boot_reread_fails(void) {
     paired_store(); /* slot A: setup and LTSK, seq 1; slot B: all four, seq 2 */
-    fm.fail_base  = FLASH_LOCAL_B;
+    fm.fail_base  = SLOT_B;
     fm.fail_visit = 2; /* the first check passes, the read into the arena fails */
     fm.visits     = 0;
     struct kvs_boot_info info;
@@ -569,13 +709,13 @@ static void test_boot_reread_fails(void) {
     CHECK(bridge_kvs_set(0xA0, 0x05, pairing_v, sizeof pairing_v, now));
     now += KVS_SETTLE_MS;
     uint32_t seq = 0;
-    CHECK_EQ(kvs_run(now, &seq), KVS_WROTE);
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     CHECK_EQ(seq, 3); /* above slot B's 2, though slot A was loaded */
     reboot(true, &info);
     CHECK(info.found && info.seq == 3);
     CHECK(has(0xA0, 0x05, pairing_v, sizeof pairing_v) && absent(0xA0, 0x00));
     /* Slot B, written over the record that read badly, is the newest. */
-    CHECK(slot_has_bytes(FLASH_LOCAL_B, pairing_v, sizeof pairing_v));
+    CHECK(slot_has_bytes(SLOT_B, pairing_v, sizeof pairing_v));
 }
 
 /* The net task and the radio task's fallback both try to apply the reset:
@@ -587,13 +727,13 @@ static void test_reset_claimed_once(void) {
     /* Requested, not applied: the ADK can no longer change the store. */
     CHECK(!bridge_kvs_set(0xA0, 0x01, pairing_v, sizeof pairing_v, now));
     CHECK(!bridge_kvs_remove(0x00, 0x00, now));
-    uint32_t g = gen;
+    uint32_t g = P->gen;
     bridge_kvs_reset_apply(now); /* the net task */
     CHECK(bridge_kvs_reset_is_applied());
-    uint32_t g2 = gen;
+    uint32_t g2 = P->gen;
     CHECK(g2 != g);
     bridge_kvs_reset_apply(now); /* the radio task's fallback: nothing more */
-    CHECK_EQ(gen, g2);
+    CHECK_EQ(P->gen, g2);
     /* A task that finds it being applied leaves it alone. */
     reset_state = 3u;
     bridge_kvs_reset_apply(now);
@@ -633,6 +773,11 @@ int main(void) {
     test_reset_keeps_setup();
     test_reset_cuts();
     test_reset_everything();
+    test_apart();
+    test_other_protocol();
+    test_too_long();
+    test_reset_one_fails();
+    test_reset_order();
     test_reset_no_flash();
     test_boot_reread_fails();
     test_reset_claimed_once();

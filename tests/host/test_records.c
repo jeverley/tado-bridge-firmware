@@ -63,6 +63,12 @@ bool board_flash_erase(enum board_area a, unsigned sector) {
     return ok;
 }
 
+static unsigned boot(bool ok) {
+    const unsigned n = records_boot(ok);
+    records_open();
+    return n;
+}
+
 /* --- The protocol ----------------------------------------------------------------- */
 static uint8_t data[BRIDGE_RECORD_MAX + 1u], out[BRIDGE_RECORD_MAX];
 static size_t  out_n;
@@ -123,7 +129,7 @@ static void start(void) {
     fl.left = fl.bad = -1;
     fl.erases = 0;
     fl.open = fl.silent = false;
-    CHECK_EQ(records_boot(true), 0);
+    CHECK_EQ(boot(true), 0);
 }
 
 /* --- Tests ------------------------------------------------------------------------ */
@@ -131,7 +137,11 @@ static void start(void) {
 static void test_first(void) {
     CHECK_EQ(bridge_record_read(0, out, sizeof out, &out_n), BRIDGE_IO_BUSY);
     CHECK(!records_is_due());
-    CHECK_EQ(records_boot(false), 0); /* the flash did not answer at the start */
+    CHECK_EQ(records_boot(true), 0); /* found, but not to be touched yet */
+    CHECK_EQ(bridge_record_write(0, &(struct bridge_part){data, 5}, 1), BRIDGE_IO_BUSY);
+    CHECK_EQ(bridge_record_read(0, out, sizeof out, &out_n), BRIDGE_IO_BUSY);
+    CHECK(!records_is_due());
+    CHECK_EQ(boot(false), 0); /* the flash did not answer at the start */
     CHECK_EQ(read(0, sizeof out), BRIDGE_IO_FAILED);
     CHECK_EQ(write(0, 0, 10), BRIDGE_IO_FAILED);
     CHECK_EQ(take_away(0), BRIDGE_IO_FAILED);
@@ -145,7 +155,7 @@ static void test_full(void) {
         for (unsigned i = 0; i < BRIDGE_RECORDS_MAX; i++) {
             CHECK_EQ(write(i, turn, BRIDGE_RECORD_MAX - 5u * i - turn), BRIDGE_IO_DONE);
         }
-        CHECK_EQ(records_boot(true), BRIDGE_RECORDS_MAX);
+        CHECK_EQ(boot(true), BRIDGE_RECORDS_MAX);
         for (unsigned i = 0; i < BRIDGE_RECORDS_MAX; i++) {
             CHECK(holds(i, turn, BRIDGE_RECORD_MAX - 5u * i - turn));
         }
@@ -155,7 +165,7 @@ static void test_full(void) {
     CHECK(write(3, 2, BRIDGE_RECORD_MAX - 17u) == BRIDGE_IO_DONE && fl.erases == e);
     /* One goes, and its neighbours stay. */
     CHECK(take_away(4) == BRIDGE_IO_DONE && none(4) && is_blank(8) && is_blank(9));
-    CHECK_EQ(records_boot(true), BRIDGE_RECORDS_MAX - 1u);
+    CHECK_EQ(boot(true), BRIDGE_RECORDS_MAX - 1u);
     CHECK(none(4) && holds(3, 2, BRIDGE_RECORD_MAX - 17u) && holds(5, 2, BRIDGE_RECORD_MAX - 27u));
     CHECK(take_away(4) == BRIDGE_IO_DONE); /* there is none: that is well */
     CHECK(write(4, 7, 1) == BRIDGE_IO_DONE && holds(4, 7, 1));
@@ -218,7 +228,7 @@ static void test_power_write(void) {
             fl.left                = cut;
             const enum bridge_io r = write(2, 9, 1024);
             fl.left                = -1;
-            (void)records_boot(true);
+            (void)boot(true);
             const bool new = holds(2, 9, 1024), old = turns ? holds(2, turns - 1u, 900) : none(2);
             CHECK(old != new);
             CHECK_EQ(r == BRIDGE_IO_DONE, new);
@@ -243,12 +253,12 @@ static void test_power_remove(void) {
                 fl.left       = cut;
                 const bool ok = all ? records_erase() : take_away(2) == BRIDGE_IO_DONE;
                 fl.left       = -1;
-                (void)records_boot(true);
+                (void)boot(true);
                 const bool gone = none(2);
                 CHECK(gone || holds(2, turns - 1u, 900));
                 CHECK(gone || !ok);
                 CHECK(all ? records_erase() : take_away(2) == BRIDGE_IO_DONE);
-                (void)records_boot(true);
+                (void)boot(true);
                 CHECK(none(2) && is_blank(4) && is_blank(5));
             }
         }
@@ -265,7 +275,7 @@ static void test_failing(void) {
         /* Said to have failed, and never the older one instead. */
         CHECK_EQ(take_away(1), BRIDGE_IO_FAILED);
         CHECK(holds(1, 1, 500));
-        (void)records_boot(true);
+        (void)boot(true);
         CHECK(holds(1, 1, 500));
         CHECK_EQ(write(1, 2, 500), bad == 2 ? BRIDGE_IO_FAILED : BRIDGE_IO_DONE);
         CHECK(holds(1, bad == 2 ? 1 : 2, 500));
@@ -281,7 +291,7 @@ static void test_failing(void) {
     CHECK_EQ(write(6, 0, 500), BRIDGE_IO_DONE);
     fl.b[12][200] ^= 1u;
     CHECK(read(6, sizeof out) == BRIDGE_IO_FAILED && out_n == 0);
-    CHECK_EQ(records_boot(true), 0);
+    CHECK_EQ(boot(true), 0);
     /* A flash that no longer answers. */
     CHECK_EQ(write(6, 0, 500), BRIDGE_IO_DONE);
     fl.silent = true;

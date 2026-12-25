@@ -107,6 +107,8 @@ bool fwupd_op_run(struct fwupd_op *op) {
             break;
         case FWUPD_OP_BOOT_LOAD:
             op->found = fwimg_boot_load(&op->boot);
+            op->blank = !op->found && read_back(FLASH_BOOT_A, NULL, FLASH_SECTOR)
+                        && read_back(FLASH_BOOT_B, NULL, FLASH_SECTOR);
             ok        = true;
             break;
         case FWUPD_OP_BOOT_WRITE:
@@ -128,6 +130,7 @@ static struct {
     struct fwimg_boot boot;
     bool              boot_read; /* the boot state was read since the boot */
     bool              testing;
+    bool              boot_blank; /* there never was a boot state */
     uint32_t          boot_ms, last_tick_ms, healthy_ms, confirm_at, boot_retry_at;
     bool              confirm_wait; /* a CONFIRMED write failed: wait until confirm_at */
     /* The transfer. */
@@ -285,7 +288,7 @@ void fwupd_abort(void) {
 static void boot_learn(const struct fwupd_op *o) {
     struct fwimg_boot b = o->found ? o->boot : (struct fwimg_boot){0};
     bool testing = b.state == FWIMG_BOOT_TESTING && memcmp(b.cand_id, u.run_sha, FWIMG_ID_LEN) == 0;
-    LOCKED(u.boot = b; u.testing = testing; u.boot_read = true);
+    LOCKED(u.boot = b; u.testing = testing; u.boot_blank = o->blank; u.boot_read = true);
 }
 
 /* Read the boot state; false if the operation failed (flash not ready, or
@@ -593,6 +596,24 @@ bool fwupd_slots_refresh(void) {
 }
 
 /* --- Status ------------------------------------------------------------------- */
+/* No state in which the bootloader may still install the image before this one, as it does after a
+ * failed write of its own too: it starts an image that it did not get to call TESTING. A state that
+ * cannot be read could be one of those; with no update ever, both sectors are blank. */
+static bool settled(void) {
+    switch (u.boot.state) {
+        case FWIMG_BOOT_CONFIRMED:
+        case FWIMG_BOOT_ROLLED_BACK:
+        case FWIMG_BOOT_REJECTED:
+        case FWIMG_BOOT_NO_ROLLBACK:
+        case FWIMG_BOOT_EXTERNAL:
+            return u.boot_read;
+        case FWIMG_BOOT_NONE:
+            return u.boot_read && u.boot_blank;
+        default:
+            return false;
+    }
+}
+
 void fwupd_info(struct fwupd_info *out) {
     fwupd_port_lock();
     memcpy(out->run_id, u.run_sha, FWIMG_ID_LEN);
@@ -602,6 +623,7 @@ void fwupd_info(struct fwupd_info *out) {
     out->boot       = u.boot;
     out->boot_read  = u.boot_read;
     out->testing    = u.testing;
+    out->settled    = settled();
     out->active     = u.active;
     out->done       = u.done;
     out->next       = u.next;

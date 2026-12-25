@@ -7,11 +7,14 @@
 
 #include "bridge_records.h"
 
+/* Also tells Matter's units from another protocol's (storage/flash_wipe.h), so a second protocol
+ * with records needs one of its own. */
 #define RECORDS_MAGIC   0x31434552u /* "REC1" */
 #define RECORDS_VERSION 1u
 
-/* How many there are. */
+/* How many there are. Every request is told "not yet" until records_open(). */
 unsigned records_boot(bool flash_ok);
+void     records_open(void);
 bool     records_is_due(void);
 /* At a quiet moment. True if it erased a sector. */
 bool records_run(void);

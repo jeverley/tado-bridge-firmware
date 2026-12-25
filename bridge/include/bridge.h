@@ -476,12 +476,12 @@ enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs);
 enum bridge_rc bridge_device_remove(uint8_t dev);
 
 /* --- Keep: a protocol's own state ------------------------------------------ */
-/* A protocol keeps its keys, pairings and the like in the framework's store
- * (storage/kvs.h), under domains of its own: any but
- * BRIDGE_KVS_DOMAIN_FRAMEWORK, which is the framework's. What it sets is written to
- * the flash soon after, and read from RAM. */
+/* A protocol keeps its keys, pairings and the like in a store of its own
+ * (storage/kvs.h), under any domain but BRIDGE_KVS_DOMAIN_FRAMEWORK, which is the
+ * framework's store. Only an image built with BRIDGE_PROTOCOL_KVS=1 has it. What it sets is written
+ * to the flash soon after, and read from RAM. */
 #define BRIDGE_KVS_DOMAIN_FRAMEWORK 0x01u
-/* The store is loaded. */
+/* The stores are loaded. */
 bool bridge_kvs_is_ready(void);
 /* *found: the key exists; then up to max bytes of its value are copied and
  * *len (if not NULL) is its full length. False only if not ready. */

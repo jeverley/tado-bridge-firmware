@@ -2,6 +2,7 @@
 #include "storage/flash_pair.h"
 
 #include "bridge_crc32.h"
+#include "storage/flash_wipe.h"
 
 #include <string.h>
 
@@ -168,39 +169,13 @@ bool flash_pair_write(const struct flash_pairs *f,
     return true;
 }
 
-static bool blank(const struct flash_pairs *f, unsigned sector) {
-    uint8_t b[BOARD_FLASH_XFER];
-    for (uint32_t at = 0; at < BOARD_FLASH_UNIT; at += sizeof b) {
-        if (!board_flash_read(f->area, place(sector, at), b, sizeof b)) {
-            return false;
-        }
-        for (size_t i = 0; i < sizeof b; i++) {
-            if (b[i] != 0xFFu) {
-                return false;
-            }
-        }
-    }
-    return true;
-}
-
-static bool wipe(const struct flash_pairs *f, unsigned sector, bool *erased) {
-    if (blank(f, sector)) {
-        return true;
-    }
-    board_flash_open(f->area);
-    *erased       = true;
-    const bool ok = board_flash_erase(f->area, sector);
-    board_flash_close(f->area);
-    return ok && blank(f, sector);
-}
-
 bool flash_pair_erase(const struct flash_pairs *f, unsigned i, bool *erased) {
     struct flash_pair *p      = &f->pair[i];
     const unsigned     newest = 2u * i + p->newest;
-    if (!wipe(f, newest ^ 1u, erased)) {
+    if (!flash_unit_wipe(f->area, newest ^ 1u, erased)) {
         return false;
     }
-    const bool ok = wipe(f, newest, erased);
+    const bool ok = flash_unit_wipe(f->area, newest, erased);
     flash_pair_boot(f, i); /* a sector that failed may still hold it */
     return ok;
 }
@@ -209,8 +184,8 @@ bool flash_pair_erase_all(const struct flash_pairs *f) {
     bool ok = true, erased;
     for (unsigned i = 0; i < f->count; i++) {
         const unsigned newest = 2u * i + f->pair[i].newest;
-        ok                    = wipe(f, newest ^ 1u, &erased) && ok;
-        ok                    = wipe(f, newest, &erased) && ok;
+        ok                    = flash_unit_wipe(f->area, newest ^ 1u, &erased) && ok;
+        ok                    = flash_unit_wipe(f->area, newest, &erased) && ok;
     }
     return ok;
 }

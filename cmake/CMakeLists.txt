@@ -479,6 +479,9 @@ endif()
 if(HOMEKIT_DEF AND NOT BRIDGE_MODEL_DEF)
     message(FATAL_ERROR "HOMEKIT=1 needs BRIDGE_MODEL=1")
 endif()
+if(HOMEKIT_DEF AND BRIDGE_RECORDS)
+    message(FATAL_ERROR "BRIDGE_RECORDS=1 is not for HOMEKIT=1: an image has one local protocol")
+endif()
 # HomeKit connections at once (src/homekit/hk_config.h): 1, as stock, or 2
 # for a home hub and Home Assistant side by side. `make HK_SESSIONS=2`.
 set(HK_SESSIONS 1 CACHE STRING "HomeKit connections at once (1 or 2)")
@@ -725,12 +728,16 @@ if(BRIDGE_MODEL_DEF)
         ../bridge/model/device.c
         ../bridge/model/zone.c
         ../src/board/model.c
-        ../src/board/storage.c
     )
     if(NOT HOMEKIT_DEF)
         target_sources(${BINARY} PRIVATE ../src/board/no_protocol.c)
     endif()
 endif()
+# In every image: the factory reset clears what a local protocol kept.
+target_sources(${BINARY} PRIVATE
+    ../bridge/storage/flash_wipe.c
+    ../src/board/storage.c
+)
 # The page on port 80, and that port on this board.
 if(STATUS_PAGE)
     target_sources(${BINARY} PRIVATE
@@ -863,6 +870,7 @@ target_compile_definitions(${BINARY} PRIVATE
     BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
     BRIDGE_SEND=${BRIDGE_SEND}
     BRIDGE_RECORDS=${BRIDGE_RECORDS}
+    BRIDGE_PROTOCOL_KVS=${HOMEKIT_DEF}
     MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"
 )
 

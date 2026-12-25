@@ -33,7 +33,7 @@ uint32_t local_protocol_next_ms(void) {
 
 void local_protocol_address_changed(void) {}
 
-/* What a protocol of an earlier image kept is not known here, and stays. */
+/* What a protocol of an earlier image kept goes with either reset (bridge_reset()). */
 void local_protocol_reset_request(bool everything) {
     static const uint8_t drop[] = {BRIDGE_KVS_DOMAIN_FRAMEWORK};
     bridge_kvs_reset_request(drop, everything ? sizeof drop : 0u);

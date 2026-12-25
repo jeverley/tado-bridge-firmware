@@ -76,9 +76,16 @@ static bool fits_code(const HAPSetupInfo *info) {
     return memcmp(v, info->verifier, sizeof v) == 0;
 }
 
+/* All that HomeKit keeps at once, each with its header of 4: 16 pairings, the setup information, the
+ * hash of what it shows and the accessory's configuration. */
+_Static_assert(16u * (70u + 4u) + (sizeof(HAPSetupInfo) + 4u) + (sizeof(HAPSetupCode) + 4u)
+                       + (sizeof(HAPSetupID) + 4u) + 8u + 75u
+                   <= KVS_PROTOCOL_ARENA,
+               "it fits (bridge/storage/kvs.h)");
+
 int main(void) {
-    struct kvs_boot_info bi;
-    kvs_boot(false, &bi);
+    struct kvs_boot_info bi[KVS_STORES];
+    kvs_boot(false, bi);
 
     /* The first start makes a code; what the ADK gets fits it, each time. */
     HAPPlatformAccessorySetupRef s    = hk_pal_setup_boot();

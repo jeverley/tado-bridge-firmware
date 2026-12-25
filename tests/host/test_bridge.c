@@ -30,19 +30,34 @@
 /* --- The board ---------------------------------------------------------------- */
 static uint8_t record[BOARD_RECORD_UNITS * BOARD_FLASH_UNIT];
 static uint8_t schedules[BOARD_SCHEDULES_UNITS * BOARD_FLASH_UNIT];
-#if BRIDGE_RECORDS
-static uint8_t protocols[BOARD_PROTOCOL_UNITS * BOARD_FLASH_UNIT];
-#endif
-static int opened = -1; /* the area open for writes */
+/* Only the units that are in use, as this runs on an ESP32 too. NULL: blank. */
+static uint8_t *protocols[BOARD_PROTOCOL_UNITS];
+static bool confirmed = true; /* the image is not on trial */
+static int  opened    = -1; /* the area open for writes */
+
+static uint8_t *protocol_unit(unsigned u) {
+    CHECK(u < BOARD_PROTOCOL_UNITS);
+    if (protocols[u] == NULL) {
+        protocols[u] = malloc(BOARD_FLASH_UNIT);
+        CHECK(protocols[u] != NULL);
+        memset(protocols[u], 0xFF, BOARD_FLASH_UNIT);
+    }
+    return protocols[u];
+}
+static bool protocols_are_blank(unsigned first) {
+    for (unsigned u = first; u < BOARD_PROTOCOL_UNITS; u++) {
+        if (protocols[u] != NULL) {
+            return false;
+        }
+    }
+    return true;
+}
 
 static uint8_t *area(enum board_area a, uint32_t off, size_t n) {
-#if BRIDGE_RECORDS
     if (a == BOARD_AREA_PROTOCOL) {
-        CHECK(off <= sizeof protocols && n <= sizeof protocols - off);
-        return protocols + off;
+        CHECK(off % BOARD_FLASH_UNIT + n <= BOARD_FLASH_UNIT);
+        return protocol_unit(off / BOARD_FLASH_UNIT) + off % BOARD_FLASH_UNIT;
     }
-#endif
-    CHECK(a != BOARD_AREA_PROTOCOL);
     const size_t size = a == BOARD_AREA_RECORD ? sizeof record : sizeof schedules;
     CHECK(off <= size && n <= size - off);
     CHECK(BRIDGE_COORDINATOR || a == BOARD_AREA_RECORD);
@@ -57,6 +72,11 @@ void board_flash_close(enum board_area a) {
     opened = -1;
 }
 bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n) {
+    if (a == BOARD_AREA_PROTOCOL && off / BOARD_FLASH_UNIT < BOARD_PROTOCOL_UNITS
+        && protocols[off / BOARD_FLASH_UNIT] == NULL) {
+        memset(dst, 0xFF, n);
+        return true;
+    }
     memcpy(dst, area(a, off, n), n);
     return true;
 }
@@ -69,8 +89,17 @@ bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, si
     }
     return true;
 }
+bool board_image_is_confirmed(void) {
+    return confirmed;
+}
 bool board_flash_erase(enum board_area a, unsigned unit) {
     CHECK_EQ(opened, a);
+    if (a == BOARD_AREA_PROTOCOL) {
+        CHECK(unit < BOARD_PROTOCOL_UNITS);
+        free(protocols[unit]);
+        protocols[unit] = NULL;
+        return true;
+    }
     memset(area(a, unit * BOARD_FLASH_UNIT, BOARD_FLASH_UNIT), 0xFF, BOARD_FLASH_UNIT);
     return true;
 }
@@ -367,9 +396,6 @@ static void polls(uint32_t for_ms) {
 static void test_boot(void) {
     memset(record, 0xFF, sizeof record);
     memset(schedules, 0xFF, sizeof schedules);
-#if BRIDGE_RECORDS
-    memset(protocols, 0xFF, sizeof protocols);
-#endif
     CHECK(!bridge_kvs_is_ready());
     bridge_flash_boot(true);
     CHECK(bridge_kvs_is_ready() && lines("no record in the flash") == 1);
@@ -607,28 +633,40 @@ static void test_schedule(void) {
 }
 #endif
 
-/* What was learned is in the flash, and a reset takes it away. A protocol's
- * own keys go only when it says so. */
+static bool is_blank(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (p[i] != 0xFF) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* What was learned is in the flash, and a reset takes it away, with all that a protocol of an
+ * earlier image kept. This image's own protocol keeps what it does not drop. */
 static void test_reset(void) {
-    CHECK(bridge_kvs_set(0x40, 1, "kept", 4, ms));
+    CHECK_EQ(bridge_kvs_set(0x40, 1, "kept", 4, ms), BRIDGE_PROTOCOL_KVS);
     polls(120000);
-    CHECK(bridge_is_saved() && lines("written, ") >= 1);
+    CHECK(bridge_is_saved());
+    CHECK_EQ(lines("local protocol: record seq "), BRIDGE_PROTOCOL_KVS);
     logged[0] = '\0';
     bridge_flash_boot(true); /* a restart */
     bridge_boot();
     CHECK_EQ(lines("the last run loaded"), 3);
     CHECK_EQ(lines("no record in the flash"), 0);
 
+    /* Another protocol's keys, where this image does not write itself, to the last byte. */
+    const unsigned first = BRIDGE_PROTOCOL_KVS ? 2u : 0u;
+    for (unsigned u = first; u < BOARD_PROTOCOL_UNITS; u += 5u) {
+        memset(protocol_unit(u) + 20u, 0x5A, 100);
+    }
+    protocol_unit(BOARD_PROTOCOL_UNITS - 1u)[BOARD_FLASH_UNIT - 1u] = 0;
+
     static const uint8_t drop[] = {BRIDGE_KVS_DOMAIN_FRAMEWORK};
     bridge_kvs_reset_request(drop, sizeof drop);
     CHECK(bridge_reset(true, ms)); /* the framework's task never answered */
     CHECK_EQ(lines("did not answer"), 1);
-    for (size_t i = 0; i < sizeof schedules; i++) {
-        if (schedules[i] != 0xFF) {
-            CHECK(schedules[i] == 0xFF);
-            break;
-        }
-    }
+    CHECK(is_blank(schedules, sizeof schedules));
     logged[0] = '\0';
     bridge_flash_boot(true);
     bridge_boot();
@@ -636,7 +674,9 @@ static void test_reset(void) {
     char   v[8];
     size_t len;
     bool   found;
-    CHECK(bridge_kvs_get(0x40, 1, v, sizeof v, &len, &found) && found && len == 4);
+    CHECK(bridge_kvs_get(0x40, 1, v, sizeof v, &len, &found) && found == BRIDGE_PROTOCOL_KVS);
+    CHECK(!found || len == 4);
+    CHECK(protocols_are_blank(first));
 }
 
 #if BRIDGE_RECORDS
@@ -676,13 +716,113 @@ static void test_records(void) {
         bridge_boot();
         CHECK_EQ(lines("records: 0 in the flash"), 1);
         CHECK_EQ(schedule_store_zone_get(0), everything ? SCHEDULE_STORE_NONE : 5);
-        for (size_t i = 0; i < sizeof protocols; i++) {
-            if (protocols[i] != 0xFF) {
-                CHECK(protocols[i] == 0xFF);
-                break;
-            }
+        CHECK(protocols_are_blank(0));
+    }
+}
+#endif
+
+#if BRIDGE_RECORDS || BRIDGE_PROTOCOL_KVS
+static void start(void) {
+    logged[0] = '\0';
+    bridge_flash_boot(true);
+    bridge_boot();
+}
+/* This image's protocol keeps something: whether it could. */
+static bool keep(void) {
+#if BRIDGE_RECORDS
+    const struct bridge_part part = {"an app", 6};
+    (void)bridge_record_write(7, &part, 1);
+    polls(1000);
+    return bridge_record_write(7, &part, 1) == BRIDGE_IO_DONE;
+#else
+    static uint8_t v[6]; /* another each time: a restart here does not clear the RAM */
+    v[0]++;
+    return bridge_kvs_set(0x40, 1, v, sizeof v, ms);
+#endif
+}
+static unsigned others_left(void) {
+    unsigned n = 0;
+    for (unsigned u = 0; u < BOARD_PROTOCOL_UNITS; u++) {
+        n += protocols[u] != NULL && memcmp(protocols[u], "XYZ1 an app's key", 17) == 0;
+    }
+    return n;
+}
+
+#if BRIDGE_PROTOCOL_KVS && !BRIDGE_COORDINATOR
+/* The home of an image with no server is too long for this one: it stays while the bridge may go
+ * back to that image. */
+static void test_record_too_long(void) {
+    static uint8_t before[sizeof record];
+    memset(record, 0xFF, sizeof record);
+    memcpy(record, "HKS1\1\0\10\7\5\0\0\0", 12); /* 1800 bytes, seq 5 */
+    memcpy(before, record, sizeof record);
+    confirmed = false;
+    start();
+    CHECK_EQ(lines("too long for this image"), 1);
+    CHECK(bridge_kvs_set(BRIDGE_KVS_DOMAIN_FRAMEWORK, 0x70, "new", 3, ms));
+    polls(120000);
+    bridge_flash_run(ms);
+    CHECK(memcmp(record, before, sizeof record) == 0 && !bridge_is_saved());
+    confirmed = true;
+    polls(5000);
+    CHECK(memcmp(record, before, sizeof record) != 0 && bridge_is_saved());
+    CHECK(bridge_kvs_remove(BRIDGE_KVS_DOMAIN_FRAMEWORK, 0x70, ms));
+    polls(5000);
+}
+#endif
+
+/* Another protocol's image ran before this one. While this one is on trial it leaves all of that,
+ * as the bridge may go back, and writes nothing there; once confirmed it clears it and keeps its
+ * own. */
+static void test_switch(void) {
+    for (unsigned u = 0; u < BOARD_PROTOCOL_UNITS; u++) {
+        free(protocols[u]);
+        protocols[u] = NULL;
+    }
+    for (unsigned u = 0; u < BOARD_PROTOCOL_UNITS; u += 5u) {
+        memcpy(protocol_unit(u), "XYZ1 an app's key", 17);
+    }
+    confirmed = false;
+    for (unsigned k = 0; k < 2u; k++) { /* the trial, and a restart in it */
+        start();
+        CHECK_EQ(lines("kept until this image is confirmed"), 1);
+        CHECK_EQ(keep(), BRIDGE_PROTOCOL_KVS); /* in RAM, or not yet */
+        polls(120000);
+        for (unsigned i = 0; i < 10u; i++) {
+            bridge_flash_run(ms); /* also when something else is due */
+        }
+        CHECK_EQ(others_left(), 7);
+        for (unsigned u = 0; u < BOARD_PROTOCOL_UNITS; u++) {
+            CHECK((protocols[u] != NULL) == (u % 5u == 0));
         }
     }
+    confirmed = true;
+    CHECK(bridge_flash_is_due(ms));
+    bridge_flash_run(ms);
+    CHECK_EQ(others_left(), 6); /* one at a time */
+    polls(60000);
+    CHECK_EQ(others_left(), 0);
+    CHECK_EQ(lines("another one's data: 7 sectors erased, 0 FAILED"), 1);
+    CHECK(keep());
+    polls(5000);
+    CHECK(!protocols_are_blank(0));
+
+    start(); /* and all is as with one protocol only */
+    CHECK_EQ(lines("another one's data"), 0);
+#if BRIDGE_RECORDS
+    CHECK_EQ(lines("records: 1 in the flash"), 1);
+    CHECK_EQ(bridge_record_remove(7), BRIDGE_IO_BUSY);
+    polls(1000);
+    CHECK_EQ(bridge_record_remove(7), BRIDGE_IO_DONE);
+#else
+    char   v[8];
+    size_t len;
+    bool   found;
+    CHECK(bridge_kvs_get(0x40, 1, v, sizeof v, &len, &found) && found && len == 6);
+    CHECK(bridge_kvs_remove(0x40, 1, ms));
+    polls(5000);
+    logged[0] = '\0';
+#endif
 }
 #endif
 
@@ -1214,6 +1354,12 @@ int main(void) {
 #if BRIDGE_COORDINATOR
     test_controller_missing();
     test_no_hot_water();
+#endif
+#if BRIDGE_RECORDS || BRIDGE_PROTOCOL_KVS
+#if BRIDGE_PROTOCOL_KVS && !BRIDGE_COORDINATOR
+    test_record_too_long();
+#endif
+    test_switch(); /* before a reset, after which the store takes nothing until a start */
 #endif
     test_reset();
     test_older_time();

@@ -36,7 +36,7 @@ AES_OBJS := $(OUT)/aes.o $(OUT)/platform_util.o $(OUT)/sha256.o
 
 TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coordinator \
-         test_mx25r test_mx25r_none test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
+         test_mx25r test_mx25r_none test_flash_wipe test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
          test_freqoff test_pair_found test_joiner_report test_pair_request test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
          test_cloud_guard test_members test_zone test_extui test_devlist \
@@ -287,6 +287,10 @@ test_cc110l_nofp_psa_FP := 0
 test_kvs_SRCS := store.c board/storage.c
 test_kvs_DEPS := $(FW)/storage/kvs.c $(FW)/storage/kvs.h
 test_kvs_MODEL := 1
+test_kvs_CFLAGS := -DBRIDGE_PROTOCOL_KVS=1
+# The factory reset of an image without the model, over the store's fake flash.
+test_flash_wipe_SRCS := store.c board/storage.c
+test_flash_wipe_DEPS := $(FW)/storage/flash_wipe.c $(FW)/storage/flash_wipe.h
 # S2-1 (#68): the anchor error's minute summary and its lines.
 test_anchor_err_SRCS := anchor_err.c
 # S3-1 (#72): the short train's guard (header only).
@@ -327,7 +331,7 @@ SERVER_TOOL := $(ROOT)/build/host-tools/server-record
 FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix core/,coap.c relay.c manage.c members.c uplink_hold.c) \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
-    messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c flash_pair.c records.c schedule_store.c) \
+    messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c flash_pair.c flash_wipe.c records.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
     status/status_page.c $(addprefix config/,config_change.c config_home.c config_lock.c config_page.c config_schedule.c config_status.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
@@ -477,7 +481,8 @@ BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
 $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
-	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) $< \
+	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) \
+	    -DBRIDGE_PROTOCOL_KVS=$(if $(filter server_1 none_0,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
@@ -486,7 +491,7 @@ $(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/c
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
-SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/schedule_store.c
+SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c $(FW)/storage/schedule_store.c
 # What changes the home, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
 $(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
@@ -512,7 +517,7 @@ $(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(
 	    -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # A local protocol's records, on a flash that can lose power.
-RECORDS_SRCS := $(FW)/storage/records.c $(FW)/storage/flash_pair.c
+RECORDS_SRCS := $(FW)/storage/records.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c
 $(OUT)/test_records: test_records.c test.h $(RECORDS_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
 	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_RECORDS=1 -Wconversion -Wno-sign-conversion \
 	    $< $(RECORDS_SRCS) -o $@
@@ -575,7 +580,7 @@ HK_ADK_SRCS := PAL/HAPAssert.c PAL/HAPBase+Crypto.c PAL/HAPBase+Double.c PAL/HAP
                PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformClock.c PAL/Mock/HAPPlatformLog.c \
                PAL/Mock/HAPPlatformRandomNumber.c PAL/Mock/HAPPlatformTimer.c
 HK_CFLAGS   := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-               -DHAP_TESTING -DHAP_LOG_LEVEL=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -I$(MBEDTLS)/include \
+               -DHAP_TESTING -DHAP_LOG_LEVEL=0 -DBRIDGE_MODEL=1 -DBRIDGE_PROTOCOL_KVS=1 -DSTATUS_PAGE=1 -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -I$(MBEDTLS)/include \
                -I$(HK_ADK) -I$(HK_ADK)/HAP -I$(HK_ADK)/PAL -I$(HK_ADK)/PAL/Mock \
                -I$(HK_ADK)/PAL/Crypto/MbedTLS -I$(HK_ADK)/External/HTTP \
                -I$(HK_ADK)/External/JSON -I$(HK_ADK)/External/Base64 \

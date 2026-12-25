@@ -132,6 +132,9 @@ endif
 ifeq ($(BRIDGE_RECORDS)$(filter none,$(SERVER_MODE)),1)
 $(error BRIDGE_RECORDS=1 needs SERVER_MODE=none)
 endif
+ifeq ($(BRIDGE_RECORDS)$(HOMEKIT),11)
+$(error BRIDGE_RECORDS=1 is not for HOMEKIT=1: an image has one local protocol)
+endif
 ifeq ($(SERVER_MODE)$(BRIDGE_MODEL),none0)
 $(error SERVER_MODE=none needs BRIDGE_MODEL=1, which is then the default)
 endif

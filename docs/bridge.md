@@ -47,7 +47,7 @@ flowchart TB
 - **Command:** what the owner wants now: a target, off, hot water, or back to the schedule (`bridge_command_send()`).
 - **Configure:** how the home is set up: schedules, the time zone, zones and offsets. `BRIDGE_CONFIGURABLE` says at build time whether this image may. Beside a server it answers "not here", and a read of it what was seen, or "not known". Nothing uses it yet.
 
-A protocol includes `bridge.h` and nothing else of the framework. It also keeps its own keys there, in the framework's store under domains of its own, and provides the calls that the core makes on it. The coordinator uses the model, messaging and storage, and none of those uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `bridge_network.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework uses nothing of the firmware's: it builds without `src/`. The firmware sees only `bridge/include/`; its include path in `cmake/CMakeLists.txt` has no other folder of the framework, and the script checks it too.
+A protocol includes `bridge.h` and nothing else of the framework. It also keeps its own keys there, in a store or records of its own (`local-apps.md`), and provides the calls that the core makes on it. The coordinator uses the model, messaging and storage, and none of those uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `bridge_network.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework uses nothing of the firmware's: it builds without `src/`. The firmware sees only `bridge/include/`; its include path in `cmake/CMakeLists.txt` has no other folder of the framework, and the script checks it too.
 
 The model holds three things:
 
@@ -76,7 +76,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `model/device.h`, `.c` | The devices: readings, battery, serial and name, with a change bit per value ("Zones and devices") | The C library, `device_slot` |
 | `model/zone.h`, `.c` | The zones and the hot water: target, mode, what a zone shows of its devices, the layout and its hash | `device` |
 | `messaging/exchange.h`, `.c` | Reads the relayed messages into the model, and sends commands as `z/s?lid=N` pushes until they are answered ("Beside a server") | The model, `coap` |
-| `storage/kvs.h`, `.c` | The key-value store: an arena in RAM written to two storage slots with the power-cut rules of the store. At boot the newest valid record loads; if reading it again fails, the other valid one does, and the next write ranks above both (review finding, 2026-12-21) | The C library, the port's storage and lock |
+| `storage/kvs.h`, `.c` | The key-value stores, one for the framework and, with HomeKit, one for the protocol in the area of its own. Each is an arena in RAM written to two storage slots with the power-cut rules of the store. At boot the newest valid record loads; if reading it again fails, the other valid one does, and the next write ranks above both (review finding, 2026-12-21) | The C library, the port's storage and lock |
 | `storage/snapshot.h`, `.c` | What the framework keeps over a restart in its own domain of the store: the zones' kinds, the layout and the system configuration | The model, `kvs` |
 | `model/system.h`, `.c` | What running with no server needs, learned beside a server, and what is still missing (`coordinator.md`, "Adopting a network") | The C library, `bridge/include/coap.h` |
 | `model/device_slot.h`, `.c` | The devices behind the model's slots. A slot reused by another device is cleared from the model before that device's first message is read | The port's device list |
@@ -85,6 +85,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `bridge_apps.h` | What a local protocol gives the config page of its apps; the two calls are in `bridge.c` (`local-apps.md`) | |
 | `storage/flash_pair.h`, `.c` | Records of two copies each, which a power cut leaves whole: the shared part of the next two | The port's storage |
 | `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | `flash_pair` |
+| `bridge_protocol_storage.h`, `storage/flash_wipe.h`, `.c` | Erasing what a local protocol kept, for the factory reset of every image (`local-apps.md`) | The port's storage |
 | `bridge_records.h`, `storage/records.h`, `.c` | A local protocol's own records, with `BRIDGE_RECORDS=1` (`local-apps.md`) | `flash_pair` |
 | Bridge: `board/coord_port.c`, `board/coord_sntp.c`, `update_direct/` | With no server: what stands in for the session, the time server and updates | FreeRTOS, lwIP, mbedTLS |
 

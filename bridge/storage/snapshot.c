@@ -10,6 +10,10 @@
 
 #include <string.h>
 
+/* What is learned, each value with a header of 4, fits in the smallest store. */
+_Static_assert(3u * 4u + EXCHANGE_SAVE_LEN + SNAPSHOT_LAYOUT_LEN + SYSTEM_SAVE_LEN <= KVS_ARENA,
+               "storage/kvs.h");
+
 /* The longest value kept. */
 #define KEEP_MAX (SNAPSHOT_LAYOUT_LEN > SYSTEM_SAVE_LEN ? SNAPSHOT_LAYOUT_LEN : SYSTEM_SAVE_LEN)
 _Static_assert(KEEP_MAX >= SYSTEM_SAVE_LEN && KEEP_MAX >= EXCHANGE_SAVE_LEN, "every value");

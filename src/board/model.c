@@ -5,6 +5,7 @@
 #include "bridge_network.h"
 
 #include "devlist.h"
+#include "fwupd.h"
 #include "rng.h"
 #include "server_mode.h"
 
@@ -18,7 +19,7 @@
 #error "the framework runs the home when there is no server, and only then"
 #endif
 
-/* It guards copies of at most the arena (2560 B): microseconds, shorter than
+/* It guards copies of at most an arena (2 KB): microseconds, shorter than
  * an SPI1 transaction's critical section (src/spi1.c). */
 void board_lock(void) {
     taskENTER_CRITICAL();
@@ -41,3 +42,11 @@ bool board_device_remove(const uint8_t iid[8]) {
 void board_random_get(uint8_t *out, size_t n) {
     rng_bytes(out, n);
 }
+
+#if HOMEKIT || BRIDGE_RECORDS
+bool board_image_is_confirmed(void) {
+    struct fwupd_info i;
+    fwupd_info(&i);
+    return i.settled;
+}
+#endif

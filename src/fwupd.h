@@ -65,7 +65,8 @@ enum fwupd_op_kind {
     FWUPD_OP_ERASE,      /* the 4 KB sector at addr inside a slot, then read back blank */
     FWUPD_OP_PROGRAM,    /* len 1..FWUPD_PROG_MAX bytes from src inside one page of a slot,
                           * then read back and compared */
-    FWUPD_OP_BOOT_LOAD,  /* fwimg_boot_load() into boot; found: a record was there */
+    FWUPD_OP_BOOT_LOAD,  /* fwimg_boot_load() into boot; found: a record was there;
+                          * blank: there is none, and both its sectors are blank */
     FWUPD_OP_BOOT_WRITE, /* fwimg_boot_write(boot): PENDING or CONFIRMED, tries 0, only */
     FWUPD_OP_RESTART,    /* restart the MCU at the radio task's next quiet moment */
 };
@@ -77,7 +78,7 @@ struct fwupd_op {
     uint8_t          *dst;
     const uint8_t    *src;
     struct fwimg_boot boot;
-    bool              found;
+    bool              found, blank;
     bool              network; /* filled in by the radio task: a network is active */
     bool              ok;
     volatile bool     done; /* set by the radio task, last */
@@ -200,6 +201,7 @@ struct fwupd_info {
     struct fwimg_boot boot;       /* as last read or written; state NONE if none */
     bool              boot_read;  /* the boot state was read since the boot */
     bool              testing;    /* waiting to confirm the running image */
+    bool              settled;    /* known: the bootloader will not go back to the one before */
     bool              active;     /* a transfer runs */
     bool              done;       /* an update was written; restart pending */
     uint32_t          next;       /* the block expected next */

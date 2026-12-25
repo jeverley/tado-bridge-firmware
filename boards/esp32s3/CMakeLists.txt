@@ -7,6 +7,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(BRIDGE_COORDINATOR 1)
 idf_build_set_property(BRIDGE_SEND 0) # as the IB01's default
 idf_build_set_property(BRIDGE_RECORDS 0) # no local protocol is here yet
+idf_build_set_property(BRIDGE_PROTOCOL_KVS 1) # the pretend devices try it
 
 # The commit it is built from, as on the IB01.
 execute_process(COMMAND git rev-parse --short=7 HEAD
