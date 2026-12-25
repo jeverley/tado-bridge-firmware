@@ -91,9 +91,11 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 
 **A room** is quiet only if all its devices are. Otherwise one empty battery would stop the owner from changing a room that still works. It is "not known yet" if none was heard and one is not known yet.
 
+**The hot water** goes by the device that switches it, such as the receiver at the tank. If that has no power, a switch in an app would do nothing, so it is unavailable. The device that the hot water is only controlled from does not count.
+
 **What an app shows.** A quiet device is unavailable. "Not known yet" shows as available, or all would be unavailable after each restart.
 
-**Being told of it.** The framework notes the moment that a device or room becomes quiet or is heard again, and gives it with the other changes (`BRIDGE_CHANGE_REACH`). It looks once a minute, so a device can show as available for a minute longer.
+**Being told of it.** The framework notes the moment that a device, a room or the hot water becomes quiet or is heard again, and gives it with the other changes (`BRIDGE_CHANGE_REACH`). It looks once a minute, so a device can show as available for a minute longer.
 
 **On the config page nothing changes.** It already says when each device was last heard.
 

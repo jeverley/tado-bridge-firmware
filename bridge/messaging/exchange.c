@@ -1238,6 +1238,9 @@ void exchange_poll(uint32_t now_s, bool ask) {
     }
     device_battery_update(now_s);
     device_reach_update(now_s);
+    uint8_t hot;
+    (void)bridge_system_hot_water_device_get(&hot); /* BRIDGE_DEVICE_NONE too if not learned */
+    zone_hot_water_reach_update(hot);
 }
 
 bool exchange_reply_receive(const uint8_t  ipv6[16],

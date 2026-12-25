@@ -58,6 +58,9 @@ void zone_hot_water_add(void);
 void zone_hot_water_remove(void);
 /* False with no hot water. */
 bool zone_hot_water_set(bool on);
+/* At every pass: its reach is that of dev, which switches it, and that can be another one than
+ * before. BRIDGE_DEVICE_NONE while it is not known. */
+void zone_hot_water_reach_update(uint8_t dev);
 
 /* What is shown, kept over a restart (bridge/storage/snapshot.h) so that a
  * start does not drop what the reports have not filled in yet: a version

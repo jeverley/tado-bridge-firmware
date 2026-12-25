@@ -53,16 +53,16 @@
 #define BRIDGE_ZONE_NAME_MAX   41u /* a zone's name with its NUL: 40, as in the tado app */
 
 /* Change bits, one per value the local protocol can be told about. A
- * zone's and a device's are kept apart: a zone's go to its thermostat, a
- * device's to its sensor. */
+ * zone's, a device's and the hot water's are kept apart: a zone's go to its
+ * thermostat, a device's to its sensor. So one bit can mean another value for each. */
 #define BRIDGE_CHANGE_TEMP     (1u << 0) /* zone or device: current temperature */
 #define BRIDGE_CHANGE_HUMIDITY (1u << 1) /* zone or device */
 #define BRIDGE_CHANGE_BATTERY  (1u << 2) /* device: battery level or low */
 #define BRIDGE_CHANGE_TARGET   (1u << 3) /* zone: target temperature */
 #define BRIDGE_CHANGE_MODE     (1u << 4) /* zone: heat, off, or following its schedule */
 #define BRIDGE_CHANGE_HEATING  (1u << 5) /* zone: heating now */
-#define BRIDGE_CHANGE_ON       (1u << 6) /* hot water on */
-#define BRIDGE_CHANGE_REACH    (1u << 6) /* zone or device: reach. The hot water has none */
+#define BRIDGE_CHANGE_ON       (1u << 4) /* hot water: on */
+#define BRIDGE_CHANGE_REACH    (1u << 6) /* zone, device or hot water: reach */
 #define BRIDGE_CHANGE_DEMAND   (1u << 7) /* zone: heating demand */
 
 #define BRIDGE_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
@@ -145,6 +145,7 @@ struct bridge_device {
 struct bridge_hot_water {
     bool    used;
     bool    on;
+    uint8_t reach; /* enum bridge_reach: that of the device that switches it */
     uint8_t changed;
 };
 
