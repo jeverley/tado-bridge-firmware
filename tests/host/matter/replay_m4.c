@@ -1,6 +1,7 @@
 /* Plays a record of tap.c again on an emulated Cortex-M4, built as the bridge
  * is, and says how much stack each kind of message takes and what the heap
  * takes at most (measure.sh). */
+#include "home.h"
 #include "node.h"
 
 #include "mt.h"
@@ -84,6 +85,15 @@ int main(void) {
         uint16_t n;
         memcpy(&t, p, 4);
         memcpy(&n, p + 4, 2);
+        if ((n & NODE_LINE) != 0u) {
+            char line[200];
+            n &= NODE_LINE - 1u;
+            memcpy(line, p + 6, n);
+            line[n] = '\0';
+            (void)home_do(line);
+            p += 6u + n;
+            continue;
+        }
         if (p + 6 + n > record_end) {
             break;
         }

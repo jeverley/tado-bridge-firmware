@@ -10,10 +10,10 @@ mkdir -p "$1"
 arm-none-eabi-gcc --specs=nano.specs --specs=rdimon.specs -std=gnu11 -mthumb -mcpu=cortex-m4 -mfloat-abi=hard \
     -mfpu=fpv4-sp-d16 -Os -flto=auto -ffunction-sections -fdata-sections -fno-common -Wl,--gc-sections \
     -nostartfiles -T m4.ld -w -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 -DSERVER_MODE_NONE=1 \
-    -DSERVER_MODE_TADO=0 -DMATTER=1 -DMBEDTLS_CONFIG_FILE='"tado_mbedtls_config.h"' \
-    -I. -I$R/src -I$R/src/matter -I$R/matter -I$R/matter/include -I$L/include -I$M/include \
+    -DSERVER_MODE_TADO=0 -DMATTER=1 -DBRIDGE_COORDINATOR=1 -DMBEDTLS_CONFIG_FILE='"tado_mbedtls_config.h"' \
+    -I. -I$R/bridge -I$R/bridge/include -I$R/src -I$R/src/matter -I$R/matter -I$R/matter/include -I$L/include -I$M/include \
     -x assembler <(printf '.section .rodata\n.global record\n.global record_end\nrecord: .incbin "%s"\nrecord_end: .byte 0\n' "$(realpath "$2")") -x none \
-    m4_start.c replay_m4.c node.c $R/src/matter/matter_lwip.c $R/matter/*.c \
+    m4_start.c replay_m4.c node.c home.c $R/bridge/model/{zone,device}.c $R/src/matter/matter_lwip.c $R/matter/*.c \
     $L/core/{init,def,inet_chksum,ip,mem,memp,netif,pbuf,stats,sys,tcp,tcp_in,tcp_out,timeouts,udp,dns}.c \
     $L/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr}.c $L/core/ipv6/{ethip6,icmp6,inet6,ip6,ip6_addr,mld6,nd6}.c \
     $L/netif/ethernet.c \

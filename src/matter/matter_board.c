@@ -1,9 +1,9 @@
 /* Matter on this board (docs/matter.md): what the network task calls of a
  * local protocol, and what the stack needs besides the network.
  *
- * Step M1 is there to be measured. Nothing is kept over a restart yet, as the
- * storage for it is still to come, and the setup code goes to the debug log,
- * as the config page has no place for it yet. Not for use in a home. */
+ * Not for use in a home yet. Nothing is kept over a restart, as the storage
+ * for it is still to come, and the setup code goes to the debug log, as the
+ * config page has no place for it yet. */
 #include "local_protocol.h"
 #include "matter_lwip.h"
 #include "matter_port.h"

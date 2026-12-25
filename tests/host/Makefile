@@ -620,18 +620,20 @@ $(HK_SEND_TESTS): $(OUT)/test_hk_send_%: test_hk_send.c test_hk_accessories.c te
 	    $(addprefix $(HK_ADK)/,$(HK_MODEL_ADK) $(HK_PAL_BASE)) -o $@
 
 # The Matter stack (matter/, docs/matter.md), against public test data and a
-# small app in the test, over the firmware's mbedTLS and its options. For real
+# small app in the test, over the firmware's mbedTLS and its options and a
+# made-up home in the framework's tables (matter/home.h). For real
 # controllers: matter/build.sh, and matter/measure.sh for stack and heap.
 MATTER_MBEDTLS := $(sort $(TLS_MBEDTLS) ccm hkdf pkcs5)
 MATTER_CFLAGS  := -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DMATTER=1 \
-                  -I. -I$(SRC) -I$(ROOT)/matter -I$(ROOT)/matter/include -I$(MBEDTLS)/include \
+                  -DBRIDGE_COORDINATOR=1 $(FW_INC) -I$(FW) -I. -I$(SRC) -I$(ROOT)/matter -I$(ROOT)/matter/include -I$(MBEDTLS)/include \
                   -DMBEDTLS_CONFIG_FILE='"tado_mbedtls_config.h"'
 $(OUT)/matter:
 	mkdir -p $@
 $(OUT)/matter/%.o: $(MBEDTLS)/library/%.c $(SRC)/tado_mbedtls_config.h | $(OUT)/matter
 	$(CC) $(MATTER_CFLAGS) -c $< -o $@
-$(OUT)/test_matter: test_matter.c test.h matter/vectors.h $(wildcard $(ROOT)/matter/*.[ch] $(ROOT)/matter/include/*.h) $(addprefix $(OUT)/matter/,$(addsuffix .o,$(filter-out ssl% x509%,$(MATTER_MBEDTLS)))) | $(OUT)
-	$(CC) $(MATTER_CFLAGS) -Wall -Wextra -Werror -Wundef -Wshadow $< $(wildcard $(ROOT)/matter/*.c) \
+MATTER_HOME := matter/home.c $(MODEL_SRCS)
+$(OUT)/test_matter: test_matter.c test.h matter/vectors.h matter/home.h $(MATTER_HOME) $(FRAMEWORK_HDRS) $(wildcard $(ROOT)/matter/*.[ch] $(ROOT)/matter/include/*.h) $(addprefix $(OUT)/matter/,$(addsuffix .o,$(filter-out ssl% x509%,$(MATTER_MBEDTLS)))) | $(OUT)
+	$(CC) $(MATTER_CFLAGS) -Wall -Wextra -Werror -Wundef -Wshadow $< $(MATTER_HOME) $(wildcard $(ROOT)/matter/*.c) \
 	    $(addprefix $(OUT)/matter/,$(addsuffix .o,$(filter-out ssl% x509%,$(MATTER_MBEDTLS)))) -o $@
 
 # HomeKit's streams over the same lwIP; memory for two connections, one stream.

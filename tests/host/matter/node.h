@@ -23,6 +23,9 @@ uint32_t node_next(uint32_t now);
 void        node_pair(uint32_t now);
 extern char node_code[], node_qr[];
 
+/* In a record, the length of a line for the home (home.h) in place of a frame. */
+#define NODE_LINE 0x8000u
+
 /* What mbedTLS took of the heap at most, since the last call. */
 size_t node_heap_peak(void);
 

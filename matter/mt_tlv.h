@@ -59,6 +59,7 @@ void mt_put_bool(struct mt_writer *w, int tag, bool v);
 void mt_put_null(struct mt_writer *w, int tag);
 void mt_put_bytes(struct mt_writer *w, int tag, const void *p, size_t n);
 void mt_put_string(struct mt_writer *w, int tag, const char *s);
+void mt_put_text(struct mt_writer *w, int tag, const char *s, size_t n);
 /* Room for n bytes, to be filled in by the caller; NULL if full. */
 uint8_t *mt_put_room(struct mt_writer *w, int tag, size_t n);
 void     mt_put_start(struct mt_writer *w, int tag, enum mt_tlv_type type);

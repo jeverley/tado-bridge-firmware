@@ -1,4 +1,5 @@
 #include "node.h"
+#include "home.h"
 
 #include "matter_lwip.h"
 #include "matter_port.h"
@@ -168,6 +169,7 @@ void node_init(uint32_t now, uint64_t seed) {
     netif_create_ip6_linklocal_address(&eth, 1);
     netif_set_ip6_autoconfig_enabled(&eth, 1);
     netif_set_link_up(&eth);
+    home_reset();
     matter_init(now);
     if (!matter_lwip_init(&eth)) {
         node_log("no room for the ports", 0);

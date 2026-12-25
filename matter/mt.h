@@ -2,8 +2,8 @@
 #define MT_H
 
 /* What the parts of the Matter stack share. The tables have the size that all
- * features need (docs/matter.md, "Budget"), also where step M1 fills in one
- * line of them. */
+ * features need (docs/matter.md, "Budget"), also where few lines are filled in
+ * yet. */
 
 #include "matter_port.h"
 #include "mt_cert.h"
@@ -55,6 +55,7 @@ struct mt_exch {
     uint16_t id;
     uint8_t  session; /* MT_NO_SESSION: not encrypted, one that pairs or connects */
     bool     used, ack_due, closing;
+    bool     ours; /* the bridge began it, to report a change */
     uint8_t  read; /* its place in mt_reads[], or MT_NO_READ */
 };
 #define MT_NO_SESSION 0xFFu
@@ -112,6 +113,8 @@ void               mt_msg_cancel(struct mt_tx *t);
 void               mt_msg_ack(struct mt_exch *e); /* now, if one is due */
 bool               mt_msg_is_waiting(const struct mt_exch *e);
 void               mt_exch_free(struct mt_exch *e);
+struct mt_exch    *mt_exch_begin(uint8_t session); /* one of ours; NULL: no room */
+bool               mt_exch_ours_is_open(void);
 bool               mt_status_report(struct mt_exch *e, uint16_t code);
 struct mt_session *mt_session_new(void);
 void               mt_session_keys(struct mt_session *s, const uint8_t keys[3 * MT_KEY]);
@@ -221,6 +224,53 @@ struct mt_failsafe {
 extern struct mt_failsafe mt_failsafe;
 void                      mt_failsafe_undo(void);
 
+/* --- What there is to read --------------------------------------------------- */
+/* A spot is a line of the tables below: 0 the bridge itself, 1 the aggregator,
+ * which holds the rest, then a line for each room, each device and the hot
+ * water. A room's line is its slot in the framework. An app knows a spot by
+ * its endpoint, a number that is never given to another room or device. */
+#define MT_ROOMS   16u /* BRIDGE_ZONES_MAX and BRIDGE_DEVICES_MAX of bridge.h */
+#define MT_DEVICES 64u
+#define MT_PLACES  (MT_ROOMS + MT_DEVICES + 1u)
+#define MT_SPOTS   (2u + MT_PLACES)
+#define MT_NO_SPOT 0xFFu
+struct mt_place {
+    uint16_t endpoint; /* 0: free */
+    uint16_t who;      /* whom it was given to, and MT_SHOWN while an app may see it */
+};
+#define MT_SHOWN 0x8000u
+extern struct mt_place mt_places[MT_PLACES];
+extern uint16_t        mt_next_endpoint;
+
+/* mt_room.c */
+uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
+uint8_t                  mt_spot_of(uint16_t endpoint); /* or MT_NO_SPOT */
+const struct mt_cluster *mt_clusters_at(unsigned spot, unsigned *n);
+void                     mt_rooms_poll(void); /* takes what changed from the framework */
+
+/* What can change at a spot. Attributes that change together share a number,
+ * and MT_C_NEW is all of them. The numbers of the bridge itself come first. */
+enum { MT_C_RULES = 1, MT_C_APPS, MT_C_PARTS, MT_C_GENERAL, MT_C_NETWORK };
+enum {
+    MT_C_NAME = 1,
+    MT_C_TEMP,
+    MT_C_HUMIDITY,
+    MT_C_TARGET,
+    MT_C_MODE,
+    MT_C_HEATING,
+    MT_C_PLAN,
+    MT_C_NEW
+};
+#define MT_IS_NEW 0x80u /* the last one's bit */
+
+/* mt_sub.c. Every change has a number. Each spot keeps its last one's, and what
+ * changed there since the subscription that is furthest behind was told. */
+extern uint32_t mt_change;
+extern uint32_t mt_changes[MT_SPOTS];
+extern uint8_t  mt_changed[MT_SPOTS];
+void            mt_touch(unsigned spot, unsigned what);
+uint32_t        mt_version(unsigned spot); /* of its data, as an app sees it */
+
 /* --- Reading, writing and commands ----------------------------------------- */
 struct mt_path {
     uint32_t cluster, attribute; /* MT_ANY: all */
@@ -229,13 +279,37 @@ struct mt_path {
 #define MT_ANY    0xFFFFFFFFu
 #define MT_ANY_EP 0xFFFFu
 
-/* Where a long answer has got to. */
+/* What an app wants to be told of. */
+#define MT_SUB_PATHS 3u /* the standard's least for each */
+struct mt_sub {
+    struct mt_path paths[MT_SUB_PATHS];
+    uint32_t       id;
+    uint32_t       told;        /* the number of the last change it knows */
+    uint32_t       told_at;     /* when the last report began */
+    uint16_t       least, most; /* seconds between two reports */
+    uint8_t        session, n;
+    bool           used, live; /* live: it has its first report */
+    bool           own_only;
+};
+#define MT_NO_SUB 0xFFu
+extern struct mt_sub mt_subs[MT_SUBS];
+uint8_t              mt_sub_new(uint8_t session, bool keep); /* or MT_NO_SUB */
+void                 mt_sub_drop(uint8_t sub);
+void                 mt_subs_end(uint8_t session);
+bool                 mt_session_has_sub(uint8_t session);
+bool                 mt_sub_poll(void); /* begins a report that is due */
+uint32_t             mt_sub_next(void);
+
+/* Where a long answer or a report has got to. */
 struct mt_read {
     struct mt_exch *exch; /* NULL: free */
     struct mt_path  paths[MT_PATHS];
-    uint8_t         n, path, endpoint, cluster, attribute;
+    uint8_t         n, path, spot, cluster, attribute;
     uint16_t        item; /* of a list, + 1; 0: has not begun */
     bool            own_only, done, ready;
+    uint8_t         sub;   /* whose report it is, or MT_NO_SUB */
+    bool            first; /* its first one, which has everything */
+    uint32_t        upto;  /* the last change when it began */
 };
 extern struct mt_read mt_reads[MT_READS];
 
@@ -249,9 +323,13 @@ enum mt_status {
     MT_S_INVALID_COMMAND = 0x85,
     MT_S_NO_ATTRIBUTE    = 0x86,
     MT_S_CONSTRAINT      = 0x87,
+    MT_S_NO_WRITE        = 0x88,
     MT_S_EXHAUSTED       = 0x89,
+    MT_S_WRONG_TYPE      = 0x8D,
+    MT_S_VERSION         = 0x92,
     MT_S_BUSY            = 0x9C,
     MT_S_NO_CLUSTER      = 0xC3,
+    MT_S_PATHS           = 0xC8,
     MT_S_NEED_FAILSAFE   = 0xCA,
     MT_S_AGAIN           = 0x100, /* not an answer: call again */
     MT_S_END             = 0x101  /* the list has no such item */
@@ -260,11 +338,15 @@ enum mt_status {
 bool mt_im_message(void);
 bool mt_im_poll(void);        /* long answers; true if it did something */
 bool mt_im_is_building(void); /* one waits for storage: nothing else is to run */
+/* Whether there is anything that the subscription has not been told. */
+bool mt_im_has_news(const struct mt_sub *s);
+bool mt_im_report_begin(uint8_t sub);
+void mt_read_end(struct mt_read *k); /* it is not finished: its subscription ends too */
 
 /* What the clusters are given to answer with. */
 struct mt_ask {
     const struct mt_session *session;
-    uint16_t                 endpoint;
+    uint8_t                  spot;
     struct mt_writer        *w;
     bool                     own_only;
 };
@@ -274,24 +356,42 @@ struct mt_command {
     struct mt_reader fields;
     uint32_t         answer; /* the command that answers, or MT_ANY for a status alone */
 };
+/* A field of it, by its tag. */
+bool mt_field(const struct mt_command *c, int tag, struct mt_reader *r);
+
 struct mt_cluster {
     uint32_t        id;
     uint32_t        features;
     uint16_t        revision;
-    const uint16_t *attributes; /* MT_IS_LIST: one that is sent item by item */
+    uint8_t         needs;      /* to send it a command */
+    const uint16_t *attributes; /* as below */
     const uint8_t  *commands, *answers;
     uint8_t         n_attributes, n_commands, n_answers;
     enum mt_status (*read)(const struct mt_ask *a, uint16_t attribute, int tag, unsigned item);
     enum mt_status (*invoke)(struct mt_command *c, uint8_t command);
+    enum mt_status (*write)(const struct mt_ask *a, uint16_t attribute, const struct mt_reader *v);
 };
-#define MT_IS_LIST   0x4000u
-#define MT_IS_ADMIN  0x2000u /* read by administrators alone */
-#define MT_ID(a)     ((uint16_t)((a) & 0x1FFFu))
-#define MT_ENDPOINTS 2u
-/* mt_root.c: the clusters of endpoint 0 and 1. */
-extern const struct mt_cluster *const mt_clusters[MT_ENDPOINTS];
-extern const uint8_t                  mt_clusters_n[MT_ENDPOINTS];
-extern uint32_t                       mt_version; /* of all data, for now */
+/* An attribute is its number and what else there is to know of it: whether it
+ * is a list, sent item by item, whether administrators alone read it, who may
+ * write it, and by which number above it changes. */
+#define MT_IS_LIST       0x0100u
+#define MT_IS_ADMIN      0x0200u
+#define MT_WRITE(who)    ((uint16_t)(((who) - MT_PROXY_VIEW) << 10)) /* MT_OPERATE and up */
+#define MT_TELLS(what)   ((uint16_t)((what) << 12))
+#define MT_ID(a)         ((uint16_t)((a) & 0xFFu))
+#define MT_WRITTEN_BY(a) ((a) >> 10 & 3u)  /* 0: nobody */
+#define MT_TOLD_BY(a)    ((a) >> 12 & 15u) /* 0: it never changes */
+
+/* mt_root.c: the clusters of the bridge itself and of the aggregator. */
+extern const struct mt_cluster mt_root[], mt_aggregator[];
+extern const uint8_t           mt_root_n, mt_aggregator_n;
+enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
+/* A text that is the same each time and only this bridge's, for a spot's endpoint. */
+void mt_unique(char text[17], uint16_t endpoint);
+
+#define MT_N(a) ((uint8_t)(sizeof(a) / sizeof(a)[0]))
+#define MT_ONLY_READ(id, rev, feat, a, rd) \
+    {id, feat, rev, 0, a, NULL, NULL, MT_N(a), 0, 0, rd, NULL, NULL}
 
 /* mt_attest.c: what proves to an app what the bridge is. */
 extern const uint8_t  mt_dac[], mt_pai[], mt_cd[], mt_dac_key[MT_PRIV];

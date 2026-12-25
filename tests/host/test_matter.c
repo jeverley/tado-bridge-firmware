@@ -1,7 +1,10 @@
 /* The Matter stack (matter/): its cryptography and certificates against the
  * public test data of the Matter SDK, and all of it against a small app that
- * pairs, connects, reads and sends nonsense. That real controllers pair with
+ * pairs, connects, reads, sets rooms, is told of changes and sends nonsense.
+ * The rooms are in the framework's own tables (matter/home.h). That real controllers pair with
  * it is checked by hand, with matter/tap.c. */
+#include "bridge.h"
+#include "matter/home.h"
 #include "matter/vectors.h"
 #include "mt.h"
 #include "test.h"
@@ -90,14 +93,15 @@ static struct {
 } sent, told;         /* told: over mDNS */
 static unsigned lose; /* one of so many datagrams is lost */
 static unsigned sent_count;
+static bool     is_news(const uint8_t *p, size_t n); /* a report that the bridge began */
 void matter_port_send(const struct matter_addr *to, bool mdns, const void *data, size_t n) {
     CHECK(n <= MATTER_MTU);
     if (mdns) {
         CHECK(to->port != 0u);
         memcpy(told.p, data, n);
         told.n = n;
-    } else if (n != (*(const uint8_t *)data == 0u ? 34u : 26u)
-               && (lose == 0u || dice(lose) != 0u)) {
+    } else if (n != (*(const uint8_t *)data == 0u ? 34u : 26u) && (lose == 0u || dice(lose) != 0u)
+               && !is_news(data, n)) {
         /* An acknowledgement alone has 34 bytes, or 26 without encryption. */
         memcpy(sent.p, data, n);
         sent.n = n;
@@ -130,6 +134,37 @@ static uint64_t get_le(const uint8_t *p, unsigned n) {
         v = v << 8 | p[n];
     }
     return v;
+}
+
+/* The last message of a conversation that the bridge began. */
+static struct {
+    uint8_t  p[MATTER_MTU];
+    size_t   n; /* 0: none since it was looked at */
+    uint8_t  op;
+    uint16_t exch;
+    uint32_t ctr;
+    unsigned count;
+} news;
+static bool is_news(const uint8_t *data, size_t n) {
+    uint8_t m[MATTER_MTU], no[13] = {0};
+    if (data[0] != 0u || get_le(data + 1, 2) == 0u || app.node == 0u) {
+        return false;
+    }
+    memcpy(m, data, n);
+    memcpy(no + 1, m + 4, 4);
+    put_le(no + 5, app.peer, 8);
+    if (!mt_unseal(app.from, no, m, 8, m + 8, n - 8u - MT_TAG) || (m[8] & 1u) == 0u) {
+        return false;
+    }
+    CHECK((m[8] & 4u) != 0u); /* it wants to be acknowledged */
+    size_t head = 8u + 6u + ((m[8] & 2u) != 0u ? 4u : 0u);
+    news.n      = n - MT_TAG - head;
+    news.op     = m[9];
+    news.exch   = (uint16_t)get_le(m + 10, 2);
+    news.ctr    = (uint32_t)get_le(m + 4, 4);
+    news.count++;
+    memcpy(news.p, m + head, news.n);
+    return true;
 }
 
 /* Lets the bridge work until it waits. */
@@ -370,8 +405,8 @@ struct answer {
     unsigned         status;
     struct mt_reader fields;
 };
-static struct answer
-command(uint32_t cluster, uint32_t id, const uint8_t *fields, size_t fields_n) {
+static struct answer command_at(
+    uint16_t endpoint, uint32_t cluster, uint32_t id, const uint8_t *fields, size_t fields_n) {
     uint8_t          m[1100];
     struct mt_writer w;
     struct answer    a = {.command = 0xFFFF, .status = 0xFFFF};
@@ -382,7 +417,7 @@ command(uint32_t cluster, uint32_t id, const uint8_t *fields, size_t fields_n) {
     mt_put_start(&w, 2, MT_ARRAY);
     mt_put_start(&w, MT_ANON, MT_STRUCT);
     mt_put_start(&w, 0, MT_LIST);
-    mt_put_uint(&w, 0, 0);
+    mt_put_uint(&w, 0, endpoint);
     mt_put_uint(&w, 1, cluster);
     mt_put_uint(&w, 2, id);
     mt_put_end(&w);
@@ -424,6 +459,11 @@ command(uint32_t cluster, uint32_t id, const uint8_t *fields, size_t fields_n) {
     }
     thanks(true);
     return a;
+}
+
+static struct answer
+command(uint32_t cluster, uint32_t id, const uint8_t *fields, size_t fields_n) {
+    return command_at(0, cluster, id, fields, fields_n);
 }
 
 /* The first field of the answer, the way most commands say how it went. */
@@ -684,27 +724,133 @@ static bool connect(bool right) {
     return p != NULL;
 }
 
-/* Reads, and counts the attributes and what was refused. */
+/* What the bridge said, the newest of each attribute. */
+static struct fact {
+    uint16_t         endpoint;
+    uint32_t         cluster, attribute;
+    enum mt_tlv_type type;
+    uint64_t         value; /* or a list's last item */
+    unsigned         items; /* of a list */
+    uint64_t         set;   /* of a list of numbers, a bit for each up to 63 */
+    char             text[70];
+} facts[1200];
+static unsigned facts_n;
 static unsigned refused, chunks;
 static uint64_t last_value;
+
+static struct fact *fact(uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
+    for (unsigned i = 0; i < facts_n; i++) {
+        if (facts[i].endpoint == endpoint && facts[i].cluster == cluster
+            && facts[i].attribute == attribute) {
+            return &facts[i];
+        }
+    }
+    return NULL;
+}
+
+/* A path: one item of a list, if it ends with a null. */
+static bool path_of(const struct mt_reader *at, struct fact *f) {
+    struct mt_reader r;
+    bool             item = false;
+    CHECK(mt_enter(at, &r));
+    while (mt_next(&r)) {
+        f->endpoint  = r.tag == 2 ? (uint16_t)r.value : f->endpoint;
+        f->cluster   = r.tag == 3 ? (uint32_t)r.value : f->cluster;
+        f->attribute = r.tag == 4 ? (uint32_t)r.value : f->attribute;
+        item |= r.tag == 5 && r.type == MT_NULL;
+    }
+    return item;
+}
+
+static void item_add(struct fact *f, const struct mt_reader *v) {
+    f->items++;
+    f->value = v->value;
+    f->set |= v->type == MT_UINT && v->value < 64u ? (uint64_t)1 << v->value : 0u;
+}
+
+/* Takes one message in: how many attributes, and what else it says. */
+static unsigned collect(const uint8_t *p, size_t n, bool *more, uint32_t *id, bool *quiet) {
+    struct mt_reader r, list, one, in, x;
+    unsigned         count = 0;
+    *more = *quiet = false;
+    CHECK(mt_open(&r, p, n, MT_STRUCT));
+    while (mt_next(&r)) {
+        if (r.tag == 0) {
+            *id = (uint32_t)r.value;
+        } else if (r.tag == 1 && mt_enter(&r, &list)) {
+            while (mt_next(&list)) {
+                CHECK(mt_enter(&list, &one) && mt_next(&one) && mt_enter(&one, &in));
+                count += one.tag == 1;
+                refused += one.tag == 0;
+                struct fact now_is = {0}, *f = NULL;
+                bool        item = false;
+                while (one.tag == 1 && mt_next(&in)) {
+                    if (in.tag == 1) {
+                        item = path_of(&in, &now_is);
+                        f    = fact(now_is.endpoint, now_is.cluster, now_is.attribute);
+                        if (f == NULL) {
+                            CHECK(facts_n < sizeof facts / sizeof facts[0]);
+                            f  = &facts[facts_n++];
+                            *f = now_is;
+                        }
+                    } else if (in.tag == 2 && f != NULL) {
+                        last_value = in.value;
+                        if (item) {
+                            item_add(f, &in);
+                            continue;
+                        }
+                        *f       = now_is;
+                        f->type  = in.type;
+                        f->value = in.value;
+                        if ((in.type == MT_STRING || in.type == MT_BYTES)
+                            && in.len < sizeof f->text) {
+                            memcpy(f->text, in.data, in.len);
+                        } else if (in.type == MT_ARRAY && mt_enter(&in, &x)) {
+                            while (mt_next(&x)) {
+                                item_add(f, &x);
+                            }
+                        }
+                    }
+                }
+            }
+            CHECK(!list.bad);
+        } else if (r.tag == 3) {
+            *more = r.value != 0u;
+        } else if (r.tag == 4) {
+            *quiet = r.value != 0u;
+        }
+    }
+    CHECK(!r.bad);
+    return count;
+}
+
+static void
+put_path(struct mt_writer *w, int tag, uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
+    mt_put_start(w, tag, MT_LIST);
+    if (endpoint != MT_ANY_EP) {
+        mt_put_uint(w, 2, endpoint);
+    }
+    if (cluster != MT_ANY) {
+        mt_put_uint(w, 3, cluster);
+    }
+    if (attribute != MT_ANY) {
+        mt_put_uint(w, 4, attribute);
+    }
+    mt_put_end(w);
+}
+
+static const uint8_t all_right[] = {0x15, 0x24, 0x00, 0x00, 0x24, 0xff, 0x0c, 0x18};
+
+/* Reads, and counts the attributes and what was refused. */
 static unsigned read_all(uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
     uint8_t          m[80];
     struct mt_writer w;
     unsigned         n = 0;
+    uint32_t         id;
     mt_writer_init(&w, m, sizeof m);
     mt_put_start(&w, MT_ANON, MT_STRUCT);
     mt_put_start(&w, 0, MT_ARRAY);
-    mt_put_start(&w, MT_ANON, MT_LIST);
-    if (endpoint != MT_ANY_EP) {
-        mt_put_uint(&w, 2, endpoint);
-    }
-    if (cluster != MT_ANY) {
-        mt_put_uint(&w, 3, cluster);
-    }
-    if (attribute != MT_ANY) {
-        mt_put_uint(&w, 4, attribute);
-    }
-    mt_put_end(&w);
+    put_path(&w, MT_ANON, endpoint, cluster, attribute);
     mt_put_end(&w);
     mt_put_bool(&w, 3, false);
     mt_put_uint(&w, 255, 12);
@@ -713,36 +859,185 @@ static unsigned read_all(uint16_t endpoint, uint32_t cluster, uint32_t attribute
     const uint8_t *p = say(true, true, 1, 2, m, w.n, &op);
     refused = chunks = 0;
     for (;;) {
-        struct mt_reader r, list, one, in;
-        bool             more = false;
-        if (p == NULL || op != 5u || !mt_open(&r, p, message_n, MT_STRUCT)) {
+        bool more, quiet;
+        if (p == NULL || op != 5u) {
             return 0;
         }
         chunks++;
-        while (mt_next(&r)) {
-            if (r.tag == 1 && mt_enter(&r, &list)) {
-                while (mt_next(&list)) {
-                    CHECK(mt_enter(&list, &one) && mt_next(&one) && mt_enter(&one, &in));
-                    n += one.tag == 1;
-                    refused += one.tag == 0;
-                    while (one.tag == 1 && mt_next(&in)) {
-                        last_value = in.tag == 2 ? in.value : last_value;
-                    }
-                }
-                CHECK(!list.bad);
-            } else if (r.tag == 3) {
-                more = r.value != 0u;
-            }
-        }
-        CHECK(!r.bad);
+        n += collect(p, message_n, &more, &id, &quiet);
+        CHECK(quiet == !more);
         if (!more) {
             break;
         }
-        const uint8_t ok[] = {0x15, 0x24, 0x00, 0x00, 0x24, 0xff, 0x0c, 0x18};
-        p                  = say(true, false, 1, 1, ok, sizeof ok, &op);
+        p = say(true, false, 1, 1, all_right, sizeof all_right, &op);
     }
     thanks(true);
     return n;
+}
+
+/* Asks to be told, at least every `most` seconds. The subscription's number, or
+ * 0 with the status in last_value. */
+static unsigned first_count; /* attributes in its first report */
+static uint32_t subscribe_to(bool     keep,
+                             uint16_t least,
+                             uint16_t most,
+                             unsigned paths,
+                             uint16_t endpoint,
+                             uint32_t cluster,
+                             uint32_t attribute) {
+    uint8_t          m[200];
+    struct mt_writer w;
+    struct mt_reader r;
+    uint32_t         id   = 0;
+    bool             more = true, quiet;
+    size_t           op;
+    mt_writer_init(&w, m, sizeof m);
+    mt_put_start(&w, MT_ANON, MT_STRUCT);
+    mt_put_bool(&w, 0, keep);
+    mt_put_uint(&w, 1, least);
+    mt_put_uint(&w, 2, most);
+    mt_put_start(&w, 3, MT_ARRAY);
+    for (unsigned i = 0; i < paths; i++) {
+        put_path(&w, MT_ANON, endpoint, cluster, attribute);
+    }
+    mt_put_end(&w);
+    mt_put_bool(&w, 7, false);
+    mt_put_uint(&w, 255, 12);
+    mt_put_end(&w);
+    CHECK(!w.full);
+    const uint8_t *p = say(true, true, 1, 3, m, w.n, &op);
+    refused = chunks = first_count = 0;
+    while (p != NULL && op == 5u) {
+        chunks++;
+        first_count += collect(p, message_n, &more, &id, &quiet);
+        CHECK(!quiet);
+        p = say(true, false, 1, 1, all_right, sizeof all_right, &op);
+    }
+    if (p == NULL || !mt_open(&r, p, message_n, MT_STRUCT) || !mt_next(&r)) {
+        return 0;
+    }
+    last_value = r.value;
+    if (op == 4u) {
+        CHECK(!more && r.value == id && mt_next(&r) && r.tag == 2 && r.value == most);
+    } else {
+        id = 0;
+    }
+    thanks(true);
+    return id;
+}
+static uint32_t subscribe(uint16_t most) {
+    return subscribe_to(false, 0, most, 1, MT_ANY_EP, MT_ANY, MT_ANY);
+}
+
+/* The app's message in a conversation that the bridge began. */
+static void answer_news(uint8_t op, const uint8_t *p, size_t n) {
+    uint8_t m[100], no[13] = {0};
+    memset(m, 0, 8);
+    put_le(m + 1, app.peer_session, 2);
+    put_le(m + 4, app.ctr, 4);
+    m[8] = op == MT_OP_ACK ? 2 : 6;
+    m[9] = op;
+    put_le(m + 10, news.exch, 2);
+    put_le(m + 12, op == MT_OP_ACK ? 0 : 1, 2);
+    put_le(m + 14, news.ctr, 4);
+    memcpy(m + 18, p, n);
+    put_le(no + 1, app.ctr++, 4);
+    put_le(no + 5, app.node, 8);
+    CHECK(mt_seal(app.to, no, m, 8, m + 8, 10u + n));
+    news.n = 0;
+    (void)matter_receive(&us, m, 18u + n + MT_TAG);
+    settle();
+}
+
+/* Waits so long for the bridge to report, and forgets what it said before. The
+ * attributes in the report, or -1 if there was none. */
+static bool     was_quiet;
+static uint32_t news_id;
+static int      hear(uint32_t ms) {
+    int  n = 0;
+    bool more;
+    settle();
+    for (uint32_t t = 0; news.n == 0u && t < ms; t += 100u) {
+        now += 100u;
+        settle();
+    }
+    facts_n = 0;
+    refused = chunks = 0;
+    if (news.n == 0u) {
+        return -1;
+    }
+    do {
+        CHECK_EQ(news.op, 5);
+        n += (int)collect(news.p, news.n, &more, &news_id, &was_quiet);
+        chunks++;
+        CHECK_EQ(refused, 0);
+        if (was_quiet) {
+            answer_news(MT_OP_ACK, all_right, 0);
+        } else {
+            answer_news(1, all_right, sizeof all_right);
+        }
+        CHECK(!more || news.n != 0u);
+    } while (more && news.n != 0u);
+    return n;
+}
+
+/* Writes one value; the status. */
+static unsigned
+write_raw(uint16_t endpoint, uint32_t cluster, uint32_t attribute, const struct mt_writer *v) {
+    uint8_t          m[200];
+    struct mt_writer w;
+    struct mt_reader r, list, one, st;
+    size_t           op;
+    unsigned         s = 0xFFFF;
+    mt_writer_init(&w, m, sizeof m);
+    mt_put_start(&w, MT_ANON, MT_STRUCT);
+    mt_put_bool(&w, 0, false);
+    mt_put_bool(&w, 1, false);
+    mt_put_start(&w, 2, MT_ARRAY);
+    mt_put_start(&w, MT_ANON, MT_STRUCT);
+    put_path(&w, 1, endpoint, cluster, attribute);
+    mt_put_raw(&w, v->p, v->n);
+    mt_put_end(&w);
+    mt_put_end(&w);
+    mt_put_bool(&w, 3, false);
+    mt_put_uint(&w, 255, 12);
+    mt_put_end(&w);
+    CHECK(!w.full);
+    const uint8_t *p = say(true, true, 1, 6, m, w.n, &op);
+    if (p == NULL || !mt_open(&r, p, message_n, MT_STRUCT) || !mt_next(&r)) {
+        return s;
+    }
+    if (op == 1u) {
+        s = 0x1000u + (unsigned)r.value;
+    } else if (op == 7u && mt_enter(&r, &list)) {
+        while (mt_next(&list)) {
+            CHECK(mt_enter(&list, &one) && mt_next(&one) && one.tag == 0 && mt_next(&one)
+                  && mt_enter(&one, &st) && mt_next(&st));
+            s = (unsigned)st.value;
+        }
+        CHECK(!list.bad && mt_next(&r) && r.tag == 255);
+    }
+    thanks(true);
+    return s;
+}
+static uint8_t  value[80];
+static unsigned write_int(uint16_t endpoint, uint32_t cluster, uint32_t attribute, int32_t v) {
+    struct mt_writer w;
+    mt_writer_init(&w, value, sizeof value);
+    mt_put_int(&w, 2, v);
+    return write_raw(endpoint, cluster, attribute, &w);
+}
+static unsigned write_uint(uint16_t endpoint, uint32_t cluster, uint32_t attribute, uint32_t v) {
+    struct mt_writer w;
+    mt_writer_init(&w, value, sizeof value);
+    mt_put_uint(&w, 2, v);
+    return write_raw(endpoint, cluster, attribute, &w);
+}
+static unsigned write_name(uint16_t endpoint, const char *v) {
+    struct mt_writer w;
+    mt_writer_init(&w, value, sizeof value);
+    mt_put_string(&w, 2, v);
+    return write_raw(endpoint, 0x39, 5, &w);
 }
 
 static void window_open(void) {
@@ -989,6 +1284,482 @@ static void test_lossy(void) {
     busy = 0;
 }
 
+/* --- The rooms ------------------------------------------------------------- */
+#define THERMOSTAT 0x201u
+#define ABOUT      0x39u
+#define TARGET     0x12u
+#define MODE       0x1Cu
+#define PRESET     0x4Eu
+
+static const struct bridge_zone *zone(uint8_t n) {
+    static const struct bridge_zone none;
+    const struct bridge_zone       *z = bridge_zone_get(n);
+    CHECK(z != NULL);
+    return z != NULL ? z : &none;
+}
+
+/* An endpoint's value in the last report. */
+static long is_now(uint16_t endpoint, uint32_t cluster, uint32_t attribute) {
+    const struct fact *f = fact(endpoint, cluster, attribute);
+    return f == NULL ? -9999 : f->type == MT_NULL ? -1 : (long)(int64_t)f->value;
+}
+static uint64_t parts(uint16_t endpoint) {
+    const struct fact *f = fact(endpoint, 0x1D, 3);
+    return f != NULL ? f->set : 0u;
+}
+
+static void test_rooms(void) {
+    CHECK(home_do("room 1 Lounge") && home_do("temp 1 1950") && home_do("humidity 1 4510")
+          && home_do("plan 1 1800"));
+    CHECK(home_do("room 2 Kitchen"));
+    settle();
+    CHECK(connect(true));
+    facts_n = 0;
+    CHECK(read_all(MT_ANY_EP, MT_ANY, MT_ANY) > 150u);
+    CHECK_EQ(parts(0), 1u << 1 | 1u << 2 | 1u << 3);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
+    CHECK_EQ(fact(2, 0x1D, 0)->items, 3);
+    CHECK_EQ(fact(2, 0x1D, 1)->items, 5);
+    CHECK_EQ(is_now(2, 0x1D, 3), 0);
+    CHECK(strcmp(fact(2, ABOUT, 5)->text, "Lounge") == 0);
+    CHECK(strcmp(fact(2, ABOUT, 0x12)->text, fact(3, ABOUT, 0x12)->text) != 0);
+    CHECK_EQ(is_now(2, THERMOSTAT, 0), 1950);
+    CHECK_EQ(is_now(2, 0x405, 0), 4510);
+    CHECK_EQ(is_now(2, THERMOSTAT, TARGET), 1800);
+    CHECK_EQ(is_now(2, THERMOSTAT, 3), 500);
+    CHECK_EQ(is_now(2, THERMOSTAT, 4), 2500);
+    CHECK_EQ(is_now(2, THERMOSTAT, MODE), 4);
+    CHECK_EQ(is_now(2, THERMOSTAT, 0x29), 0);
+    CHECK_EQ(is_now(2, THERMOSTAT, 0xFFFC), 0x101);
+    CHECK(strcmp(fact(2, THERMOSTAT, PRESET)->text, "schedule") == 0);
+    CHECK_EQ(fact(2, THERMOSTAT, 0x50)->items, 1);
+    /* No device has measured anything in the other, and it has no schedule. */
+    CHECK_EQ(is_now(3, THERMOSTAT, 0), -1);
+    CHECK_EQ(is_now(3, 0x405, 0), -1);
+    CHECK_EQ(is_now(3, THERMOSTAT, PRESET), -1);
+    CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 0);
+    /* 40 bytes are the framework's most, 32 an app's: cut between two letters. */
+    CHECK(home_do("room 2 Bedroom of the two children a\xc3\xa9\xc3\xa9"));
+    CHECK_EQ(read_all(3, ABOUT, 5), 1);
+    CHECK(strcmp(fact(3, ABOUT, 5)->text, "Bedroom of the two children a\xc3\xa9") == 0);
+    CHECK_EQ(write_name(3, "Bedroom of the two children a\xc3\xa9"), 0);
+    CHECK_EQ(strlen(zone(2)->name), 33);
+    /* Out of the range that the bridge takes is never shown. */
+    CHECK(home_do("target 2 0"));
+    CHECK_EQ(read_all(3, THERMOSTAT, TARGET), 1);
+    CHECK_EQ(last_value, 500);
+    CHECK(home_do("target 2 2000"));
+}
+
+static unsigned preset(uint16_t endpoint, const char *which) {
+    uint8_t          m[40];
+    struct mt_writer w;
+    mt_writer_init(&w, m, sizeof m);
+    if (which == NULL) {
+        mt_put_null(&w, 0);
+    } else {
+        mt_put_bytes(&w, 0, which, strlen(which));
+    }
+    return command_at(endpoint, THERMOSTAT, 6, m, w.n).status;
+}
+static unsigned warmer(uint16_t endpoint, unsigned mode, int tenths) {
+    uint8_t          m[40];
+    struct mt_writer w;
+    mt_writer_init(&w, m, sizeof m);
+    mt_put_uint(&w, 0, mode);
+    mt_put_int(&w, 1, tenths);
+    return command_at(endpoint, THERMOSTAT, 0, m, w.n).status;
+}
+
+/* What an app sets reaches the framework, and what the framework refuses the
+ * app hears of. Room 1 is endpoint 2 and follows its schedule at 18. */
+static void test_setting(void) {
+    unsigned n = home_sent;
+    /* What it already is does not end the schedule. */
+    CHECK_EQ(write_uint(2, THERMOSTAT, MODE, 4), 0);
+    CHECK(home_sent == n && zone(1)->follows);
+    CHECK_EQ(preset(2, "schedule"), 0);
+    CHECK_EQ(home_sent, n);
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2150), 0);
+    CHECK(home_sent == n + 1u && zone(1)->target_c100 == 2150 && !zone(1)->follows);
+    CHECK_EQ(read_all(2, THERMOSTAT, PRESET), 1);
+    CHECK_EQ(is_now(2, THERMOSTAT, PRESET), -1);
+    CHECK_EQ(preset(2, NULL), 0);
+    CHECK_EQ(home_sent, n + 1u);
+    CHECK_EQ(preset(2, "schedule"), 0);
+    CHECK(zone(1)->target_c100 == 1800 && zone(1)->follows);
+    /* The same target by hand is a change: it stays when the schedule's goes on. */
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 1800), 0);
+    CHECK(!zone(1)->follows);
+    CHECK_EQ(preset(2, "schedule"), 0);
+    CHECK_EQ(preset(2, NULL), 0);
+    CHECK(!zone(1)->follows && zone(1)->target_c100 == 1800);
+    CHECK_EQ(write_uint(2, THERMOSTAT, MODE, 0), 0);
+    CHECK(!zone(1)->heat);
+    CHECK_EQ(write_uint(2, THERMOSTAT, MODE, 4), 0);
+    CHECK(zone(1)->heat);
+    CHECK_EQ(warmer(2, 0, 5), 0);
+    CHECK_EQ(zone(1)->target_c100, 1850);
+    CHECK_EQ(warmer(2, 2, 127), 0);
+    CHECK_EQ(zone(1)->target_c100, 2500);
+    CHECK_EQ(warmer(2, 0, -128), 0);
+    CHECK_EQ(warmer(2, 0, -128), 0);
+    CHECK_EQ(zone(1)->target_c100, 500);
+    CHECK_EQ(write_name(2, "Living room"), 0);
+    CHECK(strcmp(zone(1)->name, "Living room") == 0);
+    /* What cannot be. */
+    n = home_sent;
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 499), MT_S_CONSTRAINT);
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2501), MT_S_CONSTRAINT);
+    CHECK_EQ(write_uint(2, THERMOSTAT, TARGET, 2000), MT_S_WRONG_TYPE);
+    CHECK_EQ(write_uint(2, THERMOSTAT, MODE, 3), MT_S_CONSTRAINT); /* to cool */
+    CHECK_EQ(write_int(2, THERMOSTAT, 0, 2000), MT_S_NO_WRITE);
+    CHECK_EQ(write_int(2, THERMOSTAT, 0xFFFC, 1), MT_S_NO_WRITE);
+    CHECK_EQ(write_int(2, THERMOSTAT, 0x99, 1), MT_S_NO_ATTRIBUTE);
+    CHECK_EQ(write_int(2, 0x999, 1, 1), MT_S_NO_CLUSTER);
+    CHECK_EQ(write_int(60, THERMOSTAT, TARGET, 2000), MT_S_NO_ENDPOINT);
+    CHECK_EQ(write_name(2, ""), MT_S_CONSTRAINT);
+    CHECK_EQ(write_name(2, "123456789012345678901234567890123"), MT_S_CONSTRAINT);
+    CHECK_EQ(warmer(2, 1, 5), MT_S_INVALID_COMMAND);
+    CHECK_EQ(preset(2, "sleep"), MT_S_INVALID_COMMAND);
+    CHECK_EQ(preset(3, "schedule"), MT_S_INVALID_COMMAND); /* it has none */
+    CHECK_EQ(command_at(1, THERMOSTAT, 0, NULL, 0).status, MT_S_NO_CLUSTER);
+    CHECK_EQ(home_sent, n);
+    home_refuse = true;
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2000), MT_S_FAILURE);
+    CHECK_EQ(write_uint(2, THERMOSTAT, MODE, 0), MT_S_FAILURE);
+    CHECK_EQ(preset(2, "schedule"), MT_S_FAILURE);
+    CHECK(zone(1)->target_c100 == 500 && zone(1)->heat);
+    home_refuse = false;
+    /* Everywhere at once: each room that has it. */
+    CHECK_EQ(write_int(MT_ANY_EP, THERMOSTAT, TARGET, 1900), 0);
+    CHECK(zone(1)->target_c100 == 1900 && zone(2)->target_c100 == 1900);
+    /* An app that may only set does not rename, and one that only looks does neither. */
+    struct mt_rule was       = mt_rules[0][0];
+    mt_rules[0][0].privilege = MT_OPERATE;
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2000), 0);
+    CHECK_EQ(write_name(2, "Mine"), MT_S_DENIED);
+    CHECK_EQ(preset(2, "schedule"), 0);
+    mt_rules[0][0].privilege = MT_VIEW;
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2100), MT_S_DENIED);
+    CHECK_EQ(preset(2, NULL), MT_S_DENIED);
+    mt_rules[0][0] = was;
+    CHECK(zone(1)->follows);
+}
+
+/* The app is told of what changes, and of nothing else. */
+static void test_told(void) {
+    uint32_t id = subscribe(60);
+    CHECK(id != 0u && first_count > 150u && chunks > 2u);
+    CHECK_EQ(hear(1000), -1);
+    CHECK(home_do("temp 1 1960"));
+    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(news_id, id);
+    CHECK_EQ(is_now(2, THERMOSTAT, 0), 1960);
+    CHECK(home_do("temp 1 1960")); /* the same */
+    CHECK_EQ(hear(1000), -1);
+    CHECK(home_do("humidity 1 5000"));
+    CHECK(home_do("demand 2 40"));
+    CHECK_EQ(hear(1000), 2);
+    CHECK(is_now(2, 0x405, 0) == 5000 && is_now(3, THERMOSTAT, 0x29) == 1);
+    CHECK(home_do("target 1 2200")); /* at the device: the schedule is left */
+    CHECK_EQ(hear(1000), 3);
+    CHECK(is_now(2, THERMOSTAT, TARGET) == 2200 && is_now(2, THERMOSTAT, PRESET) == -1
+          && is_now(2, THERMOSTAT, MODE) == 4);
+    /* A schedule that comes and goes; it is looked at each second. */
+    CHECK(home_do("plan 2 1700"));
+    CHECK(hear(3000) > 0);
+    if (fact(3, THERMOSTAT, 0x50) == NULL) {
+        CHECK(hear(3000) > 0);
+    }
+    CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 1);
+    CHECK(home_do("plan 2 0"));
+    CHECK(hear(3000) > 0);
+    if (fact(3, THERMOSTAT, 0x50) == NULL) {
+        CHECK(hear(3000) > 0);
+    }
+    CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 0);
+    /* What this app sets it hears of too. */
+    CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 1700), 0);
+    CHECK_EQ(hear(1000), 1);
+    CHECK_EQ(is_now(2, THERMOSTAT, TARGET), 1700);
+    /* Nothing for a while: only that the bridge is there. */
+    uint32_t t = now;
+    CHECK_EQ(hear(70000), 0);
+    CHECK(was_quiet && now - t > 50000u && now - t < 60000u);
+    CHECK_EQ(hear(70000), 0);
+}
+
+/* A room that is made, renamed and removed while the app watches. */
+static void test_rooms_change(void) {
+    CHECK(home_do("room 3 Study") && home_do("temp 3 1800"));
+    CHECK(hear(1000) > 40);
+    CHECK_EQ(parts(0), 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 4);
+    CHECK(strcmp(fact(4, ABOUT, 5)->text, "Study") == 0);
+    CHECK_EQ(is_now(4, THERMOSTAT, 0), 1800);
+    CHECK_EQ(fact(4, THERMOSTAT, 0xFFFB)->items, 16);
+    CHECK(fact(2, THERMOSTAT, 0) == NULL);
+    CHECK(home_do("room 3 Office"));
+    CHECK_EQ(hear(1000), 1);
+    CHECK(strcmp(fact(4, ABOUT, 5)->text, "Office") == 0);
+    CHECK_EQ(write_name(4, "Den"), 0);
+    CHECK_EQ(hear(1000), 1);
+    CHECK(strcmp(fact(4, ABOUT, 5)->text, "Den") == 0);
+    CHECK(home_do("gone 3"));
+    CHECK(hear(1000) > 0);
+    CHECK_EQ(parts(0), 1u << 1 | 1u << 2 | 1u << 3);
+    CHECK(fact(4, THERMOSTAT, 0) == NULL);
+    CHECK_EQ(read_all(4, THERMOSTAT, 0), 0);
+    CHECK_EQ(refused, 1);
+    CHECK_EQ(write_int(4, THERMOSTAT, TARGET, 2000), MT_S_NO_ENDPOINT);
+    CHECK_EQ(preset(4, NULL), MT_S_NO_ENDPOINT);
+    /* The next room, in the same slot and even with the same number, is a new
+     * one: the app must not take it for the old one. */
+    CHECK(home_do("room 3 Study"));
+    CHECK(hear(1000) > 40);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 5);
+    /* Made and removed between two looks. */
+    CHECK(home_do("gone 3") && home_do("room 4 Attic"));
+    CHECK(hear(1000) > 40);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
+    CHECK(strcmp(fact(6, ABOUT, 5)->text, "Attic") == 0);
+    /* Its devices are away for a time: it comes back as what it was. */
+    CHECK(home_do("quiet 4"));
+    CHECK(hear(1000) > 0);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
+    CHECK(home_do("room 4 Attic"));
+    CHECK(hear(1000) > 40);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
+    CHECK(home_do("gone 4"));
+    CHECK(hear(1000) > 0);
+    /* A full home. */
+    char line[40];
+    for (unsigned i = 3; i <= 16u; i++) {
+        snprintf(line, sizeof line, "room %u Room number %u", i, i);
+        CHECK(home_do(line));
+    }
+    CHECK(!home_do("room 17 Too many"));
+    CHECK(hear(1000) > 14 * 40);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, 16);
+    CHECK_EQ(subscribe(60) != 0u, 1);
+    CHECK_EQ(fact(0, 0x1D, 3)->items, 17);
+    /* One takes the slot of another between two looks. */
+    long last = is_now(1, 0x1D, 3);
+    CHECK(home_do("gone 16") && home_do("room 17 Cellar"));
+    CHECK(hear(1000) > 40);
+    CHECK_EQ(is_now(1, 0x1D, 3), last + 1);
+    CHECK(strcmp(fact((uint16_t)(last + 1), ABOUT, 5)->text, "Cellar") == 0);
+    CHECK(home_do("gone 17"));
+    /* What changes while a long report goes out comes with the next. */
+    CHECK(home_do("room 16 Shed"));
+    settle();
+    CHECK(news.n != 0u);
+    CHECK(home_do("temp 1 1234"));
+    CHECK(hear(1000) > 40 && chunks > 1u);
+    if (fact(2, THERMOSTAT, 0) == NULL) {
+        CHECK(hear(1000) > 0);
+    }
+    CHECK_EQ(is_now(2, THERMOSTAT, 0), 1234);
+    CHECK(home_do("temp 1 2020"));
+    CHECK_EQ(hear(1000), 1);
+    for (unsigned i = 3; i <= 16u; i++) {
+        snprintf(line, sizeof line, "gone %u", i);
+        CHECK(home_do(line));
+    }
+    CHECK(hear(1000) > 0);
+    CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
+}
+
+static unsigned subs_count(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < MT_SUBS; i++) {
+        n += mt_subs[i].used;
+    }
+    return n;
+}
+
+static void test_subscriptions(void) {
+    CHECK_EQ(subs_count(), 1); /* each new one ended the one before */
+    /* Only what it asked for, and not sooner than it wants. */
+    uint32_t id = subscribe_to(false, 10, 100, 1, 2, THERMOSTAT, 0);
+    CHECK(id != 0u && first_count == 1u && subs_count() == 1u);
+    CHECK(home_do("humidity 1 5100") && home_do("temp 2 2000"));
+    CHECK_EQ(hear(20000), -1);
+    CHECK(home_do("temp 1 2010"));
+    CHECK_EQ(hear(1000), 1);
+    CHECK(home_do("temp 1 2020"));
+    CHECK_EQ(hear(8000), -1);
+    CHECK_EQ(hear(3000), 1);
+    CHECK_EQ(is_now(2, THERMOSTAT, 0), 2020);
+    /* Wrong ones. */
+    CHECK_EQ(subscribe_to(true, 10, 5, 1, 2, THERMOSTAT, 0), 0);
+    CHECK_EQ(last_value, MT_S_INVALID_ACTION);
+    CHECK_EQ(subscribe_to(true, 0, 5, 0, 2, THERMOSTAT, 0), 0);
+    CHECK_EQ(last_value, MT_S_INVALID_ACTION);
+    CHECK_EQ(subscribe_to(true, 0, 5, 4, 2, THERMOSTAT, 0), 0);
+    CHECK_EQ(last_value, MT_S_PATHS);
+    CHECK_EQ(subs_count(), 1);
+    /* All that there is room for, and each is told. */
+    for (unsigned i = 1; i < MT_SUBS; i++) {
+        CHECK(subscribe_to(true, 0, 1000, 1, 2, THERMOSTAT, 0) != 0u);
+    }
+    CHECK_EQ(subs_count(), MT_SUBS);
+    CHECK_EQ(subscribe_to(true, 0, 100, 1, 2, THERMOSTAT, 0), 0);
+    CHECK_EQ(last_value, MT_S_EXHAUSTED);
+    now += 11000;
+    CHECK(home_do("temp 1 2030"));
+    for (unsigned i = 0; i < MT_SUBS; i++) {
+        CHECK_EQ(hear(1000), 1);
+    }
+    CHECK_EQ(hear(1000), -1);
+    /* An app that no longer wants it says so when it is told. */
+    static const uint8_t unknown[] = {0x15, 0x24, 0x00, 0x7D, 0x24, 0xff, 0x0c, 0x18};
+    CHECK(home_do("temp 1 2040"));
+    settle();
+    CHECK(news.n != 0u);
+    answer_news(1, unknown, sizeof unknown);
+    CHECK_EQ(subs_count(), MT_SUBS - 1u);
+    while (hear(1000) > 0) {
+    }
+    /* One that is gone does not answer: the bridge stops telling it, and what it
+     * held is free again. */
+    CHECK(home_do("temp 1 2050"));
+    settle();
+    CHECK(news.n != 0u);
+    unsigned n = news.count;
+    for (unsigned i = 0; i < 300u; i++) {
+        now += 100;
+        settle();
+    }
+    CHECK_EQ(news.count, n + 4u);
+    CHECK_EQ(subs_count(), 0);
+    for (unsigned i = 0; i < MT_EXCHANGES; i++) {
+        CHECK(!mt_exchanges[i].used);
+    }
+    news.n = 0;
+    CHECK_EQ(read_all(2, THERMOSTAT, 0), 1);
+    CHECK_EQ(last_value, 2050);
+    /* It goes in the middle of a long report. */
+    CHECK(subscribe(60) != 0u);
+    CHECK(home_do("room 5 Hall") && home_do("room 6 Bath"));
+    settle();
+    CHECK(news.n != 0u);
+    answer_news(MT_OP_ACK, all_right, 0);
+    now += 31000;
+    settle();
+    CHECK_EQ(subs_count(), 0);
+    CHECK(home_do("gone 5") && home_do("gone 6"));
+    settle();
+    news.n = 0;
+    /* A connection with a subscription is kept when room is needed for another,
+     * also when it is the first that is looked at. */
+    for (unsigned i = 0; i < MT_SESSIONS; i++) {
+        mt_session_free(&mt_sessions[i]);
+    }
+    CHECK(connect(true));
+    CHECK(subscribe(3000) != 0u);
+    struct app tells = app;
+    for (unsigned i = 0; i < 2u * MT_SESSIONS; i++) {
+        CHECK(connect(true));
+        now += 10;
+    }
+    CHECK_EQ(subs_count(), 1);
+    tells.plain_ctr = app.plain_ctr;
+    tells.exch      = app.exch;
+    app             = tells;
+    CHECK(home_do("temp 1 2060"));
+    CHECK_EQ(hear(1000), 1);
+}
+
+/* Messages of a room that are changed at random. */
+static void test_rooms_nonsense(void) {
+    static const uint8_t set[] = {0x15, 0x28, 0x00, 0x28, 0x01, 0x36, 0x02, 0x15, 0x37, 0x01, 0x24,
+                                  0x02, 0x02, 0x25, 0x03, 0x01, 0x02, 0x24, 0x04, 0x12, 0x18, 0x21,
+                                  0x02, 0xD0, 0x07, 0x18, 0x18, 0x28, 0x03, 0x24, 0xff, 0x0c, 0x18};
+    static const uint8_t ask[] = {0x15, 0x28, 0x00, 0x24, 0x01, 0x00, 0x24, 0x02,
+                                  0x3c, 0x36, 0x03, 0x17, 0x25, 0x03, 0x01, 0x02,
+                                  0x18, 0x18, 0x28, 0x07, 0x24, 0xff, 0x0c, 0x18};
+    static const uint8_t resume[] = {
+        0x15, 0x28, 0x00, 0x28, 0x01, 0x36, 0x02, 0x15, 0x37, 0x00, 0x24, 0x00, 0x02, 0x25,
+        0x01, 0x01, 0x02, 0x24, 0x02, 0x06, 0x18, 0x35, 0x01, 0x30, 0x00, 0x08, 's',  'c',
+        'h',  'e',  'd',  'u',  'l',  'e',  0x18, 0x18, 0x18, 0x24, 0xff, 0x0c, 0x18};
+    const struct {
+        const uint8_t *p;
+        size_t         n;
+        uint8_t        op;
+    } of[] = {{set, sizeof set, 6}, {ask, sizeof ask, 3}, {resume, sizeof resume, 8}};
+    uint8_t m[80];
+    for (unsigned i = 0; i < 6000u; i++) {
+        unsigned k = dice(3);
+        size_t   n = of[k].n, op;
+        memcpy(m, of[k].p, n);
+        for (unsigned j = dice(3); j > 0u; j--) {
+            m[dice((uint32_t)n)] = (uint8_t)dice(256);
+        }
+        n -= dice(4) == 0u ? dice((uint32_t)n) : 0u;
+        if (dice(8) == 0u) {
+            (void)home_do(dice(2) != 0u ? "room 7 Loft" : "gone 7");
+        }
+        const uint8_t *p = say(true, true, 1, of[k].op, m, n, &op);
+        while (p != NULL && op == 5u && dice(8) != 0u) {
+            p = say(true, false, 1, 1, all_right, sizeof all_right, &op);
+        }
+        if (p != NULL) {
+            thanks(true);
+        }
+        if (news.n != 0u && dice(4) != 0u) {
+            n = dice(sizeof all_right + 1u);
+            answer_news((uint8_t)(dice(4) == 0u ? dice(12) : 1u), all_right, n);
+        }
+        news.n = 0;
+        for (unsigned z = 0; z < BRIDGE_ZONES_MAX; z++) {
+            const struct bridge_zone *r = bridge_zone_slot_get(z);
+            CHECK(!r->used || (r->target_c100 >= 500 && r->target_c100 <= 2500));
+        }
+    }
+    CHECK(connect(true));
+    (void)home_do("gone 7");
+    now += 200000;
+    settle();
+    now += 40000;
+    settle();
+    news.n = 0;
+    CHECK_EQ(read_all(2, THERMOSTAT, 0), 1);
+}
+
+/* The network loses one message of five: the app still ends up with what the
+ * home has. */
+static void test_told_lossy(void) {
+    lose        = 5;
+    uint32_t id = 0;
+    for (unsigned i = 0; i < 10u && id == 0u; i++) {
+        id = connect(true) ? subscribe(60) : 0u;
+    }
+    CHECK(id != 0u);
+    long     known = 0;
+    unsigned again = 0;
+    for (unsigned i = 0; i < 60u; i++) {
+        char line[40];
+        int  t = 1500 + (int)dice(1000);
+        snprintf(line, sizeof line, "temp 1 %d", t);
+        CHECK(home_do(line));
+        for (unsigned k = 0; k < 8u && known != t; k++) {
+            if (hear(8000) >= 0 && fact(2, THERMOSTAT, 0) != NULL) {
+                known = is_now(2, THERMOSTAT, 0);
+            }
+        }
+        if (known != t) { /* too much was lost: the app asks anew, as it would */
+            CHECK(subscribe(60) != 0u);
+            known = is_now(2, THERMOSTAT, 0);
+            again++;
+        }
+        CHECK_EQ(known, t);
+    }
+    CHECK(again < 12u);
+    lose = 0;
+}
+
 /* A question over mDNS: to one that asks from a port of its own, and to all. */
 static void test_mdns(void) {
     static const uint8_t ask[] = {0,   7,   0,   0,   0,   1,   0,   0,   0, 0,   0,   0,
@@ -1032,5 +1803,18 @@ int main(void) {
     matter_window_close();
     settle();
     test_lossy();
+    window_open();
+    pair_and_connect();
+    test_rooms();
+    test_setting();
+    test_told();
+    test_rooms_change();
+    test_subscriptions();
+    test_rooms_nonsense();
+    test_told_lossy();
+    news.n = 0;
+    CHECK(connect(true));
+    remove_app();
+    CHECK_EQ(subs_count(), 0);
     return TEST_REPORT("test_matter");
 }

@@ -140,7 +140,8 @@ void mt_app_remove(uint8_t app) {
     mt_wipe(a, sizeof *a);
     memset(mt_rules[app], 0, sizeof mt_rules[app]);
     forget[app] = (1u << MATTER_RECORDS) - 1u;
-    mt_version++;
+    mt_touch(0, MT_C_RULES);
+    mt_touch(0, MT_C_APPS);
 }
 
 bool mt_app_poll(void) {
@@ -171,6 +172,7 @@ void mt_failsafe_undo(void) {
         mt_app_remove(mt_failsafe.app);
     }
     mt_wipe(&mt_failsafe, sizeof mt_failsafe);
+    mt_touch(0, MT_C_GENERAL);
     mt_failsafe.app = mt_failsafe.owner = MT_NO_APP;
     /* A connection made with the setup code ends with the pairing. */
     for (unsigned i = 0; i < MT_SESSIONS; i++) {

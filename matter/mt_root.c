@@ -1,25 +1,13 @@
 /* What an app finds on the bridge itself: the clusters of endpoint 0, and
- * endpoint 1, which will list the rooms and devices. */
+ * endpoint 1, which lists the rooms. */
 #include "mt.h"
 
 #include <string.h>
 
-uint32_t mt_version;
-
 #define LIST  MT_IS_LIST
 #define ADMIN MT_IS_ADMIN
-#define N(a)  ((uint8_t)(sizeof(a) / sizeof(a)[0]))
-
-/* A field of a command, by its tag. */
-static bool field(const struct mt_command *c, int tag, struct mt_reader *r) {
-    *r = c->fields;
-    while (mt_next(r)) {
-        if (r->tag == tag) {
-            return true;
-        }
-    }
-    return false;
-}
+#define N(a)  MT_N(a)
+#define field mt_field
 
 static uint8_t app_of(const struct mt_session *s) {
     return s->app < MT_APPS ? mt_apps[s->app].index : 0u;
@@ -36,28 +24,40 @@ static const struct mt_app *nth_app(const struct mt_ask *a, unsigned n, bool own
 }
 
 /* --- Descriptor ------------------------------------------------------------- */
-static const uint16_t descriptor_a[] = {0 | LIST, 1 | LIST, 2 | LIST, 3 | LIST};
-static enum mt_status descriptor(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    if (id == 0u && i == 0u) {
+static const uint16_t descriptor_a[] = {
+    0 | LIST, 1 | LIST, 2 | LIST, 3 | LIST | MT_TELLS(MT_C_PARTS)};
+enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
+    /* The bridge itself; the aggregator; a room is at once something behind a
+     * bridge, a thermostat and a sensor of humidity. */
+    static const uint16_t types[][2] = {
+        {0x0016, 3}, {0x000E, 2}, {0x0013, 3}, {0x0301, 4}, {0x0307, 2}};
+    unsigned                 n;
+    const struct mt_cluster *c = mt_clusters_at(a->spot, &n);
+    if (id == 0u && i < (a->spot < 2u ? 1u : 3u)) {
+        const uint16_t *t = types[a->spot < 2u ? a->spot : 2u + i];
         mt_put_start(a->w, tag, MT_STRUCT);
-        mt_put_uint(a->w, 0, a->endpoint == 0u ? 0x0016u : 0x000Eu); /* root, aggregator */
-        mt_put_uint(a->w, 1, a->endpoint == 0u ? 3u : 2u);
+        mt_put_uint(a->w, 0, t[0]);
+        mt_put_uint(a->w, 1, t[1]);
         mt_put_end(a->w);
         return MT_S_OK;
     }
-    if (id == 1u && i < mt_clusters_n[a->endpoint]) {
-        mt_put_uint(a->w, tag, mt_clusters[a->endpoint][i].id);
+    if (id == 1u && i < n) {
+        mt_put_uint(a->w, tag, c[i].id);
         return MT_S_OK;
     }
-    if (id == 3u && a->endpoint == 0u && i + 1u < MT_ENDPOINTS) {
-        mt_put_uint(a->w, tag, i + 1u);
-        return MT_S_OK;
+    if (id == 3u && a->spot < 2u) {
+        for (unsigned k = a->spot + 1u; k < MT_SPOTS; k++) {
+            if (mt_endpoint_at(k) != MT_ANY_EP && i-- == 0u) {
+                mt_put_uint(a->w, tag, mt_endpoint_at(k));
+                return MT_S_OK;
+            }
+        }
     }
     return MT_S_END;
 }
 
 /* --- Access control --------------------------------------------------------- */
-static const uint16_t access_a[] = {0 | LIST | ADMIN, 2, 3, 4};
+static const uint16_t access_a[] = {0 | LIST | ADMIN | MT_TELLS(MT_C_RULES), 2, 3, 4};
 static enum mt_status access_rules(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     if (id != 0u) {
         mt_put_uint(a->w, tag, id == 2u ? MT_SUBJECTS : id == 3u ? MT_TARGETS : MT_RULES);
@@ -111,6 +111,19 @@ static enum mt_status access_rules(const struct mt_ask *a, uint16_t id, int tag,
     return MT_S_END;
 }
 
+/* The hardware address is in it, but cannot be read from it. */
+void mt_unique(char text[17], uint16_t endpoint) {
+    uint8_t b[6 + 6 + 2] = {'m', 'a', 't', 't', 'e', 'r'}, hash[MT_HASH];
+    matter_port_mac(b + 6);
+    b[12] = (uint8_t)(endpoint >> 8);
+    b[13] = (uint8_t)endpoint;
+    mt_sha256(b, endpoint == 0u ? 12u : 14u, hash);
+    for (unsigned k = 0; k < 16u; k++) {
+        text[k] = "0123456789abcdef"[hash[k / 2u] >> (k % 2u == 0u ? 4 : 0) & 15];
+    }
+    text[16] = '\0';
+}
+
 /* --- Basic information ------------------------------------------------------ */
 static const uint16_t basic_a[] = {0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 18, 19, 21, 22, 24};
 static enum mt_status basic(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
@@ -148,15 +161,8 @@ static enum mt_status basic(const struct mt_ask *a, uint16_t id, int tag, unsign
             mt_put_string(a->w, tag, "1");
             break;
         case 18: {
-            /* The same each time, and not the hardware address itself. */
-            uint8_t b[6 + 6] = {'m', 'a', 't', 't', 'e', 'r'}, hash[MT_HASH];
-            char    text[17];
-            matter_port_mac(b + 6);
-            mt_sha256(b, sizeof b, hash);
-            for (unsigned k = 0; k < 16u; k++) {
-                text[k] = "0123456789abcdef"[hash[k / 2u] >> (k % 2u == 0u ? 4 : 0) & 15];
-            }
-            text[16] = '\0';
+            char text[17];
+            mt_unique(text, 0);
             mt_put_string(a->w, tag, text);
             break;
         }
@@ -174,8 +180,9 @@ static enum mt_status basic(const struct mt_ask *a, uint16_t id, int tag, unsign
 }
 
 /* --- General commissioning -------------------------------------------------- */
-static const uint16_t general_a[] = {0, 1, 2, 3, 4};
-static const uint8_t  general_c[] = {0, 2, 4}, general_g[] = {1, 3, 5};
+static const uint16_t general_a[] = {
+    0 | MT_TELLS(MT_C_GENERAL), 1, 2 | MT_TELLS(MT_C_GENERAL), 3, 4};
+static const uint8_t general_c[] = {0, 2, 4}, general_g[] = {1, 3, 5};
 #define FAILSAFE_MAX 900u
 static uint8_t        regulatory = 2; /* indoors and outdoors */
 static enum mt_status general(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
@@ -242,6 +249,7 @@ static enum mt_status general_do(struct mt_command *c, uint8_t command) {
         && r.type == MT_UINT) {
         mt_failsafe.breadcrumb = r.value;
     }
+    mt_touch(0, MT_C_GENERAL);
     mt_put_uint(c->ask.w, 0, result);
     mt_put_string(c->ask.w, 1, "");
     return MT_S_OK;
@@ -269,7 +277,7 @@ static enum mt_status network(const struct mt_ask *a, uint16_t id, int tag, unsi
     return MT_S_OK;
 }
 
-static const uint16_t diagnostics_a[] = {0 | LIST, 1, 2, 8};
+static const uint16_t diagnostics_a[] = {0 | LIST | MT_TELLS(MT_C_NETWORK), 1, 2, 8};
 static const uint8_t  diagnostics_c[] = {0, 1}, diagnostics_g[] = {2};
 static enum mt_status diagnostics(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     if (id == 0u) {
@@ -331,7 +339,12 @@ static enum mt_status window_do(struct mt_command *c, uint8_t command) {
 }
 
 /* --- The apps' certificates --------------------------------------------------- */
-static const uint16_t apps_a[] = {0 | LIST | ADMIN, 1 | LIST, 2, 3, 4 | LIST, 5};
+static const uint16_t apps_a[] = {0 | LIST | ADMIN | MT_TELLS(MT_C_APPS),
+                                  1 | LIST | MT_TELLS(MT_C_APPS),
+                                  2,
+                                  3 | MT_TELLS(MT_C_APPS),
+                                  4 | LIST | MT_TELLS(MT_C_APPS),
+                                  5};
 static const uint8_t  apps_c[] = {0, 2, 4, 6, 9, 10, 11}, apps_g[] = {1, 3, 5, 8};
 
 /* A certificate from storage, read to where it belongs in the message, or a
@@ -709,7 +722,8 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
     mt_failsafe.owner    = mt_failsafe.app;
     /* From here on the connection that pairs acts for this app. */
     mt_sessions[mt_rx.exch->session].app = mt_failsafe.app;
-    mt_version++;
+    mt_touch(0, MT_C_RULES);
+    mt_touch(0, MT_C_APPS);
     mt_mdns_announce();
     *result = C_OK;
     return MT_S_OK;
@@ -757,7 +771,7 @@ static enum mt_status apps_do(struct mt_command *c, uint8_t command) {
             if (result == C_OK) {
                 memset(a->label, 0, sizeof a->label);
                 memcpy(a->label, r.data, r.len);
-                mt_version++;
+                mt_touch(0, MT_C_APPS);
             }
             break;
         }
@@ -830,23 +844,34 @@ static enum mt_status keys_do(struct mt_command *c, uint8_t command) {
     return MT_S_EXHAUSTED;
 }
 
+/* Every command of the bridge itself is for administrators. */
 #define CLUSTER(id, rev, feat, a, cmd, gen, rd, inv) \
-    {id, feat, rev, a, cmd, gen, N(a), sizeof(cmd), sizeof(gen), rd, inv}
-#define ONLY_READ(id, rev, feat, a, rd) {id, feat, rev, a, NULL, NULL, N(a), 0, 0, rd, NULL}
+    {id, feat, rev, MT_ADMIN, a, cmd, gen, N(a), sizeof(cmd), sizeof(gen), rd, inv, NULL}
 
-static const struct mt_cluster root[] = {
-    ONLY_READ(0x001D, 2, 0, descriptor_a, descriptor),
-    ONLY_READ(0x001F, 1, 0, access_a, access_rules),
-    ONLY_READ(0x0028, 4, 0, basic_a, basic),
+const struct mt_cluster mt_root[] = {
+    MT_ONLY_READ(0x001D, 2, 0, descriptor_a, mt_descriptor),
+    MT_ONLY_READ(0x001F, 1, 0, access_a, access_rules),
+    MT_ONLY_READ(0x0028, 4, 0, basic_a, basic),
     CLUSTER(0x0030, 1, 0, general_a, general_c, general_g, general, general_do),
-    ONLY_READ(0x0031, 2, 4, network_a, network),
+    MT_ONLY_READ(0x0031, 2, 4, network_a, network),
     CLUSTER(0x0033, 2, 0, diagnostics_a, diagnostics_c, diagnostics_g, diagnostics, diagnostics_do),
-    {0x003C, 0, 1, window_a, window_c, NULL, N(window_a), sizeof window_c, 0, window, window_do},
+    {0x003C,
+     0,
+     1,
+     MT_ADMIN,
+     window_a,
+     window_c,
+     NULL,
+     N(window_a),
+     sizeof window_c,
+     0,
+     window,
+     window_do,
+     NULL},
     CLUSTER(0x003E, 1, 0, apps_a, apps_c, apps_g, apps, apps_do),
     CLUSTER(0x003F, 2, 0, keys_a, keys_c, keys_g, group_keys, keys_do),
 };
-static const struct mt_cluster aggregator[] = {
-    ONLY_READ(0x001D, 2, 0, descriptor_a, descriptor),
+const struct mt_cluster mt_aggregator[] = {
+    MT_ONLY_READ(0x001D, 2, 0, descriptor_a, mt_descriptor),
 };
-const struct mt_cluster *const mt_clusters[MT_ENDPOINTS]   = {root, aggregator};
-const uint8_t                  mt_clusters_n[MT_ENDPOINTS] = {N(root), N(aggregator)};
+const uint8_t mt_root_n = N(mt_root), mt_aggregator_n = N(mt_aggregator);

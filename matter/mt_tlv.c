@@ -233,10 +233,13 @@ void mt_put_bytes(struct mt_writer *w, int tag, const void *p, size_t n) {
     mt_put_raw(w, p, n);
 }
 
-void mt_put_string(struct mt_writer *w, int tag, const char *s) {
-    size_t n = strlen(s);
+void mt_put_text(struct mt_writer *w, int tag, const char *s, size_t n) {
     sized(w, tag, E_STRING, n);
     mt_put_raw(w, s, n);
+}
+
+void mt_put_string(struct mt_writer *w, int tag, const char *s) {
+    mt_put_text(w, tag, s, strlen(s));
 }
 
 void mt_put_start(struct mt_writer *w, int tag, enum mt_tlv_type type) {

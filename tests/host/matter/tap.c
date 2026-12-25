@@ -1,7 +1,10 @@
 /* The Matter stack as a program, on a tap interface, for a real controller to
  * pair with: tap <interface> [<record>]. The record holds every step, for
  * replay.c. It prints the setup code first. Each step that takes long on the
- * bridge can be made to take as long here: TAP_STEP_MS. */
+ * bridge can be made to take as long here: TAP_STEP_MS. Its home has the rooms
+ * that the lines on its standard input make (home.h), and they change as those
+ * say. */
+#include "home.h"
 #include "node.h"
 
 #include <fcntl.h>
@@ -59,6 +62,18 @@ static void keep(FILE *f, const void *p, size_t n) {
     }
 }
 
+/* A line for the home, in the record a step of its own. */
+static void line_take(FILE *f, char *line) {
+    line[strcspn(line, "\r\n")] = '\0';
+    uint32_t t                  = now();
+    uint16_t n = (uint16_t)strlen(line), k = NODE_LINE | n;
+    keep(f, &t, 4);
+    keep(f, &k, 2);
+    keep(f, line, n);
+    printf("%u home: %s: %s\n", t, line, home_do(line) ? "done" : "no");
+    fflush(stdout);
+}
+
 int main(int argc, char **argv) {
     struct ifreq r = {.ifr_flags = IFF_TAP | IFF_NO_PI};
     if (argc < 2) {
@@ -85,10 +100,17 @@ int main(int argc, char **argv) {
     node_pair(t);
     printf("code %s qr %s\n", node_code, node_qr);
     fflush(stdout);
+    (void)fcntl(0, F_SETFL, O_NONBLOCK);
     for (;;) {
+        /* As the bridge's network task, which looks at the home that often. */
         uint32_t      wait = node_next(now());
         struct pollfd p    = {.fd = tap, .events = POLLIN};
-        (void)poll(&p, 1, wait > 1000u ? 1000 : (int)wait);
+        (void)poll(&p, 1, wait > 100u ? 100 : (int)wait);
+        char line[200];
+        while (fgets(line, sizeof line, stdin) != NULL) {
+            line_take(f, line);
+        }
+        clearerr(stdin);
         static uint8_t frame[2048];
         ssize_t        n = read(tap, frame, sizeof frame);
         uint16_t       k = n > 0 ? (uint16_t)n : 0u;

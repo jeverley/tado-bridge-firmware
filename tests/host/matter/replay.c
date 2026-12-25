@@ -1,6 +1,7 @@
 /* Plays a record of tap.c again: replay <record>. It prints a sum over all
  * frames that went out, which is the same on every machine, and with what the
  * heap took at most. With REPLAY_OUT set it writes the frames there. */
+#include "home.h"
 #include "node.h"
 
 #include <stdio.h>
@@ -54,8 +55,14 @@ int main(int argc, char **argv) {
     static uint8_t frame[2048];
     uint16_t       n;
     unsigned       steps = 0;
-    while (fread(&t, 4, 1, f) == 1 && fread(&n, 2, 1, f) == 1 && n <= sizeof frame
-           && fread(frame, 1, n, f) == n) {
+    while (fread(&t, 4, 1, f) == 1 && fread(&n, 2, 1, f) == 1
+           && (n & (NODE_LINE - 1u)) < sizeof frame
+           && fread(frame, 1, n & (NODE_LINE - 1u), f) == (n & (NODE_LINE - 1u))) {
+        if ((n & NODE_LINE) != 0u) {
+            frame[n & (NODE_LINE - 1u)] = 0;
+            (void)home_do((const char *)frame);
+            continue;
+        }
         node_step(t, frame, n);
         steps++;
     }

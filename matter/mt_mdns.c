@@ -391,6 +391,7 @@ void mt_mdns_announce(void) {
 }
 
 void matter_address_changed(void) {
+    mt_touch(0, MT_C_NETWORK);
     mt_mdns_announce();
 }
 
