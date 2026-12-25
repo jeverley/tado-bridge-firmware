@@ -29,7 +29,7 @@ uint8_t mt_app_find(const uint8_t destination[MT_HASH], const uint8_t random[32]
     uint8_t in[32 + MT_POINT + 16], hash[MT_HASH];
     for (uint8_t i = 0; i < MT_APPS; i++) {
         const struct mt_app *a = &mt_apps[i];
-        if (a->index == 0u) {
+        if (a->index == 0u || mt_app_is_leaving(i)) {
             continue;
         }
         memcpy(in, random, 32);
@@ -79,6 +79,9 @@ static bool target_is(const struct mt_rule *r, uint16_t endpoint, uint32_t clust
 }
 
 bool mt_may(const struct mt_session *s, uint16_t endpoint, uint32_t cluster, uint8_t privilege) {
+    if (s->app < MT_APPS && mt_app_is_leaving(s->app)) {
+        return false; /* it only waits for its last answer */
+    }
     if (s->state == MT_PASE) {
         return true; /* whoever knows the setup code sets the bridge up */
     }
@@ -137,6 +140,16 @@ void mt_app_remove_soon(uint8_t app) {
     mt_keep_drop(app);
     leaving |= (uint8_t)(1u << app);
     leaving_at = mt_now + 2000u;
+    /* With the code that it gave someone, it could come back. One that is still pairing
+     * with that code, and asks for this itself, has its answer first too. */
+    const struct mt_session *s = &mt_sessions[mt_rx.exch->session];
+    if (mt_window_index() == mt_apps[app].index && s->state == MT_CASE) {
+        mt_window_stop(s->app);
+    }
+    /* The same for one that it is adding over its own connection. */
+    if (mt_failsafe.armed && mt_failsafe.from == app && mt_failsafe.owner != s->app) {
+        mt_failsafe_undo();
+    }
 }
 
 bool mt_app_is_leaving(uint8_t app) {
@@ -146,6 +159,9 @@ bool mt_app_is_leaving(uint8_t app) {
 void mt_app_remove(uint8_t app) {
     struct mt_app *a = &mt_apps[app];
     if (a->index != 0u) {
+        if (mt_window_index() == a->index) { /* see above */
+            mt_window_stop(MT_NO_APP);
+        }
         mt_mdns_goodbye(a->node, a->compressed);
     }
     leaving &= (uint8_t)~(1u << app);
@@ -156,8 +172,10 @@ void mt_app_remove(uint8_t app) {
     if (mt_shake.next != 0u && mt_shake.session != NULL && mt_shake.session->app == app) {
         mt_shake_end(false); /* it was connecting */
     }
-    if (mt_failsafe.armed && mt_failsafe.owner == app) {
-        mt_failsafe_undo(); /* another app may have its place next */
+    if (mt_failsafe.armed && (mt_failsafe.owner == app || mt_failsafe.from == app)) {
+        /* Another app may have its place next, and one that it was adding is it again
+         * under another name. */
+        mt_failsafe_undo();
     }
     mt_sessions_close(app, NULL);
     mt_wipe(a, sizeof *a);
@@ -190,7 +208,7 @@ void mt_failsafe_undo(void) {
     }
     mt_wipe(&mt_failsafe, sizeof mt_failsafe);
     mt_touch(0, MT_C_GENERAL);
-    mt_failsafe.app = mt_failsafe.owner = MT_NO_APP;
+    mt_failsafe.app = mt_failsafe.owner = mt_failsafe.from = MT_NO_APP;
     /* A connection made with the setup code ends with the pairing. */
     for (unsigned i = 0; i < MT_SESSIONS; i++) {
         if (mt_sessions[i].state == MT_PASE) {

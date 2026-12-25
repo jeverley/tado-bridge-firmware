@@ -66,7 +66,7 @@ ifeq ($(filter 0 1,$(HOMEKIT)),)
 $(error HOMEKIT must be 0 or 1, not '$(HOMEKIT)')
 endif
 # Matter (docs/matter.md): 0 (default) or 1. In place of HomeKit, and with no
-# server. Steps M1 to M5, there to be measured and not for use in a home.
+# server. Steps M1 to M5 and M7, not for use in a home before M8.
 MATTER			?= 0
 ifeq ($(filter 0 1,$(MATTER)),)
 $(error MATTER must be 0 or 1, not '$(MATTER)')

@@ -198,8 +198,7 @@ static enum mt_status basic(const struct mt_ask *a, uint16_t id, int tag, unsign
 /* --- General commissioning -------------------------------------------------- */
 static const uint16_t general_a[] = {
     0 | MT_TELLS(MT_C_GENERAL), 1, 2 | MT_TELLS(MT_C_GENERAL), 3, 4};
-static const uint8_t general_c[] = {0, 2, 4}, general_g[] = {1, 3, 5};
-#define FAILSAFE_MAX 900u
+static const uint8_t  general_c[] = {0, 2, 4}, general_g[] = {1, 3, 5};
 static uint8_t        regulatory = 2; /* indoors and outdoors */
 static enum mt_status general(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     (void)i;
@@ -208,7 +207,7 @@ static enum mt_status general(const struct mt_ask *a, uint16_t id, int tag, unsi
     } else if (id == 1u) {
         mt_put_start(a->w, tag, MT_STRUCT);
         mt_put_uint(a->w, 0, 60);
-        mt_put_uint(a->w, 1, FAILSAFE_MAX);
+        mt_put_uint(a->w, 1, MT_FAILSAFE_MAX);
         mt_put_end(a->w);
     } else if (id == 4u) {
         mt_put_bool(a->w, tag, true);
@@ -232,13 +231,18 @@ static enum mt_status general_do(struct mt_command *c, uint8_t command) {
         uint32_t seconds = (uint32_t)r.value;
         if (mt_failsafe.armed && mt_failsafe.owner != s->app) {
             result = G_BUSY;
-        } else if (seconds > FAILSAFE_MAX) {
+        } else if (seconds > MT_FAILSAFE_MAX) {
             result = G_RANGE;
         } else if (mt_failsafe.armed || seconds != 0u) {
             /* 0 ends it, in the next pass: the answer comes first. */
+            if (!mt_failsafe.armed) {
+                mt_failsafe.from = s->app;
+                mt_failsafe.last = mt_now + 1000u * MT_FAILSAFE_MAX;
+            }
             mt_failsafe.armed = true;
             mt_failsafe.owner = s->app;
-            mt_failsafe.until = mt_now + 1000u * seconds;
+            uint32_t left     = mt_due(mt_failsafe.last) ? 0u : mt_failsafe.last - mt_now;
+            mt_failsafe.until = mt_now + (1000u * seconds < left ? 1000u * seconds : left);
         }
     } else if (command == 2u) {
         if (!field(c, 0, &r) || !mt_is_uint(&r, 2)) {
@@ -272,7 +276,7 @@ static enum mt_status general_do(struct mt_command *c, uint8_t command) {
             }
         }
         mt_wipe(&mt_failsafe, sizeof mt_failsafe);
-        mt_failsafe.app = mt_failsafe.owner = MT_NO_APP;
+        mt_failsafe.app = mt_failsafe.owner = mt_failsafe.from = MT_NO_APP;
         matter_window_close();
         matter_port_log("an app has paired, apps", matter_apps_count());
     }
@@ -574,13 +578,19 @@ static void csr_info(uint8_t out[CSR_INFO], const uint8_t pub[MT_POINT]) {
     memcpy(out + CSR_BEFORE + MT_POINT, after, 2);
 }
 
+/* The steps of pairing are for the one that began it. An app that is there
+ * already could otherwise put its own certificates into another's pairing. */
+static bool is_pairing(const struct mt_command *c) {
+    return mt_failsafe.armed && mt_failsafe.owner == c->ask.session->app;
+}
+
 static enum mt_status request(struct mt_command *c) {
     struct mt_reader r, update;
     if (!field(c, 0, &r) || !mt_is_bytes(&r, 32, 32)) {
         return MT_S_INVALID_COMMAND;
     }
     bool for_update = field(c, 1, &update) && update.type == MT_BOOL && update.value != 0u;
-    if (!mt_failsafe.armed) {
+    if (!is_pairing(c)) {
         return MT_S_NEED_FAILSAFE;
     }
     if (for_update || mt_failsafe.added) {
@@ -648,13 +658,18 @@ static enum mt_status root_add(struct mt_command *c) {
     if (!field(c, 0, &r) || !mt_is_bytes(&r, 1, MT_CERT_MAX)) {
         return MT_S_INVALID_COMMAND;
     }
-    if (!mt_failsafe.armed) {
+    if (!is_pairing(c)) {
         return MT_S_NEED_FAILSAFE;
     }
     if (mt_failsafe.has_root || mt_failsafe.added) {
         return MT_S_CONSTRAINT;
     }
     if (mt_rx.step == 0u) {
+        /* The owner let this one in, or an app did. */
+        bool own = c->ask.session->state == MT_PASE && mt_window_index() == 0u;
+        if (!mt_keep_has_turn(c->ask.session->app) || (!own && !mt_keep_pairing_has_turn())) {
+            return MT_S_BUSY;
+        }
         work.step = 0;
         return MT_S_AGAIN;
     }
@@ -692,7 +707,6 @@ enum { C_OK, C_KEY, C_NODE, C_CERT, C_NO_CSR, C_FULL, C_ADMIN, C_CONFLICT = 9, C
 static enum mt_status app_add(struct mt_command *c, unsigned *result) {
     struct mt_reader noc, icac, ipk, admin, vendor;
     struct mt_cert   n, i;
-    struct mt_app   *a        = &mt_apps[mt_failsafe.app];
     bool             has_icac = field(c, 1, &icac) && icac.type == MT_BYTES && icac.len != 0u;
     if (!field(c, 0, &noc) || !mt_is_bytes(&noc, 1, MT_CERT_MAX) || !field(c, 2, &ipk)
         || !mt_is_bytes(&ipk, MT_KEY, MT_KEY) || !field(c, 3, &admin) || admin.type != MT_UINT
@@ -700,7 +714,7 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
         || (has_icac && icac.len > MT_CERT_MAX)) {
         return MT_S_INVALID_COMMAND;
     }
-    if (!mt_failsafe.armed) {
+    if (!is_pairing(c)) {
         return MT_S_NEED_FAILSAFE;
     }
     if (mt_failsafe.added) {
@@ -714,6 +728,7 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
         *result = C_CERT;
         return MT_S_OK;
     }
+    struct mt_app *a = &mt_apps[mt_failsafe.app]; /* it has a place since it gave a root */
     if (mt_rx.step == 0u) {
         work.step = 0;
         return MT_S_AGAIN;
@@ -789,7 +804,8 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
     rule[0].auth         = MT_AUTH_CASE;
     rule[0].subjects[0]  = admin.value;
     mt_failsafe.added    = true;
-    mt_failsafe.owner    = mt_failsafe.app;
+    mt_keep_new(mt_failsafe.app);
+    mt_failsafe.owner = mt_failsafe.app;
     /* From here on the connection that pairs acts for this app. */
     mt_sessions[mt_rx.exch->session].app = mt_failsafe.app;
     mt_touch(0, MT_C_RULES);
@@ -841,6 +857,9 @@ static enum mt_status apps_do(struct mt_command *c, uint8_t command) {
             if (result == C_OK) {
                 uint8_t app = (uint8_t)(a - mt_apps);
                 if (mt_rx.step == 0u) {
+                    if (!mt_keep_has_turn(app)) {
+                        return MT_S_BUSY;
+                    }
                     memset(a->label, 0, sizeof a->label);
                     memcpy(a->label, r.data, r.len);
                     mt_touch(0, MT_C_APPS);

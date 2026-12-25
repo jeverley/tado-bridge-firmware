@@ -181,6 +181,10 @@ void mt_window_stop(uint8_t but);
 uint32_t mt_window_left(void);
 /* The app that opened the window that is open now, 0 if none did. */
 uint8_t mt_window_index(void);
+/* The window's time is up, and a pairing that began in it goes on. */
+bool mt_window_is_overstayed(void);
+/* Whether a pairing goes on that mt_window_stop() ends. */
+bool mt_window_may_stop(uint8_t but);
 
 /* mt_page.c: what the config page asked for. */
 void mt_page_start(void);
@@ -244,12 +248,16 @@ bool mt_creds_open(struct mt_creds *c, const uint8_t *p, size_t n);
 struct mt_failsafe {
     bool     armed, has_root, has_key, for_update, added;
     uint8_t  app;   /* the place of what is added, or MT_NO_APP */
-    uint8_t  owner; /* the app that armed it, or MT_NO_APP */
+    uint8_t  owner; /* the app that armed it, or MT_NO_APP; then the one that is added */
+    uint8_t  from;  /* the app that armed it first, and stays so */
     uint32_t until;
+    uint32_t last; /* no arming again goes beyond this */
     uint8_t  key[MT_PRIV];
     uint8_t  root[MT_POINT];
     uint64_t breadcrumb;
 };
+/* Its longest time in all, however often it is armed again. */
+#define MT_FAILSAFE_MAX 900u
 extern struct mt_failsafe mt_failsafe;
 void                      mt_failsafe_undo(void);
 
@@ -482,9 +490,16 @@ void           mt_keep_drop(uint8_t app);   /* not to be written after all */
 enum mt_status mt_keep_result(uint8_t app); /* MT_S_AGAIN: not yet */
 void           mt_keep_forget(uint8_t app);
 bool           mt_keep_is_forgotten(uint8_t app);
-void           mt_keep_table(void);
-bool           mt_keep_poll(bool answered);
-uint32_t       mt_keep_next(void);
+bool           mt_keep_is_stuck(uint8_t app); /* it cannot be erased, so far */
+/* Not too many writes that an app asks for: its own, the names of rooms and hot water by
+ * all of them, and pairings that the owner did not open the window for. */
+bool     mt_keep_has_turn(uint8_t app);
+bool     mt_keep_names_have_turn(void);
+bool     mt_keep_pairing_has_turn(void);
+void     mt_keep_new(uint8_t app);
+void     mt_keep_table(void);
+bool     mt_keep_poll(bool answered);
+uint32_t mt_keep_next(void);
 /* An endpoint that no room or device had before. 0: not now, it is written first
  * that it is used. */
 uint16_t       mt_endpoint_new(void);

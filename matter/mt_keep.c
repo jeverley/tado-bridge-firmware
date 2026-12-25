@@ -293,6 +293,50 @@ bool mt_keep_is_forgotten(uint8_t app) {
            && (doing == JOBS || doing >= WRITE_APP(0) || doing / 3u != app);
 }
 
+bool mt_keep_is_stuck(uint8_t app) {
+    return (failed & BIT(FORGET(app, MATTER_RECORD_APP))) != 0u;
+}
+
+/* The flash takes 100,000 erasures. Each app may write a few times in a row, and in the
+ * long run once in ten minutes. What all apps write in the same place, or can get around
+ * their own limit with, has a limit for all of them together: once in an hour in the long
+ * run, which the flash stands for years. */
+#define IN_A_ROW 20u
+static struct {
+    uint32_t at;
+    uint8_t  n;
+} often[MT_APPS + 2u];
+
+static bool has_turn(unsigned who, uint32_t every_ms) {
+    uint32_t past = (mt_now - often[who].at) / every_ms;
+    often[who].n  = often[who].n > past ? (uint8_t)(often[who].n - past) : 0u;
+    often[who].at = often[who].n == 0u ? mt_now : often[who].at + past * every_ms;
+    if (often[who].n == IN_A_ROW) {
+        return false;
+    }
+    often[who].n++;
+    return true;
+}
+
+bool mt_keep_has_turn(uint8_t app) {
+    return app >= MT_APPS || has_turn(app, 600000u);
+}
+
+bool mt_keep_names_have_turn(void) {
+    return has_turn(MT_APPS, 3600000u);
+}
+
+bool mt_keep_pairing_has_turn(void) {
+    return has_turn(MT_APPS + 1u, 3600000u);
+}
+
+/* One that has just paired has a few, whatever the one before it used up. */
+void mt_keep_new(uint8_t app) {
+    if (often[app].n > IN_A_ROW - 5u) {
+        often[app].n = IN_A_ROW - 5u;
+    }
+}
+
 static bool begin(void) {
     uint32_t now = mt_due(retry_at) ? want : want & ~failed;
     if (now == 0u) {

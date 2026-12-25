@@ -8,7 +8,7 @@
  * works for minutes only. */
 #define ROUNDS   1000u
 #define SALT     16u /* bytes; that of an app may be longer */
-#define TRIES    20u /* wrong codes, then the window closes; the standard's */
+#define TRIES    20u /* codes that were not the right one, then the window closes; the standard's */
 #define SHAKE_MS 60000u
 /* All other apps wait for one that connects. After a power cut all of them come
  * at once, so one that goes away in the middle must not hold them up for long. */
@@ -40,14 +40,22 @@ void matter_window_close(void) {
     }
 }
 
+bool mt_window_may_stop(uint8_t but) {
+    return mt_failsafe.armed
+           && (mt_failsafe.owner == MT_NO_APP
+               || (mt_failsafe.owner == mt_failsafe.app && mt_failsafe.owner != but));
+}
+
+bool mt_window_is_overstayed(void) {
+    return window.state != SHUT ? mt_due(window.until) : mt_window_may_stop(MT_NO_APP);
+}
+
 void mt_window_stop(uint8_t but) {
     matter_window_close();
     if (mt_shake.next == MT_OP_PAKE1 || mt_shake.next == MT_OP_PAKE3) {
         mt_shake_end(false);
     }
-    if (mt_failsafe.armed
-        && (mt_failsafe.owner == MT_NO_APP
-            || (mt_failsafe.owner == mt_failsafe.app && mt_failsafe.owner != but))) {
+    if (mt_window_may_stop(but)) {
         mt_failsafe_undo();
     }
 }
@@ -226,7 +234,7 @@ void mt_shake_start(uint8_t next, struct mt_session *s) {
     mt_shake.until   = mt_now + (next == MT_OP_SIGMA1 ? CONNECT_MS : SHAKE_MS);
 }
 
-/* The conversation stays until its last message is acknowledged. */
+/* After a good end the conversation stays until its last message is acknowledged. */
 void mt_shake_end(bool ok) {
     mt_shake.next = 0;
     mt_wipe(&mt_shake.u, sizeof mt_shake.u);
@@ -241,18 +249,19 @@ void mt_shake_end(bool ok) {
         if (mt_shake.exch != NULL) {
             mt_exch_free(mt_shake.exch);
         }
+        if (window.state == OPEN && window.wrong >= TRIES) {
+            matter_window_close();
+        }
     }
 }
 
+/* Said once, and the place is free again: anyone can cause it, from an address that
+ * need not be theirs. An app that does not hear it asks again. */
 void mt_shake_refuse(uint16_t code) {
-    struct mt_exch *e = mt_shake.exch;
-    if (e != NULL && !mt_status_report(e, code)) {
-        mt_exch_free(e);
-        e = NULL;
+    if (mt_shake.exch != NULL) {
+        (void)mt_status_report(mt_shake.exch, code);
     }
-    mt_shake.exch = NULL; /* so that it stays for the answer */
     mt_shake_end(false);
-    mt_shake.exch = e;
 }
 
 /* --- The exchange ----------------------------------------------------------- */
@@ -265,6 +274,9 @@ static bool begin(void) {
     const uint8_t   *random = NULL;
     uint16_t         peer   = 0;
     bool             known  = false;
+    if (window.state == OPEN && mt_due(window.until) && !mt_failsafe.armed) {
+        matter_window_close(); /* one after the other could keep it open */
+    }
     if (window.state != OPEN || mt_failsafe.armed) {
         mt_exch_free(mt_rx.exch);
         return true;
@@ -393,6 +405,9 @@ static bool first_proof(void) {
             memcpy(mt_shake.u.pase.keys + MT_HASH, ka_ke + 16, 16);
             mt_wipe(ka_ke, sizeof ka_ke);
             mt_shake.next = MT_OP_PAKE3;
+            /* This proof tells the other side already whether its code was right, so it
+             * counts from here on, also if we never hear from it again. */
+            window.wrong++;
             mt_msg_send(t, MT_PROTO_SECURE, MT_OP_PAKE2, w.n);
             return true;
         }
@@ -409,11 +424,8 @@ static bool last_proof(void) {
               && mt_is_bytes(&r, MT_HASH, MT_HASH)
               && mt_equal(r.data, mt_shake.u.pase.keys, MT_HASH);
     if (!ok) {
-        matter_port_log("pairing: a wrong code", window.wrong + 1u);
+        matter_port_log("pairing: a wrong code", window.wrong);
         mt_shake_refuse(MT_INVALID);
-        if (++window.wrong == TRIES) {
-            matter_window_close();
-        }
         return true;
     }
     uint8_t keys[3 * MT_KEY];
@@ -425,9 +437,11 @@ static bool last_proof(void) {
     mt_wipe(keys, sizeof keys);
     mt_shake.session->state = MT_PASE;
     mt_shake_end(true);
+    window.wrong = 0;
     /* An app that has paired has a minute to begin, as the standard says. */
     mt_failsafe.armed = true;
     mt_failsafe.until = mt_now + 60000u;
+    mt_failsafe.last  = mt_now + 1000u * MT_FAILSAFE_MAX;
     return true;
 }
 

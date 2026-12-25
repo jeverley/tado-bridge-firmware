@@ -121,10 +121,11 @@ static bool narrower(struct name *d, unsigned s, unsigned i) {
 }
 
 /* --- Questions ---------------------------------------------------------------- */
+#define LONGEST 255u /* the standard's longest */
 /* Follows pointers, only ever backwards. The place after the name in the
  * message, or 0 if it is not well formed. */
 static size_t name_read(struct name *d, const uint8_t *m, size_t n, size_t p) {
-    size_t after = 0, last = p;
+    size_t after = 0, last = p, length = 0;
     d->n    = 0;
     d->p[0] = 0;
     for (;;) {
@@ -140,7 +141,9 @@ static size_t name_read(struct name *d, const uint8_t *m, size_t n, size_t p) {
             if (after == 0u) {
                 after = p + 2u;
             }
-            if (to >= last) {
+            /* Each costs as much as a label of 8, so that a chain of them ends too. */
+            length += 8u;
+            if (to >= last || length > LONGEST) {
                 return 0;
             }
             p = last = to;
@@ -149,7 +152,8 @@ static size_t name_read(struct name *d, const uint8_t *m, size_t n, size_t p) {
         } else if (c == 0u) {
             return after != 0u ? after : p + 1u;
         } else {
-            if (p + 1u + c > n) {
+            length += 1u + (size_t)c;
+            if (p + 1u + c > n || length > LONGEST) {
                 return 0;
             }
             if (d->n + c + 2u > sizeof d->p) {
@@ -175,6 +179,38 @@ static bool same(const struct name *a, const struct name *b) {
         }
     }
     return true;
+}
+
+/* Whether it can be a name of ours at all. An app may ask for a hundred kinds of
+ * device in one go, and most questions end here. */
+static bool may_be_ours(const struct name *q, uint16_t type) {
+    if (q->p[0] == 33u) {
+        /* Fabric and node: an app asks for all its devices like this. */
+        uint64_t node = 0;
+        for (unsigned i = 18; i < 34u; i++) {
+            uint8_t c = q->p[i];
+            node      = node << 4 | (c <= '9' ? c & 15u : (c & 15u) + 9u);
+        }
+        bool is = false;
+        for (unsigned i = 0; i < MT_APPS; i++) {
+            is |= mt_apps[i].index != 0u && mt_apps[i].node == node;
+        }
+        return is;
+    }
+    if (type == T_AAAA || type == T_ANY) {
+        return true;
+    }
+    for (size_t i = 0; i < q->n; i += 1u + (size_t)q->p[i]) {
+        static const char matter[] = "_matter";
+        unsigned          k        = 0;
+        while (k < 7u && i + 1u + k < q->n && (q->p[i + 1u + k] | 0x20) == (matter[k] | 0x20)) {
+            k++;
+        }
+        if (k == 7u && q->p[i] >= 7u) {
+            return true;
+        }
+    }
+    return false;
 }
 
 static bool is_asked(const struct name *q, uint16_t type, unsigned s) {
@@ -209,6 +245,10 @@ static bool is_asked(const struct name *q, uint16_t type, unsigned s) {
     return false;
 }
 
+/* So many of a datagram are compared with all names. Each app that is there asks for
+ * a few at a time. */
+#define LOOKED_AT 16u
+
 void matter_mdns_receive(const struct matter_addr *from, const void *data, size_t n) {
     const uint8_t *m = data;
     if (n < 12u || (m[2] & 0xF8u) != 0u) { /* questions alone */
@@ -217,7 +257,8 @@ void matter_mdns_receive(const struct matter_addr *from, const void *data, size_
     unsigned questions = (unsigned)(m[4] << 8 | m[5]);
     size_t   p         = 12;
     uint8_t  asked     = 0;
-    for (; questions > 0u; questions--) {
+    unsigned looked    = 0;
+    for (; questions > 0u && looked < LOOKED_AT; questions--) {
         struct name q;
         p = name_read(&q, m, n, p);
         if (p == 0u || p + 4u > n) {
@@ -225,6 +266,10 @@ void matter_mdns_receive(const struct matter_addr *from, const void *data, size_
         }
         uint16_t type = (uint16_t)(m[p] << 8 | m[p + 1u]);
         p += 4;
+        if (!may_be_ours(&q, type)) {
+            continue;
+        }
+        looked++;
         for (unsigned s = 0; s < SERVICES; s++) {
             if (is_there(s) && is_asked(&q, type, s)) {
                 asked |= (uint8_t)(1u << s);

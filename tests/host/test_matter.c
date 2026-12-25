@@ -105,7 +105,12 @@ static int      told_mode; /* who lets an app pair: 1 the owner, 2 an app */
 static unsigned lose;      /* one of so many datagrams is lost */
 static unsigned sent_count;
 static bool     is_news(const uint8_t *p, size_t n); /* a report that the bridge began */
+/* For test_matter_attacks.c: sees every datagram that goes out. */
+static void (*sees)(bool from_mdns, const uint8_t *d, size_t n);
 void matter_port_send(const struct matter_addr *to, bool mdns, const void *data, size_t n) {
+    if (sees != NULL) {
+        sees(mdns, data, n);
+    }
     CHECK(n <= MATTER_MTU);
     if (mdns) {
         CHECK(to->port != 0u);
@@ -215,11 +220,16 @@ static bool    overtaken; /* without encryption, by an acknowledgement sent afte
 static bool    deaf;      /* sends once, and does not look for an answer */
 static uint8_t message[MATTER_MTU];
 static size_t  message_n;
+/* For test_matter_random.c: hears every message before it is encrypted. */
+static void (*overhears)(bool secure, uint16_t proto, uint8_t op, const uint8_t *p, size_t n);
 /* Sends one message, and gives the content of the answer; NULL if none. */
 static const uint8_t *
 say(bool secure, bool first, uint16_t proto, uint8_t op, const uint8_t *p, size_t n, size_t *got) {
     uint8_t *m = message, no[13] = {0};
     size_t   head;
+    if (overhears != NULL) {
+        overhears(secure, proto, op, p, n);
+    }
     app.exch = first ? (uint16_t)(app.exch + 1u) : app.exch;
     m[0]     = secure ? 0 : 4;
     put_le(m + 1, secure ? app.peer_session : 0u, 2);
@@ -2267,13 +2277,16 @@ static int label(const char *s) {
     return result(command(0x3E, 9, m, w.n));
 }
 
-static void start_anew(void) {
-    memset(records, 0, sizeof records);
+static void home_first(void) {
     home_reset();
     CHECK(home_do("room 1 Lounge") && home_do("valve 1 1") && home_do("serial 1 VA0123456789")
           && home_do("temp 1 2000") && home_do("room 2 Kitchen") && home_do("wall 2 2")
           && home_do("serial 2 RU0123456780") && home_do("valve 3 1")
           && home_do("serial 3 VA0123456781") && home_do("water on"));
+}
+static void start_anew(void) {
+    memset(records, 0, sizeof records);
+    home_first();
     restart();
     CHECK_EQ(matter_apps_count(), 0);
 }
@@ -2685,6 +2698,40 @@ static void pair_another(uint32_t code, unsigned as) {
     pair_as(code);
     rounds_are = 1000;
     CHECK(!matter_window_is_open());
+}
+
+/* While a new app pairs, one that is there already cannot put a step of its own in between. */
+static void test_pairing_is_ones_own(void) {
+    start_anew();
+    crowd_at = 0;
+    window_open();
+    pair_and_connect();
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(1234567, 180, 97, 2000)).status, 0);
+    be(1);
+    rounds_are = 2000;
+    new_app();
+    CHECK(pase(1234567));
+    CHECK_EQ(arm(60), 0);
+    CHECK(attest_and_request());
+
+    be(0);
+    CHECK_EQ(arm(60), 4); /* another is at it */
+    uint8_t          nonce[32] = {1};
+    struct mt_writer w;
+    mt_writer_init(&w, big, sizeof big);
+    mt_put_bytes(&w, 0, nonce, sizeof nonce);
+    CHECK_EQ(command(0x3E, 4, big, w.n).status, MT_S_NEED_FAILSAFE);
+    CHECK_EQ(certificates_give(true).status, MT_S_NEED_FAILSAFE);
+
+    be(1); /* and the pairing goes on with its own key */
+    CHECK_EQ(result(certificates_give(true)), 0);
+    be(0);
+    CHECK_EQ(certificates_give(true).status, MT_S_NEED_FAILSAFE);
+    be(1);
+    CHECK(connect(true));
+    CHECK_EQ(result(command(0x30, 4, NULL, 0)), 0);
+    rounds_are = 1000;
+    CHECK_EQ(matter_apps_count(), 2);
 }
 
 static void test_window(void) {
@@ -3252,7 +3299,11 @@ static void test_five(void) {
     CHECK(connect(true));
 }
 
-int main(void) {
+#ifndef MATTER_MAIN
+#define MATTER_MAIN main
+#endif
+int MATTER_MAIN(void);
+int MATTER_MAIN(void) {
     test_known();
     test_certificates_broken();
     remember();
@@ -3299,6 +3350,7 @@ int main(void) {
     test_storage_fails();
     test_rules_written();
     test_window();
+    test_pairing_is_ones_own();
     test_overtaken();
     test_acknowledged_while_busy();
     test_five();

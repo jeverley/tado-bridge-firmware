@@ -333,6 +333,9 @@ enum mt_status mt_about_write(const struct mt_ask *a, uint16_t id, const struct 
     if (v->len == cut(is, MT_NAME_MAX) && memcmp(v->data, is, v->len) == 0) {
         return MT_S_OK; /* the end of a long name is not lost by writing back what was read */
     }
+    if (!mt_keep_has_turn(a->session->app) || !mt_keep_names_have_turn()) {
+        return MT_S_BUSY; /* the framework writes it to the flash as well */
+    }
     memcpy(name, v->data, v->len);
     name[v->len] = '\0';
     switch (a->spot == MT_WATER_AT

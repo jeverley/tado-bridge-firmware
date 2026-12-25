@@ -13,6 +13,17 @@ static struct netif   *nif;
 static struct udp_pcb *messages, *mdns;
 static uint8_t         states[LWIP_IPV6_NUM_ADDRESSES];
 
+/* Questions of the home network alone: the answer to any other would go out of it. */
+static bool is_near(const ip_addr_t *from) {
+    const ip6_addr_t *ip = ip_2_ip6(from);
+    bool              is = ip6_addr_islinklocal(ip);
+    for (int i = 0; i < LWIP_IPV6_NUM_ADDRESSES; i++) {
+        is |= ip6_addr_isvalid(netif_ip6_addr_state(nif, i))
+              && ip6_addr_netcmp_zoneless(ip, netif_ip6_addr(nif, i));
+    }
+    return is;
+}
+
 static void
 received(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *from, u16_t port) {
     (void)arg;
@@ -24,7 +35,9 @@ received(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *from, 
          * datagram is in one piece. */
         if (p->next == NULL) {
             if (pcb == mdns) {
-                matter_mdns_receive(&a, p->payload, p->len);
+                if (is_near(from)) {
+                    matter_mdns_receive(&a, p->payload, p->len);
+                }
             } else {
                 (void)matter_receive(&a, p->payload, p->len);
             }

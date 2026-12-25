@@ -105,6 +105,9 @@ enum mt_status mt_rules_write(const struct mt_ask *a, uint16_t id, const struct 
     if (!mine && mt_list.exch != NULL && mt_list.exch->writes) {
         return MT_S_BUSY; /* another app is at it */
     }
+    if (!mine && !mt_keep_has_turn(a->session->app)) {
+        return MT_S_BUSY;
+    }
     if (!mine) {
         /* One more is added to those that there are. */
         memset(&mt_list, 0, sizeof mt_list);

@@ -482,6 +482,14 @@ bool matter_receive(const struct matter_addr *from, const void *data, size_t n) 
     return true;
 }
 
+/* Whoever pairs or connects answers within a second or two. One that does not may have
+ * nothing in mind but the place: then someone else has it. */
+#define QUIET_MS 4000u
+static bool gives_way(void) {
+    return mt_due(mt_shake.exch->used_at + QUIET_MS)
+           && memcmp(mt_shake.addr.ip, mt_rx.from.ip, sizeof mt_rx.from.ip) != 0;
+}
+
 /* The heads, the encryption and the counters. True if there is a message to
  * work on, which is then in mt_rx. */
 static bool take(void) {
@@ -528,8 +536,6 @@ static bool take(void) {
         if (!mt_unseal(s->in, no, mt_rx.buf, (size_t)(p - mt_rx.buf), p, (size_t)(end - p))) {
             return false;
         }
-        s->used = mt_now;
-        s->addr = mt_rx.from;
     }
     if (end - p < 6) {
         return false;
@@ -555,6 +561,10 @@ static bool take(void) {
     bool            fresh;
     if (s != NULL) {
         fresh = counter_is_new(s, mt_rx.ctr);
+        if (fresh) { /* anyone who hears a message can send it again from elsewhere */
+            s->used = mt_now;
+            s->addr = mt_rx.from;
+        }
     } else {
         /* Without encryption only the messages that pair or connect mean
          * anything, and one side at a time can. */
@@ -567,9 +577,12 @@ static bool take(void) {
             e = NULL;
         }
         if (e == NULL) {
-            if (!begins || mt_shake.exch != NULL) {
+            if (!begins || (mt_shake.exch != NULL && !gives_way())) {
                 /* Another is at it. The app tries again by itself. */
                 return false;
+            }
+            if (mt_shake.exch != NULL) {
+                mt_shake_end(false);
             }
             mt_shake.last = mt_rx.ctr - 1u;
         }
@@ -700,7 +713,7 @@ void matter_init(uint32_t now_ms) {
     matter_port_random(&plain_ctr, sizeof plain_ctr);
     plain_ctr = (plain_ctr & 0x0FFFFFFFu) + 1u;
     mbedtls_sha256_init(&mt_shake.hash);
-    mt_failsafe.app = mt_failsafe.owner = MT_NO_APP;
+    mt_failsafe.app = mt_failsafe.owner = mt_failsafe.from = MT_NO_APP;
     for (unsigned i = 0; i < MT_READS; i++) {
         mt_reads[i].sub = MT_NO_SUB;
     }
@@ -708,6 +721,44 @@ void matter_init(uint32_t now_ms) {
 
 bool matter_is_ready(void) {
     return mt_ready;
+}
+
+/* What ends by itself. True if a pairing was undone, which can take a while. */
+static bool in_time(void) {
+    if (mt_shake.next != 0u && mt_due(mt_shake.until)) {
+        mt_shake_end(false);
+    }
+    bool undo = mt_failsafe.armed && mt_due(mt_failsafe.until);
+    if (undo) {
+        matter_port_log("a pairing was not finished in time", 0);
+        mt_failsafe_undo();
+    }
+    forget_silent();
+    mt_window_poll();
+    return undo;
+}
+
+/* One step of the message that is there. While it takes several, no other is taken in. */
+static void message(void) {
+    if (mt_rx.exch == NULL && !take()) {
+        mt_rx.n = 0;
+        return;
+    }
+    bool done = true;
+    if (mt_rx.proto == MT_PROTO_SECURE) {
+        done = secure_message();
+    } else if (mt_rx.proto == MT_PROTO_IM && mt_rx.exch->session != MT_NO_SESSION) {
+        done = mt_im_message();
+    } else {
+        mt_exch_free(mt_rx.exch);
+    }
+    if (mt_rx.exch != NULL) {
+        mt_msg_ack(mt_rx.exch); /* before the long steps, not after */
+    }
+    if (done) {
+        mt_rx.exch = NULL;
+        mt_rx.n    = 0;
+    }
 }
 
 bool matter_poll(uint32_t now_ms) {
@@ -735,43 +786,31 @@ bool matter_poll(uint32_t now_ms) {
         return false;
     }
     take_kept();
-    /* A message first, as its sender waits. While it takes several passes,
-     * no other is taken in. */
+    /* Between two messages, never instead of them: a flood of messages must not keep an
+     * app in that has to go, or a window open. A message that takes several passes is
+     * done first. */
+    if (mt_rx.exch == NULL && (in_time() || mt_app_poll())) {
+        return true;
+    }
     if (mt_rx.n != 0u) {
-        if (mt_rx.exch == NULL && !take()) {
-            mt_rx.n = 0;
-            return true;
-        }
-        bool done = true;
-        if (mt_rx.proto == MT_PROTO_SECURE) {
-            done = secure_message();
-        } else if (mt_rx.proto == MT_PROTO_IM && mt_rx.exch->session != MT_NO_SESSION) {
-            done = mt_im_message();
-        } else {
-            mt_exch_free(mt_rx.exch);
-        }
-        if (done) {
-            if (mt_rx.exch != NULL) {
-                mt_msg_ack(mt_rx.exch);
+        /* Its sender waits, but every other time so do the apps for their reports. */
+        static bool others;
+        if (others && mt_rx.exch == NULL) {
+            others = false;
+            if (mt_window_step() || mt_im_poll() || mt_sub_poll()) {
+                return true;
             }
-            mt_rx.exch = NULL;
-            mt_rx.n    = 0;
-        } else if (mt_rx.exch != NULL) {
-            mt_msg_ack(mt_rx.exch); /* before the long steps, not after */
+        }
+        others   = true;
+        bool ask = mt_mdns_next() == 0u;
+        message();
+        /* It is put together where the message was. */
+        if (ask && mt_rx.n == 0u) {
+            (void)mt_mdns_poll();
         }
         return true;
     }
-    if (mt_shake.next != 0u && mt_due(mt_shake.until)) {
-        mt_shake_end(false);
-    }
-    if (mt_failsafe.armed && mt_due(mt_failsafe.until)) {
-        matter_port_log("a pairing was not finished in time", 0);
-        mt_failsafe_undo();
-    }
-    forget_silent();
-    mt_window_poll();
-    return kept || mt_app_poll() || mt_window_step() || mt_im_poll() || mt_sub_poll()
-           || mt_mdns_poll();
+    return kept || mt_window_step() || mt_im_poll() || mt_sub_poll() || mt_mdns_poll();
 }
 
 static uint32_t sooner(uint32_t least, uint32_t at) {
