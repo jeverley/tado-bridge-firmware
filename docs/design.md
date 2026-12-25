@@ -45,7 +45,8 @@ A backup exists, so stock contents need not be preserved.
 | `0x10C000` | 4 KB × 2 | Server record, slots A and B (#93) |
 | `0x10E000` | 4 KB × 2 | The bridge framework's record, slots A and B (`BRIDGE_MODEL=1` only) |
 | `0x110000` | 4 KB × 34 | Each zone's week, two slots a zone (`SERVER_MODE=none` only, `schedules.md`) |
-| `0x132000` | Rest | Unassigned |
+| `0x132000` | 4 KB × 32 | A local protocol's records, two slots a record (`BRIDGE_RECORDS=1` only, `local-apps.md`) |
+| `0x152000` | Rest | Unassigned |
 
 ### Slotted records (identity, network, config ETag, device list, server)
 

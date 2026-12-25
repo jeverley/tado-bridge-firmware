@@ -120,7 +120,8 @@ bool radio_update_op(struct fwupd_op *op) {
  * and the counter log, keep the identity, restart. With the bridge framework
  * the zones and all that belongs to them go first (bridge/storage/snapshot.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were
- * used and 8 s at worst). At a quiet moment; the network's erases (four
+ * used and 8 s at worst; with a local protocol's records 66 sectors, 4 s and
+ * 16 s). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
  * key, are not acknowledged. The restart makes the next
  * boot read what the flash holds: no network after a complete reset

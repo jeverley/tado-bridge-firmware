@@ -88,7 +88,9 @@ bridge/
   storage/              what is kept
     kvs                 the key-value store
     snapshot            saving and restoring the model
+    flash_pair          records of two copies each, for the next two
     schedule_store      weekly schedules
+    records             a local protocol's records, only with BRIDGE_RECORDS=1
   status/               status_page, beside a server
   config/               the config page, with no server only
   tests/                step 5: the host tests, with a board made of plain RAM
@@ -146,6 +148,7 @@ What the parts above the core use of `bridge/include/board_interface.h`, comment
 enum board_area {
     BOARD_AREA_RECORD,    /* 2 units */
     BOARD_AREA_SCHEDULES, /* 34 units: two for each of 16 zones and the hot water */
+    BOARD_AREA_PROTOCOL,  /* 32 units: two for each of 16 records, with BRIDGE_RECORDS=1 alone */
 };
 /* open() comes before an erase or a program, close() after. A program is at most
  * 64 bytes, on a multiple of 64. An erased byte reads 0xFF. */
@@ -228,12 +231,13 @@ The radio must not wait while the bridge writes its flash, so storage work stays
 | :--- | :--- |
 | `BRIDGE_COORDINATOR` | 1: no server, the framework runs the home. 0: it follows a server, and `configure` answers `BRIDGE_NOT_HERE` |
 | `BRIDGE_SEND` | The firmware's build option of the same name. 0 refuses commands and makes the schedule a dry run |
+| `BRIDGE_RECORDS` | The firmware's build option of the same name. 1 gives a local protocol records that stay over a restart, only with no server (`local-apps.md`). A protocol that needs them sets it |
 
 ## On an ESP32
 
 A first board is in [`boards/esp32s3/`](../boards/esp32s3/README.md), with storage, the time, the config page and the shared radio code, run in Espressif's emulator (2026-12-23).
 
-- **Storage.** A raw data partition of 144 KB (36 units), not NVS: the records already survive a power cut, and the partition calls match the five functions one for one. What was kept is there after a restart in the emulator. The partition must not be encrypted, as an erased byte would then not read 0xFF **[I]**. The schedules hold no secret.
+- **Storage.** A raw data partition of 272 KB (68 units), not NVS: the records already survive a power cut, and the partition calls match the five functions one for one. What was kept is there after a restart in the emulator. The partition must not be encrypted, as an erased byte would then not read 0xFF **[I]**. The schedules hold no secret, but a local protocol's records do (`local-apps.md`).
 - **Radio.** freedo runs an ESP32 with a CC1101, near relative of our CC110L, against tado devices **[D]** (`freedo/firmware/cc1101_bridge/cc1101_bridge.ino`; `radio-runtime.md`). There the ESP32 is only the radio and a computer runs the logic, on two cores with the radio on one. All of it on one ESP32, beside Wi-Fi, is not shown by any repository we have. The plan is in [`esp32-radio.md`](esp32-radio.md).
 - **Protocol files.** `src/mac.c`, `ccm.c`, `lowpan.c`, `csl.c`, `relay.c` and others are derived from freedo (Apache-2.0, `THIRD_PARTY_NOTICES.md`). A second library could hold them later, once the ESP32's radio shows what really is common.
 - **Network, updates.** ESP-IDF's own. Wi-Fi is the default, with no part to add, and Ethernet stays possible.

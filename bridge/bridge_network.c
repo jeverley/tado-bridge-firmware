@@ -3,6 +3,7 @@
 
 #include "board_interface.h"
 #include "bridge_internal.h"
+#include "bridge_records.h"
 
 #include "messaging/exchange.h"
 #include "model/device.h"
@@ -17,6 +18,9 @@
 #include "coordinator/utc_clock.h"
 #include "coordinator/zone_config.h"
 #include "storage/schedule_store.h"
+#endif
+#if BRIDGE_RECORDS
+#include "storage/records.h"
 #endif
 
 #include <string.h>
@@ -341,6 +345,11 @@ void bridge_flash_boot(bool flash_ok) {
     }
     bridge_log("schedules: %u in the flash%s", n, flash_ok ? "" : " (not ready: none is kept)");
 #endif
+#if BRIDGE_RECORDS
+    bridge_log("records: %u in the flash%s",
+               records_boot(flash_ok),
+               flash_ok ? "" : " (not ready: none is kept)");
+#endif
     kvs_boot(flash_ok, &i); /* last: the framework's task waits for it */
     if (!i.flash) {
         bridge_log("bridge: flash not ready: what is learned is lost at the next restart");
@@ -354,6 +363,11 @@ void bridge_flash_boot(bool flash_ok) {
 bool bridge_flash_is_due(uint32_t now_ms) {
 #if BRIDGE_COORDINATOR
     if (schedule_store_is_due()) {
+        return true;
+    }
+#endif
+#if BRIDGE_RECORDS
+    if (records_is_due()) {
         return true;
     }
 #endif
@@ -382,8 +396,16 @@ void bridge_flash_run(uint32_t now_ms) {
         return;
     }
 #if BRIDGE_COORDINATOR
-    if (schedule_store_run()) {
-        bridge_log("schedules: record written");
+    if (schedule_store_is_due()) {
+        if (schedule_store_run()) {
+            bridge_log("schedules: record written");
+        }
+        return;
+    }
+#endif
+#if BRIDGE_RECORDS
+    if (records_run()) {
+        bridge_log("records: one written or removed");
     }
 #endif
 }
@@ -403,6 +425,10 @@ bool bridge_reset(bool everything, uint32_t now_ms) {
     }
 #else
     (void)everything; /* no schedules are kept here */
+#endif
+#if BRIDGE_RECORDS
+    bridge_log("reset: erasing the local protocol's records");
+    ok = records_erase() && ok;
 #endif
     return kvs_reset_finish(now_ms) && ok;
 }

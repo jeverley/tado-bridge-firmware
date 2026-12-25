@@ -7,8 +7,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
-static inline uint32_t bridge_crc32(const uint8_t *p, size_t n) {
-    uint32_t c = 0xFFFFFFFFu;
+/* The CRC of what crc covers and then of p. That of nothing is 0. */
+static inline uint32_t bridge_crc32_more(uint32_t crc, const uint8_t *p, size_t n) {
+    uint32_t c = ~crc;
     while (n--) {
         c ^= *p++;
         for (unsigned b = 0; b < 8; b++) {
@@ -16,6 +17,10 @@ static inline uint32_t bridge_crc32(const uint8_t *p, size_t n) {
         }
     }
     return ~c;
+}
+
+static inline uint32_t bridge_crc32(const uint8_t *p, size_t n) {
+    return bridge_crc32_more(0, p, n);
 }
 
 #endif

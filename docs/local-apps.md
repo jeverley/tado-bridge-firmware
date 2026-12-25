@@ -1,6 +1,6 @@
 # What a local protocol gets from the framework
 
-Design, 2026-12-25, approved by the fork owner the same day. **Built: step P1.** Matter needs three things that the framework does not have (`matter.md` on the branch `matter`, "What Matter asks of the framework"). None of them knows of Matter, so another protocol can use them too.
+Design, 2026-12-25, approved by the fork owner the same day. **Built: steps P1 and P2.** Matter needs three things that the framework does not have (`matter.md` on the branch `matter`, "What Matter asks of the framework"). None of them knows of Matter, so another protocol can use them too.
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -30,18 +30,22 @@ The schedules already have what is needed: two copies of each record, of which a
 | Records | 16, of up to 1,024 bytes each |
 | Place on the IB01 | `0x132000` to `0x151FFF`, 32 sectors after the schedules. It is a writable area of its own, so a fault here cannot reach another record |
 | Place on the ESP32 | The framework's partition grows by 32 units, and the radio's moves up behind it |
-| Which images | Only one whose protocol asks for it, by a build setting. No other image selects the area |
+| Which images | Only one whose protocol asks for it, by the build setting `BRIDGE_RECORDS=1`. No other image selects the area |
 | Memory | About 200 bytes **[I]**. The data stays with the caller and is never copied |
 
 **One store for both.** The schedules and these records share the code that writes and checks. So the schedules' tests cover both, and there is no second copy of it.
 
-**How a protocol uses it.** It asks for one read or write and looks again at a later pass. The answer is "done", "not yet" or "failed". The radio task does the work at a quiet moment.
+**How a protocol uses it.** `bridge/include/bridge_records.h` has three calls: read, write and remove. It asks for one and looks again at a later pass. The answer is "done", "not yet" or "failed". The radio task does the work at a quiet moment.
 
 **How long it takes.** Usually about 0.1 s. While the bridge is reaching a TRV it can take about 2 s more (`schedule_store.h`) **[D]**. Matter asked for reads under 1 s, so it has to cope with a slow one now and then. It must keep the app waiting then, and not give up.
 
 **Removing erases both copies at once,** the older first, as they hold private keys. When a record is replaced, the copy before it stays until the next write.
 
-**Resets.** "Forget the apps" and a factory reset both erase all 16. If the power goes in the middle, holding the button again finishes it, as with the schedules today.
+**Resets.** "Forget the apps" and a factory reset both erase all 16. The first takes effect in an image whose protocol answers the button (`src/local_protocol.h`). If the power goes in the middle, holding the button again finishes it, as with the schedules today.
+
+- **Reset before changing to an image without these records.** Such an image cannot erase them, so a later reset would leave the keys in the flash.
+- **If the power goes in the middle of a removal,** a part of a key can stay in the flash, where it no longer counts. Removing again or a reset clears it.
+- **If a sector can no longer be erased,** the reset says so in the log, and an app may still be paired.
 
 **What it does not protect against.** The flash is not encrypted. Someone who opens the bridge and reads the chip can get the keys, as is true of the bridge's network key today **[I]**.
 
@@ -104,7 +108,7 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 | Step | Content | Tests |
 | :--- | :--- | :--- |
 | P1, built | C and the names for the limits | Every answer for a device and a room, the change by the clock alone, and a restart |
-| P2 | A, on both boards | Power cuts at every step of a write and an erase, a full store, a sector that fails, both resets, and the schedules' tests as they are. Then the safety review |
+| P2, built | A, on both boards | Power cuts at every step of a write and an erase, a full store, a sector that fails, both resets, and the schedules' tests as they are. Then the safety review |
 | P3 | B | The requests against a made-up protocol, refusals without the key, and the page in a browser |
 
 Nothing here can be tried on hardware yet.

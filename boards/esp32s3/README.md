@@ -5,7 +5,7 @@ A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only 
 | Part | State |
 | :--- | :--- |
 | Zones, devices, schedules | The same files as on the IB01, unchanged |
-| Storage | Works: a partition of its own, 144 KB, not encrypted (`partitions.csv`) |
+| Storage | Works: a partition of its own, 272 KB, not encrypted (`partitions.csv`) |
 | Log, random numbers, locks, memory, restart | Written. Random numbers and locks are not proven by an emulator |
 | Radio | Off unless chosen, see "With a CC1101". The radio code is the IB01's own from `src/`, with this board's pins, clock and storage under it (`devices/radio/`). It receives in the emulator, on a pretend chip. The plan: [`docs/esp32-radio.md`](../../docs/esp32-radio.md) |
 | Pairing | Refused, as it would have to send |

@@ -113,9 +113,11 @@ void  board_memory_give_back(void *p);
 enum board_area {
     BOARD_AREA_RECORD,    /* BOARD_RECORD_UNITS: the key-value store */
     BOARD_AREA_SCHEDULES, /* BOARD_SCHEDULES_UNITS, with no server alone */
+    BOARD_AREA_PROTOCOL,  /* BOARD_PROTOCOL_UNITS, with BRIDGE_RECORDS alone (bridge_records.h) */
 };
 #define BOARD_RECORD_UNITS    2u
 #define BOARD_SCHEDULES_UNITS 34u /* two for each of 16 zones and the hot water */
+#define BOARD_PROTOCOL_UNITS  32u /* two for each of 16 records */
 /* The flash's task only. open() comes before an erase or a program, close()
  * after; reads may come between them or outside. off counts from the start
  * of the area. A program is at most BOARD_FLASH_XFER bytes, starts on a

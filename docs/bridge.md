@@ -72,7 +72,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `core/` | In every image: the relay, the home's devices, a new device's held messages, managing the bridge (`bridge-interfaces.md`) | `board_interface.h` |
 | `core/coap.c` | The CoAP codec, which the firmware's own messages use too | The C library |
 | `command.c` | What becomes of a command and of the schedules' writes, by `BRIDGE_SEND` and the server mode | The model; with no server the coordinator |
-| Bridge: `board/core.c`, `board/devices.c`, `board/model.c`, `board/storage.c` | This board's side of `board_interface.h`: what the core needs; the lock, serials and random bytes; the storage at `FLASH_LOCAL_BEGIN` and `FLASH_SCHEDULES_BEGIN` | FreeRTOS, `src/link.h`, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
+| Bridge: `board/core.c`, `board/devices.c`, `board/model.c`, `board/storage.c` | This board's side of `board_interface.h`: what the core needs; the lock, serials and random bytes; the storage at `FLASH_LOCAL_BEGIN`, `FLASH_SCHEDULES_BEGIN` and `FLASH_PROTOCOL_BEGIN` | FreeRTOS, `src/link.h`, `src/devlist.h`, `src/mx25r.h`, `src/store.h` |
 | `model/device.h`, `.c` | The devices: readings, battery, serial and name, with a change bit per value ("Zones and devices") | The C library, `device_slot` |
 | `model/zone.h`, `.c` | The zones and the hot water: target, mode, what a zone shows of its devices, the layout and its hash | `device` |
 | `messaging/exchange.h`, `.c` | Reads the relayed messages into the model, and sends commands as `z/s?lid=N` pushes until they are answered ("Beside a server") | The model, `coap` |
@@ -82,7 +82,9 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `model/device_slot.h`, `.c` | The devices behind the model's slots. A slot reused by another device is cleared from the model before that device's first message is read | The port's device list |
 | Bridge: `board/no_protocol.c` | The calls the core makes on a local protocol, for an image with none | The store |
 | `coordinator/` | `request`, `zone_config`, `schedule`, `utc_clock` and `time_zone`: running with no server (`coordinator.md`) | The other three folders |
-| `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | The port's storage and lock |
+| `storage/flash_pair.h`, `.c` | Records of two copies each, which a power cut leaves whole: the shared part of the next two | The port's storage |
+| `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | `flash_pair` |
+| `bridge_records.h`, `storage/records.h`, `.c` | A local protocol's own records, with `BRIDGE_RECORDS=1` (`local-apps.md`) | `flash_pair` |
 | Bridge: `board/coord_port.c`, `board/coord_sntp.c`, `update_direct/` | With no server: what stands in for the session, the time server and updates | FreeRTOS, lwIP, mbedTLS |
 
 The status page is `bridge/status/status_page.c`, its text, and `src/web/web_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface. With no server the config page is on that port instead, `bridge/config/` ([`config-page.md`](config-page.md)).

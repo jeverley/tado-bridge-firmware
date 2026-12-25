@@ -77,6 +77,8 @@ enum mx25r_area {
                                (BRIDGE_MODEL=1 only) */
     MX25R_AREA_SCHEDULES, /* FLASH_SCHEDULES_BEGIN..END: the zones' schedules (SERVER_MODE=none
                              only) */
+    MX25R_AREA_PROTOCOL,  /* FLASH_PROTOCOL_BEGIN..END: a local protocol's records
+                             (BRIDGE_RECORDS=1 only) */
 };
 /* Select the area later erases and programs must lie in; returns the one
  * selected before. Radio task only. */

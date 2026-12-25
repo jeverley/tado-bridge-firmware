@@ -13,10 +13,8 @@
  * looks every 100 ms at the latest, and a device being reached holds it up
  * for about 2 s more.
  *
- * A record: magic u32 | version u16 | length u16 | seq u32 | payload |
- * CRC-32, little endian. A write goes to the older of the two sectors, the
- * CRC last, and is read back, so a power cut leaves the schedule before. A
- * record that would be the same is not written.
+ * storage/flash_pair.h has what a record is and how a power cut leaves the
+ * schedule before.
  *
  * Hardware independent; host test tests/host/test_schedule.c. */
 
@@ -28,7 +26,6 @@
 #define SCHEDULE_STORE_MAX     268u        /* payload: zone u8 | flags u8 | the schedule */
 #define SCHEDULE_STORE_MAGIC   0x314B4557u /* "WEK1" */
 #define SCHEDULE_STORE_VERSION 1u
-#define SCHEDULE_STORE_HDR     12u
 #define SCHEDULE_STORE_NONE    0xFFu
 
 /* --- Net task ---------------------------------------------------------------------- */
