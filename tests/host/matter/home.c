@@ -1,5 +1,6 @@
 #include "home.h"
 
+#include "bridge_apps.h"
 #include "bridge_internal.h"
 #include "model/device.h"
 #include "model/device_slot.h"
@@ -18,6 +19,13 @@ static uint8_t  tank = 0xFF; /* the device that switches the hot water */
 static uint32_t seconds;     /* the home's own clock, for devices that are quiet */
 
 /* --- What the framework's other parts do for the tables ------------------------ */
+static const struct bridge_apps *protocol;
+void                             bridge_apps_set(const struct bridge_apps *apps) {
+    protocol = apps;
+}
+const struct bridge_apps *bridge_apps_get(void) {
+    return protocol;
+}
 void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
     memcpy(packed, serials[dev], 8);
 }

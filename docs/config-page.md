@@ -205,7 +205,7 @@ stateDiagram-v2
 
 - **It is no option.** An image with no server always has it, as nothing else there sets up rooms. `STATUS_PAGE=1` is refused in one. The ESP32 image has no server, so it has it too.
 - **The page is one fixed file in flash,** `bridge/config/config.html`, which `config_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
-- **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button.
+- **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button. Its Matter apps are made up. `tests/host/matter/build.sh` builds it with the real ones, for which it needs a tap interface (`build.md`).
 - **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.

@@ -40,6 +40,24 @@ void matter_window_close(void) {
     }
 }
 
+void mt_window_stop(uint8_t but) {
+    matter_window_close();
+    if (mt_shake.next == MT_OP_PAKE1 || mt_shake.next == MT_OP_PAKE3) {
+        mt_shake_end(false);
+    }
+    if (mt_failsafe.armed
+        && (mt_failsafe.owner == MT_NO_APP
+            || (mt_failsafe.owner == mt_failsafe.app && mt_failsafe.owner != but))) {
+        mt_failsafe_undo();
+    }
+}
+
+uint32_t mt_window_left(void) {
+    return window.state == SHUT || window.index != 0u || mt_due(window.until)
+               ? 0u
+               : window.until - mt_now;
+}
+
 uint8_t mt_window_index(void) {
     return window.state == OPEN ? window.index : 0u;
 }
@@ -103,6 +121,9 @@ codes(uint32_t code, uint16_t disc, char text[MATTER_CODE_MAX], char qr[MATTER_Q
     decimal(text + 6, code >> 14, 4);
     text[10] = check_digit(text, 10);
     text[11] = '\0';
+    if (qr == NULL) {
+        return;
+    }
     /* 88 bits, lowest first: version 3, vendor 16, product 16, flow 2, where
      * it is found 8 (bit 2: on the network), discriminator 12, code 27. */
     uint8_t  b[12] = {0};

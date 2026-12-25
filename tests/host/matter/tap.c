@@ -5,55 +5,15 @@
  * long on the bridge can be made to take as long here: TAP_STEP_MS. Its home has the rooms that the
  * lines on its standard input make (home.h), and they change as those say. */
 #include "home.h"
-#include "node.h"
+#include "tap_port.h"
 
-#include <fcntl.h>
-#include <linux/if_tun.h>
-#include <net/if.h>
 #include <poll.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/ioctl.h>
 #include <time.h>
-#include <unistd.h>
 
-static int      tap = -1;
-static unsigned frames_in, frames_out;
-
-static uint32_t now(void) {
+static uint32_t tap_now(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
-}
-
-void node_out(const uint8_t *frame, size_t n) {
-    frames_out++;
-    if (write(tap, frame, n) < 0) {
-        perror("tap");
-    }
-}
-
-void node_log(const char *what, unsigned long value) {
-    printf("%u node: %s %lu\n", now(), what, value);
-    fflush(stdout);
-}
-
-void *node_malloc(size_t n);
-void  node_free(void *p);
-void *node_malloc(size_t n) {
-    return malloc(n);
-}
-void node_free(void *p) {
-    free(p);
-}
-int log_printf(const char *f, ...);
-int log_printf(const char *f, ...) {
-    return printf("lwip: %s\n", f);
-}
-void fw_panic(const char *what, const char *file, int line) {
-    printf("panic: %s, %s:%d\n", what, file, line);
-    abort();
 }
 
 /* In one go, as the bridge's flash does it. */
@@ -78,7 +38,7 @@ static void keep(FILE *f, const void *p, size_t n) {
 /* A line for the home, in the record a step of its own. */
 static void line_take(FILE *f, char *line) {
     line[strcspn(line, "\r\n")] = '\0';
-    uint32_t t                  = now();
+    uint32_t t                  = tap_now();
     uint16_t n = (uint16_t)strlen(line), k = NODE_LINE | n;
     keep(f, &t, 4);
     keep(f, &k, 2);
@@ -88,16 +48,10 @@ static void line_take(FILE *f, char *line) {
 }
 
 int main(int argc, char **argv) {
-    struct ifreq r = {.ifr_flags = IFF_TAP | IFF_NO_PI};
     if (argc < 2) {
         return 2;
     }
-    strncpy(r.ifr_name, argv[1], IFNAMSIZ - 1);
-    tap = open("/dev/net/tun", O_RDWR | O_NONBLOCK);
-    if (tap < 0 || ioctl(tap, TUNSETIFF, &r) < 0) {
-        perror("tun");
-        return 1;
-    }
+    tap_open(argv[1]);
     FILE    *f    = argc > 2 ? fopen(argv[2], "wb") : NULL;
     uint64_t seed = 0;
     FILE    *u    = fopen("/dev/urandom", "rb");
@@ -106,7 +60,7 @@ int main(int argc, char **argv) {
     }
     fclose(u);
     const char *slow = getenv("TAP_STEP_MS");
-    uint32_t    t    = now();
+    uint32_t    t    = tap_now();
     keep(f, &t, 4);
     keep(f, &seed, 8);
     const char *name = getenv("TAP_STORE");
@@ -122,7 +76,7 @@ int main(int argc, char **argv) {
     (void)fcntl(0, F_SETFL, O_NONBLOCK);
     for (;;) {
         /* As the bridge's network task, which looks at the home that often. */
-        uint32_t      wait = node_next(now());
+        uint32_t      wait = node_next(tap_now());
         struct pollfd p    = {.fd = tap, .events = POLLIN};
         (void)poll(&p, 1, wait > 100u ? 100 : (int)wait);
         char line[200];
@@ -133,8 +87,7 @@ int main(int argc, char **argv) {
         static uint8_t frame[2048];
         ssize_t        n = read(tap, frame, sizeof frame);
         uint16_t       k = n > 0 ? (uint16_t)n : 0u;
-        frames_in += k != 0u;
-        t = now();
+        t                = tap_now();
         keep(f, &t, 4);
         keep(f, &k, 2);
         keep(f, frame, k);
@@ -145,7 +98,7 @@ int main(int argc, char **argv) {
         }
         if (!told && node_code[0] != '\0') {
             told = true;
-            printf("code %s qr %s\n", node_code, node_qr);
+            printf("code %s\n", node_code);
             fflush(stdout);
         }
         if (slow != NULL && node_next(t) == 0u) {

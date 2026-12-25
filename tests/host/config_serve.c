@@ -6,7 +6,9 @@
  *   app        an app pairs with the code that shows
  *   hand       someone changes the first room at its device
  *   tank       someone switches the hot water at its device
- *   deaf       the devices stop reading what they are told; again, and they go on */
+ *   deaf       the devices stop reading what they are told; again, and they go on
+ * Built by matter/build.sh its apps are the real ones: Matter runs on the tap interface in the second
+ * argument, and "app" does nothing. */
 #define ZONE_RANDOM_MAIN zone_random_main
 int zone_random_main(int argc, char **argv);
 /* A device that is removed leaves the network, as on the bridge. */
@@ -41,8 +43,11 @@ bool            board_device_remove(const uint8_t iid[8]) {
     return false;
 }
 
+static uint32_t ms(void);
+#if MATTER
+#include "matter/matter_serve.h"
+#else
 /* A made-up protocol: two apps to begin with, five at most, and a code that is made in a second. */
-static uint32_t          ms(void);
 static struct bridge_app apps[5] = {{1, "Home <b>one</b>"}, {2, ""}};
 static unsigned          apps_n = 2, app_id = 2;
 static uint32_t          window_at;
@@ -77,6 +82,7 @@ static enum bridge_rc apps_remove(uint16_t id) {
     return BRIDGE_NO_APP;
 }
 static const struct bridge_apps protocol = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
+#endif
 
 /* The device answers at once that it has it. */
 static bool confirmed(bool ok) {
@@ -198,12 +204,22 @@ int main(int argc, char **argv) {
     schedule_store_boot(true);
     schedule_boot();
     home_make(true);
+#if MATTER
+    matter_start(argc > 2 ? argv[2] : "tap0");
+#else
     bridge_apps_set(&protocol);
+#endif
     printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
     fflush(stdout);
     for (;;) {
-        struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}};
+        struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}, {.fd = -1, .events = POLLIN}};
+#if MATTER
+        p[2].fd = tap;
+        (void)poll(p, 3, matter_wait());
+        matter_step();
+#else
         (void)poll(p, 2, 100);
+#endif
         config_page_poll(ms());
         if (p[1].revents) {
             if (fgets(line, sizeof line, stdin) == NULL) {
@@ -214,9 +230,11 @@ int main(int argc, char **argv) {
                 for (uint8_t d = 1; line[1] == 'o' && d < DEVICES; d++) {
                     leaving |= (uint64_t)devices[d].here << d;
                 }
+#if !MATTER
             } else if (strcmp(line, "app\n") == 0 && window_at != 0 && apps_n < 5u) {
                 apps[apps_n++] = (struct bridge_app){(uint16_t)++app_id, "New app"};
                 window_at      = 0;
+#endif
             } else if (strcmp(line, "hand\n") == 0) {
                 const uint8_t z = bridge_zone_slot_get(0)->zone;
                 (void)command_send(z, BRIDGE_COMMAND_TARGET, 2350);

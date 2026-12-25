@@ -696,6 +696,7 @@ static void forget_silent(void) {
 void matter_init(uint32_t now_ms) {
     mt_now = now_ms;
     mt_tables_keep();
+    mt_page_start();
     matter_port_random(&plain_ctr, sizeof plain_ctr);
     plain_ctr = (plain_ctr & 0x0FFFFFFFu) + 1u;
     mbedtls_sha256_init(&mt_shake.hash);
@@ -724,6 +725,7 @@ bool matter_poll(uint32_t now_ms) {
     if (!mt_home_is_ready()) {
         return false;
     }
+    mt_page_poll();
     if (!answered) { /* it could end the conversation that the answer is for */
         send_again();
     }
@@ -785,6 +787,9 @@ uint32_t matter_next_ms(uint32_t now_ms) {
     }
     if (!mt_ready || !mt_home_is_ready()) {
         return 10u;
+    }
+    if (mt_page_is_waiting()) {
+        return 0;
     }
     uint32_t w = mt_mdns_next();
     next       = w < next ? w : next;

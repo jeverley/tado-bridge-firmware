@@ -1,4 +1,5 @@
 #include "node.h"
+#include "bridge_apps.h"
 #include "home.h"
 
 #include "matter_lwip.h"
@@ -17,7 +18,12 @@ static uint32_t     node_now;
 static uint64_t     random_state;
 static struct netif eth;
 static bool         more, looked;
-char                node_code[MATTER_CODE_MAX], node_qr[MATTER_QR_MAX];
+char                node_code[BRIDGE_APP_CODE_MAX];
+
+/* 0: whoever uses this has the config page itself. */
+#ifndef OWNER_ADDS
+#define OWNER_ADDS 1
+#endif
 
 /* --- What lwIP and mbedTLS ask for -------------------------------------------- */
 u32_t sys_now(void) {
@@ -190,12 +196,12 @@ void node_step(uint32_t now, const uint8_t *frame, size_t n) {
     sys_check_timeouts();
     matter_lwip_poll();
     more = matter_poll(now);
-    /* As on the bridge: it lets an app pair while it has none. */
-    if (!looked && matter_is_ready()) {
-        looked = true;
-        if (matter_apps_count() == 0u && matter_window_open(now, 900, node_code, node_qr)) {
-            node_log("open for pairing", 900);
-        }
+    /* The owner presses "Add an app" once, if there is none. */
+    if (OWNER_ADDS && !looked && matter_is_ready()) {
+        looked = matter_apps_count() != 0u || bridge_apps_get()->window_open() == BRIDGE_OK;
+    }
+    if (OWNER_ADDS && node_code[0] == '\0') {
+        (void)bridge_apps_get()->window_get(node_code);
     }
 }
 

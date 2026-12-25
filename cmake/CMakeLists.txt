@@ -499,7 +499,7 @@ if(MATTER AND NOT BRIDGE_RECORDS)
     message(FATAL_ERROR "MATTER=1 needs BRIDGE_RECORDS=1: its apps are kept there")
 endif()
 if(MATTER)
-    message("Matter: ON (MATTER=1), step M4: to be measured, not for use in a home")
+    message("Matter: ON (MATTER=1), step M5: to be measured, not for use in a home")
 endif()
 # The ADK is built from a copy in the build directory with patches/HomeKitADK
 # applied, so the submodule stays as Apple published it. The copy is made
@@ -860,6 +860,7 @@ if(MATTER)
         ../matter/mt_home.c
         ../matter/mt_im.c
         ../matter/mt_keep.c
+        ../matter/mt_page.c
         ../matter/mt_mdns.c
         ../matter/mt_msg.c
         ../matter/mt_pase.c

@@ -19,8 +19,9 @@ void node_init(uint32_t now, uint64_t seed);
 void node_step(uint32_t now, const uint8_t *frame, size_t n);
 /* Milliseconds until the next step. */
 uint32_t node_next(uint32_t now);
-/* Once an app may pair, which it may while there is none; else empty. */
-extern char node_code[], node_qr[];
+/* The code that the config page shows, once an app may pair, which it may while
+ * there is none; else empty. */
+extern char node_code[];
 
 /* All that is stored, to be put back before node_init(), and how often it was
  * written. */

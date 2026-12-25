@@ -1,8 +1,6 @@
 /* Matter on this board (docs/matter.md): what the network task calls of a
- * local protocol, and what the stack needs besides the network.
- *
- * Not for use in a home yet: the setup code goes to the debug log, as the
- * config page has no place for it yet. */
+ * local protocol, and what the stack needs besides the network. Its apps and
+ * the setup code are on the config page alone (matter/mt_page.c). */
 #include "local_protocol.h"
 #include "matter_lwip.h"
 #include "matter_port.h"
@@ -17,7 +15,7 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
-static bool begun, more, looked;
+static bool begun, more;
 
 static uint32_t now(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -45,13 +43,6 @@ bool local_protocol_poll(struct netif *netif, bool has_addr) {
         matter_init(now());
         if (!matter_lwip_init(netif)) {
             LOG("matter: no room for its ports");
-        }
-    }
-    if (!looked && matter_is_ready()) {
-        looked = true;
-        char code[MATTER_CODE_MAX], qr[MATTER_QR_MAX];
-        if (matter_apps_count() == 0u && matter_window_open(now(), 900, code, qr)) {
-            LOG("matter: pairing for 15 minutes, code %s", code);
         }
     }
     matter_lwip_poll();

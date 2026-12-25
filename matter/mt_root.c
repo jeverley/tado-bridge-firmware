@@ -379,14 +379,14 @@ static enum mt_status window_do(struct mt_command *c, uint8_t command) {
     if (!c->timed) {
         return MT_S_NEED_TIMED;
     }
+    if (app_of(c->ask.session) == 0u) {
+        return MT_S_DENIED; /* a connection that is itself still pairing */
+    }
     if (command == 2u) {
         if (!matter_window_is_open()) {
             return (enum mt_status)W_SHUT;
         }
-        matter_window_close();
-        if (mt_failsafe.armed && mt_failsafe.owner == MT_NO_APP) {
-            mt_failsafe_undo(); /* whoever has just begun with the code */
-        }
+        mt_window_stop(c->ask.session->app);
         return MT_S_OK;
     }
     if (!field(c, 0, &seconds) || !mt_is_uint(&seconds, 900) || seconds.value < 180u
@@ -406,9 +406,6 @@ static enum mt_status window_do(struct mt_command *c, uint8_t command) {
                                 .seconds       = (uint16_t)seconds.value,
                                 .discriminator = (uint16_t)discriminator.value,
                                 .index         = app_of(c->ask.session)};
-    if (w.index == 0u) {
-        return MT_S_DENIED; /* a connection that is itself still pairing */
-    }
     if (!mt_window_open_for(&w)) {
         return (enum mt_status)W_BUSY;
     }

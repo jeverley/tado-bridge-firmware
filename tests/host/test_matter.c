@@ -5,12 +5,15 @@
  * The rooms are in the framework's own tables (matter/home.h). That real controllers pair with
  * it is checked by hand, with matter/tap.c. */
 #include "bridge.h"
+#include "bridge_apps.h"
 #include "matter/home.h"
 #include "matter/vectors.h"
 #include "mt.h"
 #include "test.h"
 
 #include <stdlib.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 /* --- The board --------------------------------------------------------------- */
 static uint32_t now          = 1000;
@@ -187,9 +190,23 @@ static bool    is_news(const uint8_t *data, size_t n) {
     return true;
 }
 
+/* What the owner does on the config page after so many more passes of the bridge. */
+static void (*owner_does)(void);
+static unsigned owner_after;
+static bool     acted; /* so an app may get no answer, or another one */
+
 /* Lets the bridge work until it waits. */
 static void settle(void) {
-    for (unsigned i = 0; i < 4000u && (matter_poll(now) || mt_store_is_open()); i++) {
+    for (unsigned i = 0; i < 4000u; i++) {
+        bool more = matter_poll(now) || mt_store_is_open();
+        if (owner_does != NULL && owner_after-- == 0u) {
+            owner_does();
+            owner_does = NULL;
+            more       = true;
+        }
+        if (!more) {
+            break;
+        }
     }
 }
 
@@ -426,10 +443,10 @@ static bool pase(uint32_t code) {
     mt_put_bytes(&w, 1, proof, MT_HASH);
     mt_put_end(&w);
     p = say(false, false, 0, MT_OP_PAKE3, m, w.n, &op);
-    CHECK(p != NULL && op == MT_OP_STATUS);
+    CHECK(acted || (p != NULL && op == MT_OP_STATUS));
     thanks(false);
     if (p == NULL || get_le(p, 2) != 0u) {
-        CHECK(!right);
+        CHECK(acted || !right);
         return false;
     }
     CHECK(right);
@@ -601,7 +618,7 @@ static bool    attest_and_request(void) {
     CHECK(mt_p256_mul_base(mt_dac_key, dac));
     for (unsigned id = 0; id <= 4u; id += 4u) {
         a = command(0x3E, id, m, w.n);
-        CHECK_EQ(a.command, id + 1u);
+        CHECK(acted || a.command == id + 1u);
         if (a.status != 0u || !mt_next(&a.fields)) {
             return false;
         }
@@ -760,9 +777,13 @@ static bool connect(bool right) {
     mt_put_end(&w);
     (void)mbedtls_sha256_update(&h, m, w.n);
     (void)mbedtls_sha256_finish(&h, salt + 16);
-    p = say(false, false, 0, MT_OP_SIGMA3, m, w.n, &op);
-    CHECK(p != NULL && op == MT_OP_STATUS && get_le(p, 2) == 0u);
+    p       = say(false, false, 0, MT_OP_SIGMA3, m, w.n, &op);
+    bool ok = p != NULL && op == MT_OP_STATUS && get_le(p, 2) == 0u;
+    CHECK(ok || acted);
     thanks(false);
+    if (!ok) {
+        return false;
+    }
     uint8_t keys[48];
     mt_hkdf(S + 1, 32, salt, 48, "SessionKeys", keys, 48);
     memcpy(app.to, keys, 16);
@@ -2646,19 +2667,23 @@ static size_t  window_fields(uint32_t code, unsigned seconds, unsigned verifier,
 }
 
 /* The app that is connected lets another one pair, which does. */
-static void pair_another(uint32_t code, unsigned as) {
-    CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(code, 180, 97, 2000)).status, 0);
-    CHECK(matter_window_is_open());
-    be(as);
+static void pair_as(uint32_t code) {
     new_app();
-    rounds_are = 2000;
     CHECK(pase(code));
-    rounds_are = 1000;
     CHECK_EQ(arm(60), 0);
     CHECK(attest_and_request());
     CHECK_EQ(result(certificates_give(true)), 0);
     CHECK(connect(true));
     CHECK_EQ(result(command(0x30, 4, NULL, 0)), 0);
+}
+
+static void pair_another(uint32_t code, unsigned as) {
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(code, 180, 97, 2000)).status, 0);
+    CHECK(matter_window_is_open());
+    be(as);
+    rounds_are = 2000;
+    pair_as(code);
+    rounds_are = 1000;
     CHECK(!matter_window_is_open());
 }
 
@@ -2723,6 +2748,268 @@ static void test_window(void) {
     CHECK(!mt_failsafe.armed);
     pair_another(7654321, 1);
     CHECK_EQ(matter_apps_count(), 2);
+}
+
+/* --- The apps on the config page ------------------------------------------------------- */
+static const struct bridge_apps *page;
+static char                      page_code[BRIDGE_APP_CODE_MAX];
+static uint32_t                  page_left(void) {
+    memset(page_code, 'x', sizeof page_code);
+    return page->window_get(page_code);
+}
+/* The code that shows, as window_open() leaves it: without the dashes. */
+static void page_open(void) {
+    CHECK_EQ(page->window_open(), BRIDGE_OK);
+    CHECK_EQ(page_left(), 900);
+    CHECK(page_code[0] == '\0');
+    settle();
+    CHECK_EQ(page_left(), 900);
+    CHECK(strlen(page_code) == 13u && page_code[4] == '-' && page_code[8] == '-');
+    memcpy(code_text, page_code, 4);
+    memcpy(code_text + 4, page_code + 5, 3);
+    memcpy(code_text + 7, page_code + 9, 5);
+}
+static unsigned page_count(void) {
+    struct bridge_app a;
+    unsigned          n = 0;
+    while (page->get(n, &a)) {
+        CHECK(a.id != 0u && memchr(a.name, 0, sizeof a.name) != NULL);
+        n++;
+    }
+    CHECK(!page->get(n + 1u, &a));
+    return n;
+}
+static uint16_t page_id(unsigned i) {
+    struct bridge_app a = {0};
+    CHECK(page->get(i, &a));
+    return a.id;
+}
+
+static unsigned sent_then, act_id;
+static void     owner_removes(void) {
+    acted = page->remove((uint16_t)act_id) == BRIDGE_OK;
+    CHECK(acted && page_count() == 0u);
+    CHECK_EQ(page->remove((uint16_t)act_id), BRIDGE_NO_APP);
+    sent_then = home_sent;
+}
+static bool was_open;
+static void owner_stops(void) {
+    was_open = matter_window_is_open();
+    page->window_close();
+    acted = true;
+    CHECK_EQ(page_left(), 0);
+}
+
+static void test_page(void) {
+    struct bridge_app a;
+    start_anew();
+    page = bridge_apps_get();
+    CHECK(strcmp(page->name, "Matter") == 0);
+    CHECK(page_count() == 0u && page_left() == 0u && page_code[0] == '\0');
+    page->window_close();
+    CHECK(!matter_window_is_open());
+    /* The time runs, and then the code is gone. */
+    page_open();
+    now += 1000;
+    settle();
+    CHECK_EQ(page_left(), 899);
+    now += 898500;
+    settle();
+    CHECK_EQ(page_left(), 1);
+    now += 1000;
+    settle();
+    CHECK(page_left() == 0u && page_code[0] == '\0' && !matter_window_is_open());
+    /* Stopped: the code no longer works, nor does it for whoever has begun with it. */
+    page_open();
+    page->window_close();
+    CHECK(page_left() == 0u);
+    settle();
+    new_app();
+    CHECK(!pase(code_of(code_text)));
+    now += 61000;
+    settle();
+    page_open();
+    CHECK(pase(code_of(code_text)));
+    CHECK_EQ(arm(60), 0);
+    CHECK_EQ(page->window_open(), BRIDGE_BUSY); /* one is pairing */
+    CHECK_EQ(page_left(), 900);
+    page->window_close();
+    settle();
+    CHECK(!mt_failsafe.armed);
+    /* An app shows once it is done, and by its name. */
+    page_open();
+    new_app();
+    CHECK(pase(code_of(code_text)));
+    CHECK_EQ(arm(60), 0);
+    CHECK(attest_and_request());
+    CHECK_EQ(result(certificates_give(true)), 0);
+    CHECK_EQ(matter_apps_count(), 1);
+    CHECK_EQ(page_count(), 0);
+    CHECK(connect(true));
+    CHECK_EQ(result(command(0x30, 4, NULL, 0)), 0);
+    CHECK(page_left() == 0u && page_code[0] == '\0');
+    CHECK_EQ(page_count(), 1);
+    CHECK(page->get(0, &a) && a.name[0] == '\0' && a.id == mt_apps[0].index);
+    CHECK_EQ(label("12345678901234567890123456789012"), 0);
+    CHECK(page->get(0, &a) && strcmp(a.name, "12345678901234567890123456789012") == 0);
+    /* A window that an app opens has no code to show. The owner goes before it. */
+    size_t n = window_fields(1234567, 180, 97, 1000);
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, 0);
+    CHECK(page_left() == 0u && page_code[0] == '\0');
+    page->window_close();
+    settle();
+    CHECK(matter_window_is_open());
+    page_open();
+    CHECK_EQ(mt_window_index(), 0);
+    /* An app that sets its own time limit does not lose it as the window stops. */
+    CHECK_EQ(arm(60), 0);
+    page->window_close();
+    settle();
+    CHECK(mt_failsafe.armed && !matter_window_is_open());
+    CHECK_EQ(arm(0), 0);
+    settle();
+    /* It goes with the app that opened it, as it could come back with that code. */
+    CHECK_EQ(command_timed(0x3C, 0, window_buf, n).status, 0);
+    uint16_t id = page_id(0);
+    CHECK_EQ(page->remove((uint16_t)(id + 1u)), BRIDGE_NO_APP);
+    CHECK_EQ(page->remove(id), BRIDGE_OK);
+    CHECK_EQ(page_count(), 0);
+    CHECK_EQ(page->remove(id), BRIDGE_NO_APP);
+    unsigned was = home_sent;
+    CHECK(write_int(2, THERMOSTAT, TARGET, 2350) != 0u); /* with the bridge between two passes */
+    CHECK_EQ(home_sent, was);
+    CHECK(!matter_window_is_open());
+    CHECK(matter_apps_count() == 0u && records_of(0) == 0u);
+    CHECK(!connect(true));
+    restart();
+    CHECK_EQ(matter_apps_count(), 0);
+    /* The next one has another number. */
+    page_open();
+    pair_and_connect();
+    CHECK(page_id(0) != id);
+}
+
+/* Whoever is in the middle of pairing or connecting, and has gone quiet, does not
+ * keep its place once the owner says no. */
+static void test_page_half_way(void) {
+    start_anew();
+    page_open();
+    new_app();
+    deaf = true;
+    CHECK(!pase(code_of(code_text)));
+    deaf = false;
+    CHECK(mt_shake.next != 0u);
+    page->window_close();
+    settle();
+    CHECK_EQ(mt_shake.next, 0);
+    now += 1000;
+    page_open();
+    pair_and_connect();
+    deaf = true;
+    CHECK(!connect(true));
+    deaf = false;
+    CHECK(mt_shake.next != 0u);
+    CHECK_EQ(page->remove(page_id(0)), BRIDGE_OK);
+    settle();
+    CHECK_EQ(mt_shake.next, 0);
+    /* Nor does its time limit keep others from pairing. */
+    page_open();
+    pair_and_connect();
+    CHECK_EQ(arm(60), 0);
+    CHECK_EQ(page->remove(page_id(0)), BRIDGE_OK);
+    settle();
+    CHECK(!mt_failsafe.armed);
+    /* An app that closes the window it came in by still finishes. */
+    page_open();
+    new_app();
+    CHECK(pase(code_of(code_text)));
+    CHECK_EQ(arm(60), 0);
+    CHECK(attest_and_request());
+    CHECK_EQ(result(certificates_give(true)), 0);
+    CHECK(connect(true));
+    CHECK_EQ(command_timed(0x3C, 2, NULL, 0).status, 0);
+    CHECK(!matter_window_is_open());
+    CHECK_EQ(result(command(0x30, 4, NULL, 0)), 0);
+    CHECK_EQ(page_count(), 1);
+}
+
+/* The owner removes the app at every point of what it does: connecting, setting
+ * a target, naming itself. From then on it does nothing, and nothing of it stays. */
+static void test_page_remove_any_time(void) {
+    unsigned done = 0, early = 0;
+    for (unsigned what = 0; what < 3u; what++) {
+        start_anew();
+        window_open();
+        pair_and_connect();
+        for (unsigned k = 0;; k++) {
+            act_id      = page_id(0);
+            acted       = false;
+            busy        = 2;
+            owner_after = k;
+            owner_does  = owner_removes;
+            bool ok     = what == 0u   ? connect(true)
+                          : what == 1u ? write_int(2, THERMOSTAT, TARGET, 2350) == 0u
+                                       : label("Late") == 0;
+            bool in     = acted;
+            if (!in) {
+                owner_does = NULL;
+                owner_removes();
+            }
+            settle();
+            acted = false;
+            busy  = 0;
+            CHECK_EQ(home_sent, sent_then);
+            CHECK(matter_apps_count() == 0u && records_of(0) == 0u && mt_shake.next == 0u);
+            CHECK(!connect(true));
+            CHECK_EQ(write_int(2, THERMOSTAT, TARGET, 2450) != 0u, true);
+            CHECK_EQ(home_sent, sent_then);
+            /* And it leaves the bridge well. */
+            page_open();
+            pair_and_connect();
+            CHECK_EQ(records_of(0), 3);
+            done += ok;
+            early += !ok;
+            if (!in) {
+                CHECK(ok);
+                break;
+            }
+        }
+    }
+    CHECK(done > 3u && early > 10u);
+}
+
+/* The owner presses "Stop" at every point of a pairing: the app is there whole,
+ * or nothing of it is. */
+static void test_page_stop_any_time(void) {
+    unsigned whole = 0, none = 0;
+    for (unsigned k = 0;; k++) {
+        start_anew();
+        page_open();
+        new_app();
+        acted       = false;
+        busy        = 2;
+        owner_after = k;
+        owner_does  = owner_stops;
+        bool done   = pase(code_of(code_text)) && arm(60) == 0 && attest_and_request()
+                      && result(certificates_give(true)) == 0 && connect(true)
+                      && result(command(0x30, 4, NULL, 0)) == 0;
+        bool in     = acted;
+        owner_does  = NULL;
+        acted       = false;
+        busy        = 0;
+        settle();
+        CHECK(!matter_window_is_open() && !mt_failsafe.armed && page_left() == 0u);
+        CHECK_EQ(matter_apps_count(), done);
+        CHECK(!(in && was_open && done)); /* in time: what has begun is undone too */
+        CHECK_EQ(records_of(0), done ? 3 : 0);
+        whole += done;
+        none += !done;
+        if (!in) {
+            CHECK(done);
+            break;
+        }
+    }
+    CHECK(whole > 0u && none > 20u);
 }
 
 /* --- Five apps ----------------------------------------------------------------------- */
@@ -2814,6 +3101,18 @@ static void test_five(void) {
     }
     CHECK_EQ(matter_apps_count(), 5);
     CHECK_EQ(records_of(4), 3);
+    page = bridge_apps_get();
+    CHECK_EQ(page_count(), 5);
+    CHECK_EQ(page->window_open(), BRIDGE_FULL);
+    /* The third goes, and the next one may come at once. */
+    uint16_t other = page_id(3);
+    CHECK_EQ(page->remove(page_id(2)), BRIDGE_OK);
+    CHECK_EQ(page_count(), 4);
+    CHECK_EQ(page_id(2), other);
+    page_open();
+    be(2);
+    pair_as(code_of(code_text));
+    CHECK_EQ(page_count(), 5);
     CHECK_EQ(records[MT_APPS][0].n, 328);
     /* A sixth has no place, and leaves nothing behind. */
     be(0);
@@ -2958,6 +3257,15 @@ int main(void) {
     test_certificates_broken();
     remember();
     matter_init(now);
+    /* These take long and need nothing of the others: beside them. */
+    pid_t beside = fork();
+    if (beside == 0) {
+        test_page();
+        test_page_half_way();
+        test_page_remove_any_time();
+        test_page_stop_any_time();
+        exit(TEST_REPORT("test_matter, the config page"));
+    }
     test_pairing();
     test_rules();
     now += 10000;
@@ -2998,5 +3306,7 @@ int main(void) {
     CHECK(connect(true));
     remove_app();
     CHECK_EQ(subs_count(), 0);
+    int status = 1;
+    CHECK(beside > 0 && waitpid(beside, &status, 0) == beside && status == 0);
     return TEST_REPORT("test_matter");
 }

@@ -43,7 +43,7 @@ uint32_t matter_next_ms(uint32_t now_ms);
 bool matter_is_ready(void);
 
 /* Lets one app pair for so long, at most 15 minutes. The code is new each
- * time and is kept nowhere: eleven digits, and the text of a QR code. False
+ * time and is kept nowhere: eleven digits, and the text of a QR code, or NULL. False
  * while another is being worked out or an app is pairing. */
 #define MATTER_CODE_MAX 12u
 #define MATTER_QR_MAX   23u

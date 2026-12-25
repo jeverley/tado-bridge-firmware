@@ -174,8 +174,18 @@ struct mt_window {
 };
 #define MT_SALT_MAX 32u
 bool mt_window_open_for(const struct mt_window *w);
+/* The window goes, and whoever pairs with its code and has not finished. An app
+ * that asks for it itself is `but`, else MT_NO_APP. */
+void mt_window_stop(uint8_t but);
+/* Milliseconds until the owner's window goes; 0 if there is none. */
+uint32_t mt_window_left(void);
 /* The app that opened the window that is open now, 0 if none did. */
 uint8_t mt_window_index(void);
+
+/* mt_page.c: what the config page asked for. */
+void mt_page_start(void);
+bool mt_page_is_waiting(void);
+void mt_page_poll(void);
 
 /* --- Apps ------------------------------------------------------------------ */
 struct mt_app {

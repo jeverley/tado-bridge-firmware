@@ -153,6 +153,12 @@ void mt_app_remove(uint8_t app) {
         mt_failsafe.app      = MT_NO_APP;
         mt_failsafe.has_root = mt_failsafe.added = false;
     }
+    if (mt_shake.next != 0u && mt_shake.session != NULL && mt_shake.session->app == app) {
+        mt_shake_end(false); /* it was connecting */
+    }
+    if (mt_failsafe.armed && mt_failsafe.owner == app) {
+        mt_failsafe_undo(); /* another app may have its place next */
+    }
     mt_sessions_close(app, NULL);
     mt_wipe(a, sizeof *a);
     memset(mt_rules[app], 0, sizeof mt_rules[app]);
