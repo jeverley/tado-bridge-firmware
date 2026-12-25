@@ -20,12 +20,18 @@
 static struct bridge_device device_list[BRIDGE_DEVICES_MAX];
 static uint32_t             period; /* now_s / DEVICE_BATTERY_PERIOD_S of the last tick */
 static bool                 ticked;
-static uint32_t             heard[BRIDGE_DEVICES_MAX]; /* seconds and 1; 0 not since the start */
+/* Seconds and 1 of the last message; of a device that has not spoken, of when it was first missed;
+ * 0 for neither. */
+static uint32_t heard[BRIDGE_DEVICES_MAX];
+static uint64_t spoke;  /* a bit for each that has spoken since the start */
+static uint32_t minute; /* of the last look for quiet ones, and 1 */
 _Static_assert(sizeof device_list == 12u * BRIDGE_DEVICES_MAX, "12 bytes a device");
 
 void device_reset(void) {
     memset(device_list, 0, sizeof device_list);
     memset(heard, 0, sizeof heard);
+    spoke  = 0;
+    minute = 0;
     for (size_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         device_list[i].demand = BRIDGE_DEMAND_NONE;
     }
@@ -61,18 +67,47 @@ bool device_clear(uint8_t dev) {
     memset(&device_list[dev], 0, sizeof device_list[dev]);
     device_list[dev].demand = BRIDGE_DEMAND_NONE;
     heard[dev]              = 0;
+    spoke &= ~(1ull << dev);
     zone_climate_update(was);
     return true;
+}
+
+static void reach_set(uint8_t dev, enum bridge_reach reach) {
+    struct bridge_device *d = &device_list[dev];
+    if (d->reach != (uint8_t)reach) {
+        d->reach = (uint8_t)reach;
+        d->changed |= BRIDGE_CHANGE_REACH;
+        zone_climate_update(d->zone);
+    }
 }
 
 void device_heard(uint8_t dev, uint32_t now_s) {
     if (dev < BRIDGE_DEVICES_MAX) {
         heard[dev] = now_s + 1u;
+        spoke |= 1ull << dev;
+        reach_set(dev, BRIDGE_REACH_HEARD);
+    }
+}
+
+void device_reach_update(uint32_t now_s) {
+    if (minute == now_s / 60u + 1u) {
+        return;
+    }
+    minute = now_s / 60u + 1u;
+    for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
+        const bool has_spoken = (spoke >> i & 1u) != 0;
+        if (!has_spoken && device_list[i].kind == BRIDGE_KIND_NONE) {
+            heard[i] = 0; /* no device, or nothing known of it: none is missed */
+        } else if (heard[i] == 0) {
+            heard[i] = now_s + 1u;
+        } else if (now_s + 1u - heard[i] >= BRIDGE_QUIET_S) {
+            reach_set(i, BRIDGE_REACH_QUIET);
+        }
     }
 }
 
 bool device_heard_get(uint8_t dev, uint32_t now_s, uint32_t *ago_s) {
-    const bool known = dev < BRIDGE_DEVICES_MAX && heard[dev] != 0;
+    const bool known = dev < BRIDGE_DEVICES_MAX && (spoke >> dev & 1u) != 0;
     *ago_s           = known ? now_s + 1u - heard[dev] : 0u;
     return known;
 }

@@ -13,8 +13,8 @@
 
 #include <string.h>
 
-#define ROOM_MIN      50u /* 0.1 C, as bridge/messaging/exchange.c */
-#define ROOM_MAX      250u
+#define ROOM_MIN      (BRIDGE_TARGET_C100_MIN / 10u) /* 0.1 C */
+#define ROOM_MAX      (BRIDGE_TARGET_C100_MAX / 10u)
 #define HOT_WATER_MIN 300u /* freedo docs/API.md, 30 to 65 C */
 #define HOT_WATER_MAX 650u
 #define DAY_MIN       1440u

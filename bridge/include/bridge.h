@@ -62,10 +62,26 @@
 #define BRIDGE_CHANGE_MODE     (1u << 4) /* zone: heat, off, or following its schedule */
 #define BRIDGE_CHANGE_HEATING  (1u << 5) /* zone: heating now */
 #define BRIDGE_CHANGE_ON       (1u << 6) /* hot water on */
+#define BRIDGE_CHANGE_REACH    (1u << 6) /* zone or device: reach. The hot water has none */
 #define BRIDGE_CHANGE_DEMAND   (1u << 7) /* zone: heating demand */
 
 #define BRIDGE_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
 #define BRIDGE_DEMAND_NONE 0xFFu /* no demand reported yet */
+
+/* A room's target, 0.01 C, as in the tado app. */
+#define BRIDGE_TARGET_C100_MIN 500
+#define BRIDGE_TARGET_C100_MAX 2500
+
+/* Whether a device still speaks, one rule for every protocol. After a start nothing is known of
+ * one until it speaks or the time for it is up, and that is no reason to show it as gone. */
+enum bridge_reach {
+    BRIDGE_REACH_UNKNOWN,
+    BRIDGE_REACH_HEARD,
+    BRIDGE_REACH_QUIET, /* no message for BRIDGE_QUIET_S */
+};
+/* A device reports about every half hour and looks for changes every hour. So a quiet one has
+ * missed about three reports, and a look that is only late makes none quiet [I]. */
+#define BRIDGE_QUIET_S 5400u
 
 struct bridge_zone {
     bool     used;
@@ -77,6 +93,7 @@ struct bridge_zone {
     uint8_t  demand;      /* 0-100 %, the measuring device's 40a0; 0 until reported */
     uint8_t  measuring;   /* the zone's owner, its measuring device; BRIDGE_DEVICE_NONE */
     uint8_t  flags;       /* ZONE_ROOM_* */
+    uint8_t  reach;       /* enum bridge_reach: quiet only if all its devices are */
     int16_t  target_c100; /* 0.01 °C */
     int16_t  temp_c100;   /* from the measuring device, see bridge_zone_temp_source_get() */
     int16_t  zone_temp_c100; /* the zone's own 4060, where a report carries it */
@@ -113,6 +130,7 @@ struct bridge_device {
      * measuring device; the others' are kept for a local protocol that
      * wants them. */
     uint8_t demand;
+    uint8_t reach; /* enum bridge_reach */
 };
 #define BRIDGE_DEVICE_LOW                                                   \
     0x01u /* battery low: BRIDGE_DEVICE_VOLT_LOW or BRIDGE_DEVICE_MOTOR_LOW \

@@ -656,9 +656,12 @@ static void test_heard(void) {
     ms += 5400000u;
     bridge_poll(ms);
     CHECK(bridge_device_heard_get(9, &ago) && ago >= 5400u && ago <= 5401u);
+    polls(60000);
+    CHECK_EQ(bridge_device_get(9)->reach, BRIDGE_REACH_QUIET);
     make(COAP_GET, "time", NULL, 0);
     (void)up(9, ms);
     CHECK(bridge_device_heard_get(9, &ago) && ago <= 1u);
+    CHECK_EQ(bridge_device_get(9)->reach, BRIDGE_REACH_HEARD);
     CHECK(!bridge_device_heard_get(BRIDGE_DEVICES_MAX, &ago) && ago == 0);
     device(9, 1, true); /* its slot is another's */
     polls(1000);
