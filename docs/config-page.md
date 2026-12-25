@@ -43,7 +43,7 @@ flowchart LR
 | Not heard for some hours | The bridge has heard nothing from it for 90 minutes, or since it started (`BRIDGE_REACH_QUIET`). It says what to check: the batteries, or the power of a receiver. The hot water's card says so too if it is what switches the tank |
 | Battery low | It said so itself |
 
-Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
+Schedules come later, as they need a tab of their own ([`schedule-page.md`](schedule-page.md), a design). Targets and modes stay with HomeKit and Matter.
 
 ## A change
 
@@ -220,7 +220,7 @@ A board with no button cannot unlock the page. There is no other way in until on
 
 ## Schedules
 
-An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
+They are to be entered here, on a tab of their own ([`schedule-page.md`](schedule-page.md)). An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
 
 ## Steps
 
@@ -229,7 +229,7 @@ An early draft has them entered from Home Assistant over HomeKit ([`companion.md
 | S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3, built | The page | Tried in a browser against the framework on a computer |
-| Later | Schedules | Its own design |
+| Later | Schedules | [`schedule-page.md`](schedule-page.md) |
 
 S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The room rules do, and come before it as a change of their own.
 
