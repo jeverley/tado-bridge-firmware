@@ -46,11 +46,9 @@ void board_flash_open(enum board_area a) {
         (void)mx25r_area(MX25R_AREA_SCHEDULES);
     }
 #endif
-#if BRIDGE_RECORDS
-    if (a == BOARD_AREA_PROTOCOL) {
+    if (a == BOARD_AREA_PROTOCOL) { /* in every image, for the factory reset */
         (void)mx25r_area(MX25R_AREA_PROTOCOL);
     }
-#endif
 }
 
 void board_flash_close(enum board_area a) {

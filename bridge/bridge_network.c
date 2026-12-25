@@ -9,6 +9,7 @@
 #include "model/device.h"
 #include "model/device_slot.h"
 #include "model/system.h"
+#include "storage/flash_wipe.h"
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
 #if BRIDGE_COORDINATOR
@@ -337,10 +338,60 @@ void bridge_minute_log(void) {
 }
 
 /* --- The flash's task ---------------------------------------------------------- */
+#define HAS_PROTOCOL (BRIDGE_RECORDS || BRIDGE_PROTOCOL_KVS)
+#if HAS_PROTOCOL
+#if BRIDGE_RECORDS
+#define PROTOCOL_MARK RECORDS_MAGIC
+#else
+#define PROTOCOL_MARK KVS_MAGIC
+#endif
+/* Another protocol's image ran before this one, and what it kept has to go, its keys among it. An
+ * update that fails goes back to that image, so it stays until this one is confirmed. Until then
+ * nothing is written to the area: records are not ready, and a key-value store is in RAM alone. */
+static struct {
+    bool     held;
+    bool     record_held;          /* the framework's own record does not fit in this image */
+    unsigned next, erased, failed; /* the unit to look at, and how it went */
+} claim;
+
+static bool claim_is_due(void) {
+    return (claim.held || claim.record_held) && board_image_is_confirmed();
+}
+
+/* One unit at a time, as every other write, so that the radio is not kept waiting. */
+static void claim_run(void) {
+    if (claim.held) {
+        const enum flash_claim c =
+            flash_unit_claim(BOARD_AREA_PROTOCOL, claim.next++, PROTOCOL_MARK);
+        claim.erased += c == FLASH_CLAIM_ERASED;
+        claim.failed += c == FLASH_CLAIM_FAILED;
+    }
+    claim.record_held = false;
+    if (!claim.held || claim.next < BOARD_PROTOCOL_UNITS) {
+        return;
+    }
+    claim.held = false;
+    bridge_log("local protocol: another one's data: %u sectors erased, %u FAILED",
+               claim.erased,
+               claim.failed);
+#if BRIDGE_RECORDS
+    records_open();
+#endif
+}
+#endif
+
 /* Only sizes are logged of the key-value store: a local protocol keeps its
  * keys there. */
 void bridge_flash_boot(bool flash_ok) {
-    struct kvs_boot_info i;
+    struct kvs_boot_info info[KVS_STORES];
+#if HAS_PROTOCOL
+    memset(&claim, 0, sizeof claim);
+    claim.held =
+        flash_ok && !flash_units_are_own(BOARD_AREA_PROTOCOL, BOARD_PROTOCOL_UNITS, PROTOCOL_MARK);
+    if (claim.held) {
+        bridge_log("local protocol: another one's data is kept until this image is confirmed");
+    }
+#endif
 #if BRIDGE_COORDINATOR
     unsigned n = 0;
     schedule_store_boot(flash_ok);
@@ -353,15 +404,37 @@ void bridge_flash_boot(bool flash_ok) {
     bridge_log("records: %u in the flash%s",
                records_boot(flash_ok),
                flash_ok ? "" : " (not ready: none is kept)");
+    if (!claim.held) {
+        records_open();
+    }
 #endif
-    kvs_boot(flash_ok, &i); /* last: the framework's task waits for it */
+    kvs_boot(flash_ok, info); /* last: the framework's task waits for it */
+    const struct kvs_boot_info i = info[KVS_FRAMEWORK];
+#if HAS_PROTOCOL
+    claim.record_held = i.too_long; /* the image before may need it again */
+#endif
     if (!i.flash) {
         bridge_log("bridge: flash not ready: what is learned is lost at the next restart");
     } else if (i.found) {
         bridge_log("bridge: record seq %lu, %u bytes", (unsigned long)i.seq, (unsigned)i.used);
+    } else if (i.too_long) {
+        bridge_log("bridge: the record in the flash is too long for this image, and not used");
     } else {
         bridge_log("bridge: no record in the flash");
     }
+#if BRIDGE_PROTOCOL_KVS
+    const struct kvs_boot_info p = info[KVS_PROTOCOL];
+    bridge_log("local protocol: %u bytes in the flash", p.found ? (unsigned)p.used : 0u);
+#endif
+}
+
+static bool framework_is_due(uint32_t now_ms) {
+#if HAS_PROTOCOL
+    if (claim.record_held) {
+        return false;
+    }
+#endif
+    return kvs_is_due(KVS_FRAMEWORK, now_ms);
 }
 
 bool bridge_flash_is_due(uint32_t now_ms) {
@@ -375,19 +448,31 @@ bool bridge_flash_is_due(uint32_t now_ms) {
         return true;
     }
 #endif
-    return kvs_is_due(now_ms);
+#if HAS_PROTOCOL
+    if (claim_is_due()) {
+        return true;
+    }
+#endif
+#if BRIDGE_PROTOCOL_KVS
+    if (!claim.held && kvs_is_due(KVS_PROTOCOL, now_ms)) {
+        return true;
+    }
+#endif
+    return framework_is_due(now_ms);
 }
 
-/* The key-value store: one sector erase and a record of at most 3.4 KB. */
-static void record_run(uint32_t now_ms) {
+/* A key-value store: one sector erase and a record of at most 2 KB. */
+static void record_run(enum kvs_store s, uint32_t now_ms) {
+    const char           *who = s == KVS_FRAMEWORK ? "bridge" : "local protocol";
     uint32_t              seq = 0;
-    const enum kvs_run_rc rc  = kvs_run(now_ms, &seq);
+    const enum kvs_run_rc rc  = kvs_run(s, now_ms, &seq);
     if (rc == KVS_WROTE) {
-        bridge_log("bridge: record seq %lu written, %u bytes",
+        bridge_log("%s: record seq %lu written, %u bytes",
+                   who,
                    (unsigned long)seq,
-                   (unsigned)kvs_used_get());
+                   (unsigned)kvs_used_get(s));
     } else if (rc == KVS_FLASH_FAIL) {
-        bridge_log("bridge: record write FAILED; tried again later");
+        bridge_log("%s: record write FAILED; tried again later", who);
     }
     /* KVS_SAME: the change was undone, nothing was written.
      * KVS_CHANGED: it changed meanwhile; the next quiet moment writes
@@ -395,8 +480,20 @@ static void record_run(uint32_t now_ms) {
 }
 
 void bridge_flash_run(uint32_t now_ms) {
-    if (kvs_is_due(now_ms)) {
-        record_run(now_ms);
+#if HAS_PROTOCOL
+    if (claim_is_due()) {
+        claim_run();
+        return;
+    }
+#endif
+#if BRIDGE_PROTOCOL_KVS
+    if (!claim.held && kvs_is_due(KVS_PROTOCOL, now_ms)) { /* a protocol's keys first */
+        record_run(KVS_PROTOCOL, now_ms);
+        return;
+    }
+#endif
+    if (framework_is_due(now_ms)) {
+        record_run(KVS_FRAMEWORK, now_ms);
         return;
     }
 #if BRIDGE_COORDINATOR
@@ -430,9 +527,15 @@ bool bridge_reset(bool everything, uint32_t now_ms) {
 #else
     (void)everything; /* no schedules are kept here */
 #endif
+    /* All that a protocol kept, also another one in an earlier image. What this image's own
+     * protocol keeps over a reset is in its key-value store, which finishes below. */
+    bridge_log("reset: erasing what local protocols kept");
 #if BRIDGE_RECORDS
-    bridge_log("reset: erasing the local protocol's records");
-    ok = records_erase() && ok;
+    ok = records_erase() && ok; /* the older copy of each first */
+#else
+    ok = flash_units_wipe(
+             BOARD_AREA_PROTOCOL, BRIDGE_PROTOCOL_KVS ? KVS_UNITS : 0u, BOARD_PROTOCOL_UNITS)
+         && ok;
 #endif
     return kvs_reset_finish(now_ms) && ok;
 }

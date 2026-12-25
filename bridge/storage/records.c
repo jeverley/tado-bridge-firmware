@@ -44,9 +44,13 @@ unsigned records_boot(bool flash_ok) {
         flash_pair_boot(&store, i);
         n += pair[i].found;
     }
+    __atomic_store_n(&ready, false, __ATOMIC_RELAXED);
     __atomic_store_n(&state, (uint8_t)IDLE, __ATOMIC_RELAXED);
-    __atomic_store_n(&ready, true, __ATOMIC_RELEASE);
     return n;
+}
+
+void records_open(void) {
+    __atomic_store_n(&ready, true, __ATOMIC_RELEASE);
 }
 
 bool records_is_due(void) {

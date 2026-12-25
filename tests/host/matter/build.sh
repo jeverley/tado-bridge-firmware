@@ -12,8 +12,9 @@ B=$R/bridge
 HOME_OF_ITS_OWN="node.c home.c $B/model/zone.c $B/model/device.c"
 FRAMEWORK="-DOWNER_ADDS=0 -Wno-unused-function -I.. node.c $B/config/*.[cS] $B/messaging/exchange.c $B/model/device.c $B/model/zone.c $B/model/system.c
     $B/storage/snapshot.c $B/bridge.c $B/status/status_page.c $B/core/coap.c $B/coordinator/schedule.c
-    $B/coordinator/time_zone.c $B/storage/flash_pair.c $B/storage/schedule_store.c $B/bridge_configure.c
+    $B/coordinator/time_zone.c $B/storage/flash_pair.c $B/storage/flash_wipe.c $B/storage/schedule_store.c $B/bridge_configure.c
     $B/coordinator/zone_config.c $B/coordinator/utc_clock.c"
+pids=
 for p in tap replay config_serve; do
 case $p in config_serve) with="../$p.c $FRAMEWORK";; *) with="$p.c $HOME_OF_ITS_OWN";; esac
 gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Wno-address \
@@ -26,5 +27,6 @@ gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall
     $L/netif/ethernet.c \
     $M/library/{aes,asn1parse,asn1write,bignum,bignum_core,bignum_mod,bignum_mod_raw,ccm,cipher,cipher_wrap,constant_time,ecdh,ecdsa,ecp,ecp_curves,ecp_curves_new,gcm,hkdf,md,oid,pkcs5,platform,platform_util,sha1,sha256,ctr_drbg}.c \
     -o "$O/$p" &
+pids="$pids $!"
 done
-wait
+for pid in $pids; do wait "$pid"; done # and fails if one of them did

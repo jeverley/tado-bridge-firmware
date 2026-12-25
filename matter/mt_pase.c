@@ -165,7 +165,7 @@ bool matter_window_open(uint32_t now_ms,
                         char     code[MATTER_CODE_MAX],
                         char     qr[MATTER_QR_MAX]) {
     mt_now = now_ms;
-    if (window.state != SHUT || mt_failsafe.armed) {
+    if (!mt_ready || window.state != SHUT || mt_failsafe.armed) {
         return false;
     }
     /* Any of 1 to 99999998 but those that people would guess first. */

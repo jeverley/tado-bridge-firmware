@@ -23,6 +23,8 @@
 #if BRIDGE_MODEL
 #include "bridge_network.h"
 #include "local_protocol.h"
+#else
+#include "bridge_protocol_storage.h"
 #endif
 
 #include "FreeRTOS.h"
@@ -120,7 +122,7 @@ bool radio_update_op(struct fwupd_op *op) {
  * and the counter log, keep the identity, restart. With the bridge framework
  * the zones and all that belongs to them go first (bridge/storage/snapshot.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were
- * used and 8 s at worst; with a local protocol's records 66 sectors, 4 s and
+ * used and 8 s at worst; with what a local protocol keeps 66 sectors, 4 s and
  * 16 s). At a quiet moment; the network's erases (four
  * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
  * key, are not acknowledged. The restart makes the next
@@ -170,13 +172,16 @@ void factory_reset(void) {
         LOG("factory reset: flash not ready at boot: nothing erased");
         return;
     }
-    LOG("factory reset: erasing the network record, the counter log and the device list; the "
-        "identity stays");
+    LOG("factory reset: erasing the network, the counter log, the device list and the keys of "
+        "apps; the identity stays");
     bool ok = true;
     /* The network last: after a power cut before it the devices are still
      * paired, and holding the button again finishes the reset. */
 #if BRIDGE_MODEL
     ok = bridge_clear(true);
+#else
+    /* An earlier image may have had a local protocol: its keys go too. */
+    ok = bridge_protocol_storage_erase();
 #endif
     ok = network_factory_reset() && ok;
     LOG("factory reset: %s; restarting",

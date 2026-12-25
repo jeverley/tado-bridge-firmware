@@ -111,13 +111,16 @@ void  board_memory_give_back(void *p);
 #define BOARD_FLASH_UNIT 4096u
 #define BOARD_FLASH_XFER 64u
 enum board_area {
-    BOARD_AREA_RECORD,    /* BOARD_RECORD_UNITS: the key-value store */
+    BOARD_AREA_RECORD,    /* BOARD_RECORD_UNITS: what the framework learned */
     BOARD_AREA_SCHEDULES, /* BOARD_SCHEDULES_UNITS, with no server alone */
-    BOARD_AREA_PROTOCOL,  /* BOARD_PROTOCOL_UNITS, with BRIDGE_RECORDS alone (bridge_records.h) */
+    BOARD_AREA_PROTOCOL,  /* BOARD_PROTOCOL_UNITS: all that a local protocol keeps. Every image can
+                             erase it, for a factory reset */
 };
 #define BOARD_RECORD_UNITS    2u
 #define BOARD_SCHEDULES_UNITS 34u /* two for each of 16 zones and the hot water */
-#define BOARD_PROTOCOL_UNITS  32u /* two for each of 16 records */
+/* Shared, as an image has one protocol at most: it uses two for each of 16 records
+ * (bridge_records.h), or the first two for a key-value store (bridge.h "Keep"). */
+#define BOARD_PROTOCOL_UNITS 32u
 /* The flash's task only. open() comes before an erase or a program, close()
  * after; reads may come between them or outside. off counts from the start
  * of the area. A program is at most BOARD_FLASH_XFER bytes, starts on a
@@ -128,6 +131,9 @@ void board_flash_close(enum board_area a);
 bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n);
 bool board_flash_program(enum board_area a, uint32_t off, const uint8_t *src, size_t n);
 bool board_flash_erase(enum board_area a, unsigned unit);
+/* The bridge will not go back to the image before this one by itself: no update is on trial. False
+ * while that is not known. Only for an image with a local protocol. */
+bool board_image_is_confirmed(void);
 
 /* --- Tasks ------------------------------------------------------------------------ */
 /* Between the two tasks, around copies of a few microseconds. Never nested. */

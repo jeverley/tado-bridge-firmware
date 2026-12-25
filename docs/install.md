@@ -219,7 +219,7 @@ If successful, the cloud LED should remain lit. You can now use MQTT to connect 
 - Open a pairing window: hold the bridge button for 1 s, or use the tanoclo web interface. The window lasts 120 s.
 - In the window the bridge answers any tado device that asks to join, on channel 16. Stock tado uses channel 26, this avoids any interference and simpler RF sniffing.
 - The devices of the stock network are not taken over: re-pair each one.
-- The bridge keeps up to 64 devices. Its factory reset button erases the network and the device list but keeps the identity; the devices must then be paired again. With the bridge's model (`BRIDGE_MODEL=1`) it also erases the zones, and with no server their schedules and the time zone. Only an image with no server can reach the schedules: reset before you change to another image, or they stay in the flash.
+- The bridge keeps up to 64 devices. Its factory reset button erases the network and the device list but keeps the identity; the devices must then be paired again. It also erases the keys of Apple Home or Matter apps, whichever image kept them; a HomeKit image keeps its setup code. With the bridge's model (`BRIDGE_MODEL=1`) it also erases the zones, and with no server their schedules and the time zone. Only an image with no server can reach the schedules: reset before you change to another image, or they stay in the flash.
 
 ## 9. Updates over the network
 

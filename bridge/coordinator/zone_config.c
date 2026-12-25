@@ -54,9 +54,8 @@ _Static_assert(ZONE_CONFIG_SAVE_HEAD == 1u + 8u + 8u + 1u + DEVICE_SLOT_ID_LEN +
                "zone_config.h");
 #if BRIDGE_COORDINATOR /* an image for a server never has the zones' record */
 /* Each value has a header of 4. */
-_Static_assert(1184u + 420u + 60u + 3u * 4u + EXCHANGE_SAVE_LEN + SNAPSHOT_LAYOUT_LEN
-                       + SYSTEM_SAVE_LEN + 51u + 4u + ZONE_CONFIG_SAVE_MAX + 4u
-                       + ZONE_CONFIG_CONTROLLERS_LEN
+_Static_assert(3u * 4u + EXCHANGE_SAVE_LEN + SNAPSHOT_LAYOUT_LEN + SYSTEM_SAVE_LEN + 51u + 4u
+                       + ZONE_CONFIG_SAVE_MAX + 4u + ZONE_CONFIG_CONTROLLERS_LEN
                    <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
 #endif

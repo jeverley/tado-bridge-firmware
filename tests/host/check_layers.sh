@@ -48,6 +48,11 @@ board='(board_interface|radio(_[a-z]+)?|link|csl(_[a-z]+)?|cc110l|mac|lowpan|txg
 found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:]]*\"($board)" "$root/src/server")
 [ -z "$found" ] || { echo "check_layers: src/server may use the bridge only through the framework:"
     echo "$found"; fail=1; }
+# The factory reset, which no host test runs, clears a protocol's keys in every image, the network last.
+order=$(sed -n '/^void factory_reset/,/^}/p' "$root/src/radio_flash.c" \
+    | grep -oE 'bridge_clear\(true\)|bridge_protocol_storage_erase\(\)|network_factory_reset\(\)' | tr '\n' ' ')
+[ "$order" = "bridge_clear(true) bridge_protocol_storage_erase() network_factory_reset() " ] \
+    || { echo "check_layers: factory_reset() erases: $order"; fail=1; }
 # The ESP-IDF component has every file of the framework.
 for f in $(cd "$root/bridge" && find . -name '*.c' | sed 's|^\./||'); do
     grep -qE "(^|[ (])$f([ )]|\$)" "$root/bridge/CMakeLists.txt" \

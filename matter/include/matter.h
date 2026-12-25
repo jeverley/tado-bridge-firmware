@@ -39,12 +39,14 @@ bool matter_poll(uint32_t now_ms);
 /* Milliseconds until the next timer, UINT32_MAX for none. */
 uint32_t matter_next_ms(uint32_t now_ms);
 
-/* It knows its apps from before the start. Until then nothing gets an answer. */
+/* It knows its apps from before the start. Until then nothing gets an answer and nobody can
+ * pair. Usually it takes a second, but minutes after an update that replaced another protocol's
+ * image (docs/local-apps.md, "Resets"). */
 bool matter_is_ready(void);
 
 /* Lets one app pair for so long, at most 15 minutes. The code is new each
  * time and is kept nowhere: eleven digits, and the text of a QR code, or NULL. False
- * while another is being worked out or an app is pairing. */
+ * while another is being worked out, an app is pairing, or it is not ready yet. */
 #define MATTER_CODE_MAX 12u
 #define MATTER_QR_MAX   23u
 bool matter_window_open(uint32_t now_ms,

@@ -1223,6 +1223,7 @@ static void test_certificates_broken(void) {
 }
 
 static void test_pairing(void) {
+    settle(); /* it reads its records first */
     window_open();
     CHECK_EQ(strlen(code_text), 11);
     CHECK(memcmp(qr_text, "MT:", 3) == 0);
@@ -2476,6 +2477,68 @@ static void test_power_cut(void) {
     }
 }
 
+/* After an update that replaced another protocol's image, the records say "not yet" until the
+ * update is confirmed, for minutes. It waits, and is not a bridge without apps meanwhile. */
+static void wait_for_records(void) {
+    static const uint8_t ask[] = {0,   7,   0,   0,   0,   1,   0,   0,   0, 0,   0,   0,
+                                  7,   '_', 'm', 'a', 't', 't', 'e', 'r', 4, '_', 't', 'c',
+                                  'p', 5,   'l', 'o', 'c', 'a', 'l', 0,   0, 12,  0,   1};
+    char                 code[MATTER_CODE_MAX];
+    busy = UINT32_MAX;
+    restart();
+    told.n                              = 0;
+    const unsigned            before    = sent_count;
+    const uint32_t            from      = now;
+    const struct bridge_apps *apps      = bridge_apps_get();
+    char                      shown[16] = "x";
+    while (now - from < 12u * 60000u) {
+        CHECK(!matter_poll(now)); /* the other tasks have their turn */
+        const uint32_t next = matter_next_ms(now);
+        CHECK(next > 0u && next <= 1000u);
+        now += next;
+        if ((now - from) % 60000u < next) {
+            CHECK(!matter_is_ready());
+            CHECK_EQ(apps->window_open(), BRIDGE_BUSY);
+            CHECK_EQ(apps->window_get(shown), 0);
+            CHECK(shown[0] == '\0');
+            CHECK(!matter_window_open(now, 900, code, NULL) && !matter_window_is_open());
+            matter_mdns_receive(&us, ask, sizeof ask);
+            matter_address_changed();
+        }
+    }
+    CHECK(!connect(true));
+    CHECK_EQ(sent_count, before);
+    CHECK_EQ(told.n, 0);
+    busy  = 0;
+    calls = 0;
+    settle();
+    CHECK(matter_is_ready());
+}
+static void test_records_wait(void) {
+    start_anew();
+    window_open();
+    pair_and_connect();
+    now += 6000;
+    settle();
+    CHECK_EQ(records_of(0), 3);
+    wait_for_records();
+    CHECK_EQ(records_of(0), 3); /* nothing was removed */
+    CHECK_EQ(matter_apps_count(), 1);
+    CHECK(connect(true));
+    /* With none, the first app can pair as soon as they answer. */
+    start_anew();
+    wait_for_records();
+    CHECK_EQ(matter_apps_count(), 0);
+    CHECK(!matter_window_is_open());
+    window_open();
+    pair_and_connect();
+    now += 6000;
+    settle();
+    restart();
+    CHECK_EQ(matter_apps_count(), 1);
+    start_anew();
+}
+
 /* Storage that fails is asked again, and an app is not told that all is well. */
 static void test_storage_fails(void) {
     start_anew();
@@ -3348,6 +3411,7 @@ int MATTER_MAIN(void) {
     test_restart();
     test_power_cut();
     test_storage_fails();
+    test_records_wait();
     test_rules_written();
     test_window();
     test_pairing_is_ones_own();

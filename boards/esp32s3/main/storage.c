@@ -47,6 +47,11 @@ void board_flash_close(enum board_area a) {
     (void)a;
 }
 
+/* No updates on this board yet, so no image is on trial. */
+bool board_image_is_confirmed(void) {
+    return true;
+}
+
 bool board_flash_read(enum board_area a, uint32_t off, uint8_t *dst, size_t n) {
     return inside(a, off, n) && esp_partition_read(partition(), at(a, off), dst, n) == ESP_OK;
 }

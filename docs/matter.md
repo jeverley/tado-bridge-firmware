@@ -122,7 +122,8 @@ sequenceDiagram
 - **Adding another app** works from the first app's own "share" as well. The bridge takes five.
 - **Removing an app** works from that app. The config page can also remove one, for an app that is lost.
 - **No standard code is used in a real bridge.** The public test code is for tests on a computer only.
-- **The bridge's reset button removes all apps.** Released after 10 to 20 seconds, it clears them and nothing else, as it does for HomeKit. Held for 20 seconds it is the factory reset, which clears them too.
+- **The bridge's reset button removes all apps.** Released after 10 to 20 seconds, it clears them and nothing else, as it does for HomeKit. Held for 20 seconds it is the factory reset, which clears them too, in every image.
+- **After an update from HomeKit's image nobody can pair for the first minute or so.** The bridge keeps HomeKit's data until it is sure of the update, and Matter's storage says "not yet" so long (`local-apps.md`, "Resets"). "Add an app" then says that the bridge is busy. It can take up to 10 minutes a try if the bridge is not healthy. Matter waits, answers no app and shows no code (`tests/host/test_matter.c`, `test_records_wait()`, 12 minutes) **[V host]**. An update from one Matter image to another does not wait.
 
 ## Several apps and a restart
 
@@ -247,7 +248,7 @@ The owner agreed to A, B and C in principle (24 December 2026). **All three are 
 | How often | Only when an app is paired, removed or changes its rules, and when a room or device comes or goes. No counter is written regularly |
 | Secret | The records hold private keys. They must not show in a log, a backup of the settings or on the page |
 
-The shape Matter calls today is `matter_port_read()` and `matter_port_write()` (`matter/include/matter_port.h`). The present storage holds 3,680 bytes in all (`bridge/storage/kvs.h:58`). The new area is one that the firmware writes, so it needs the safety review.
+The shape Matter calls today is `matter_port_read()` and `matter_port_write()` (`matter/include/matter_port.h`). The storage at that time held 3,680 bytes in all. The new area is one that the firmware writes, so it needs the safety review.
 
 ### B. A place on the config page
 
@@ -290,15 +291,16 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | M4, five apps kept over a restart | -7,496 | -1,400 | 0 |
 | M5, the apps on the config page | -740 | -16 | 0 |
 | M7, the fixes of the security review | -1,416 | -244 | 0 |
-| **Free in the image now** | **116,792** | **7,892** | **12,258** |
+| The framework again: one area for every protocol's data | -764 | +1,632 | 0 |
+| **Free in the image now** | **116,028** | **9,524** | **12,258** |
 | Kept for M6, skipped for now (estimate) | -32,260 | -584 | 0 |
 | Half as much again on that estimate | -16,130 | -292 | 0 |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **68,402** | **7,016** | **7,778** |
+| **Left with full features** | **67,638** | **8,648** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 | Option: group messages (estimate) | -10,240 | -1,024 | 0 |
 
-Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: the default one has kept its size to the byte since before M1. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
+Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
 
 What is still to come in flash is the estimate made after M1, less only what M2 to M5 really used. They were probably expected to use more than that, so the rest is on the safe side **[I]**. For memory that sum is used up: M4 took 1,400 bytes, as it needed more room than expected for several apps that read at once. So the 584 bytes are what is left of a new estimate of 600 for the place on the config page and the schedules, whose own table is in the image already **[I]**. The framework's own growth since M1 is a line of its own: quiet devices, and the part of the config page for apps. The framework's records for larger data are only in an image that asks for them, as `MATTER=1` does since M4. They count in the line of M4.
 
@@ -382,7 +384,7 @@ Several apps at once showed more of them:
 
 ## Security review
 
-On 25 December 2026 a separate reviewer, who had not written the code, read it and attacked it on a computer. It found nothing that stops the bridge for good, crashes it or gives a key away. What it did find is fixed, except R12, and it checked the fixes in three more rounds.
+On 25 December 2026 a separate reviewer, who had not written the code, read it and attacked it on a computer. It found nothing that stops the bridge for good, crashes it or gives a key away. What it did find is fixed, and it checked the fixes in three more rounds. R12 was fixed later, in the framework, and that fix was not part of the review.
 
 | | What could happen in the home | What the bridge does now |
 | :--- | :--- | :--- |
@@ -397,7 +399,7 @@ On 25 December 2026 a separate reviewer, who had not written the code, read it a
 | R9 | An old message, sent again from elsewhere, moved an app's connection there | Only a new message does |
 | R10 | If the flash failed, a removed app was off the page and came back with a restart | It has no rights, and the page shows it again until it is erased |
 | R11 | An app that never stopped renaming itself or a room could wear the flash out in days | Each app can make 20 such changes in a row, then one every 10 minutes. Names of rooms and pairings that the owner did not start also have a limit for all apps together: 20, then one an hour |
-| R12 | Going from an image with Matter back to one without leaves the apps' keys in the flash, also after a factory reset there | **Not changed, the owner decides.** Until then, do the factory reset first, with Matter still in the bridge |
+| R12 | Going from an image with Matter back to one without left the apps' keys in the flash, also after a factory reset there | A factory reset clears them in every image, and so does a change to HomeKit's image once that update is confirmed (`local-apps.md`, "Resets") |
 
 Those rounds found ways around some of the fixes, and mistakes in three of them. They are fixed too, and the table has the result. The random messages found one more fault, a wrong address that was worked out and never used.
 
@@ -509,6 +511,7 @@ The same `matter/` folder would run there, with another port, so M1 is not waste
 - esp-matter `release/v1.6` is the newest that recommends ESP-IDF 5.5. `release/v1.6.1` recommends 6.0 (S9) **[D]**. The board uses 5.5.7.
 - **It cannot do schedules yet.** Issue 923, from 2024, was about the older weekly commands and is closed. Issue 1929 is the one that matters and is still open: reading gives an empty list, and writing gives "not implemented". A fix is under review (S9) **[D]**. The official project has had schedules since October 2026 (S10) **[D]**.
 - Matter runs on the first core, as the radio has the second (`esp32-radio.md`). Changes would then be handed to the framework's task through a queue.
+- An image with Matter sets `BRIDGE_RECORDS` to 1 and `BRIDGE_PROTOCOL_KVS` to 0 in `boards/esp32s3/CMakeLists.txt`. Both at 1 do not compile.
 
 ## The owner's answers
 

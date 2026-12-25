@@ -100,6 +100,7 @@ mk pass "" SERVER_MODE=none BRIDGE_RECORDS=1
 mk fail "BRIDGE_RECORDS=1 needs SERVER_MODE=none" BRIDGE_MODEL=1 BRIDGE_RECORDS=1
 mk pass "" HOMEKIT=1
 mk pass "" SERVER_MODE=none HOMEKIT=1
+mk fail "an image has one local protocol" SERVER_MODE=none HOMEKIT=1 BRIDGE_RECORDS=1
 mk fail "HOMEKIT=1 needs BRIDGE_MODEL=1" HOMEKIT=1 BRIDGE_MODEL=0
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=cloud
 mk fail "SERVER_MODE must be tanoclo, tado or none" SERVER_MODE=TADO
@@ -139,6 +140,7 @@ cm "SERVER_MODE=none needs BRIDGE_MODEL=1" -DSERVER_MODE=none
 cm "HOMEKIT=1 needs BRIDGE_MODEL=1" -DHOMEKIT=1
 cm "BRIDGE_SEND=1 needs BRIDGE_MODEL=1" -DBRIDGE_SEND=1
 cm "BRIDGE_RECORDS=1 needs SERVER_MODE=none" -DBRIDGE_MODEL=1 -DBRIDGE_RECORDS=1
+cm "an image has one local protocol" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DBRIDGE_RECORDS=1 -DHOMEKIT=1
 cm "STATUS_PAGE=1 needs BRIDGE_MODEL=1" -DSTATUS_PAGE=1
 cm "must be 0 or 1" -DBRIDGE_MODEL=1 -DSTATUS_PAGE=yes
 cm "with none the config page is in its place" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1

@@ -15,7 +15,7 @@
 #define TAG  "pretend"
 #define SLOT 3u /* the valve's place in the device list */
 #define PORT 40001u
-/* A key of its own in the framework's store, as a protocol would have. */
+/* A key in a local protocol's store, as a protocol would have. */
 #define KVS_DOMAIN 0x40u
 #define KVS_KEY    1u
 

@@ -1065,6 +1065,65 @@ static void test_boot_state_unread(void) {
     CHECK_EQ(fixed_sum(), fixed0);
 }
 
+static bool is_settled(void) {
+    struct fwupd_info in;
+    fwupd_info(&in);
+    return in.settled;
+}
+static bool settled_in(uint8_t st, bool ours) {
+    struct fwimg_boot b = {.state = st, .tries = 1};
+    uint8_t           h[FWIMG_SHA_LEN];
+    CHECK_EQ(mbedtls_sha256(ours ? img_a : img_b, ours ? SZ_A : SZ_B, h, 0), 0);
+    memcpy(b.cand_id, h, FWIMG_ID_LEN);
+    m.in_boot = true; /* the bootloader writes these */
+    CHECK(fwimg_boot_write(&b));
+    m.in_boot = false;
+    app_boot(0);
+    return is_settled();
+}
+
+/* What an image may take as "the bridge will not go back": no state in which the bootloader may
+ * still install the image before, also when a write of its own failed and it started the new image
+ * without calling it TESTING. */
+static void test_settled(void) {
+    make_image(img_a, SZ_A, 71);
+    make_image(img_b, SZ_B, 72);
+    reset_models();
+    install_int(img_a, SZ_A);
+    m.ops_lost = true;
+    app_boot(0);
+    CHECK(!is_settled()); /* not read yet */
+    m.ops_lost = false;
+    app_boot(0);
+    CHECK(is_settled()); /* never updated */
+    ext[FLASH_BOOT_B + 100u] = 0;
+    app_boot(0);
+    CHECK(!is_settled()); /* there was a state once, and it cannot be read */
+    for (int ours = 0; ours < 2; ours++) {
+        CHECK(!settled_in(FWIMG_BOOT_PENDING, ours != 0));
+        CHECK(!settled_in(FWIMG_BOOT_TESTING, ours != 0));
+        CHECK(!settled_in(FWIMG_BOOT_ROLLBACK, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_CONFIRMED, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_ROLLED_BACK, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_REJECTED, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_NO_ROLLBACK, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_EXTERNAL, ours != 0));
+    }
+    /* A whole update: not before it is confirmed. */
+    reset_models();
+    install_int(img_a, SZ_A);
+    uint32_t t = 0;
+    app_boot(t);
+    CHECK_EQ(upload(img_b, SZ_B, t), FWUPD_DONE);
+    CHECK_EQ(boot(), BOOTCTL_JUMP);
+    app_boot(t);
+    CHECK(!is_settled());
+    CHECK_EQ(ticks(&t, 59000, true), FWUPD_EV_NONE);
+    CHECK(!is_settled());
+    CHECK_EQ(ticks(&t, 3000, true), FWUPD_EV_CONFIRMED);
+    CHECK(is_settled());
+}
+
 /* The PENDING write lands but its read-back fails (#24 review L1): a
  * reload finds PENDING with these ids, so the update is done and the
  * restart follows (before the fix: 5.00 with PENDING in flash, and no
@@ -1392,6 +1451,7 @@ int main(int argc, char **argv) {
     test_status_text();
     test_slots();
     test_boot_state_unread();
+    test_settled();
     test_pending_readback();
     test_read_buffer();
     return TEST_REPORT("test_fwupd");

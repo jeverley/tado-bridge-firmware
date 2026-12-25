@@ -30,7 +30,7 @@ The schedules already have what is needed: two copies of each record, of which a
 | Records | 16, of up to 1,024 bytes each |
 | Place on the IB01 | `0x132000` to `0x151FFF`, 32 sectors after the schedules. It is a writable area of its own, so a fault here cannot reach another record |
 | Place on the ESP32 | The framework's partition grows by 32 units, and the radio's moves up behind it |
-| Which images | Only one whose protocol asks for it, by the build setting `BRIDGE_RECORDS=1`. No other image selects the area |
+| Which images | Only one whose protocol asks for it, by the build setting `BRIDGE_RECORDS=1`. Other images only erase the area, for a factory reset |
 | Memory | About 200 bytes **[I]**. The data stays with the caller and is never copied |
 
 **One store for both.** The schedules and these records share the code that writes and checks. So the schedules' tests cover both, and there is no second copy of it.
@@ -41,9 +41,17 @@ The schedules already have what is needed: two copies of each record, of which a
 
 **Removing erases both copies at once,** the older first, as they hold private keys. When a record is replaced, the copy before it stays until the next write.
 
+**One place for every protocol.** An image has one protocol at most, so all of them use this area. Matter has its records there, and HomeKit has its key-value store in the first two sectors (`bridge/storage/kvs.h`). The build refuses an image with both.
+
 **Resets.** "Forget the apps" and a factory reset both erase all 16. The first takes effect in an image whose protocol answers the button (`src/local_protocol.h`). If the power goes in the middle, holding the button again finishes it, as with the schedules today.
 
-- **Reset before changing to an image without these records.** Such an image cannot erase them, so a later reset would leave the keys in the flash.
+- **A factory reset clears the area in every image,** also in one with no protocol or another one (`bridge/storage/flash_wipe.h`). A sector that is blank already is skipped. So the keys of apps go, whichever image kept them. Only a HomeKit image keeps something, its own setup code (`homekit.md`, "Reset").
+- **A change from one protocol to another clears the area too.** Each sector in use begins with a mark, one for Matter and one for HomeKit. An image with a protocol erases every sector that is neither blank nor has its own mark, and says so in the log (`bridge/bridge_network.c`, `claim_run()`). So Matter's keys go when HomeKit's image takes over, and the other way round. After a power cut the next start goes on with it. A sector goes only if two reads say so, so a passing read error costs nothing.
+- **It waits until the update is confirmed.** A new image is on trial until the bridge has been healthy for a minute, and one that is not is replaced by the image before it after three tries of up to 10 minutes (`src/fwupd.h`). The old protocol's data is not touched while the bridge may still go back, or while it cannot tell (`fwupd_info()`, `settled`). So its apps are still paired after a failed update (fork owner, 2026-12-25).
+- **Until then the new protocol keeps nothing in the flash.** HomeKit has what is new in RAM alone, so a restart in the trial loses an app paired in it and makes a new setup code. Records answer "not yet", so Matter cannot take an app.
+- **A reset in the trial clears the old protocol's data too,** as the owner asked for it. If the update then fails, the old image has no apps.
+- **Known limits [I].** Clearing holds back commands to the devices for about 2 s, 8 s at worst, once. If the boot state is damaged so that it cannot be read, the bridge cannot tell and keeps waiting: at the next restart it looks again, and the next update or a factory reset ends it. Nothing of the old protocol is lost meanwhile, but apps paired with HomeKit then are gone after a restart.
+- **An image with no protocol clears nothing at the start.** You can go from HomeKit to a plain image and back, and the apps are still paired.
 - **If the power goes in the middle of a removal,** a part of a key can stay in the flash, where it no longer counts. Removing again or a reset clears it.
 - **If a sector can no longer be erased,** the reset says so in the log, and an app may still be paired.
 
