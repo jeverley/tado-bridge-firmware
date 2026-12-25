@@ -14,7 +14,7 @@
 
 #define PAGE_PIECE_MAX 320u /* the longest piece of an answer, with its NUL */
 #define PAGE_LINE_MAX  64u  /* of a request; the rest of a longer line is not kept */
-#define PAGE_BODY_MAX  96u  /* a change, with its NUL; a longer one is refused */
+#define PAGE_BODY_MAX  560u /* a change, with its NUL; a longer one is refused */
 
 /* A request, taken in as it arrives; all zero at first. */
 struct config_page_request {
@@ -28,14 +28,14 @@ struct config_page_request {
     bool        has_key;
     uint8_t     key[16];
     uint8_t     length; /* its body's: 0 not seen, 1 good, 2 bad */
-    uint8_t     body_n; /* of the body: bytes that it has, and that are in */
-    uint8_t     in_n;
+    uint16_t    body_n; /* of the body: bytes that it has, and that are in */
+    uint16_t    in_n;
     bool        in_body;
-    char        body[PAGE_BODY_MAX];
-    bool        is_done; /* what it asks for, once */
+    char        body[PAGE_BODY_MAX]; /* or a room's week, to be answered */
+    bool        is_done;             /* what it asks for, once */
     uint8_t     answer;
     uint8_t     state; /* of the lock, for the answer */
-    uint8_t     room;
+    uint8_t     room;  /* asked for, or a new one's */
     const char *word;
 };
 /* True once the whole request is in. */

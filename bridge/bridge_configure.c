@@ -106,6 +106,10 @@ bool bridge_time_zone_changes_take(void) {
 bool bridge_time_is_known(void) {
     return utc_clock_is_known();
 }
+bool bridge_time_local_get(uint32_t now_ms, uint8_t *day, uint16_t *minute) {
+    uint32_t unix_s;
+    return utc_clock_get(now_ms, &unix_s) && schedule_local_get(unix_s, day, minute);
+}
 
 enum bridge_rc bridge_zones_check(void) {
     return zones_rc(zone_config_check());
@@ -244,6 +248,12 @@ bool bridge_time_zone_changes_take(void) {
     return false;
 }
 bool bridge_time_is_known(void) {
+    return false;
+}
+bool bridge_time_local_get(uint32_t now_ms, uint8_t *day, uint16_t *minute) {
+    (void)now_ms;
+    *day    = 0;
+    *minute = 0;
     return false;
 }
 

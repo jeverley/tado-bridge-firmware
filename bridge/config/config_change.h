@@ -8,13 +8,17 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CHANGE_TEXT_MAX 96u /* the longest, with its NUL */
+#include "bridge.h"
+
+#define CHANGE_TEXT_MAX 560u /* the longest, with its NUL */
 
 struct config_result {
     const char *word; /* "ok", or why not */
     uint8_t     room; /* a new one's number, else 0 */
 };
 /* text is taken apart. False if it is no change of ours: then nothing was done. */
-bool config_change_make(char *text, struct config_result *out);
+bool config_change_make(char *text, uint32_t now_ms, struct config_result *out);
+/* The word for the framework's answer. */
+const char *config_change_word(enum bridge_rc rc);
 
 #endif

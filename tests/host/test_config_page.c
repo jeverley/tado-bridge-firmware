@@ -29,6 +29,7 @@ void board_random_get(uint8_t *out, size_t n) {
 }
 static unsigned schedules;
 static bool     has_rule, has_time, saved;
+static const char *rule = "";
 void bridge_info_get(struct bridge_info *out) {
     *out = (struct bridge_info){.up_s = 90061, .server = "with no server"};
     memcpy(out->build, "abc1234", sizeof out->build);
@@ -37,11 +38,40 @@ unsigned bridge_schedule_count_get(void) {
     return schedules;
 }
 enum bridge_rc bridge_time_zone_get(char out[BRIDGE_TIME_ZONE_MAX]) {
-    out[0] = '\0';
+    strcpy(out, rule);
     return has_rule ? BRIDGE_OK : BRIDGE_NOT_KNOWN;
 }
 bool bridge_time_is_known(void) {
     return has_time;
+}
+bool bridge_time_local_get(uint32_t now_ms, uint8_t *day, uint16_t *minute) {
+    *day    = 6;
+    *minute = 1439;
+    return has_rule && has_time;
+}
+/* The schedules: each room's answers. */
+static enum bridge_rc             has_schedule[BRIDGE_ZONE_NUMBER_MAX + 1], now_rc;
+static struct bridge_schedule_now says_now;
+static struct bridge_hot_water    water = {.used = true, .on = true};
+static uint8_t                    week[BRIDGE_SCHEDULE_MAX];
+static size_t                     week_n;
+static unsigned                   week_reads;
+enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
+    *on = zone == 3;
+    return has_schedule[zone];
+}
+enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
+    *s = says_now;
+    return now_rc;
+}
+const struct bridge_hot_water *bridge_hot_water_get(void) {
+    return &water;
+}
+enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
+    week_reads++;
+    *n = has_schedule[zone] == BRIDGE_OK ? week_n : 0;
+    memcpy(out, week, *n);
+    return has_schedule[zone];
 }
 bool bridge_is_saved(void) {
     return saved;
@@ -115,7 +145,7 @@ const char *bridge_hot_water_name_get(void) {
 }
 
 /* The changes: what the framework was asked for, and what it says. */
-static char           made[200];
+static char           made[600];
 static enum bridge_rc says;
 static enum bridge_rc made_is(const char *fmt, ...) {
     va_list args;
@@ -124,6 +154,27 @@ static enum bridge_rc made_is(const char *fmt, ...) {
     vsnprintf(made + n, sizeof made - n, fmt, args);
     va_end(args);
     return says;
+}
+enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *schedule, size_t n) {
+    (void)made_is("schedule %u ", zone);
+    for (size_t i = 0; i < n; i++) {
+        (void)made_is("%02x", schedule[i]);
+    }
+    return says;
+}
+enum bridge_rc bridge_schedule_clear(uint8_t zone) {
+    return made_is("clear %u", zone);
+}
+enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
+    return made_is("until %u %d", zone, on);
+}
+enum bridge_rc bridge_time_zone_set(const char *text, uint32_t now_ms) {
+    CHECK(now_ms != 0);
+    return made_is("time zone %s", text);
+}
+bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) {
+    CHECK(what == BRIDGE_COMMAND_RESUME);
+    return made_is("follow %u", zone) == BRIDGE_OK;
 }
 /* A made-up protocol with its apps. */
 static bool              has_apps;
@@ -440,14 +491,16 @@ static void test_requests(void) {
 }
 
 /* --- The home ---------------------------------------------------------------------------- */
-/* The text of the home, once checked to be JSON as far as brackets, quotes and commas tell. */
-static const char *home(void) {
+/* An answer's text, once checked to be JSON as far as brackets, quotes and commas tell. */
+static const char *json(const char *what) {
     char key[33];
     ask("POST /api/unlock", HOST, "none");
     key_take(key);
+    ask(what, HOST, key);
+    CHECK(has("403") && has("waiting")); /* not before the press */
     config_page_press();
     step(10);
-    ask("GET /api/home", HOST, key);
+    ask(what, HOST, key);
     const char *s = strstr(answer, "\r\n\r\n");
     CHECK(s != NULL);
     s += 4;
@@ -475,6 +528,10 @@ static const char *home(void) {
     strcpy(keep, s);
     ask("POST /api/lock", HOST, key);
     return keep;
+}
+
+static const char *home(void) {
+    return json("GET /api/home");
 }
 
 static void test_home(void) {
@@ -589,15 +646,91 @@ static void test_full(void) {
     CHECK(strstr(s, "\"id\":63,") != NULL && strstr(s, "\"place\"]") != NULL);
 }
 
+/* --- The schedules ------------------------------------------------------------------------ */
+static void test_schedules(void) {
+    memset(zones, 0, sizeof zones);
+    has_rule = has_time = false;
+    has_schedule[0]     = BRIDGE_NO_ZONE;
+    CHECK(strcmp(json("GET /api/schedules"), "{\"schedules\":[]}\n") == 0);
+    zones[1] = (struct bridge_zone){.used = true, .zone = 3, .heat = true, .target_c100 = 1950};
+    zones[5] = (struct bridge_zone){.used = true, .zone = 9, .target_c100 = 1950};
+    zones[7] = (struct bridge_zone){.used = true, .zone = 99};
+    has_rule = true;
+    rule     = "GMT0BST,M3.5.0/1,M10.5.0";
+    says_now = (struct bridge_schedule_now){.on = true, .c100_known = true, .c100 = 2100, .manual = true};
+    has_schedule[9]  = BRIDGE_NO_SCHEDULE;
+    has_schedule[99] = BRIDGE_BUSY;
+    has_schedule[0]  = BRIDGE_NOT_KEPT; /* it has one, and its flash does not read */
+#define NOW ",\"says\":{\"on\":true,\"target\":2100},\"manual\":true,\"is\":{\"on\":"
+    CHECK(strcmp(json("GET /api/schedules"),
+                 "{\"time_zone\":\"GMT0BST,M3.5.0/1,M10.5.0\",\"schedules\":["
+                 "{\"room\":3,\"schedule\":\"yes\",\"until_changed\":true" NOW "true,\"target\":1950}},"
+                 "{\"room\":9,\"schedule\":\"no\"" NOW "false}},"
+                 "{\"room\":99,\"schedule\":\"busy\"" NOW "false}},"
+                 "{\"room\":0,\"schedule\":\"yes\"" NOW "true}}]}\n") == 0);
+    /* The time, off, on without a target, and a room that nothing was heard of. */
+    has_time = true;
+    says_now = (struct bridge_schedule_now){0};
+    CHECK(strstr(json("GET /api/schedules"), "M10.5.0\",\"day\":6,\"time\":\"23:59\",\"schedules\":[") != NULL
+          && strstr(json("GET /api/schedules"), "\"says\":{\"on\":false},\"manual\":false") != NULL);
+    says_now.on = true;
+    CHECK(strstr(json("GET /api/schedules"), "\"says\":{\"on\":true},\"manual\":false") != NULL);
+    now_rc = BRIDGE_NOT_KNOWN;
+    CHECK(strstr(json("GET /api/schedules"), "{\"room\":3,\"schedule\":\"yes\",\"until_changed\":true},") != NULL);
+    now_rc = BRIDGE_OK;
+    /* As many as there can be. */
+    for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        zones[i] = (struct bridge_zone){.used = true, .zone = BRIDGE_ZONE_NUMBER_MAX, .heat = true, .target_c100 = -32768};
+    }
+    says_now.c100_known = true;
+    says_now.c100       = -32768;
+    rule                = "<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45\"\\";
+    CHECK(strstr(json("GET /api/schedules"), "/3:45??\"") != NULL);
+
+    /* One room's week: any length, up to the longest. */
+    static const size_t LENGTHS[] = {5, 127, 128, 129, 256, BRIDGE_SCHEDULE_MAX};
+    char                want[2u * BRIDGE_SCHEDULE_MAX + 20u];
+    for (unsigned i = 0; i < BRIDGE_SCHEDULE_MAX; i++) {
+        week[i] = (uint8_t)(i * 7u);
+    }
+    for (unsigned k = 0; k < sizeof LENGTHS / sizeof LENGTHS[0]; k++) {
+        week_n   = LENGTHS[k];
+        size_t n = (size_t)sprintf(want, "{\"schedule\":\"");
+        for (size_t i = 0; i < week_n; i++) {
+            n += (size_t)sprintf(want + n, "%02x", week[i]);
+        }
+        strcpy(want + n, "\"}\n");
+        week_reads = 0;
+        CHECK(strcmp(json("GET /api/schedule/3"), want) == 0);
+        CHECK_EQ(week_reads, 1); /* once, and not before the press */
+    }
+    CHECK(strcmp(json("GET /api/schedule/99"), "{\"result\":\"busy\"}\n") == 0 && has("200 OK"));
+    CHECK(strcmp(json("GET /api/schedule/9"), "{\"result\":\"no_schedule\"}\n") == 0);
+    CHECK(strcmp(json("GET /api/schedule/0"), "{\"result\":\"not_kept\"}\n") == 0);
+    static const char *const BAD[] = {"GET /api/schedule/", "GET /api/schedule/100", "GET /api/schedule/0003",
+                                      "GET /api/schedule/3x", "GET /api/schedule/-1", "GET /api/schedule/259",
+                                      "GET /api/schedule", "POST /api/schedule/3", "POST /api/schedules"};
+    week_reads = 0;
+    for (unsigned i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
+        CHECK(strcmp(ask(BAD[i], HOST, "none"), NOT_THERE) == 0);
+    }
+    ask("GET /api/schedules", HOST, "none");
+    CHECK(has("403") && !has("room"));
+    ask("GET /api/schedules", "evil.example", "00000000000000000000000000000000");
+    CHECK(has("403") && !has("state"));
+    CHECK_EQ(week_reads, 0);
+    memset(zones, 0, sizeof zones);
+}
+
 /* --- Changes ----------------------------------------------------------------------------- */
 static char change_key[33];
 static const char *change_len(const char *text, size_t n) {
-    char all[600];
+    char all[800];
     snprintf(all, sizeof all, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\n"
              "Content-Length: %zu\r\n\r\n%s", change_key, n, text);
     made[0] = '\0';
     ask_in(all, 11);
-    static char was[200];
+    static char was[600];
     strcpy(was, made);
     made[0] = '\0';
     return was;
@@ -628,6 +761,13 @@ static void test_changes(void) {
         {"app_window\nopen", "app open"},
         {"app_window\nclose", "app close"},
         {"app_remove\n65535", "app remove 65535"},
+        {"schedule_set\n3\n7f01000019", "schedule 3 7f01000019"},
+        {"schedule_set\n0\nff", "schedule 0 ff"},
+        {"schedule_clear\n3", "clear 3"},
+        {"schedule_until_changed\n3\nyes", "until 3 1"},
+        {"schedule_until_changed\n0\nno", "until 0 0"},
+        {"schedule_follow\n3", "follow 3"},
+        {"time_zone\n<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45", "time zone <+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45"},
     };
     static const char *const BAD[] = {
         "",
@@ -656,6 +796,16 @@ static void test_changes(void) {
         "app_remove\n65536",
         "app_remove\n-1",
         "app_remove\nnone",
+        "schedule_set\n3",
+        "schedule_set\n3\n",
+        "schedule_set\n100\n7f",
+        "schedule_set\n3\n7f0", /* cut off half way */
+        "schedule_set\n3\n7F",
+        "schedule_set\n3\n7g",
+        "schedule_set\n3\n7f\n7f",
+        "schedule_until_changed\n3\nmaybe",
+        "schedule_follow\nnone",
+        "time_zone",
     };
     told     = true;
     has_apps = true;
@@ -688,6 +838,26 @@ static void test_changes(void) {
     CHECK(strcmp(change("device_remove\n5"), "remove 5") == 0 && has("\"ok\""));
     CHECK(change("device_remove\n5 XX0000000005")[0] == '\0' && has("no_device"));
     told = true;
+
+    /* The longest week there can be, and one byte more. */
+    char full[20u + 2u * BRIDGE_SCHEDULE_MAX] = "schedule_set\n99\n";
+    const size_t to = strlen(full);
+    memset(full + to, 'a', 2u * BRIDGE_SCHEDULE_MAX);
+    const char *whole = change(full);
+    CHECK(strncmp(whole, "schedule 99 aaaa", 16) == 0 && strlen(whole) == 12u + 2u * BRIDGE_SCHEDULE_MAX && has("\"ok\""));
+    strcpy(full, "schedule_set\n9\n");
+    memset(full + to - 1u, 'a', 2u * BRIDGE_SCHEDULE_MAX + 2u);
+    CHECK(change(full)[0] == '\0' && has("not_a_change"));
+    /* To follow a schedule there must be one. That it was not sent has no reason. */
+    has_schedule[9] = BRIDGE_NO_SCHEDULE;
+    CHECK(change("schedule_follow\n9")[0] == '\0' && has("no_schedule"));
+    has_schedule[9] = BRIDGE_NO_ZONE;
+    CHECK(change("schedule_follow\n9")[0] == '\0' && has("no_room"));
+    has_schedule[9] = BRIDGE_BUSY; /* only when its manual change ends is not read yet */
+    CHECK(strcmp(change("schedule_follow\n9"), "follow 9") == 0 && has("\"ok\""));
+    says = BRIDGE_INVALID;
+    CHECK(strcmp(change("schedule_follow\n9"), "follow 9") == 0 && has("busy"));
+    says = BRIDGE_OK;
 
     has_apps = false; /* no protocol has any */
     CHECK(change("app_window\nopen")[0] == '\0' && has("409") && has("not_here"));
@@ -722,9 +892,9 @@ static void test_changes(void) {
 
     /* Its length must be there, right and not too long. */
     char head[300];
-    static const char *const LENGTHS[] = {"", "Content-Length: 96\r\n", "Content-Length: 999999999999\r\n",
+    static const char *const LENGTHS[] = {"", "Content-Length: 560\r\n", "Content-Length: 65541\r\n", "Content-Length: 999999999999\r\n",
                                           "Content-Length: x\r\n", "Content-Length: \r\n",
-                                          "Content-Length: 22\r\nContent-Length: 96\r\n",
+                                          "Content-Length: 22\r\nContent-Length: 560\r\n",
                                           "Content-Length: -1\r\n"};
     for (unsigned i = 0; i < sizeof LENGTHS / sizeof LENGTHS[0]; i++) {
         snprintf(head, sizeof head, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\n%s\r\n",
@@ -751,6 +921,7 @@ int main(void) {
     test_apps();
     test_status();
     test_full();
+    test_schedules();
     test_changes();
     return TEST_REPORT("test_config_page");
 }

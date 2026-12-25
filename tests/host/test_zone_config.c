@@ -18,8 +18,9 @@ bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
     return exchange_program_set(zone, on, c100, resume, 0);
 }
 
-/* The weeks' records in RAM, enough of each sector for a small week. */
-static uint8_t schedule_flash[BOARD_SCHEDULES_UNITS][BOARD_FLASH_XFER];
+/* The weeks' records in RAM, enough of each sector for the longest week. */
+#define WEEK_MAX (6u * BOARD_FLASH_XFER)
+static uint8_t schedule_flash[BOARD_SCHEDULES_UNITS][WEEK_MAX];
 void           board_flash_open(enum board_area a) {
     CHECK(a == BOARD_AREA_SCHEDULES);
 }
@@ -30,20 +31,20 @@ bool board_flash_read(enum board_area a, uint32_t at, uint8_t *dst, size_t n) {
     const uint32_t off = at % BOARD_FLASH_UNIT;
     CHECK(a == BOARD_AREA_SCHEDULES);
     memset(dst, 0xFF, n);
-    if (off + n <= BOARD_FLASH_XFER) {
+    if (off + n <= WEEK_MAX) {
         memcpy(dst, &schedule_flash[at / BOARD_FLASH_UNIT][off], n);
     }
     return true;
 }
 bool board_flash_program(enum board_area a, uint32_t at, const uint8_t *src, size_t n) {
     const uint32_t off = at % BOARD_FLASH_UNIT;
-    CHECK(a == BOARD_AREA_SCHEDULES && off + n <= BOARD_FLASH_XFER);
+    CHECK(a == BOARD_AREA_SCHEDULES && off + n <= WEEK_MAX);
     memcpy(&schedule_flash[at / BOARD_FLASH_UNIT][off], src, n);
     return true;
 }
 bool board_flash_erase(enum board_area a, unsigned unit) {
     CHECK(a == BOARD_AREA_SCHEDULES);
-    memset(schedule_flash[unit], 0xFF, BOARD_FLASH_XFER);
+    memset(schedule_flash[unit], 0xFF, WEEK_MAX);
     return true;
 }
 

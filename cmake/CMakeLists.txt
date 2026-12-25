@@ -746,6 +746,7 @@ if(SERVER_MODE_NONE_DEF)
         ../bridge/config/config_html.S
         ../bridge/config/config_lock.c
         ../bridge/config/config_page.c
+        ../bridge/config/config_schedule.c
         ../bridge/config/config_status.c
     )
     set_source_files_properties(../bridge/config/config_html.S PROPERTIES OBJECT_DEPENDS

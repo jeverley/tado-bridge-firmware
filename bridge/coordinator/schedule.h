@@ -70,6 +70,8 @@ bool             schedule_time_zone_is_known(void);
 /* SCHEDULE_NO_TIME_ZONE, and an empty string, while none is set. */
 enum schedule_rc schedule_time_zone_get(char out[BRIDGE_TIME_ZONE_MAX]);
 bool             schedule_time_zone_changes_take(void); /* true once after it changed */
+/* The time there; false while no rule is set. */
+bool schedule_local_get(uint32_t unix_s, uint8_t *day, uint16_t *minute);
 
 /* After zone_config_boot(). */
 void schedule_boot(void);

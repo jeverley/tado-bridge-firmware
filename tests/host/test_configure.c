@@ -104,11 +104,19 @@ static void test_time_zone(void) {
     CHECK(!bridge_time_zone_changes_take());
     CHECK_EQ(bridge_time_zone_set("CET-1CEST,M3.5.0,M10.5.0/3", now_ms), BRIDGE_OK);
     CHECK(bridge_time_zone_changes_take());
+    /* Its local time, an hour ahead of UTC on a Monday in winter; not before the bridge has the time. */
+    uint8_t  day;
+    uint16_t minute;
+    utc_clock_reset();
+    CHECK(!bridge_time_local_get(now_ms, &day, &minute));
+    CHECK(utc_clock_set(1800230400u + 23u * 3600u + 30u * 60u, now_ms));
+    CHECK(bridge_time_local_get(now_ms + 60000u, &day, &minute) && day == 1u && minute == 31u);
     boot(); /* kept */
     CHECK(bridge_time_zone_get(rule) == BRIDGE_OK && strcmp(rule, "CET-1CEST,M3.5.0,M10.5.0/3") == 0);
     memset(&kvs, 0, sizeof kvs);
     boot();
     CHECK(bridge_time_zone_get(rule) == BRIDGE_NO_TIME_ZONE && rule[0] == '\0');
+    CHECK(!bridge_time_local_get(now_ms, &day, &minute));
     uint8_t w[600];
     CHECK_EQ(bridge_schedule_set(3, w, pack(w, USUAL, 2)), BRIDGE_NO_TIME_ZONE);
 }
@@ -270,6 +278,9 @@ int main(void) {
     CHECK(!bridge_schedule_changes_take(3) && !bridge_time_zone_changes_take());
     CHECK_EQ(bridge_schedule_count_get(), 0u);
     CHECK_EQ(bridge_time_zone_set("GMT0", 1), BRIDGE_NOT_HERE);
+    uint8_t  day;
+    uint16_t minute;
+    CHECK(!bridge_time_local_get(1, &day, &minute));
     CHECK(bridge_time_zone_get(rule) == BRIDGE_NOT_KNOWN && rule[0] == '\0');
     CHECK_EQ(bridge_zones_check(), BRIDGE_NOT_HERE);
     CHECK(bridge_zone_create("Study", 1, &z) == BRIDGE_NOT_HERE && z == 77);

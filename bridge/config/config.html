@@ -12,6 +12,7 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
 main,header{max-width:44rem;margin:auto;padding:1rem}
+main{padding-bottom:5rem}
 header{display:flex;justify-content:space-between;align-items:center;padding-bottom:0}
 h1{font-size:1.3rem;margin:0}
 h2{font-size:1.1rem;margin:0;overflow-wrap:anywhere}
@@ -30,12 +31,22 @@ section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;
 .soft{color:var(--soft);font-size:.9rem;overflow-wrap:anywhere}
 .code{font-size:1.5rem;letter-spacing:.05em}
 .needs{color:var(--bad)}
-@media(max-width:32rem){.row{grid-template-columns:minmax(0,1fr)}}
+.keys{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
+section.top{flex-wrap:wrap}
+.line{display:grid;grid-template-columns:minmax(0,9rem) minmax(0,7.5rem) 2.75rem;gap:.4rem;align-items:center;margin-top:.5rem}
+.line input,.line select{width:100%;padding:.4rem .6rem}
+.line button{padding:0}
+.line span{padding:.4rem .7rem}
+label{display:flex;align-items:center;gap:.7rem;min-height:2.75rem}
+label input{min-height:0;width:1.25rem;height:1.25rem}
+@media(max-width:32rem){.row{grid-template-columns:minmax(0,1fr)}.line{grid-template-columns:minmax(0,1fr) 6.5rem 2.75rem}nav{flex-wrap:nowrap;justify-content:space-between;gap:0}nav button{padding:.4rem .2rem;font-size:.95rem}}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+:disabled{opacity:.6}
 dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text);max-width:26rem;width:calc(100% - 2rem)}
 dialog::backdrop{background:#0008}
 dialog input{width:100%}
 dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
-#said{position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
+#said{pointer-events:none;position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
 #said:empty{display:none}
 </style>
 </head>
@@ -45,11 +56,11 @@ dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 <section id="door"><p id="how"></p><button id="ask" class="main">Unlock</button></section>
 <section id="brief" hidden></section>
 <div id="home" hidden>
-<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="heating">Heating</button><button data-tab="bridge">Bridge</button></nav>
+<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
 </main>
-<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="40" aria-labelledby="title"><div id="keys"></div></form></dialog>
+<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
 <script>
 "use strict";
@@ -81,6 +92,12 @@ const WHY = {
   controller_not_known: "Choose the Zone Controller of the room first.",
   controller_not_ready: "The Zone Controller of the room is not there. Choose another one.",
   no_app: "That app is gone.",
+  no_schedule: "There is no schedule any more.",
+  no_time_zone: "Set the time zone first.",
+  not_a_change: "The bridge did not take it.",
+  "schedule no_room": "Nothing was heard from its devices yet.",
+  "schedule_follow busy": "It could not be sent. Try again in a moment.",
+  "time_zone invalid": "That is not a time zone's rule.",
   "app_window full": "There is no space for another app. Remove one first."
 };
 const DOOR = {
@@ -318,7 +335,10 @@ function drawHeating() {
     const name = await askName("Rename " + h.name, h.name);
     if (name) change("room_name", 0, name);
   }))];
-  water.push(choose("Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), "No hot water tank"), v => change("hot_water_device", v)));
+  water.push(choose("Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), "No hot water tank"), async v => {
+    if (v === "none" && device(h.device) && !await ask("No hot water tank?", "The hot water's schedule goes too, if it has one.", [["yes", "Go on"]])) return draw();
+    change("hot_water_device", v);
+  }));
   if (h.device !== undefined && h.device !== null) water.push(choose("Controlled from", h.control === undefined ? "?" : chosen(h.control),
     pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "The bridge alone"), v => change("hot_water_control", v)));
   if ((device(h.device) || {}).quiet) water.push(soft("What switches the tank is not heard, so the hot water may not change.", "needs"));
@@ -362,10 +382,267 @@ function drawBridge() {
     ["Schedules", {none: "None set", no_time_zone: "Waiting for the time zone", no_time: "Waiting for the time", running: "Running"}[status.schedules]],
     ["Changes", status.saved ? "All saved" : "The latest are not saved yet"]])), ...apps];
 }
+/* --- Schedules --- */
+const DAYS = {every: ["Every day"], week: ["Monday to Friday", "Saturday", "Sunday"], each: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]};
+const MASKS = {every: [127], week: [31, 32, 64], each: [1, 2, 4, 8, 16, 32, 64]};
+const firstOf = days => MASKS[days].map(m => Math.log2(m & -m)); /* the day that each part takes over */
+const two = n => String(n).padStart(2, "0");
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+/* A week as the bridge has it (bridge.h "Configure: schedules"). Here a part of it is a list of
+ * {t: "06:30", v: 21}, with null for off. */
+function pack(days, weeks) {
+  const out = [];
+  weeks.forEach((part, i) => {
+    out.push(MASKS[days][i], part.length);
+    part.forEach(x => {
+      const v = x.t.slice(0, 2) * 60 + +x.t.slice(3) | Math.round((x.v || 0) * 10) << 11;
+      out.push(v & 255, v >> 8 & 255, v >> 16);
+    });
+  });
+  return out.map(b => b.toString(16).padStart(2, "0")).join("");
+}
+function unpack(hex) {
+  const b = hex.match(/../g).map(x => parseInt(x, 16)), all = [];
+  for (let at = 0; at < b.length; at += 2 + 3 * b[at + 1]) {
+    const part = [];
+    for (let i = at + 2; i < at + 2 + 3 * b[at + 1]; i += 3) {
+      const v = b[i] | b[i + 1] << 8 | b[i + 2] << 16, minute = v & 2047;
+      part.push({t: two(Math.floor(minute / 60)) + ":" + two(minute % 60), v: (v >> 11) / 10 || null});
+    }
+    for (let d = 0; d < 7; d++) if (b[at] >> d & 1) all[d] = part;
+  }
+  const days = all.every(x => same(x, all[0])) ? "every" : all.slice(0, 5).every(x => same(x, all[0])) ? "week" : "each";
+  return {days, weeks: firstOf(days).map(d => all[d].map(x => ({...x})))};
+}
+
+/* The time zone of this browser as the bridge needs it. Its clock changes are looked up for six
+ * years, and must follow one rule. Gives "" if they do not. This year counts only while it has a
+ * change to come, as a law may have changed since. */
+function browserRule() {
+  const f = new Intl.DateTimeFormat("en-US", {hourCycle: "h23", year: "numeric", month: "numeric", day: "numeric", hour: "numeric", minute: "numeric"});
+  const east = t => { /* of UTC, in minutes */
+    const p = Object.fromEntries(f.formatToParts(t).map(x => [x.type, +x.value]));
+    return (Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - t) / 60000;
+  };
+  const DAY = 864e5, now = Date.now();
+  let year = new Date().getUTCFullYear(), t = now;
+  while (t < Date.UTC(year + 1, 0, 1) && east(t) === east(now)) t += DAY;
+  if (t >= Date.UTC(year + 1, 0, 1)) year++;
+  const hm = m => (m < 0 ? "-" : "") + Math.floor(Math.abs(m) / 60) + (m % 60 ? ":" + two(Math.abs(m) % 60) : "");
+  const years = [0, 1, 2, 3, 4, 5].map(k => {
+    const list = [];
+    for (let t = Date.UTC(year + k, 0, 1); t < Date.UTC(year + k + 1, 0, 1); t += DAY) {
+      const from = east(t), to = east(t + DAY);
+      if (from === to) continue;
+      let lo = t, hi = t + DAY;
+      while (hi - lo > 60000) {
+        const mid = Math.floor((lo + hi) / 120000) * 60000;
+        if (east(mid) === from) lo = mid;
+        else hi = mid;
+      }
+      const d = new Date(hi + from * 60000), date = d.getUTCDate(); /* by the clock until then */
+      list.push({from, to, date, month: d.getUTCMonth() + 1, day: d.getUTCDay(), at: d.getUTCHours() * 60 + d.getUTCMinutes(),
+        last: date + 7 > new Date(Date.UTC(year + k, d.getUTCMonth() + 1, 0)).getUTCDate()});
+    }
+    return list;
+  });
+  if (years.every(y => !y.length)) return "STD" + hm(-east(Date.UTC(year, 0, 1)));
+  if (years.some(y => y.length !== 2)) return "";
+  const dates = [0, 1].map(i => {
+    const all = years.map(y => y[i]), c = all[0], week = Math.ceil(c.date / 7);
+    const n = all.every(x => x.last) ? 5 : all.every(x => Math.ceil(x.date / 7) === week) ? week : 0;
+    return n && all.every(x => ["month", "day", "at", "to"].every(p => x[p] === c[p])) && {...c, rule: "M" + c.month + "." + n + "." + c.day + "/" + hm(c.at)};
+  });
+  const start = dates.find(d => d && d.to > d.from), end = dates.find(d => d && d.to < d.from);
+  return start && end ? "STD" + hm(-end.to) + "DST" + hm(-start.to) + "," + start.rule + "," + end.rule : "";
+}
+async function setZone() {
+  const rule = browserRule(), place = (Intl.DateTimeFormat().resolvedOptions().timeZone || "").replace(/_/g, " ");
+  const how = rule ? await ask("Is the bridge in the time zone " + place + "?", "That is the one of the device you are using now. The bridge then changes the heating at the right time, in summer and winter.", [["use", "Use it"], ["type", "Another one"]]) : "type";
+  if (how === "use") return change("time_zone", rule);
+  if (how !== "type") return;
+  const yes = await ask("Time zone of the bridge", (rule ? "" : "The time zone of this device could not be worked out. ") + "Type its rule in the POSIX form, such as GMT0BST,M3.5.0/1,M10.5.0 for the United Kingdom.", [["yes", "Save"]], plan.time_zone || "");
+  if (yes) change("time_zone", $("name").value.trim());
+}
+
+/* The week that is being edited is kept in this browser tab, as the page may lock in between. */
+let plan = null, edit = null, saving = false;
+try {
+  edit = JSON.parse(sessionStorage.getItem("edit"));
+  if (edit) tab = "schedules";
+} catch (e) { /* none */ }
+function keep() {
+  if (edit) sessionStorage.setItem("edit", JSON.stringify(edit));
+  else sessionStorage.removeItem("edit");
+}
+function stopEdit() {
+  edit = null;
+  keep();
+}
+const wait = ms => new Promise(done => setTimeout(done, ms));
+/* The bridge says "busy" while it reads or writes its flash. */
+async function settled(...what) {
+  let r = await call(...what);
+  for (let i = 0; i < 20 && r.result === "busy"; i++) {
+    await wait(300);
+    r = await call(...what);
+  }
+  return r;
+}
+const byWater = () => (device(home.hot_water.device) || {}).interface === 71;
+const says = (id, x) => !x.on ? "off" : id === 0 || x.target === undefined ? "on" : x.target / 100 + " °C";
+const ofRoom = id => plan.schedules.find(s => s.room === id);
+
+async function openWeek(id, name) {
+  const s = ofRoom(id), hot = id === 0;
+  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: 55}, {t: "07:30", v: null}] : [{t: "00:00", v: 17}, {t: "06:30", v: 20}, {t: "22:30", v: 17}]]};
+  if (s.schedule === "yes") {
+    try {
+      const r = await settled("GET", "schedule/" + id);
+      if (r.state) return door(r.state);
+      if (r.result) return say(WHY["schedule " + r.result] || WHY[r.result]);
+      week = unpack(r.schedule);
+    } catch (e) {
+      return say("The bridge did not answer. Try again.");
+    }
+  }
+  edit = {id, name, isNew: s.schedule === "no", until: !!s.until_changed, copying: false, to: [], ...week};
+  draw();
+  scrollTo(0, 0);
+}
+function drawSchedules() {
+  if (!plan) return [soft("One moment.")];
+  if (!plan.time_zone) return [el("section", {}, el("h2", {textContent: "Time zone"}), soft("The bridge has to know its time zone before it can follow a schedule."), keysOf(el("button", {className: "main", textContent: "Set time zone", onclick: setZone})))];
+  if (edit && (edit.id === 0 ? device(home.hot_water.device) : room(edit.id))) return drawWeek();
+  stopEdit();
+  const zones = home.rooms.map(r => [r.id, r.name]);
+  if (device(home.hot_water.device)) zones.push([0, home.hot_water.name]);
+  const top = el("section", {className: "top"}, el("span", {textContent: plan.time ? "The bridge's time is " + plan.time + ", " + DAYS.each[plan.day] + "." : "The bridge does not know the time yet, so no schedule runs."}), button("Change time zone", setZone));
+  if (!zones.length) return [top, soft("There is no room yet. Put a device in a room under Devices first.")];
+  return [top, ...zones.map(([id, name]) => {
+    const s = ofRoom(id) || {}, keys = [];
+    let text = "Waiting to hear from its devices.";
+    if (s.schedule === "busy") text = "One moment.";
+    if (s.schedule === "no") {
+      text = "No schedule. It stays as it is set.";
+      keys.push(button("Add a schedule", () => openWeek(id, name)));
+    }
+    if (s.schedule === "yes") {
+      if (s.manual) {
+        text = "Changed by hand to " + says(id, s.is) + ". The schedule says " + says(id, s.says) + ".";
+        keys.push(button("Follow the schedule again", () => change("schedule_follow", id)));
+      } else if (s.says) text = plan.time ? "On schedule, " + says(id, s.says) + " now." : "It has a schedule.";
+      keys.push(button("Edit", () => openWeek(id, name)));
+    }
+    return el("section", {}, el("h2", {textContent: name}), soft(text), ...(keys.length ? [keysOf(...keys)] : []));
+  })];
+}
+const keysOf = (...keys) => el("div", {className: "keys"}, ...keys);
+
+async function regroup(to) {
+  const first = DAYS[edit.days][0], was = edit.weeks, from = MASKS[edit.days];
+  if (from.length > MASKS[to].length && !await ask("Use fewer kinds of days?", (to === "every" ? "Every day then takes" : "Monday to Friday then take") + " the times of " + first + ".", [["yes", "Go on"]])) return draw();
+  edit.weeks = firstOf(to).map(d => was[from.findIndex(m => m >> d & 1)].map(x => ({...x})));
+  edit.days = to;
+  draw();
+}
+/* What can be chosen from a time on: "off", "on" for a tank that a relay switches, or a temperature. */
+function choices(now) {
+  const list = [];
+  if (edit.id === 0 && !byWater()) return [["off", "Off"], ["on", "On"]];
+  for (let v = edit.id === 0 ? 30 : 5; v <= (edit.id === 0 ? 65 : 25); v += edit.id === 0 ? 1 : .5) list.push(v);
+  if (now !== null && !list.includes(now)) list.push(now);
+  return [["off", "Off"], ...list.sort((a, b) => a - b).map(v => [v, v + " °C"])];
+}
+function drawLine(part, x, i, words) {
+  const list = choices(x.v), isOn = list.length === 2;
+  const time = i ? el("input", {type: "time", value: x.t, ariaLabel: words + ", time", onchange: e => x.t = e.target.value}) : el("span", {textContent: x.t});
+  const to = el("select", {ariaLabel: words + ", set to"}, ...list.map(([value, textContent]) => el("option", {value, textContent})));
+  to.value = x.v === null ? "off" : isOn ? "on" : x.v;
+  to.onchange = () => x.v = to.value === "off" ? null : isOn ? 55 : +to.value;
+  const kids = i ? [el("button", {textContent: "×", ariaLabel: "Remove " + words, onclick: () => { part.splice(i, 1); draw(); }})] : [];
+  return el("div", {className: "line"}, time, to, ...kids);
+}
+function drawWeek() {
+  const name = edit.id === 0 ? home.hot_water.name : room(edit.id).name;
+  const others = home.rooms.filter(r => r.id !== edit.id);
+  const parts = edit.weeks.map((part, k) => {
+    const day = DAYS[edit.days][k];
+    const more = button("Add a change", () => {
+      const last = part[part.length - 1], hour = parseInt(last.t || "0") + 1;
+      part.push({t: hour > 23 ? "23:59" : two(hour) + ":00", v: last.v});
+      draw();
+    });
+    more.disabled = part.length >= 12;
+    return el("section", {}, el("h2", {textContent: day}), ...part.map((x, i) => drawLine(part, x, i, day + ", change " + (i + 1))), keysOf(more));
+  });
+  const keys = [el("button", {className: "main", textContent: "Save", onclick: saveWeek}), button("Cancel", () => { stopEdit(); draw(); })];
+  const copy = [];
+  if (edit.id !== 0 && edit.copying) copy.push(el("p", {textContent: "Save it for these rooms as well. It replaces the schedule they have."}),
+    ...others.map(r => el("label", {}, el("input", {type: "checkbox", checked: edit.to.includes(r.id), onchange: e => edit.to = e.target.checked ? [...edit.to, r.id] : edit.to.filter(id => id !== r.id)}), r.name)));
+  else if (edit.id !== 0 && others.length) keys.push(button("Copy to other rooms", () => { edit.copying = true; draw(); }));
+  if (!edit.isNew) keys.push(button("Delete schedule", async () => {
+    const id = edit.id;
+    if (!await ask("Delete the schedule of " + name + "?", "It stays as it is set now, until someone changes it.", [["yes", "Delete"]])) return;
+    stopEdit();
+    change("schedule_clear", id);
+  }));
+  return [el("fieldset", {disabled: saving}, el("section", {}, el("h2", {textContent: name}),
+    choose("Days", edit.days, [["every", "The same every day"], ["week", "Mon to Fri, Saturday, Sunday"], ["each", "Each day by itself"]], regroup),
+    choose("A manual change ends", edit.until ? "yes" : "no", [["no", "At the next scheduled time"], ["yes", "When someone changes it"]], v => edit.until = v === "yes")),
+  ...parts, el("section", {}, ...copy, keysOf(...keys)))];
+}
+/* One room at a time. A week counts as saved once the bridge reads the same from its flash. Nothing
+ * can be edited until then. */
+async function saveWeek() {
+  if (busy) return say("Not saved. The last change is still on its way.");
+  const e = edit, {id, until} = e, wrong = [];
+  e.weeks.forEach((part, k) => {
+    const at = x => x.t || "99"; /* a line without a time goes last */
+    part.sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
+    if (part.some(x => !x.t)) wrong.push(DAYS[e.days][k] + " has a change without a time.");
+    else if (part.some((x, i) => i && x.t === part[i - 1].t)) wrong.push(DAYS[e.days][k] + " has two changes at the same time.");
+  });
+  busy = saving = $("done").disabled = !wrong.length;
+  draw();
+  if (wrong.length) return say(wrong[0]);
+  const hex = pack(e.days, e.weeks);
+  say("Saving...");
+  try {
+    for (const to of [id, ...e.to.filter(room)]) {
+      const name = to === 0 ? home.hot_water.name : room(to).name;
+      let r = await settled("POST", "change", ["schedule_set", to, hex].join("\n"));
+      if (r.result === "ok") {
+        r = await settled("GET", "schedule/" + to);
+        if (r.result === "busy") return say("The bridge took it for " + name + ", but has not said yet that it is saved. Try again in a minute.");
+      }
+      if (r.schedule === hex && to === id) r = {schedule: hex, ...await settled("POST", "change", ["schedule_until_changed", id, until ? "yes" : "no"].join("\n"))};
+      if (r.state) {
+        say("The page was locked. Your changes are kept here. Unlock it and select Save again.");
+        return door(r.state);
+      }
+      if (r.schedule !== hex || to === id && r.result !== "ok")
+        return say("Not saved for " + name + ". " + (WHY["schedule " + r.result] || WHY[r.result] || "Try again."));
+      e.to = e.to.filter(x => x !== to);
+    }
+    if (edit === e) stopEdit();
+    say("Saved");
+  } catch (error) {
+    say("The bridge did not answer. Select Save again.");
+  } finally {
+    busy = saving = $("done").disabled = false;
+    draw();
+  }
+  shown = "";
+  await look();
+  again();
+}
 function draw() {
+  keep();
   if (!home) return;
   document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
-  const parts = {rooms: drawRooms, devices: drawDevices, heating: drawHeating, bridge: drawBridge}[tab]();
+  const parts = {rooms: drawRooms, devices: drawDevices, schedules: drawSchedules, heating: drawHeating, bridge: drawBridge}[tab]();
   if (!home.ready && home.devices.length) parts.unshift(soft("The bridge is starting. Nothing can be changed yet.", "needs"));
   $("list").replaceChildren(...parts);
 }
@@ -379,9 +656,13 @@ async function look() {
     forget();
     return door(now.state || "locked");
   }
+  if (tab === "schedules") {
+    const p = await call("GET", "schedules");
+    plan = p.schedules ? p : null;
+  }
   if (state !== "unlocked") door("unlocked");
   home = now;
-  const all = JSON.stringify([now, tab === "bridge" && status], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
+  const all = JSON.stringify([now, tab === "bridge" && status, tab === "schedules" && !edit && plan], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();
@@ -417,7 +698,8 @@ async function pass() {
 let next;
 function again() {
   clearTimeout(next);
-  next = setTimeout(pass, state !== "unlocked" ? 1000 : home && home.apps && home.apps.open_s ? 2000 : 10000);
+  const soon = home && home.apps && home.apps.open_s || tab === "schedules" && plan && plan.schedules.some(s => s.schedule === "busy");
+  next = setTimeout(pass, state !== "unlocked" ? 1000 : soon ? 2000 : 10000);
 }
 
 $("ask").onclick = async () => {
@@ -434,12 +716,19 @@ $("done").onclick = async () => {
   try {
     await call("POST", "lock");
     forget();
+    stopEdit();
     door("locked");
   } catch (e) {
     say("The bridge does not answer. Try again.");
   }
 };
-document.querySelectorAll("nav button").forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
+document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  draw();
+  clearTimeout(next);
+  pass();
+});
+$("list").addEventListener("change", keep); /* after what was changed took it */
 if (/^[\d.]+$/.test(location.hostname)) {
   door(key ? "checking" : "locked"); /* asking again would give up a key that is still good */
   pass();

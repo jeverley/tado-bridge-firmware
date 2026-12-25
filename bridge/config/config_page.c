@@ -3,6 +3,7 @@
 #include "config/config_change.h"
 #include "config/config_home.h"
 #include "config/config_lock.h"
+#include "config/config_schedule.h"
 #include "config/config_status.h"
 
 #include <stdio.h>
@@ -10,6 +11,7 @@
 
 _Static_assert(LOCK_KEY_LEN == sizeof((struct config_page_request *)0)->key, "config_page.h");
 _Static_assert(CHANGE_TEXT_MAX == PAGE_BODY_MAX, "config_page.h");
+_Static_assert(BRIDGE_SCHEDULE_MAX <= PAGE_BODY_MAX, "a week fits in its place");
 
 static uint32_t      clock_ms; /* the last pass's */
 static volatile bool pressed, waiting;
@@ -22,13 +24,25 @@ enum asks {
     ASKS_LOCK,
     ASKS_HOME,
     ASKS_CHANGE,
+    ASKS_SCHEDULES,
+    ASKS_SCHEDULE, /* one room's */
     ASKS_PAGE
 };
-enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME, RESULT, PAGE };
+enum answer { NOT_FOUND, REFUSED, STATUS, STATE, HOME, RESULT, SCHEDULES, SCHEDULE, PAGE };
 enum header { NOT_SEEN, GOOD, BAD };
 
 /* --- The request ------------------------------------------------------------- */
-static uint8_t asks_for(const char *line) {
+/* The room at the end of "GET /api/schedule/12 ". */
+static bool room_read(const char *s, uint8_t *room) {
+    unsigned v = 0, digits = 0;
+    for (; *s >= '0' && *s <= '9' && digits < 3u; s++, digits++) {
+        v = v * 10u + (unsigned)(*s - '0');
+    }
+    *room = (uint8_t)v;
+    return digits != 0 && *s == ' ' && v <= BRIDGE_ZONE_NUMBER_MAX;
+}
+
+static uint8_t asks_for(const char *line, uint8_t *room) {
     static const struct {
         const char *start;
         uint8_t     asks;
@@ -40,13 +54,17 @@ static uint8_t asks_for(const char *line) {
         {"POST /api/lock ", ASKS_LOCK},
         {"GET /api/home ", ASKS_HOME},
         {"POST /api/change ", ASKS_CHANGE},
+        {"GET /api/schedules ", ASKS_SCHEDULES},
     };
     for (unsigned i = 0; i < sizeof ALL / sizeof ALL[0]; i++) {
         if (strncmp(line, ALL[i].start, strlen(ALL[i].start)) == 0) {
             return ALL[i].asks;
         }
     }
-    return ASKS_OTHER;
+    static const char ONE[] = "GET /api/schedule/";
+    return strncmp(line, ONE, sizeof ONE - 1u) == 0 && room_read(line + sizeof ONE - 1u, room)
+               ? ASKS_SCHEDULE
+               : ASKS_OTHER;
 }
 
 /* The value of a header of this name, or NULL. Its case does not matter. */
@@ -120,7 +138,7 @@ static void line_take(struct config_page_request *r) {
     const char *v;
     if (!r->started) {
         r->started = true;
-        r->asks    = asks_for(r->line);
+        r->asks    = asks_for(r->line, &r->room);
     } else if ((v = value_of(r->line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
     } else if ((v = value_of(r->line, "x-config-key")) != NULL) {
@@ -129,7 +147,7 @@ static void line_take(struct config_page_request *r) {
     } else if ((v = value_of(r->line, "content-length")) != NULL) {
         const unsigned n = length_read(v);
         r->length        = r->length == NOT_SEEN && n < sizeof r->body ? GOOD : BAD;
-        r->body_n        = r->length == GOOD ? (uint8_t)n : 0u;
+        r->body_n        = r->length == GOOD ? (uint16_t)n : 0u;
     }
 }
 
@@ -137,12 +155,21 @@ static void change(struct config_page_request *r) {
     struct config_result out = {"not_a_change", 0};
     /* A NUL would hide what follows it. */
     if (r->length == GOOD && memchr(r->body, '\0', r->body_n) == NULL
-        && config_change_make(r->body, &out) && strcmp(out.word, "ok") == 0) {
+        && config_change_make(r->body, clock_ms, &out) && strcmp(out.word, "ok") == 0) {
         config_lock_changed(clock_ms);
     }
     r->answer = RESULT;
     r->word   = out.word;
     r->room   = out.room;
+}
+
+/* Read once, so that a piece sent again is the same. */
+static void schedule(struct config_page_request *r) {
+    size_t n  = 0;
+    r->word   = config_schedule_read(r->room, (uint8_t *)r->body, &n);
+    r->room   = 0;
+    r->body_n = (uint16_t)n;
+    r->answer = strcmp(r->word, "ok") == 0 ? SCHEDULE : RESULT;
 }
 
 /* A browser sends a header of ours for another website only if the bridge agrees to it, when asked
@@ -175,6 +202,10 @@ static void act(struct config_page_request *r) {
             r->answer = HOME;
         } else if (r->asks == ASKS_CHANGE && r->state == LOCK_UNLOCKED) {
             change(r);
+        } else if (r->asks == ASKS_SCHEDULES && r->state == LOCK_UNLOCKED) {
+            r->answer = SCHEDULES;
+        } else if (r->asks == ASKS_SCHEDULE && r->state == LOCK_UNLOCKED) {
+            schedule(r);
         }
     }
     waiting = config_lock_is_waiting();
@@ -236,6 +267,8 @@ static size_t head(const struct config_page_request *r, char *out) {
                         "close\r\n\r\n");
         case STATUS:
         case HOME:
+        case SCHEDULES:
+        case SCHEDULE:
             return text(out, JSON("200 OK"));
         case STATE:
             return text(out,
@@ -305,6 +338,10 @@ size_t config_page_next(struct config_page_request *r, unsigned *at, char *out) 
         }
     } else if (r->answer == HOME) {
         n = config_home_next(&in, out);
+    } else if (r->answer == SCHEDULES) {
+        n = config_schedules_next(&in, clock_ms, out);
+    } else if (r->answer == SCHEDULE) {
+        n = config_schedule_next(&in, (const uint8_t *)r->body, r->body_n, out);
     } else if ((r->answer == STATUS || r->answer == STATE || r->answer == RESULT) && in == 0) {
         n  = r->answer == STATUS  ? config_status_text(out)
              : r->answer == STATE ? state(r, out)

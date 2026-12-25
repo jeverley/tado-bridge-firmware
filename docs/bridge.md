@@ -160,7 +160,7 @@ Passive, nothing is sent:
 
 ### Owning the week with no server
 
-Design: `schedules.md`. The bridge keeps and runs each zone's week, and a manual change ends by a setting for each room. Built and tested on the host. Nothing can enter a week yet.
+Design: `schedules.md`. The bridge keeps and runs each zone's week, and a manual change ends by a setting for each room. Built and tested on the host. A week is entered on the config page (`schedule-page.md`).
 
 ## Resources
 

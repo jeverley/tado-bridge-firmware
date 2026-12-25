@@ -369,6 +369,9 @@ enum bridge_rc bridge_time_zone_get(char out[BRIDGE_TIME_ZONE_MAX]);
 bool bridge_time_zone_changes_take(void);
 /* The time itself is known, so that schedules can run. */
 bool bridge_time_is_known(void);
+/* The home's day, 0 Monday to 6, and minute of the day, by its time zone. False while either is
+ * not known. */
+bool bridge_time_local_get(uint32_t now_ms, uint8_t *day, uint16_t *minute);
 
 /* --- Configure: zones ------------------------------------------------------ */
 /* What a change is refused with whatever its zone, or BRIDGE_OK. The zones

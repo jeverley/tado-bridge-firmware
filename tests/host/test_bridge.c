@@ -849,6 +849,16 @@ static void test_remove(void) {
     bridge_schedule_block_put(week + 2, 0, 500);
     CHECK_EQ(bridge_schedule_set(0, week, sizeof week), BRIDGE_OK);
     polls(120000);
+    /* Switched by hand, and back to its schedule, which says on. */
+    struct bridge_schedule_now says;
+    CHECK(bridge_schedule_now_get(0, &says) == BRIDGE_OK && says.on && !says.manual);
+    if (BRIDGE_SEND) {
+        CHECK(bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0) && !bridge_hot_water_get()->on);
+        CHECK(bridge_schedule_now_get(0, &says) == BRIDGE_OK && says.manual);
+        CHECK(bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0));
+        CHECK(bridge_schedule_now_get(0, &says) == BRIDGE_OK && says.on && !says.manual);
+        CHECK(bridge_hot_water_get()->on);
+    }
     /* A start that lost what was learned, but not the schedules, keeps this one
      * until it is known that there is no hot water. */
     uint8_t held_week[BRIDGE_SCHEDULE_MAX];

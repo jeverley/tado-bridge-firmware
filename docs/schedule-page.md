@@ -1,6 +1,6 @@
 # The Schedules tab
 
-Design, 2026-12-25. **Not built.** A tab of the [config page](config-page.md) on which the owner gives each room and the hot water a weekly schedule. The bridge can already keep and run one ([`schedules.md`](schedules.md)), but nothing can enter it yet. It is for images with no server alone.
+Design, 2026-12-25. **Built,** and tried in a browser on a computer over the real framework, not on hardware. A tab of the [config page](config-page.md) on which the owner gives each room and the hot water a weekly schedule. The bridge keeps and runs it ([`schedules.md`](schedules.md)). It is for images with no server alone.
 
 **Marks:** **[D]** what the tado app does by tado's help pages (by article number), or what this framework does; **[I]** our own choice or inference, **[V host]** tried on a computer.
 
@@ -20,7 +20,7 @@ Design, 2026-12-25. **Not built.** A tab of the [config page](config-page.md) on
 | :--- | :--- | :--- |
 | Has no schedule | "No schedule. It stays as it is set." | Add a schedule |
 | Follows it | "On schedule, 21 °C now." | Edit |
-| Was changed by hand | "Changed by hand. The schedule says 21 °C." | Follow the schedule again, Edit |
+| Was changed by hand | "Changed by hand to 19 °C. The schedule says 21 °C." | Follow the schedule again, Edit |
 | Has not told its state yet | "Waiting to hear from its devices." | Edit |
 
 The hot water comes last, and only if a device switches it. With "No hot water tank" there is no card. Its "Follow the schedule again" is the only one there is: Apple Home and Matter show it as a switch, which has no such button.
@@ -31,13 +31,13 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 | :--- | :--- |
 | Days | A choice of three: every day, Monday to Friday with Saturday and Sunday, or each day |
 | Changes in a day | A time, and one list with off and the temperatures in steps of 0.5 °C, so that a change fits one line on a phone. The first is at 00:00 and stays there, as in the tado app **[D]**. 12 at most |
-| When a manual change ends | At the next change in the schedule, or not until someone changes it |
-| Copy | To other rooms, chosen from a list. It replaces what they have, as in the tado app **[D]**. Not to or from the hot water |
+| When a manual change ends | At the next scheduled time, or not until someone changes it |
+| Copy | To other rooms, ticked in a list. One Save then covers them all. It replaces the week they have, as in the tado app **[D]**, and leaves alone when their manual changes end. Not to or from the hot water |
 | Save, Cancel, Delete | Nothing counts before Save. Delete asks first, and the room stays as it is set then |
 
 - **A new schedule starts with a proposal,** 20 °C from 06:30 and 17 °C from 22:30 on every day, and on from 06:00 to 07:30 for the hot water **[I]**. It is only a start to edit.
 - **Fewer kinds of days:** going from each day to every day takes Monday's for all, and the page says so before it does it.
-- **An edit is not lost if the page locks** after 10 minutes. It is kept in that browser tab and is there again after the next unlock.
+- **An edit is not lost if the page locks** after 10 minutes. It is kept in that browser tab and is there again after the next unlock. Done or Cancel drops it.
 
 **When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. The tado app has a timer as well **[D]**. It is left out.
 
@@ -45,9 +45,9 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 
 Without one the bridge refuses a schedule, so that no home heats an hour out. So the tab first says "Your time zone is Europe/London. Is that where the bridge is?" and offers "Use it".
 
-- **The browser works out the rule.** The bridge needs the form `GMT0BST,M3.5.0/1,M10.5.0`. The page finds when the clock changes in the next six years and makes the rule from that. Tried for the 400 places that a browser on a computer knows: 394 gave the same as the time zone database, 6 gave none, and none a wrong one **[V host]**. The six are Cairo, Gaza, Hebron, Jerusalem, Santiago and Scoresbysund.
-- **For those six** the page has a field to type the rule in.
-- **The bridge's own time shows at the top of the tab,** such as "The bridge's time is 14:05", with a button to change the time zone. That is the easiest check that it is right.
+- **The browser works out the rule.** The bridge needs the form `GMT0BST,M3.5.0/1,M10.5.0`. The page finds when the clock changes in the next six years and makes the rule from that. Tried for the 418 places that a browser on a computer knows, by the bridge's own code against the time zone database: none gave a wrong time, and 7 gave no rule **[V host]**. The seven are Cairo, Gaza, Godthab, Hebron, Jerusalem, Santiago and Scoresbysund.
+- **For those,** or for a bridge in another place, the page has a field to type the rule in.
+- **The bridge's own time shows at the top of the tab,** such as "The bridge's time is 14:05, Friday", with a button to change the time zone. That is the easiest check that it is right.
 
 ## The hot water
 
@@ -61,8 +61,18 @@ They follow the config page's, with the same key ([`config-page.md`](config-page
 
 | Request | Gives |
 | :--- | :--- |
-| `GET /api/schedules` | The time zone's rule, the bridge's local time, and for each room and the hot water: whether it has a schedule, what that says now, whether a manual change stands, and when such a change ends |
-| `GET /api/schedule/3` | The week of room 3, 0 for the hot water, or `busy` while it is read from the flash. The page asks again then |
+| `GET /api/schedules` | The time zone, the bridge's own time and how it stands with each room and the hot water |
+| `GET /api/schedule/3` | `{"schedule":"7f01..."}`: the week of room 3, 0 for the hot water. Or `{"result":"busy"}` while it is read from the flash, and the page asks again |
+
+`{"time_zone":"GMT0BST,M3.5.0/1,M10.5.0","day":4,"time":"14:05","schedules":[...]}` has the day from 0 for Monday. The rule is left out while none is set, and the day and the time while the bridge does not know them. Of each room:
+
+| Name | Is |
+| :--- | :--- |
+| `room` | Its number, 0 for the hot water. That is left out until its device spoke of it |
+| `schedule` | `yes`, `no`, or `busy` while the bridge still reads its flash |
+| `until_changed` | A manual change stays until someone changes it |
+| `says` | What the schedule says now, as the room's device has it: `on`, and `target` in 0.01 °C where it has one. Left out until the device told its state |
+| `manual`, `is` | A manual change stands, and what is set now, in the same form |
 
 | Change | With | Function |
 | :--- | :--- | :--- |
@@ -73,9 +83,9 @@ They follow the config page's, with the same key ([`config-page.md`](config-page
 | `time_zone` | The rule | `bridge_time_zone_set()` |
 
 - **A week goes as a whole,** in the framework's own form (`BRIDGE_SCHEDULE_MAX`) as hexadecimal digits. Day by day, a lost connection could leave half of it.
-- **So a change can be longer:** 560 bytes and not 96, which costs about 460 bytes of memory.
+- **So a change can be longer:** 559 bytes and not 95, which costs about 460 bytes of memory.
 - **A save is checked.** The flash is written a moment later, so the page reads the week again before it says "Saved".
-- **Copying** is one `schedule_set` for each room chosen, one after the other. The page says which are done if one fails.
+- **Copying** is one `schedule_set` for each room chosen, one after the other. If one fails, the page names it and stops there. Save then goes on with that room.
 
 ```mermaid
 sequenceDiagram
@@ -102,14 +112,14 @@ sequenceDiagram
 
 | Step | Content | Exit |
 | :--- | :--- | :--- |
-| P1 | The requests and the time zone | Host tests of each change, each refusal, the longest week, and one cut off half way. Memory measured on both boards |
-| P2 | The tab | Tried in a browser at the width of a phone, against the framework on a computer. The time zone compared with the database |
+| P1, built | The requests and the time zone | Host tests of each change, each refusal, the longest week, and one cut off half way. Memory measured on both boards |
+| P2, built | The tab | Tried in a browser at the width of a phone, against the framework on a computer. The time zone compared with the database |
 
-This is what first lets a schedule run, so it needs a safety review before a flash. The way a week is stored and what is sent do not change.
+This is what first lets a schedule run, so it had a safety review, 2026-12-25, which found it safe to flash after its findings were mended. Nothing has run on hardware. The way a week is stored and what is sent do not change.
 
-## For the owner to decide
+## Decided
 
-| # | Question | Recommendation |
-| :--- | :--- | :--- |
-| Q1 | Three ways to group the days as in the tado app, or tick the days for each part as in freedo? | As in the tado app. It is known already, and fits a phone |
-| Q2 | Is the proposal for a new schedule right: 20 °C from 06:30, 17 °C from 22:30? | Yes, as nothing counts before Save |
+By the fork owner, 2026-12-25, from a mock-up:
+
+- The days are grouped in three ways as in the tado app, not ticked for each part as in freedo.
+- A new schedule starts with 20 °C from 06:30 and 17 °C from 22:30. Nothing counts before Save.

@@ -363,7 +363,8 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
             ok = zone == 0 && zone_hot_water_set(value != 0);
             break;
         case BRIDGE_COMMAND_RESUME:
-            ok = zone_follows_set(zone, true);
+            /* The hot water has no such mark: its device says when it is back. */
+            ok = zone == 0 ? hot_water.used : zone_follows_set(zone, true);
             break;
         default:
             ok = false;
