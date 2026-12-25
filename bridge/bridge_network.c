@@ -198,11 +198,15 @@ static bool uplink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t len,
         own_answers++;
         return true;
     }
-    exchange_uplink_receive(ipv6, coap, len, bridge_seconds_get());
 #if BRIDGE_COORDINATOR
+    const int slot = device_slot_find(ipv6 + 8);
+    if (slot < 0 || !zone_config_hot_water_refuse((uint8_t)slot, &m, now_ms)) {
+        exchange_uplink_receive(ipv6, coap, len, bridge_seconds_get());
+    }
     answer(ipv6, &m, now_ms);
     return true;
 #else
+    exchange_uplink_receive(ipv6, coap, len, bridge_seconds_get());
     return false;
 #endif
 }

@@ -3594,6 +3594,83 @@ static void test_hot_water_two_walls(void) {
     hot_water_two_walls(false);
 }
 
+static bool refuses(uint8_t slot, const char *path, uint32_t now_ms) {
+    struct msg      m = {0};
+    struct coap_msg c;
+    tlv(&m, 0x40A0, 0, 1);
+    request(&m, 0x03, path, NULL, NULL, 0);
+    CHECK(coap_parse(m.b, m.len, &c));
+    return zone_config_hot_water_refuse(slot, &c, now_ms);
+}
+
+/* The receiver reads all that it is to know. */
+static void relay_reads(void) {
+    uint16_t r[4];
+    CHECK(read_doc(4, "d/BP1234567894/config", NULL) && records(r) == 1);
+    CHECK_EQ(r[0] & 0xFFu, 2); /* its room, and no hot water */
+    CHECK(read_doc(4, "h/7/z/2/config", NULL));
+    CHECK(!bridge_device_is_due(4));
+}
+
+/* The owner said that there is no hot water. A device that speaks of it all the same is told so,
+ * at most once an hour. */
+static void test_no_hot_water(void) {
+    const uint32_t t = 0xFFFFF000u; /* the clock starts again in between */
+    start_relay();
+    CHECK(!refuses(4, "h/7/z/0/act", t)); /* nothing said yet */
+    CHECK_EQ(zone_config_hot_water_set(4), ZONE_CONFIG_OK);
+    CHECK(!refuses(4, "h/7/z/0/act", t));
+    CHECK_EQ(zone_config_water_max_set(4, 50), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_hot_water_set(BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+    CHECK(bridge_device_is_due(4) && refuses(4, "h/7/z/0/act", t));
+    relay_reads();
+    /* Its rooms are taken as ever. */
+    CHECK(!refuses(4, "h/7/z/2/act", t) && !refuses(4, "h/7/c/0/act", t));
+    CHECK(!refuses(4, "d/BP1234567894/sen", t) && !bridge_device_is_due(4));
+    CHECK(refuses(4, "h/7/z/0/act", t) && bridge_device_is_due(4));
+    relay_reads();
+    CHECK(refuses(4, "h/7/z/0/overlay", t + ZONE_CONFIG_REFUSE_MS - 1u));
+    CHECK(!bridge_device_is_due(4));
+    CHECK(refuses(4, "h/7/z/0/config", t + ZONE_CONFIG_REFUSE_MS) && bridge_device_is_due(4));
+    relay_reads();
+    /* A valve is no controller, and has nothing to be told. */
+    CHECK(refuses(1, "h/7/z/0/act", t + 3u * ZONE_CONFIG_REFUSE_MS) && !bridge_device_is_due(4));
+    restart();
+    CHECK(refuses(4, "h/7/z/0/act", t));
+}
+
+/* A thermostat with a server's documents, beside the receiver, speaks of the hot water. It is told
+ * nothing: its new document would say that it controls nothing, before it was seen that it does. */
+static void test_no_hot_water_adopted(void) {
+    bool is = false;
+    for (unsigned placed = 0; placed < 2u; placed++) {
+        start_relay();
+        LIVE(1, 2, 3, 4, 5, 6);
+        if (placed) {
+            wall_joins(3);
+        } else {
+            is_a(6, "RU1234567896");
+            system_offset_set(6, 0);
+        }
+        number(6, 0x03, "h/7/hvac/codes", 0x015D, 71);
+        zone_config_poll(1000);
+        CHECK_EQ(zone_config_hot_water_set(BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+        zone_config_poll(2000);
+        const uint64_t due = zone_config_due_get();
+        CHECK(!(due >> 6 & 1u) && refuses(6, "h/7/z/0/act", 600000));
+        zone_config_poll(610000);
+        CHECK_EQ(zone_config_due_get(), due);
+        if (!placed) { /* its room is learned, and nobody hears of that */
+            cloud_room_write(6, 3, 0);
+            zone_config_poll(700000);
+            CHECK_EQ(zone_config_due_get(), due);
+        }
+        number(6, 0x03, "h/7/c/2/act", 0x40A0, 0);
+        zone_config_poll(800000);
+        CHECK(zone_config_controls_get(6, &is) == ZONE_CONFIG_OK && is);
+    }
+}
+
 /* A server had a thermostat that controls the heating as what the receiver's hot water is controlled
  * from. It is that no more once it switches the hot water. */
 static void test_hot_water_both(void) {
@@ -3793,6 +3870,8 @@ int ZONE_CONFIG_MAIN(void) {
     test_hot_water_name();
     test_hot_water_two_walls();
     test_hot_water_both();
+    test_no_hot_water();
+    test_no_hot_water_adopted();
     test_hot_water_lost();
     test_number_of_gone();
     return TEST_REPORT("test_zone_config");

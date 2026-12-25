@@ -52,6 +52,7 @@ flowchart LR
 - **A change waits for a controller that is lost,** also over a restart, and it is told when it is back.
 - **If a zone's measuring device is lost while its controller is held back,** another can be chosen. The controller hears of it once nothing holds it back, and until then the boiler may stay on **[I]**.
 - **The hot water can be taken from a controller** that is held back. It goes on with it until it has read, and shows as not having read. A home has one device that switches it.
+- **If the owner said that there is no hot water, that stands.** A device can still speak of it, with its factory settings or before it has read the change. The model does not take that, so no app shows it. A device with this bridge's documents is told to read them again, as they have no hot water, once an hour at most in case it goes on **[V host]**. One that still has a server's documents is only not listened to: new ones could take the boiler from a thermostat that was not seen to drive it yet. Before the owner has said anything, what a device says is taken.
 - **A wall thermostat that does not control the heating** is as a wireless sensor: it can be moved, have valves beside it, and leave the measuring to another device. It gets role `09` while it measures its zone, else `03`, and its interface `015d` back as it was seen ([`heating-setup.md`](heating-setup.md)). While that is not known it is told nothing, unless it is blank. After a reset it gets the one kept here back: with none, nothing drives its relay again, which keeps its last state (freedo `docs/PROTOCOL.md`) **[D]**.
 - **A sensor's offset of 0** clears one that was set in the tado app and never seen here. The owner is to check it. `bridge_device_offset_get()` goes on saying that it is not known.
 - **A receiver that was reset asks for a document with no edit,** and gets this bridge's if nothing is missing. This holds in the images with no server, so the owner must know it before a first run.
@@ -399,6 +400,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 - **The whole store** is compared with its newest record before a sector is erased, so a change that was undone costs nothing.
 - **A write that fails** is tried again after 2 s, then after twice as long each time, up to 10 minutes.
 - **The other records** (network, counters, device list, config ETag, update) already skip a write that would change nothing, or write only when they must (`design.md`).
+- **A device that goes on with a hot water that the home does not have** costs up to 48 writes a day, as it is told once an hour and reads. Together with the rest that is still 7 years or more.
 
 **RAM.** With no server the session's heap is free: 7976 B in steady use and 11232 B more in a handshake (`design.md`, "RAM measured", before the later radio work) **[V]**. The coordinator needs roughly 1 to 2 KB **[I]**. What each image uses is in `bridge.md`, "Resources".
 
