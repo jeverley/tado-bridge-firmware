@@ -34,13 +34,13 @@ flowchart LR
 
 **Rooms follow the tado app** (fork owner, 2026-12-24): a room is made with its first device and goes with its last. So there is no empty room, and no button to delete one.
 
-**Each device shows one of four states:**
+**Each device says what is open,** which can be more than one of these. One that is up to date says nothing.
 
 | State | Meaning |
 | :--- | :--- |
-| Up to date | Nothing to say |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
 | Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Say how it is connected to the boiler" |
+| Battery low | It said so itself |
 
 Schedules come later, as they need a screen of their own. Targets and modes stay with HomeKit and Matter.
 
