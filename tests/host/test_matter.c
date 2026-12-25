@@ -1881,6 +1881,32 @@ static void test_hot_water(void) {
     CHECK_EQ(hear(1000), -1);
     CHECK_EQ(read_all(water, ABOUT, 5), 1);
     CHECK(strcmp(fact(water, ABOUT, 5)->text, "Cylinder") == 0);
+    /* It goes by the receiver that switches it, which is not shown itself. */
+    CHECK(home_do("tank 40") && home_do("heard 40"));
+    (void)hear_all();
+    CHECK(home_do("quiet 40") && hear(1000) > 0);
+    CHECK_EQ(is_now(water, ABOUT, 0x11), 0);
+    (void)hear_all();
+    look();
+    CHECK(is_now(water, ABOUT, 0x11) == 0 && is_now(2, ABOUT, 0x11) == 1);
+    CHECK(home_do("heard 40") && hear(1000) > 0);
+    CHECK_EQ(is_now(water, ABOUT, 0x11), 1);
+    (void)hear_all();
+    /* A room that is gone has the number 0, which is the hot water's: an app
+     * that still knows the room does not reach it. */
+    CHECK(home_do("room 3 Study") && home_do("plan 3 1900") && home_do("wall 3 3")
+          && hear_all() > 40);
+    look();
+    uint16_t study = named("Study");
+    CHECK(study != 0u && home_do("water on") && hear_all() == 0);
+    n = home_sent;
+    CHECK(home_do("gone 3"));
+    CHECK_EQ(preset(study, "schedule"), MT_S_NO_ENDPOINT);
+    CHECK_EQ(preset(study, NULL), MT_S_NO_ENDPOINT);
+    CHECK_EQ(write_int(study, THERMOSTAT, TARGET, 2000), MT_S_NO_ENDPOINT);
+    CHECK_EQ(write_uint(study, THERMOSTAT, MODE, 0), MT_S_NO_ENDPOINT);
+    CHECK(home_sent == n && bridge_hot_water_get()->on);
+    (void)hear_all();
     /* The home has none, then the same one again. */
     CHECK(home_do("water none") && hear_all() > 0);
     CHECK_EQ(turn(water, 1), MT_S_NO_ENDPOINT);

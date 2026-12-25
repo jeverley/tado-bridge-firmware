@@ -215,12 +215,13 @@ static bool device_poll(uint8_t dev, bool slow) {
 }
 
 static bool water_poll(void) {
-    static const uint8_t bits[][2] = {{BRIDGE_CHANGE_ON, MT_C_ON}};
+    static const uint8_t bits[][2] = {{BRIDGE_CHANGE_ON, MT_C_ON},
+                                      {BRIDGE_CHANGE_REACH, MT_C_ABOUT}};
     bool                 shown     = bridge_hot_water_get() != NULL;
     uint8_t              changed   = bridge_hot_water_changes_take();
     bool                 parts     = place_update(MT_WATER_AT, true, shown, 1);
     if (shown) {
-        tell(MT_WATER_AT, changed, bits, 1);
+        tell(MT_WATER_AT, changed, bits, sizeof bits / sizeof bits[0]);
         renamed(MT_WATER_AT, sum(bridge_hot_water_name_get()));
     }
     return parts;
@@ -296,7 +297,7 @@ enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i
             /* The framework says when one is quiet. After a start nothing is known
              * of any for a while, which does not make them all go. */
             uint8_t reach = room    ? bridge_zone_slot_get(a->spot - MT_ROOMS_AT)->reach
-                            : water ? BRIDGE_REACH_UNKNOWN
+                            : water ? bridge_hot_water_get()->reach
                                     : bridge_device_get(dev)->reach;
             mt_put_bool(a->w, tag, reach != BRIDGE_REACH_QUIET);
             break;

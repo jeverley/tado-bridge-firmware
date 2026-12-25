@@ -25,7 +25,8 @@ void home_reset(void);
  *   fault N 13     what a valve says of its motor
  *   quiet N        nothing of it for hours, while the others speak
  *   heard N        it speaks again
- *   water on       also off, and none for a home without hot water */
+ *   water on       also off, and none for a home without hot water
+ *   tank N         the receiver that switches the hot water */
 bool home_do(const char *line);
 
 extern bool     home_refuse; /* nothing can be sent to the devices */

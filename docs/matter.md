@@ -82,10 +82,9 @@ Three cases need care, as apps often send what is already so:
 
 - **"Heat" to a room that already heats** changes nothing, so the room goes on following its schedule.
 - **A target always is a manual change,** also when it is the same as now, because that is how a person holds a room at it. It turns on a room that is off.
-
 - **Hot water that is told what it already is** goes on with its schedule, as a room does.
 
-A switch has no place for "follow the schedule again", so an app cannot give the hot water back to its schedule. A change from an app ends at the next block. If the hot water is set to hold a manual change until it is changed, nothing in this image can end it yet. The Schedule tab on the config page is the place for that, and schedules only come with it or with M6.
+A switch has no place for "follow the schedule again", so an app cannot give the hot water back to its schedule. A change from an app ends at the next block. If the hot water is set to hold a manual change until it is changed, only the Schedules tab on the config page can end it (`schedule-page.md`).
 
 When a manual change ends (at the next block, or once it is changed) has no place in the standard. It stays the framework's setting.
 
@@ -98,7 +97,7 @@ Matter gives the limits of 5 to 25 °C that the framework has, passes each chang
 - **Battery** is the framework's percentage and its low mark. Until a device has reported it, the percentage is empty. The framework itself says 100 % then. A wireless receiver has no battery, and is not shown.
 - **A quiet device** is shown as not reachable, and Home Assistant then shows its entities as unavailable (S1, `entity.py`) **[D]**. A room is not reachable only when all its devices are quiet. Otherwise one flat battery would stop the owner changing a room that still works.
 
-**When a device is quiet is the framework's rule,** the same for every protocol: nothing was heard of it for 90 minutes (`local-apps.md`, "C. Is a device quiet?"). After a restart nothing is known for a while, and that shows as reachable. An app can still set a room that is quiet, and the framework takes the change or refuses it. The hot water always shows as reachable, as the framework gives no answer for it.
+**When a device is quiet is the framework's rule,** the same for every protocol: nothing was heard of it for 90 minutes (`local-apps.md`, "C. Is a device quiet?"). After a restart nothing is known for a while, and that shows as reachable. An app can still set a room that is quiet, and the framework takes the change or refuses it. The hot water goes by the device that switches it, such as the receiver at the tank.
 
 ## Pairing
 
@@ -139,7 +138,7 @@ sequenceDiagram
 - Rooms, which device is in which, the measuring device, each room's controller, and all boiler settings.
 - The time zone.
 - New: "Add an app", and the list of apps with a way to remove one.
-- Schedules for hot water, and in my view a Schedule tab for rooms too ("Weekly schedules").
+- Schedules for rooms and hot water: the Schedules tab is built (`schedule-page.md`).
 
 Pairing a TRV stays with the bridge's button, and firmware updates with the update tool. Matter 1.7 is a draft and nothing here depends on it.
 
@@ -179,7 +178,7 @@ Reading back gives the same week, though perhaps with days grouped differently t
 
 **Build it, as the last step.** It costs about 1 KB of memory and 6 to 8 KB of flash (estimates), and there is one real user of it today. Nothing else depends on it, so it can be dropped without loss if the memory runs short, with the owner's yes.
 
-**It does not replace a Schedule tab on the config page.** That tab would work with any app, needs no Home Assistant, and also covers hot water. `config-page.md` (Q1) already recommends the page first. If only one is built, build the tab.
+**The Schedules tab on the config page is built** (25 December 2026, `schedule-page.md`). It works with any app, needs no Home Assistant, and also covers hot water. So Matter schedules may be worth less than their cost now, and the owner is asked again before M6.
 
 ## How it is built
 
@@ -256,15 +255,17 @@ What M1 to M3 can do: be found over IPv6, pair one app with a setup code, make e
 | M2, rooms | -6,556 | -116 | 0 |
 | The framework's new parts since then | -2,484 | -4 | 0 |
 | M3, devices and hot water | -2,100 | -128 | 0 |
-| **Free in the M3 image** | **145,860** | **10,048** | **12,258** |
+| The framework again: the Schedules tab, quiet hot water | -19,404 | -496 | 0 |
+| Hot water that is quiet | -12 | 0 | 0 |
+| **Free in the image now** | **126,444** | **9,552** | **12,258** |
 | Still to come, M4 to M6 (estimate) | -40,496 | -956 | 0 |
 | Half as much again on that estimate | -20,248 | -478 | 0 |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **85,116** | **8,614** | **7,778** |
+| **Left with full features** | **65,700** | **8,118** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 | Option: group messages (estimate) | -10,240 | -1,024 | 0 |
 
-Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: the default one has kept its size to the byte since before M1. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash.
+Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: the default one has kept its size to the byte since before M1. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3.
 
 What is still to come is the estimate made after M1, less only what M2 and M3 really used. They were probably expected to use more than that, so the rest is on the safe side **[I]**. The framework's own growth since M1 is a line of its own: quiet devices, and the part of the config page for apps. The records are only in an image that asks for them, as M4 will. They cost 780 bytes of flash and 196 of fixed memory, measured without Matter, and count as part of what is still to come.
 
@@ -433,7 +434,7 @@ Q1 to Q5 are of 24 December 2026, Q6 to Q8 came after M1.
 | Q1 | Start M1? | Yes, with the network task's stack in the budget and all tables at full size. Then stop and show the numbers |
 | Q2 | Should the framework get A, B and C? | In principle yes. The framework session builds them once M1 has passed |
 | Q3 | Is hot water as a switch enough? | Yes, for now |
-| Q4 | Are Matter schedules built? | Yes, last. The Schedule tab on the config page is for the framework session |
+| Q4 | Are Matter schedules built? | Yes, last. The Schedules tab on the config page is built since (25 December 2026), so ask again before M6 |
 | Q5 | Is it fine to leave out group messages? | For now (see Q8) |
 | Q6 | Start M2? | Yes, tested against Home Assistant's Matter server as well as the official controller, with a room made, renamed and removed while the app watches. Then stop and show the result |
 | Q7 | Who builds A, B and C? | The framework session, on `framework-library`, design first. They are not built on `matter` |

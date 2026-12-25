@@ -14,7 +14,8 @@ static int16_t  plans[BRIDGE_ZONE_NUMBER_MAX + 1u];
 static bool     present[BRIDGE_DEVICES_MAX];
 static uint8_t  serials[BRIDGE_DEVICES_MAX][8];
 static char     water_name[BRIDGE_ZONE_NAME_MAX] = "Hot water";
-static uint32_t seconds; /* the home's own clock, for devices that are quiet */
+static uint8_t  tank = 0xFF; /* the device that switches the hot water */
+static uint32_t seconds;     /* the home's own clock, for devices that are quiet */
 
 /* --- What the framework's other parts do for the tables ------------------------ */
 void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
@@ -82,6 +83,7 @@ void home_reset(void) {
     memset(present, 0, sizeof present);
     memset(serials, 0, sizeof serials);
     strcpy(water_name, "Hot water");
+    tank        = 0xFF;
     seconds     = 0;
     home_refuse = false;
     home_sent   = 0;
@@ -122,7 +124,7 @@ static bool quiet(uint8_t dev) {
     return bridge_device_get(dev)->reach == BRIDGE_REACH_QUIET;
 }
 
-bool home_do(const char *line) {
+static bool do_line(const char *line) {
     static const char *const words[] = {"room",
                                         "gone",
                                         "leave",
@@ -139,7 +141,8 @@ bool home_do(const char *line) {
                                         "fault",
                                         "quiet",
                                         "heard",
-                                        "loose"};
+                                        "loose",
+                                        "tank"};
     enum { WORDS = sizeof words / sizeof words[0] };
     if (is(&line, "water")) {
         bool on = strcmp(line, "on") == 0;
@@ -212,7 +215,16 @@ bool home_do(const char *line) {
         case 15:
             device_heard(z, seconds);
             return true;
+        case 17: /* a receiver, in no room */
+            tank = z;
+            return put(z, 0, BRIDGE_KIND_RECEIVER);
         default: /* in no room, but still the home's */
             return device_zone_set(z, 0, (enum bridge_device_kind)bridge_device_get(z)->kind);
     }
+}
+
+bool home_do(const char *line) {
+    bool ok = do_line(line);
+    zone_hot_water_reach_update(tank); /* as the framework does at every pass */
+    return ok;
 }
