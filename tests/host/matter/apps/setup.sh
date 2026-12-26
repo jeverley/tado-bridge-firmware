@@ -1,9 +1,11 @@
 #!/bin/bash
-# setup.sh <folder>: what run.sh needs, for Ubuntu 24.04 as root. About 1 GB, all of it downloaded, so
-# keep the folder out of the repository. Once for a machine; it can be run again.
+# setup.sh <folder>: what run.sh needs, for Ubuntu 24.04 on x86-64 as root. About 700 MB, all of it
+# downloaded or built, so keep the folder out of the repository. While it builds the kernel it needs 3 GB
+# more. Once for a machine; it can be run again, and keeps a kernel that is there.
 #
-# The virtual machine is there because a container often has no IPv6 of its own. It starts the kernel
-# of Ubuntu and uses the disk of the host, read only, so it needs no image.
+# Each run has a Linux kernel of its own, as a container often has no IPv6. It is built as a normal
+# program (user-mode Linux), so the controllers run at full speed without /dev/kvm. It uses the disk of
+# the host, read only, so it needs no image.
 set -eu
 mkdir -p "$1"
 W=$(cd "$1" && pwd)
@@ -11,27 +13,30 @@ H=$(cd "$(dirname "$0")" && pwd)
 command -v node > /dev/null || { echo "needs node 22 or later"; exit 1; }
 if [ "${APT:-1}" = 1 ]; then # APT=0: they are there
     apt-get update -q > /dev/null || true
-    apt-get install -y -q qemu-system-x86 iproute2 tcpdump busybox-static cpio zstd python3-venv \
+    apt-get install -y -q iproute2 tcpdump python3-venv gcc make flex bison bc libelf-dev \
         libnl-3-200 libnl-route-3-200 > "$W/apt.log" 2>&1 || { tail -5 "$W/apt.log"; exit 1; }
 fi
-( # the kernel and its first disk
+[ -x "$W/vm/linux" ] || ( # the kernel
+    # From 6.12 on it has room for programs with the compiler's address checks.
+    v=6.17.13 sum=80ef9b1432a805caab866845cdf6818704a89dbef55c6072092e0c6a2b044d98
     rm -rf "$W/vm"
-    mkdir -p "$W/vm/deb" "$W/vm/root" "$W/vm/first/"{bin,m,proc,sys,dev,lower,up,new}
-    cd "$W/vm/deb"
-    kernel=$(apt-cache depends linux-image-virtual | awk '/Depends: linux-image-[0-9]/{print $2; exit}')
-    apt-get download "$kernel" "${kernel/image/modules}" > /dev/null
-    for d in *.deb; do dpkg -x "$d" ../root; done
+    mkdir -p "$W/vm/src"
+    cd "$W/vm"
+    curl -sSfL "https://codeload.github.com/gregkh/linux/tar.gz/refs/tags/v$v" | gzip -d > src.tar
+    echo "$sum  src.tar" | sha256sum -c --quiet
+    tar xf src.tar -C src --strip-components=1
+    rm src.tar
+    cd src
+    # Without io_uring, as node stops the kernel with it.
+    { make ARCH=um defconfig
+        scripts/config -e EXPERT -e IPV6 -e IP_MULTICAST -e PACKET -e TUN -e HOSTFS -e TMPFS -e DEVTMPFS \
+            -e OVERLAY_FS -e HIGH_RES_TIMERS -d IO_URING -d MODULES -d DEBUG_INFO -d WERROR -d SOUND \
+            -d INPUT -d HID_SUPPORT -d EXT4_FS -d AUTOFS_FS -d BLK_DEV_UBD -d BLK_DEV_NBD -d PPP -d SLIP
+        make ARCH=um olddefconfig
+        make ARCH=um -j"$(nproc)" linux; } > ../build.log 2>&1 || { tail -5 ../build.log; exit 1; }
+    strip -o ../linux linux
     cd ..
-    cp root/boot/vmlinuz-* vmlinuz
-    for m in netfs 9pnet 9pnet_virtio 9p overlay; do
-        f=$(find root/lib/modules -name "$m.ko*")
-        case $f in *.zst) zstd -dqf "$f" -o "first/m/$m.ko" ;; *) cp "$f" "first/m/$m.ko" ;; esac
-    done
-    cp "$(command -v busybox)" first/bin/busybox
-    cp "$H/init" first/init
-    chmod +x first/init
-    (cd first && find . | cpio -o -H newc 2> /dev/null | gzip) > initrd.gz
-    rm -rf deb root first
+    rm -rf src
 )
 ( # Home Assistant's Matter server
     mkdir -p "$W/ctl"

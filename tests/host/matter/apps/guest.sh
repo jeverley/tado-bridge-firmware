@@ -1,4 +1,4 @@
-# guest.sh <run>: one run, inside the virtual machine. run.sh starts it, with W (the folder of
+# guest.sh <run>: one run, inside its own Linux. run.sh starts it, with W (the folder of
 # setup.sh) and H (this folder). STEP is what each step of the bridge that has more to do takes longer.
 export HOME=/dev/shm NODE_COMPILE_CACHE=/out/cc
 mkdir -p /data /tmp
@@ -62,7 +62,7 @@ case $1 in
         node "$H/$driver" "$CODE" > /out/pair.txt 2>&1
         ;;
     five_apps | five_weeks)
-        if [ "$1" = five_weeks ]; then rooms16 >&5; export STEP=20; driver=weeks.py
+        if [ "$1" = five_weeks ]; then rooms16 >&5; export STEP=40; driver=weeks.py
         else printf "$two_rooms" >&5; export STEP=100; driver=five.py; fi
         bash "$H/bridge.sh" /out/record
         sleep 4

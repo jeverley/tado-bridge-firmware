@@ -1,16 +1,24 @@
-#!/bin/busybox sh
-# The first program of the virtual machine: the whole disk of the host, read only, with a layer in
-# memory over it, and the folder of the run on /out.
-B=/bin/busybox
-$B mount -t proc p /proc; $B mount -t sysfs s /sys; $B mount -t devtmpfs d /dev
-for m in netfs 9pnet 9pnet_virtio 9p overlay; do $B insmod /m/$m.ko; done
-$B mount -t 9p -o trans=virtio,version=9p2000.L,msize=512000,cache=loose,ro host /lower
-$B mount -t tmpfs t /up; $B mkdir /up/u /up/w
-$B mount -t overlay -o lowerdir=/lower,upperdir=/up/u,workdir=/up/w o /new
-$B mkdir -p /new/proc /new/sys /new/dev /new/out
-$B mount -t proc p /new/proc; $B mount -t sysfs s /new/sys; $B mount -t devtmpfs d /new/dev
-$B mkdir -p /new/dev/shm; $B mount -t tmpfs t /new/dev/shm
-$B mount -t 9p -o trans=virtio,version=9p2000.L,msize=512000 out /new/out
-$B ip link set lo up
-$B chroot /new /bin/bash /out/start.sh > /new/out/log.txt 2>&1
-$B sync; $B umount /new/out; $B poweroff -f
+#!/bin/bash
+# The first program of a run's own Linux: the whole disk of the host, read only, with a layer in memory
+# over it, and the folder of the run on /out.
+export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc p /proc
+out=$(sed 's/.*OUT=\([^ ]*\).*/\1/' /proc/cmdline)
+mount -t tmpfs t /mnt
+mkdir /mnt/up /mnt/work /mnt/new
+mount -t overlay -o lowerdir=/,upperdir=/mnt/up,workdir=/mnt/work o /mnt/new
+cd /mnt/new
+mkdir -p proc sys dev out
+mount -t proc p proc
+mount -t sysfs s sys
+mount -t devtmpfs d dev
+mkdir -p dev/shm dev/net
+mount -t tmpfs t dev/shm
+[ -e dev/net/tun ] || mknod dev/net/tun c 10 200
+ln -sf /proc/self/fd dev/fd
+mount -t hostfs -o "$out" none out
+ip link set lo up
+chroot . /bin/bash /out/start.sh > out/log.txt 2>&1
+sync
+echo o > /proc/sysrq-trigger
+sleep 5

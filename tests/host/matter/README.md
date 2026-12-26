@@ -6,13 +6,14 @@ The bridge's Matter stack runs as a program on a computer, and real controllers 
 
 ```sh
 bash tests/host/matter/apps/setup.sh ~/matter-apps          # once for a machine
-bash tests/host/matter/apps/run.sh ~/matter-apps all        # all eight, one after the other
+bash tests/host/matter/apps/run.sh ~/matter-apps all        # all eight, side by side
 bash tests/host/matter/apps/run.sh ~/matter-apps devices_ha # one, or several by name
 ```
 
-- **The set-up** is for Ubuntu 24.04 as root, with node 22 or later. It needs the submodules and gcc for the programs, and Playwright with Chromium for `page` and `schedules`. It took 28 seconds with Ubuntu's packages there already. `APT=0` leaves those out.
-- **Nothing it downloads belongs in the repository.** The folder has about 450 MB: Ubuntu's kernel, both controllers and the two test certificates. There is no image of a virtual machine to keep. The machine reads the disk of the host and writes to its own memory, and `apps/init` is its first program.
-- **Why a virtual machine:** the cloud machine has no IPv6. It has no `/dev/kvm` either, so every instruction is emulated.
+- **The set-up** is for Ubuntu 24.04 on x86-64 as root, with node 22 or later. It needs the submodules and gcc for the programs, and Playwright with Chromium for `page` and `schedules`. It takes about three minutes, most of it to get and build the kernel, and 3 GB of space until that is done. `APT=0` leaves out Ubuntu's packages.
+- **Nothing it downloads or builds belongs in the repository.** The folder has about 450 MB: the kernel, both controllers and the two test certificates.
+- **Each run has a Linux of its own,** as the cloud machine has no IPv6. It is user-mode Linux, a kernel that runs as a normal program, so nothing is emulated and it needs no `/dev/kvm`. It reads the disk of the host and writes to its own memory, and `apps/init` is its first program.
+- **As many run at once as there are processors,** the longest first. `JOBS=1` runs one after the other.
 - **What a run leaves** is in `<folder>/out/<run>`: `pair.txt` with each check and its second, `node.txt` from the bridge, `server.txt`, `net.pcap`, and `record`, which `replay.c` plays again step by step. That is how the cause of a failed run is found. `page` and `schedules` leave pictures and no record.
 - **A run is ok** if its script came to the end and nothing in it is `MISSING` or `WRONG`. Some lines, such as `WRITE`, only show what came back.
 
@@ -33,32 +34,32 @@ A change of `mt_msg.c`, `mt_im.c`, `mt_pase.c`, `mt_case.c`, `mt_cert.c`, `mt_cr
 
 ## Where the time goes
 
-One round on 26 December 2026, on 4 cores with nothing beside it: **33 minutes**. All times are in seconds.
+All eight on 26 December 2026, on 4 cores, in seconds. The bridge's own time is the same in both columns: what went is the emulation of each instruction, by QEMU, in which the runs could only go one after the other.
 
-| Run | All | Start and end | Server starts | Pairing | Delay added | Waiting on purpose |
-| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `devices_sdk` | 197 | 48 | | 22 | 135 (350 ms) | 7 |
-| `groups` | 133 | 50 | | 22 | 85 (350 ms) | 8 |
-| `devices_ha` | 221 | 21 | 77 | 42 | 113 (350 ms) | 28 |
-| `full_home` | 144 | 16 | 66 | 34 | 45 (20 ms) | 26 |
-| `five_apps` | 476 | 41 | 100 | about 70 | 359 (100 ms) | about 190 |
-| `five_weeks` | 322 | 58 | 81 | 43 | 107 (20 ms) | 5 |
-| `page` | 165 | 18 | | about 42 | not recorded (350 ms) | about 26 |
-| `schedules` | 345 | 18 | 80 | up to 57, with the browser | not recorded (350 ms) | about 5 |
+| Run | Before, in QEMU | Now, side by side | Delay added to each step |
+| :--- | ---: | ---: | ---: |
+| `five_apps` | 476 | 387 | 100 ms |
+| `schedules` | 345 | 166 | 350 ms |
+| `devices_ha` | 221 | 139 | 350 ms |
+| `devices_sdk` | 197 | 136 | 350 ms |
+| `page` | 165 | 112 | 350 ms |
+| `groups` | 133 | 100 | 350 ms |
+| `five_weeks` | 322 | 110 | 40 ms, was 20 |
+| `full_home` | 144 | 59 | 20 ms |
+| **All** | **33 minutes** | **6 min 40 s** | |
 
-- **The columns overlap,** so they do not add up to the first one. The delay runs while an app pairs or waits, and in `five_apps` and `five_weeks` the server starts while the others pair.
-- **Start and end** is all that the script's own clock does not see: the machine, the bridge, loading the controller, and stopping.
-- **Delay added** is the number of delayed steps in the record, times the delay. It is what the bridge slept, so the most that could be saved, not what would be.
-- **Waiting on purpose** is an estimate from the scripts: pauses, boosts that run out, and time limits that have to pass. In `five_apps` 172 of it were measured. That is how long it takes until all five apps are back after two restarts, and much of it is the official controller noticing that the bridge was gone.
-
-The delays have a reason. With 350 ms a step is slower than most on the bridge, which showed that acknowledgements were lost while it worked. `five_weeks` has 20 ms, as a step for a week takes the bridge an estimated 5 to 10. With 100 ms an app could lose a write, which was before two fixes and has not been tried again.
+- **`five_apps` sets the time of all.** More than 200 of its seconds pass until all five apps are back after two restarts, and much of that is the official controller noticing that the bridge was gone.
+- **The delays have a reason.** With 350 ms a step is slower than most on the bridge, which showed that acknowledgements were lost while it worked. With 100 ms an app could lose a write, which was before two fixes and has not been tried again.
+- **`five_weeks` has 40 ms instead of 20,** as the emulator itself made each step slower. With 20 it no longer found two of the faults below. With 40 the right code passed 5 times of 5, the lost "go on" was found 4 times of 4 (the emulator missed it in the one try), and the longer head 2 times of 4 (the emulator found it in the one try). With 100 the right code fails too: five apps then ask for more than the bridge can do.
 
 ## Side by side
 
-- **Nothing in two different runs is shared,** as each has its own machine, network and folder. But `run.sh` builds the programs first, so two calls of it at once would change them under each other, and the same run cannot go twice.
-- **They count seconds.** The scripts wait 8 to 40 seconds for each change, and 130 for the server to start. Each machine has 4 emulated cores, so on 4 real ones they slow each other down.
-- **`five_weeks` and `five_apps` need the machine to themselves,** as they show who loses when the bridge is busy.
-- **The others were not tried in pairs** with the finished code.
+- **Nothing in two different runs is shared,** as each has its own Linux, network and folder. But `run.sh` builds the programs first, so two calls of it at once would change them under each other, and the same run cannot go twice.
+- **They count seconds.** The scripts wait 8 to 40 seconds for each change, and 130 for the server to start. So do not start more at once than there are processors (`JOBS`).
+
+## `groups` fails now
+
+With the runs at full speed `groups` fails most times at "five in a row": of five messages to a group, 0.41 s apart, one is not carried out. The bridge takes 350 ms and more for each here, and it keeps only one message to a group while it works on another. In QEMU they came 0.46 s apart, and it passed. Whether that can happen on the bridge, whose steps are shorter, is open. Until it is decided, a failure of `groups` with that line first is this one.
 
 ## Runs that failed for no real reason
 
@@ -93,5 +94,7 @@ Faults in the bridge's code only. For those marked "tried", the fault was put ba
 | Fuzzer, by looking into a false alarm | An app that was paired already could take steps in another one's pairing | `test_matter_attacks`. The reviewer found it too |
 | `test_matter_random` | A wrong address was worked out and never used | Not tried. `test_matter_random` runs with every round of host tests |
 | `test_matter_attacks` | None that I have a record of. It was written from the reviewer's findings and keeps them fixed | It is that test |
+
+Five faults were put back again when the runs moved from the emulator to user-mode Linux, the same day. `five_weeks` failed with lost acknowledgements, `full_home` with a root certificate of number 0 refused, `page` with a removal that did nothing, and `five_weeks` with the other two as said above. `test_matter`, `test_matter_group` or `test_matter_attacks` failed with each of the five, so finding them does not depend on the real apps.
 
 The targets that were done out of order came from the reviewer, and are tried too. The fuzzer and `test_matter_random` also stopped several times for faults of the test itself, the last time on 26 December 2026: it took bytes that an app had sent for a leaked key.
