@@ -64,6 +64,7 @@
 #define BRIDGE_CHANGE_ON       (1u << 4) /* hot water: on */
 #define BRIDGE_CHANGE_REACH    (1u << 6) /* zone, device or hot water: reach */
 #define BRIDGE_CHANGE_DEMAND   (1u << 7) /* zone: heating demand */
+#define BRIDGE_CHANGE_COMMAND  (1u << 7) /* hot water: bridge_command_state_get() */
 
 #define BRIDGE_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
 #define BRIDGE_DEMAND_NONE 0xFFu /* no demand reported yet */
@@ -279,6 +280,30 @@ enum bridge_command {
     BRIDGE_COMMAND_RESUME
 };
 bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value);
+
+/* What became of the last message that sets the zone, 0 the hot water: a command, or the
+ * schedule's own at a block, which carries the whole state and so takes the command's place. One
+ * that could not be sent changes nothing here. */
+enum bridge_command_state {
+    /* None since the start, or the zone was changed since, at its device or by the server. */
+    BRIDGE_COMMAND_NOT_KNOWN,
+    BRIDGE_COMMAND_SENDING, /* no answer yet: it goes again for about 4 minutes */
+    /* The device has it, by its answer or by what it says it is on. */
+    BRIDGE_COMMAND_ARRIVED,
+    /* No answer, or refused. The bridge asks the device for its state then, and until that comes
+     * a read gives what was sent. It means not confirmed: if the command asked for what the device
+     * already had, it stays so even once the device says that it has it. So look at the zone's
+     * state too, and send again only a few times, with a pause between. */
+    BRIDGE_COMMAND_GIVEN_UP,
+};
+/* A device also says what it is on when nobody changed it. If that is what it had before the
+ * command, the command stays as it is: being sent, or given up. The same goes for what the command
+ * before it asked for, if that one had no answer. Two things cannot be told from a report:
+ * - Somebody sets the device to what it had before the command. That looks like a repeat, so a
+ *   command that waits goes on.
+ * - The device reports a command from still further back that had no answer. That looks like a
+ *   change at the device. */
+enum bridge_command_state bridge_command_state_get(uint8_t zone);
 
 /* --- Configure: what it answers ----------------------------------- */
 /* 1 if this image owns the schedules and the zones. Fixed by the build, so a

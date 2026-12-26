@@ -16,6 +16,7 @@ flowchart TB
   HK["HomeKit<br/>optional"]
   MA["Matter<br/>rooms, devices, hot water, schedules"]
   SV["tado or tanoclo<br/>sign-in, TLS; or none"]
+  PG["Config page<br/>only with no server"]
   subgraph FW["Bridge framework"]
     PI["Protocol interface<br/>bridge.h"]
     MI["Manage interface<br/>bridge_manage.h"]
@@ -25,10 +26,12 @@ flowchart TB
     ST["Storage<br/>what is kept"]
     ME["Messaging<br/>what messages mean"]
     CR["Core<br/>carries every message, manages the bridge"]
+    DL["Debug log<br/>planned"]
     BI["Board interface<br/>board_interface.h"]
   end
   FI["Firmware<br/>radio, pairing, flash, network<br/>on this bridge or an ESP32-S3"]
   DE["tado devices<br/>valves, sensors, thermostat"]
+  PG --> PI
   HK --> PI
   HK --> MI
   MA --> PI
@@ -44,6 +47,8 @@ flowchart TB
   MI -->|pairing, updates, restart| CR
   SI <-->|raw messages| CR
   ME <--> CR
+  PG -.->|shows| DL
+  DL -.->|takes copies| CR
   ST <--> BI
   CR <-->|every message| BI
   BI <-->|messages, time, storage, sending| FI
@@ -74,6 +79,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | The bridge decides the home's set-up, and no longer waits to learn it from a server | Built 2026-12-23 for the bridge with no server; no protocol offers it yet ([`coordinator.md`](coordinator.md), "The bridge decides") |
 | Several Zone Controllers in a home, each with its rooms, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
 | A room temperature from outside, such as a Home Assistant sensor | Planned, after the first run on a bridge ([`coordinator.md`](coordinator.md), "A room temperature from outside") |
+| A debug log to share, and listening to another network with an ESP32-S3 | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)) |
 | Matter | Pairing, rooms, devices, hot water, five apps that stay over a restart and their place on the config page, weekly schedules and messages to groups of rooms are built and measured (`MATTER=1`) ([`matter.md`](matter.md)) |
 
 ### The parts
