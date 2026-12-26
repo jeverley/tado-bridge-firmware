@@ -25,12 +25,11 @@ Before changing code, read the docs for that part, found through `docs/README.md
 
 - **In this order:** the tests of the changed files while working, then the review if one is due, and then one full round. A review leads to changes, so a full round before it only has to run again.
 - **While working:** the tests of the files that changed, such as `make -C tests/host run-test_store`. Add a test for each change of behaviour.
-- **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images, `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded. After a late fix, run it again.
+- **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images and the Matter one, `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded.
 - **When storage, radio or what a device is sent has changed:** also break the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
 - **When Matter code that takes in messages has changed** (`matter/`): also a few minutes of the fuzzer before the push (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out (fork owner, 2026-12-25).
-- **Runs with real apps** (`tests/host/matter/`, about 20 minutes for all) are slow. While working, run only the one that the change affects. Run all of them once, when the code is finished and reviewed, before the push (fork owner, 2026-12-25).
-- **If a late fix changes the code after that,** run again what the fix can affect, and say in the report which runs were not repeated.
-- **Run slow checks side by side** when their timing does not matter for the result.
+- **Runs with real apps** (`tests/host/matter/`, about 7 minutes for all, side by side). While working, run only the one that the change affects. Run all of them once, when the code is finished and reviewed, before the push (fork owner, 2026-12-25). Not beside `tools/check-all.sh`, as they count seconds.
+- **If a late fix changes the code after that,** run `tools/check-all.sh` again and the runs with real apps that the fix can affect, and say in the report which were not repeated.
 - **Before flashing:** `tools/check-all.sh` with ESP-IDF loaded, so that nothing is left out, and both ESP32-S3 builds of `boards/esp32s3/README.md` (Wi-Fi and CC1101), which the emulator test does not compile.
 - **Docs only:** nothing more than `tools/check-no-firmware.sh`, which every push needs.
 
