@@ -20,9 +20,14 @@ static struct matter_addr one; /* one that asked for itself alone; port 0: none 
 static uint8_t            one_due;
 static uint16_t           one_id;
 static uint64_t           instance; /* the name while pairing, new with each window */
-static uint64_t           gone_node;
-static uint8_t            gone_app[8];
-static bool               gone;
+/* The apps that left, until that is said. All can go at the same moment. The last one stands in for
+ * a service with the number LEFT. */
+#define LEFT SERVICES
+static struct {
+    uint64_t node;
+    uint8_t  app[8];
+} gone[MT_APPS];
+static uint8_t gone_n;
 
 static size_t hex(char *out, uint64_t v, unsigned n) {
     for (unsigned i = 0; i < n; i++) {
@@ -78,10 +83,10 @@ static void whole(struct name *d, unsigned s) {
     if (s == 0u) {
         label(d, t, hex(t, instance, 16));
     } else {
-        const uint8_t *c = gone ? gone_app : mt_apps[s - 1u].compressed;
+        const uint8_t *c = s == LEFT ? gone[gone_n - 1u].app : mt_apps[s - 1u].compressed;
         (void)hex(t, big(c, 8), 16);
         t[16] = '-';
-        (void)hex(t + 17, gone ? gone_node : mt_apps[s - 1u].node, 16);
+        (void)hex(t + 17, s == LEFT ? gone[gone_n - 1u].node : mt_apps[s - 1u].node, 16);
         label(d, t, 33);
     }
     service(d, s);
@@ -96,7 +101,7 @@ static bool narrower(struct name *d, unsigned s, unsigned i) {
             return false;
         }
         t[1] = 'I';
-        n += hex(t + 2, big(gone ? gone_app : mt_apps[s - 1u].compressed, 8), 16);
+        n += hex(t + 2, big(s == LEFT ? gone[gone_n - 1u].app : mt_apps[s - 1u].compressed, 8), 16);
     } else if (i < 2u) {
         unsigned v = i == 0u ? mt_window_discriminator : mt_window_discriminator >> 8;
         char     b[4];
@@ -438,19 +443,19 @@ void matter_address_changed(void) {
     mt_mdns_announce();
 }
 
+/* Only noted here: it is put together where a message may be waiting, or be worked on. */
 void mt_mdns_goodbye(uint64_t node, const uint8_t compressed[8]) {
-    if (gone) { /* another one that left just before */
-        (void)mt_mdns_poll();
+    if (gone_n < MT_APPS) { /* else it is found out when the time of its record is over */
+        gone[gone_n].node = node;
+        memcpy(gone[gone_n].app, compressed, 8);
+        gone_n++;
     }
-    gone_node = node;
-    memcpy(gone_app, compressed, 8);
-    gone = true;
 }
 
 bool mt_mdns_poll(void) {
-    if (gone) {
-        (void)tell(&everyone, 1, 0, true);
-        gone = false;
+    if (gone_n != 0u) {
+        (void)tell(&everyone, LEFT, 0, true);
+        gone_n--;
         return true;
     }
     for (unsigned s = 0; s < SERVICES; s++) {
@@ -481,5 +486,8 @@ bool mt_mdns_poll(void) {
 }
 
 uint32_t mt_mdns_next(void) {
-    return gone || one_due != 0u ? 0u : due == 0u ? UINT32_MAX : mt_due(at) ? 0u : at - mt_now;
+    return gone_n != 0u || one_due != 0u ? 0u
+           : due == 0u                   ? UINT32_MAX
+           : mt_due(at)                  ? 0u
+                                         : at - mt_now;
 }

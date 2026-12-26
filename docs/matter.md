@@ -462,9 +462,10 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | The framework again: hot water over OpenTherm | -1,860 | -32 | 0 |
 | Its temperature in an app, and "Off" in a boost sent again | -728 | -8 | 0 |
 | Four messages to groups kept while the bridge is busy, not one | -140 | -452 | 0 |
-| **Free in the image now** | **97,812** | **8,144** | **12,258** |
+| Each app that leaves is noted until the network is told | 0 | -64 | 0 |
+| **Free in the image now** | **97,812** | **8,080** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **97,812** | **8,144** | **7,778** |
+| **Left with full features** | **97,812** | **8,080** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
@@ -495,9 +496,9 @@ The heap at rest is worked out from the code and not read on a bridge **[I]**. A
 | 2 short messages and 4 longer ones kept while the bridge is busy | 768 | 0 |
 | 8 groups, 4 sets of keys and 8 senders | 552 | 0 |
 | 8 conversations | 192 | 320 |
-| Being found | 60 | 300 |
+| Being found | 124 | 300 |
 | IPv6, multicast and the rest | about 2,700 | 2,568 |
-| **All** | **about 18,150** | **17,450** |
+| **All** | **about 18,200** | **17,450** |
 
 ### The network task's stack
 
@@ -546,6 +547,7 @@ Several apps at once showed more of them:
 - **Home Assistant lost a read while other apps read a lot (found with M6).** The short answers that the bridge keeps while it is busy were only known in one form. Home Assistant's server also puts the numbers of both sides in the head of a message, so its answers were dropped. All forms are kept now.
 - **Home Assistant lost a read when the bridge had more to do (found with groups).** It asks five times in 8 seconds. With four other apps reading 16 full weeks at once, the bridge was at work each time and dropped it, as its message was one byte too long to be kept. One longer message has a place of its own now, which the short ones cannot take.
 - **Messages to a group were lost while the bridge was busy (found with groups).** Each comes once only, and nobody hears that it is missing. The bridge kept one while it worked on another message, so further ones were lost: when an app connected, which is one message of about 1.1 seconds of work **[I]**, only one or two of four presses of "warmer" counted. It also happened with three messages right after each other. Four are kept now, in their order. A fifth is lost.
+- **A waiting message could be overwritten when two apps were removed at the same moment (found by the reviewer).** The bridge tells the network that an app is gone, and put that together where a message can be waiting. It notes each app now, and tells of it once no message is there.
 - **One of five apps that read a lot at the same time could give up (found with groups).** After each part an app says that it wants the next one. The bridge kept two such words while it was busy, so with five apps one of them could have bad luck each time. That word counts at once now, and needs no place.
 - **An older target could win over a newer one.** Somebody who moves a slider while the bridge is busy sends several targets, and the ones that waited were not done in their order. The oldest is done first now.
 

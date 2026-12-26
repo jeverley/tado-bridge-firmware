@@ -973,6 +973,71 @@ static void x_two_goodbyes(void) {
     CHECK_EQ(matter_apps_count(), 1);
 }
 
+/* X. An app takes out four others at once. Each is said to be gone on the network, which is put
+ * together where messages come in. One that waits there then is still carried out, and who asks for
+ * the app that stays hears of it. */
+static char     left[5][34]; /* as the network knows them; the last one stays */
+static unsigned heard[5];
+static void     goodbye_is_right(bool mdns, const uint8_t *d, size_t n) {
+    if (!mdns) {
+        return;
+    }
+    /* The head, the service, 10 bytes of the first record and the app; then the list by app. */
+    const uint8_t *ttl = d + 12 + 20 + 4, *name = ttl + 6 + 1, *list = name + 33 + 20 + 3;
+    unsigned       i = 0;
+    CHECK(n > 120u);
+    while (i < 5u && memcmp(name, left[i], 33) != 0) {
+        i++;
+    }
+    CHECK(i < 5u && memcmp(list, left[i], 16) == 0);
+    CHECK_EQ(get_le(ttl, 4) == 0u, i < 4u);
+    heard[i % 5u]++;
+}
+static void x_four_goodbyes(void) {
+    static const uint32_t codes[] = {2222, 3333, 4444, 5555};
+    one_app();
+    for (unsigned i = 0; i < 4u; i++) {
+        pair_another(codes[i], i + 1u);
+    }
+    for (unsigned i = 0; i < 5u; i++) { /* all that is said about the last pairing */
+        now += 2000;
+        settle();
+    }
+    CHECK_EQ(matter_apps_count(), 5);
+    for (unsigned i = 0; i < 5u; i++) {
+        for (unsigned k = 0; k < 8u; k++) {
+            (void)snprintf(left[i] + 2u * k, 3, "%02X", mt_apps[i].compressed[k]);
+        }
+        mt_apps[i].node += 4u - i; /* else all have the same */
+        (void)snprintf(left[i] + 16, 18, "-%016llX", (unsigned long long)mt_apps[i].node);
+    }
+    for (unsigned i = 0; i < 4u; i++) {
+        CHECK_EQ(remove_index(mt_apps[i].index), 0);
+    }
+    unsigned was = home_sent;
+    sees         = goodbye_is_right;
+    now += 2000;
+    deaf = hasty = true;
+    (void)write_int(2, THERMOSTAT, TARGET, 2450);
+    deaf = hasty = false;
+    for (unsigned i = 0; i < 20u && matter_apps_count() > 1u; i++) {
+        (void)matter_poll(now);
+    }
+    CHECK_EQ(heard[0] + heard[1] + heard[2] + heard[3], 0); /* the message is there still */
+    uint8_t              ask[70]  = {0, 7, 0, 0, 0, 1, [12] = 33};
+    static const uint8_t rest[24] = "\x07_matter\x04_tcp\x05local\0\0\x21\0\x01";
+    memcpy(ask + 13, left[4], 33);
+    memcpy(ask + 46, rest, sizeof rest);
+    matter_mdns_receive(&us, ask, sizeof ask);
+    settle();
+    sees = NULL;
+    CHECK_EQ(home_sent, was + 1u);
+    for (unsigned i = 0; i < 5u; i++) {
+        CHECK_EQ(heard[i], 1);
+    }
+    CHECK_EQ(matter_apps_count(), 1);
+}
+
 /* P. No way round the limit on writes: an app that pairs itself again and again over its
  * own connection, */
 static struct app second_begin(struct app *old) {
@@ -1152,6 +1217,7 @@ static const struct {
     T(j2_budget_of_the_next),
     T(j3_room_names),
     T(x_two_goodbyes),
+    T(x_four_goodbyes),
     T(p1_pairing_itself_again),
     T(p2_roots_over_a_window),
     T(p3_names_over_a_code),
