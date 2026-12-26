@@ -354,46 +354,36 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
 PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update
-run: $(PROGRAMS) $(OUT)/framework-neutral.stamp identity-tool server-tool
-	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
-	$(OUT)/test_tls_timeout || fail=1; \
-	$(OUT)/test_ws_send || fail=1; \
-	$(OUT)/test_msgq || fail=1; \
-	for t in $(SESSION_TESTS); do $$t || fail=1; done; \
-	$(OUT)/test_model || fail=1; \
-	$(OUT)/test_exchange || fail=1; \
-	for t in $(COMMAND_TESTS) $(BRIDGE_TESTS); do $$t || fail=1; done; \
-	$(OUT)/test_zone_config || fail=1; \
-	$(OUT)/test_zone_random || fail=1; \
-	$(OUT)/test_schedule || fail=1; \
-	$(OUT)/test_records || fail=1; \
-	$(OUT)/test_configure || fail=1; \
-	$(OUT)/test_configure_server || fail=1; \
-	$(OUT)/test_hap_crypto || fail=1; \
-	$(OUT)/test_hk_setup || fail=1; \
-	$(OUT)/test_hk_runloop || fail=1; \
-	$(OUT)/test_hk_events || fail=1; \
-	$(OUT)/test_hk_accessories || fail=1; \
-	for t in $(HK_SEND_TESTS); do $$t || fail=1; done; \
-	$(OUT)/test_config_page || fail=1; \
-	$(OUT)/test_web_tcp || fail=1; \
-	$(OUT)/test_config_tcp || fail=1; \
-	$(OUT)/test_hk_tcp || fail=1; \
-	$(OUT)/test_hk_mfi || fail=1; \
-	$(OUT)/test_coord_update || fail=1; \
-	./test_tls_trust.sh $(OUT)/test_tls_trust $(OUT)/tls-trust || fail=1; \
-	./test_identity_tool.sh $(IDENTITY_TOOL) $(OUT)/identity-tool || fail=1; \
-	./test_server_tool.sh $(SERVER_TOOL) $(OUT)/server-tool || fail=1; \
-	./test_swd_stub.sh $(OUT)/swd-stub || fail=1; \
-	./test_restore_tcl.sh $(OUT)/restore-tcl || fail=1; \
-	./test_restore_tool.sh $(OUT)/restore-tool || fail=1; \
-	./test_flash_tool.sh $(OUT)/flash-tool || fail=1; \
-	./test_upload_tool.sh $(OUT)/test_fwupd $(OUT)/upload-tool || fail=1; \
-	./test_direct_tool.sh $(OUT)/test_coord_update $(OUT)/direct-tool || fail=1; \
-	./test_channel_build.sh $(OUT)/channel-build || fail=1; \
-	./test_config_isolation.sh $(OUT)/config-isolation || fail=1; \
-	./test_server_mode.sh $(OUT)/server-mode || fail=1; \
-	if [ $$fail = 0 ]; then echo "host tests: all passed"; else echo "host tests: FAILED"; exit 1; fi
+# make run, and side by side make -j4 run: each test is a target of its own, run-<test>,
+# such as run-test_store. All of them run even if one fails. The slow ones come first,
+# so that none is left alone at the end.
+SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
+    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation
+SLOW    := test_direct_tool test_server_tool test_boot test_devlist test_zone_random
+RUNS    := $(filter-out test_tls_trust,$(notdir $(PROGRAMS))) $(SCRIPTS)
+CHECKS  := $(addprefix run-,$(SLOW) $(filter-out $(SLOW),$(RUNS)))
+.PHONY: checks $(CHECKS)
+run:
+	@if $(MAKE) -k --no-print-directory checks; then echo "host tests: all passed"; \
+	else echo "host tests: FAILED"; exit 1; fi
+checks: $(CHECKS) $(OUT)/framework-neutral.stamp
+# The lines of one test stay together.
+MAKEFLAGS += --output-sync=target
+
+$(addprefix run-,$(filter-out $(SCRIPTS),$(RUNS))): run-%: $(OUT)/%
+	@$<
+run-test_tls_trust: $(OUT)/test_tls_trust
+	@./test_tls_trust.sh $< $(OUT)/tls-trust
+run-test_identity_tool: identity-tool
+	@./test_identity_tool.sh $(IDENTITY_TOOL) $(OUT)/identity-tool
+run-test_server_tool: server-tool
+	@./test_server_tool.sh $(SERVER_TOOL) $(OUT)/server-tool
+run-test_upload_tool: $(OUT)/test_fwupd
+	@./test_upload_tool.sh $< $(OUT)/upload-tool
+run-test_direct_tool: $(OUT)/test_coord_update
+	@./test_direct_tool.sh $< $(OUT)/direct-tool
+run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_server_mode: run-test_%: | $(OUT)
+	@./test_$*.sh $(OUT)/$(subst _,-,$*)
 
 .PHONY: identity-tool server-tool
 identity-tool:
