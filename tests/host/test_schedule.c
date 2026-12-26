@@ -685,6 +685,132 @@ static void test_hot_water_schedule(void) {
     CHECK(!bridge_hot_water_get()->on);
 }
 
+/* What the hot water's device holds, as its answer to the bridge's read: a manual "on" or none. */
+static void hot_answers(bool manual) {
+    struct coap_msg p;
+    struct msg      m = {0};
+    uint8_t         a[16];
+    addr(a, 2);
+    CHECK(coap_parse(sent.b, sent.len, &p) && p.code == 0x01u);
+    tlv(&m, 0x6160, 1, 1);
+    tlv(&m, 0x6180, 0, 1);
+    tlv(&m, 0x6020, 2, 1);
+    tlv(&m, 0x61E0, 0, 1);
+    tlv(&m, 0x6240, manual ? 2 : 0, 1);
+    if (manual) {
+        tlv(&m, 0x6260, 1, 1);
+    }
+    tlv(&m, 0x62E0, 0, 1);
+    answer(&m, p.token, p.tkl);
+    CHECK(exchange_reply_receive(a, m.b, m.len, now_ms / 1000u));
+}
+/* The loop with the sending again and the reads, until a read goes out. */
+static bool until_read(unsigned n) {
+    while (n-- > 0) {
+        const unsigned  k = sent.n;
+        struct coap_msg p;
+        second();
+        exchange_poll(now_ms / 1000u, true);
+        if (sent.n != k && coap_parse(sent.b, sent.len, &p) && p.code == 0x01u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The hot water is off by hand, then a boost whose end gets lost, and meanwhile a block begins
+ * that has it on. */
+static void test_due(void) {
+    static const struct day W[] = {{0x7F, 3, {{0, 0}, {360, 550}, {480, 0}}}};
+    for (int lost = 0; lost < 2; lost++) {
+        start(AT(0, 5, 50));
+        struct msg m = {0};
+        tlv(&m, 0x6160, 1, 1);
+        tlv(&m, 0x6180, 0, 1);
+        tlv(&m, 0x6020, 2, 1);
+        tlv(&m, 0x61E0, 0, 1);
+        tlv(&m, 0x6240, 0, 1);
+        tlv(&m, 0x62E0, 0, 1);
+        request(&m, 0x03, "z/s", "id=7", NULL, 0);
+        down(2, &m);
+        CHECK_EQ(set(0, W, 1), SCHEDULE_OK);
+        seconds(3);
+        for (int on = 0; on < 2; on++) {
+            CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, on, now_ms / 1000u));
+            confirm(2);
+        }
+        skip_to(AT(0, 5, 59));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, now_ms / 1000u));
+        CHECK(!schedule_is_due(0));
+        /* The block begins while "off" is being sent, and waits for that. */
+        const unsigned w = writes;
+        skip_to(AT(0, 6, 0));
+        second();
+        CHECK(schedule_is_due(0) && prog(0).manual && writes == w);
+        /* "Off" is given up. No read is answered for hours: the block still waits. */
+        for (unsigned i = 0; i < 5u; i++) {
+            CHECK(until_read(3700));
+            CHECK(exchange_command_state_get(0) == BRIDGE_COMMAND_GIVEN_UP);
+            CHECK(schedule_is_due(0) && writes == w);
+            if (i == 3) {
+                utc = AT(0, 6, 30); /* the same block */
+            }
+        }
+        /* It is heard again, still on by hand from the boost: the block goes out. */
+        silent = lost != 0;
+        hot_answers(true);
+        CHECK(schedule_is_due(0));
+        second();
+        CHECK(writes == w + 1u && !prog(0).manual && is(0, 550) && bridge_hot_water_get()->on);
+        if (lost != 0) {
+            /* That got lost as well: it is due until the device has it. */
+            CHECK(schedule_is_due(0) && until_read(300));
+            CHECK(exchange_command_state_get(0) == BRIDGE_COMMAND_GIVEN_UP && schedule_is_due(0));
+            silent = false;
+            hot_answers(true);
+            CHECK(schedule_is_due(0) && prog(0).manual);
+            seconds(SCHEDULE_AGAIN_S);
+            CHECK(writes == w + 2u && is(0, 550) && bridge_hot_water_get()->on);
+        }
+        CHECK(!schedule_is_due(0) && !prog(0).manual && prog(0).settled);
+    }
+
+    /* A newer manual change drops the block: at once, by a command or at the device. */
+    for (int device = 0; device < 2; device++) {
+        start(AT(0, 8, 59));
+        CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
+        seconds(3);
+        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, now_ms / 1000u));
+        skip_to(AT(0, 9, 0));
+        second();
+        CHECK(schedule_is_due(3));
+        if (device != 0) {
+            wheel(1900);
+        } else {
+            CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2400, now_ms / 1000u));
+            confirm(5);
+        }
+        CHECK(!schedule_is_due(3));
+        seconds(3);
+        CHECK(prog(3).manual && !schedule_is_due(3));
+    }
+
+    /* Until changed: never, also if that is chosen while a block waits. */
+    start(AT(0, 8, 59));
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
+    seconds(3);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, now_ms / 1000u));
+    skip_to(AT(0, 9, 0));
+    second();
+    CHECK(schedule_is_due(3));
+    CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
+    CHECK(!schedule_is_due(3));
+    confirm(5);
+    skip_to(AT(0, 17, 0));
+    CHECK(!schedule_is_due(3) && prog(3).manual);
+    CHECK(!schedule_is_due(4)); /* no such zone */
+}
+
 static void test_invalid(void) {
     start(MONDAY);
     static const struct day bad[][2] = {
@@ -906,6 +1032,7 @@ int main(void) {
     test_resume();
     test_away();
     test_hot_water_schedule();
+    test_due();
     test_invalid();
     test_store();
     test_power();

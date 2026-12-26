@@ -4,6 +4,7 @@
 
 #include "bridge_apps.h"
 #include "bridge_internal.h"
+#include "coordinator/schedule.h"
 #include "messaging/exchange.h"
 #include "model/device.h"
 #include "model/device_slot.h"
@@ -48,5 +49,8 @@ enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now 
     }
     *s = (struct bridge_schedule_now){
         .on = p.on, .c100_known = p.c100_known, .c100 = p.c100, .manual = p.manual};
+#if BRIDGE_CONFIGURABLE
+    s->due = schedule_is_due(zone);
+#endif
     return BRIDGE_OK;
 }

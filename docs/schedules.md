@@ -71,6 +71,8 @@ The framework has two parts, and no opinion:
 
 On top, one setting for each room: **until the next block**, or **until changed**. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change, and a timer is not part of it. Midnight is no block change when the day starts with the target the evening ended on.
 
+A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. Matter needs it at the end of a hot water boost: sending "off" again then would keep the hot water off until the block after. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
+
 A protocol's "follow the schedule", such as a thermostat's Auto, is `resume`. Off, on and a new target are manual changes.
 
 ## The devices' own copy

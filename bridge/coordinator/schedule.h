@@ -62,6 +62,8 @@ enum schedule_rc schedule_until_changed_get(uint8_t zone, bool *on);
 /* True once after a write of the zone's schedule was done or failed, the schedule
  * went, or the setting above changed. */
 bool schedule_changes_take(uint8_t zone);
+/* A block began that is to end the manual change, and the zone's owner does not have it yet. */
+bool schedule_is_due(uint8_t zone);
 /* Ends the manual change now. */
 enum schedule_rc schedule_resume(uint8_t zone, uint32_t now_ms);
 /* The home's rule (coordinator/time_zone.h). */

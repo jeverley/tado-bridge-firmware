@@ -347,6 +347,11 @@ struct bridge_schedule_now {
     bool    c100_known; /* a zone that is off may not say */
     int16_t c100;       /* 0.01 C */
     bool    manual;     /* a manual change stands over it */
+    /* A block began that is to end the manual change, and the device does not have it yet: it
+     * waits, is being sent, or got no answer and goes again. The rest here is of the block before
+     * until it is sent. A command sent now drops the block. Never with "until changed", beside a
+     * server, or for a block that began before a restart. */
+    bool due;
 };
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s);
 
