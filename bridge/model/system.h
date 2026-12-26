@@ -81,6 +81,12 @@ void system_hot_water_device_set(uint8_t dev);
 /* Its device was removed: known to have none, until one reports it. */
 void system_hot_water_none(void);
 void system_cycle_read(uint8_t dev, uint32_t now_s);
+/* What it says of its boiler, h/<home>/hvac/config: 0471, the highest temperature that the boiler
+ * takes for the hot water, and 046c, that it has a tank. */
+void system_boiler_read(uint8_t dev, const uint8_t *tlv, size_t n);
+/* The highest temperature that the device can set the hot water to, 0.01 C; 0 if it can only turn
+ * it on and off, or did not say yet how it is connected. */
+int16_t system_hot_water_max_get(uint8_t dev);
 /* The device's hvac/codes report. */
 void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n);
 /* The first block of the document of the device's circuit; more: others follow it. */
@@ -113,13 +119,13 @@ void system_slots_format(uint64_t bits, char *out, size_t n);
  * version u8 | bit 0 home known, bit 1 from a document | home u32 | the hot water's
  * slot u8 (ff unknown, fe none) | the one to control the hot water from (ff none) |
  * offsets known, a bit per slot, u64 | offset i16 per slot | then SYSTEM_RELAYS_MAX
- * times: slot u8 (ff unused) | interface u16 (0 not seen) | what was seen of it u8,
- * SEEN_* in system.c | the numbers of the zones it heats, SYSTEM_HEATED_MAX bytes, 0 for
- * none | its circuit u8 (0 none) | the length of that one's document u8 (0 not seen) | the
- * document. Little endian. */
-#define SYSTEM_SAVE_VERSION 4u
+ * times: slot u8 (ff unused) | interface u16 (0 not seen) | the boiler's 0471 u16 (0 not seen) |
+ * what was seen of it u8, SEEN_* in system.c | the numbers of the zones it heats, SYSTEM_HEATED_MAX
+ * bytes, 0 for none | its circuit u8 (0 none) | the length of that one's document u8 (0 not seen) |
+ * the document. Little endian. */
+#define SYSTEM_SAVE_VERSION 5u
 #define SYSTEM_SAVE_HEAD    (1u + 1u + 4u + 2u + 8u + 2u * BRIDGE_DEVICES_MAX)
-#define SYSTEM_SAVE_RELAY   (6u + SYSTEM_HEATED_MAX + SYSTEM_CIRCUIT_MAX)
+#define SYSTEM_SAVE_RELAY   (8u + SYSTEM_HEATED_MAX + SYSTEM_CIRCUIT_MAX)
 #define SYSTEM_SAVE_LEN     (SYSTEM_SAVE_HEAD + SYSTEM_RELAYS_MAX * SYSTEM_SAVE_RELAY)
 void system_save(uint8_t out[SYSTEM_SAVE_LEN]);
 /* False, changing nothing, if it is not a record of this version or does

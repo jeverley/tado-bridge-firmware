@@ -60,8 +60,8 @@ One that switches nothing is to the bridge what a wireless sensor is: it can be 
 
 | Home | Controls the heating | Switches the hot water | Wall thermostat |
 | :--- | :--- | :--- | :--- |
-| Combi boiler, wireless | Receiver | Nothing, the boiler heats it on demand | Measures its room, or none |
-| Combi boiler, wired | Wall thermostat | Nothing, the boiler heats it on demand | Controls the heating, and can measure its room |
+| Combi boiler, wireless | Receiver | Nothing, the boiler heats it on demand. Over OpenTherm it can have hot water control | Measures its room, or none |
+| Combi boiler, wired | Wall thermostat | The same | Controls the heating, and can measure its room |
 | Hot water tank | Receiver | Receiver | Measures its room, also if it is wired for power |
 | Underfloor heating, thermostats alone | A wired thermostat for each room | Usually nothing | Opens its room's valve and measures the room (help 3482224) **[D]** |
 | Underfloor heating with a receiver, which tado recommends | Receiver for the boiler, a wired thermostat for each room's valve | Receiver, if there is a tank | The same. **Not supported yet,** H3 |
@@ -77,7 +77,7 @@ tado's compatibility guide for the Smart Thermostat V3+ (UK and Ireland, Novembe
 | Question | Assumed until the owner says otherwise **[I]** |
 | :--- | :--- |
 | What does this wall thermostat switch? | Nothing if the home has a receiver, else the heating |
-| Is there a hot water tank? | Not known, so it is asked. If yes, the receiver switches it |
+| Is there a hot water tank? With OpenTherm: is hot water control switched on? A combi has no tank, but can have that | Not known, so it is asked. If yes, the receiver switches it |
 | Which Zone Controller does a room call? | Its own thermostat, if that switches the heating. Else the home's only one. With several it is asked |
 
 - **What a server had set up comes first,** as it does today.

@@ -9,14 +9,17 @@
 #include <stdio.h>
 #include <string.h>
 
-#define TAG_FIRST     0x0143u /* opens every device document (PROTOCOL.md:596-616) */
-#define TAG_OFFSET    0x0140u
-#define TAG_HOME_ID   0x015Cu
-#define TAG_INTERFACE 0x015Du
-#define SLOT_NONE     0xFFu
-#define TAG_ZONE_REC  0x015Eu
-#define ROLE_HEATS    0x02u /* a role's bit: it drives the boiler for the zone */
-#define NOTHING       0xFEu /* nothing drives the hot water */
+#define TAG_FIRST           0x0143u /* opens every device document (PROTOCOL.md:596-616) */
+#define TAG_OFFSET          0x0140u
+#define TAG_HOME_ID         0x015Cu
+#define TAG_INTERFACE       0x015Du
+#define SLOT_NONE           0xFFu
+#define TAG_ZONE_REC        0x015Eu
+#define TAG_TANK            0x046Cu
+#define TAG_WATER_MAX       0x0471u
+#define INTERFACE_OPENTHERM 71u   /* PROTOCOL.md:670 */
+#define ROLE_HEATS          0x02u /* a role's bit: it drives the boiler for the zone */
+#define NOTHING             0xFEu /* nothing drives the hot water */
 
 /* What was seen of a wall thermostat or a wireless receiver. */
 #define SEEN_DRIVES  0x01u /* it spoke of a circuit */
@@ -24,7 +27,8 @@
 #define SEEN_HEATS   0x04u /* one of them heats a zone */
 #define SEEN_ZONES   0x08u /* zones[] has all of those */
 #define SEEN_NO_HOT  0x10u /* it switches no hot water */
-#define SEEN_ALL     0x1Fu
+#define SEEN_TANK    0x20u /* its boiler has a hot water tank */
+#define SEEN_ALL     0x3Fu
 
 #define HOME_KNOWN    0x01u
 #define HOME_DOCUMENT 0x02u
@@ -32,6 +36,7 @@
 struct relay {
     uint8_t  slot;      /* SLOT_NONE: unused */
     uint16_t interface; /* 0 not seen */
+    uint16_t water_max; /* 0.01 C, 0 not seen */
     uint8_t  seen;
     uint8_t  zones[SYSTEM_HEATED_MAX]; /* the numbers of those it heats: they can come before the
                                         * model has the zones */
@@ -367,6 +372,36 @@ void system_codes_read(uint8_t dev, const uint8_t *tlv, size_t n) {
     }
 }
 
+void system_boiler_read(uint8_t dev, const uint8_t *tlv, size_t n) {
+    uint32_t      v;
+    struct relay *r = is_relay(dev) ? relay_take(dev) : NULL;
+    if (r == NULL) {
+        return;
+    }
+    /* Less than what the hot water can be set to is no limit but a boiler that does not say. */
+    if (find_uint(tlv, n, TAG_WATER_MAX, &v) && v >= BRIDGE_HOT_WATER_C100_MIN && v <= 10000u) {
+        r->water_max = (uint16_t)v;
+    }
+    if (find_uint(tlv, n, TAG_TANK, &v)) {
+        r->seen = (uint8_t)(v != 0 ? r->seen | SEEN_TANK : r->seen & ~SEEN_TANK);
+    }
+}
+
+int16_t system_hot_water_max_get(uint8_t dev) {
+    const struct relay *r = relay_get(dev);
+    if (r == NULL || r->interface != INTERFACE_OPENTHERM) {
+        return 0;
+    }
+    return r->water_max != 0 && r->water_max < BRIDGE_HOT_WATER_C100_MAX
+               ? (int16_t)r->water_max
+               : BRIDGE_HOT_WATER_C100_MAX;
+}
+
+bool bridge_device_has_tank(uint8_t dev) {
+    const struct relay *r = relay_get(dev);
+    return r != NULL && (r->seen & SEEN_TANK);
+}
+
 void system_circuit_read(uint8_t dev, uint8_t circuit, const uint8_t *tlv, size_t n, bool more) {
     if (circuit == 0 || tlv == NULL || n == 0) {
         return;
@@ -629,6 +664,7 @@ void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
         const struct relay *r = &got.relay[i];
         *p++                  = r->slot;
         p                     = put16(p, r->interface);
+        p                     = put16(p, r->water_max);
         *p++                  = r->seen;
         memcpy(p, r->zones, SYSTEM_HEATED_MAX);
         p += SYSTEM_HEATED_MAX;
@@ -639,7 +675,7 @@ void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
     }
 }
 
-#define SAVED_CIRCUIT (4u + SYSTEM_HEATED_MAX) /* where a relay's has its circuit */
+#define SAVED_CIRCUIT (6u + SYSTEM_HEATED_MAX) /* where a relay's has its circuit */
 bool system_load(const uint8_t *in, size_t len) {
     if (len != SYSTEM_SAVE_LEN || in[0] != SYSTEM_SAVE_VERSION
         || in[1] > (HOME_KNOWN | HOME_DOCUMENT) || (in[6] < NOTHING && in[6] >= BRIDGE_DEVICES_MAX)
@@ -649,8 +685,8 @@ bool system_load(const uint8_t *in, size_t len) {
     for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
         const uint8_t *r = in + SYSTEM_SAVE_HEAD + i * SYSTEM_SAVE_RELAY;
         if (r[0] != SLOT_NONE
-            && (r[0] >= BRIDGE_DEVICES_MAX || get16(r + 1) >= 0x7FFFu || r[3] > SEEN_ALL
-                || r[SAVED_CIRCUIT + 1u] > SYSTEM_CIRCUIT_MAX
+            && (r[0] >= BRIDGE_DEVICES_MAX || get16(r + 1) >= 0x7FFFu || get16(r + 3) > 10000u
+                || r[5] > SEEN_ALL || r[SAVED_CIRCUIT + 1u] > SYSTEM_CIRCUIT_MAX
                 || (r[SAVED_CIRCUIT] == 0 && r[SAVED_CIRCUIT + 1u] != 0))) {
             return false;
         }
@@ -676,10 +712,11 @@ bool system_load(const uint8_t *in, size_t len) {
         }
         r->slot        = p[0];
         r->interface   = get16(p + 1);
-        r->seen        = p[3];
+        r->water_max   = get16(p + 3);
+        r->seen        = p[5];
         r->circuit     = p[SAVED_CIRCUIT];
         r->circuit_len = p[SAVED_CIRCUIT + 1u];
-        memcpy(r->zones, p + 4, SYSTEM_HEATED_MAX);
+        memcpy(r->zones, p + 6, SYSTEM_HEATED_MAX);
         memcpy(r->circuit_doc, p + SAVED_CIRCUIT + 2u, SYSTEM_CIRCUIT_MAX);
     }
     return true;

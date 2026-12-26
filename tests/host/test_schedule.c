@@ -704,6 +704,59 @@ static void hot_answers(bool manual) {
     answer(&m, p.token, p.tkl);
     CHECK(exchange_reply_receive(a, m.b, m.len, now_ms / 1000u));
 }
+
+/* A boiler that takes less than 65 C: no new schedule above that, and an old one is run at it. */
+static void test_hot_water_limit(void) {
+    static const struct day W[] = {{0x7F, 2, {{0, 0}, {360, 650}}}};
+    static const struct day L[] = {{0x7F, 2, {{0, 0}, {360, 600}}}};
+    start(AT(0, 5, 0));
+    cloud_hot_water_write(2, 7);
+    CHECK_EQ(set(0, W, 1), SCHEDULE_OK);
+    seconds(3);
+    zone_hot_water_max_set(6000);
+    CHECK_EQ(set(0, W, 1), SCHEDULE_INVALID);
+    CHECK(holds(0, W, 1));
+    boot(); /* and it is still read */
+    seconds(3);
+    CHECK(holds(0, W, 1));
+    skip_to(AT(0, 6, 0));
+    seconds(2);
+    CHECK(is(0, 600) && bridge_hot_water_get()->target_c100 == 6000);
+    const unsigned w = writes;
+    seconds(1000);
+    CHECK_EQ(writes, w);
+    /* A lower limit in the middle of a block counts at once. */
+    zone_hot_water_max_set(5000);
+    seconds(2);
+    CHECK(is(0, 500) && writes == w + 1u);
+    zone_hot_water_max_set(6000);
+    /* Midnight changes nothing, so a manual change stays, also with a limit. */
+    static const struct day ALL[] = {{0x7F, 1, {{0, 650}}}};
+    zone_hot_water_max_set(BRIDGE_HOT_WATER_C100_MAX);
+    CHECK_EQ(set(0, ALL, 1), SCHEDULE_OK);
+    seconds(3);
+    zone_hot_water_max_set(6000);
+    skip_to(AT(0, 23, 50));
+    CHECK(is(0, 600));
+    struct msg m = {0}; /* at the device */
+    tlv(&m, 0x6280, 5500, 2);
+    tlv(&m, 0x6240, 2, 1);
+    tlv(&m, 0x6260, 1, 1);
+    request(&m, 0x03, "h/1/z/7/overlay", NULL, NULL, 0);
+    up(2, &m, now_ms / 1000u);
+    CHECK(prog(0).manual);
+    seconds(2);
+    skip_to(AT(1, 0, 0));
+    seconds(3);
+    CHECK(prog(0).manual);
+    CHECK_EQ(set(0, L, 1), SCHEDULE_OK);
+    /* A room's has nothing to do with it. */
+    zone_hot_water_max_set(3000);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_BUSY);
+    seconds(3);
+    CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
+}
+
 /* The loop with the sending again and the reads, until a read goes out. */
 static bool until_read(unsigned n) {
     while (n-- > 0) {
@@ -1033,6 +1086,7 @@ int main(void) {
     test_away();
     test_hot_water_schedule();
     test_due();
+    test_hot_water_limit();
     test_invalid();
     test_store();
     test_power();

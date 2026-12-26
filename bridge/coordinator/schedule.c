@@ -15,8 +15,8 @@
 
 #define ROOM_MIN      (BRIDGE_TARGET_C100_MIN / 10u) /* 0.1 C */
 #define ROOM_MAX      (BRIDGE_TARGET_C100_MAX / 10u)
-#define HOT_WATER_MIN 300u /* freedo docs/API.md, 30 to 65 C */
-#define HOT_WATER_MAX 650u
+#define HOT_WATER_MIN (BRIDGE_HOT_WATER_C100_MIN / 10u) /* freedo docs/API.md, 30 to 65 C */
+#define HOT_WATER_MAX (BRIDGE_HOT_WATER_C100_MAX / 10u)
 #define DAY_MIN       1440u
 #define NOTHING       0xFFFFu
 #define BACK_MAX_S    3600  /* a clock set back by less than this waits instead */
@@ -63,9 +63,21 @@ static uint32_t block_at(const uint8_t *b) {
     return b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16;
 }
 
-static bool valid(uint8_t zone, const uint8_t *w, size_t n) {
+/* The highest that the hot water can be set to now, 0.01 C. */
+static int16_t water_max(void) {
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    return h != NULL && h->max_c100 != 0 ? h->max_c100 : BRIDGE_HOT_WATER_C100_MAX;
+}
+
+/* The boiler can say after the schedule was made that it takes less. */
+static int16_t at_most(uint8_t zone, int16_t c100) {
+    return zone == 0 && c100 > water_max() ? water_max() : c100;
+}
+
+/* top is the hot water's, 0.1 C. */
+static bool valid(uint8_t zone, unsigned top, const uint8_t *w, size_t n) {
     const unsigned min  = zone == 0 ? HOT_WATER_MIN : ROOM_MIN;
-    const unsigned max  = zone == 0 ? HOT_WATER_MAX : ROOM_MAX;
+    const unsigned max  = zone == 0 ? top : ROOM_MAX;
     uint8_t        days = 0;
     if (n > BRIDGE_SCHEDULE_MAX) {
         return false;
@@ -142,7 +154,7 @@ enum schedule_rc schedule_set(uint8_t zone, const uint8_t *schedule, size_t n) {
     if (!zone_exists(zone)) {
         return SCHEDULE_NO_ZONE;
     }
-    if (!valid(zone, schedule, n)) {
+    if (!valid(zone, (unsigned)water_max() / 10u, schedule, n)) {
         return SCHEDULE_INVALID;
     }
     if (!tz_known) {
@@ -372,7 +384,7 @@ static void work_out(struct run *r, const uint8_t *schedule, size_t n) {
     const uint32_t half  = time_now - time_now % LOOK_AGAIN_S + LOOK_AGAIN_S;
     r->next              = time_now - time_now % 60u + (next - minute) * 60u;
     r->next              = r->next < half ? r->next : half;
-    const int16_t c100   = (int16_t)((v >> 11) * 10u);
+    const int16_t c100   = at_most(r->zone, (int16_t)((v >> 11) * 10u));
     /* A day's first block that goes on with the evening's target is no
      * change to anyone at home. */
     const bool goes_on = (v & 0x7FFu) == 0 && c100 == r->c100;
@@ -395,10 +407,11 @@ static void work_out(struct run *r, const uint8_t *schedule, size_t n) {
 static void job_done(uint32_t now_ms) {
     struct run    *r = &runs[job];
     size_t         n;
-    const uint8_t *p     = schedule_store_payload_get();
-    const bool     ok    = schedule_store_is_ok(&n);
-    const bool     whole = ok && n > HDR && p[0] == r->zone && valid(r->zone, p + HDR, n - HDR);
-    waiting              = false;
+    const uint8_t *p  = schedule_store_payload_get();
+    const bool     ok = schedule_store_is_ok(&n);
+    const bool     whole =
+        ok && n > HDR && p[0] == r->zone && valid(r->zone, HOT_WATER_MAX, p + HDR, n - HDR);
+    waiting = false;
     if (setting) {
         changes(r->zone);
     }
@@ -462,6 +475,7 @@ static void run_one(struct run *r, uint32_t now_ms) {
         return;
     }
     (void)zone_follows_set(r->zone, !p.manual);
+    r->c100 = at_most(r->zone, r->c100);
     r->owed = still_owed(r, &p);
     if (!r->known || !timed || !p.settled
         || (!r->owed && p.on == r->on && (!r->on || (p.c100_known && p.c100 == r->c100)))

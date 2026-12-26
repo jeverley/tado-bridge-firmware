@@ -65,7 +65,12 @@ static size_t one(uint8_t zone, bool more, char *out) {
             out + n, PAGE_PIECE_MAX - n, ",\"manual\":%s", now.manual ? "true" : "false");
         if (zone == 0) {
             const struct bridge_hot_water *h = bridge_hot_water_get();
-            n                                = add(out, n, "is", h != NULL && h->on, false, 0);
+            n                                = add(out,
+                                                   n,
+                                                   "is",
+                                                   h != NULL && h->on,
+                                                   h != NULL && h->max_c100 != 0,
+                                                   h != NULL ? h->target_c100 : 0);
         } else {
             const struct bridge_zone *z = bridge_zone_get(zone);
             n = add(out, n, "is", z != NULL && z->heat, true, z != NULL ? z->target_c100 : 0);

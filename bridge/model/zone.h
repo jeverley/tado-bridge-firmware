@@ -58,6 +58,12 @@ void zone_hot_water_add(void);
 void zone_hot_water_remove(void);
 /* False with no hot water. */
 bool zone_hot_water_set(bool on);
+/* The highest temperature it can be set to, 0 if it is only on or off. */
+void zone_hot_water_max_set(int16_t c100);
+/* What it is on at, and what its schedule says. */
+void zone_hot_water_target_set(int16_t c100);
+void zone_hot_water_program_set(int16_t c100);
+void zone_hot_water_temp_set(bool known, int16_t c100); /* 0 if not known */
 /* At every pass: its reach is that of dev, which switches it, and that can be another one than
  * before. BRIDGE_DEVICE_NONE while it is not known. */
 void zone_hot_water_reach_update(uint8_t dev);

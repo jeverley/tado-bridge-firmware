@@ -31,6 +31,7 @@
 #define TAG_BATTERY    0x0162u
 #define TAG_FAULT      0x01A3u
 #define TAG_DEMAND     0x40A0u
+#define TAG_WATER_TEMP 0x045Au /* the hot water, as the boiler measures it */
 #define TAG_ZONE_TEMP  0x4060u
 #define TAG_ZONE_KIND  0x6020u
 #define TAG_POWER      0x61E0u
@@ -142,6 +143,7 @@ static struct get {
 } gets[GETS_MAX];
 static unsigned get_next;
 static uint8_t  hot_water_zone; /* its zone number, 0 until a write names it */
+static uint8_t  water_from;     /* the device that the water's temperature is from */
 
 static void get_note(enum get_what what, uint8_t dev, uint8_t z, const struct coap_msg *m) {
     if (m->tkl > 8u) {
@@ -569,11 +571,21 @@ static void zone_state(uint8_t z, const struct coap_msg *m, bool whole) {
         if (bridge_hot_water_get() == NULL) {
             zone_hot_water_add();
         }
+        const bool program = tag_c100(m, TAG_PROGRAM, &c100);
+        if (program) {
+            zone_hot_water_program_set(c100);
+        }
         if (has_overlay && overlay != 0u) {
             (void)tag_uint(m, TAG_ENABLE, &on);
             zone_hot_water_set(on != 0u);
+            if (on != 0u && tag_c100(m, TAG_SETPOINT, &c100)) {
+                zone_hot_water_target_set(c100);
+            }
         } else if (tag_uint(m, TAG_POWER, &on)) {
             zone_hot_water_set(on != 0u);
+            if (on != 0u && program) {
+                zone_hot_water_target_set(c100);
+            }
         }
         return;
     }
@@ -798,9 +810,22 @@ void exchange_uplink_receive(const uint8_t  ipv6[16],
         return;
     }
     system_home_read(p.seg[1]);
-    if (p.n == 4u && m.code == CODE_PUT && strcmp(p.seg[2], "hvac") == 0
-        && strcmp(p.seg[3], "codes") == 0) {
-        system_codes_read(dev, m.payload, m.payload ? m.payload_len : 0u);
+    if (strcmp(p.seg[2], "hvac") == 0) {
+        uint8_t hot;
+        int16_t c100;
+        if (m.code != CODE_PUT) {
+            return;
+        }
+        system_boiler_read(dev, m.payload, m.payload ? m.payload_len : 0u);
+        if (p.n == 4u && strcmp(p.seg[3], "codes") == 0) {
+            system_codes_read(dev, m.payload, m.payload ? m.payload_len : 0u);
+        }
+        if (tag_c100(&m, TAG_WATER_TEMP, &c100) && c100 >= 0 && c100 <= 10000
+            && bridge_system_hot_water_device_get(&hot) && hot == dev
+            && system_hot_water_max_get(dev) != 0) {
+            water_from = dev;
+            zone_hot_water_temp_set(true, c100);
+        }
         return;
     }
     if (p.n == 5u && m.code == CODE_GET && strcmp(p.seg[2], "c") == 0
@@ -1175,9 +1200,34 @@ static bool send_block(
     return true;
 }
 
+/* The numbers that start the relay (freedo docs/PROTOCOL.md:680). */
+static bool is_relay_interface(uint16_t id) {
+    return id == 1u || id == 5u || id == 6u || id == 7u || id == 9u;
+}
+
+/* The block can still have a temperature from before: from a boiler that takes less now, or from
+ * OpenTherm at a device that is a relay now. */
+static void water_setpoint_check(struct block *nb) {
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    uint16_t                       interface;
+    if (h == NULL || nb->zone != hot_water_zone || !(nb->has & HAS_SETPOINT)) {
+        return;
+    }
+    if (h->max_c100 == 0) {
+        if (bridge_device_interface_get(nb->owner, &interface) && is_relay_interface(interface)) {
+            nb->has &= (uint16_t)~HAS_SETPOINT;
+        }
+    } else if (nb->setpoint > h->max_c100) {
+        nb->setpoint = h->max_c100;
+    } else if (nb->setpoint < BRIDGE_HOT_WATER_C100_MIN) {
+        nb->setpoint = BRIDGE_HOT_WATER_C100_MIN;
+    }
+}
+
 /* A new message with the block nb, which then is the zone's: a second one
  * before the owner's report builds on this one. */
 static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
+    water_setpoint_check(nb);
     nb->mid = mid_new(nb->token);
     if (!send_block(nb, false, nb->mid, nb->token, now_s)) {
         return false;
@@ -1196,7 +1246,7 @@ static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
 }
 
 bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s) {
-    uint8_t z = what == BRIDGE_COMMAND_HOT_WATER ? hot_water_zone : zone;
+    uint8_t z = zone == 0 && what != BRIDGE_COMMAND_MODE ? hot_water_zone : zone;
     if (z == 0) {
         return false;
     }
@@ -1208,10 +1258,14 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
     struct block nb = *k;
     nb.b[B_OVERLAY] = OVERLAY_MANUAL;
     nb.has |= (uint16_t)((1u << B_OVERLAY) | (1u << B_ENABLE));
-    const struct bridge_zone *r = bridge_zone_get(z);
+    const struct bridge_zone      *r     = bridge_zone_get(z);
+    const struct bridge_hot_water *h     = bridge_hot_water_get();
+    const int16_t                  water = h != NULL ? h->max_c100 : 0; /* 0: a relay */
     switch (what) {
         case BRIDGE_COMMAND_TARGET:
-            if (value < BRIDGE_TARGET_C100_MIN || value > BRIDGE_TARGET_C100_MAX) {
+            if (z == hot_water_zone
+                    ? value < BRIDGE_HOT_WATER_C100_MIN || value > water
+                    : value < BRIDGE_TARGET_C100_MIN || value > BRIDGE_TARGET_C100_MAX) {
                 return false;
             }
             /* A new target turns the zone on, as in tado's app. */
@@ -1231,6 +1285,10 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
             break;
         case BRIDGE_COMMAND_HOT_WATER:
             nb.b[B_ENABLE] = value != 0 ? 1u : 0u;
+            if (value != 0 && water != 0) {
+                nb.setpoint = h->target_c100;
+                nb.has |= HAS_SETPOINT;
+            }
             break;
         default:
             return false;
@@ -1289,8 +1347,14 @@ bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint
         return false;
     }
     /* What the zone is on now, unless a manual change stands. */
+    if (zone == 0 && on) {
+        zone_hot_water_program_set(c100);
+    }
     if (nb.b[B_OVERLAY] == 0 && zone == 0) {
         (void)zone_hot_water_set(on);
+        if (on) {
+            zone_hot_water_target_set(c100);
+        }
     } else if (nb.b[B_OVERLAY] == 0) {
         (void)zone_mode_set(zone, on);
         if (on) {
@@ -1393,6 +1457,10 @@ void exchange_poll(uint32_t now_s, bool ask) {
     uint8_t hot;
     (void)bridge_system_hot_water_device_get(&hot); /* BRIDGE_DEVICE_NONE too if not learned */
     zone_hot_water_reach_update(hot);
+    zone_hot_water_max_set(system_hot_water_max_get(hot));
+    if (hot != water_from || system_hot_water_max_get(hot) == 0) {
+        zone_hot_water_temp_set(false, 0); /* another device's, or a relay now */
+    }
 }
 
 bool exchange_reply_receive(const uint8_t  ipv6[16],

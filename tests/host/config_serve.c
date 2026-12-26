@@ -6,6 +6,7 @@
  *   app        an app pairs with the code that shows
  *   hand       someone changes the first room at its device
  *   tank       someone switches the hot water at its device
+ *   boiler     the boiler has a tank and takes 60 C at most
  *   deaf       the devices stop reading what they are told; again, and they go on */
 #define ZONE_RANDOM_MAIN zone_random_main
 int zone_random_main(int argc, char **argv);
@@ -223,6 +224,9 @@ int main(int argc, char **argv) {
                 (void)zone_target_set(z, 2350); /* as bridge_command_send() */
             } else if (strcmp(line, "tank\n") == 0) {
                 (void)bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, !bridge_hot_water_get()->on);
+            } else if (strcmp(line, "boiler\n") == 0) {
+                number(FIRST_WALL, 0x03, "h/7/hvac/config", 0x0471, 6000);
+                number(FIRST_WALL, 0x03, "h/7/hvac/config", 0x046C, 1);
             } else if (strcmp(line, "deaf\n") == 0) {
                 deaf = !deaf;
             } else {
@@ -244,6 +248,7 @@ int main(int argc, char **argv) {
         if (ms() - last >= 1000u) {
             last = ms();
             passes(1);
+            exchange_poll(ms() / 1000u, false);
         }
         if (!deaf && ms() - read_ms >= 3000u) {
             read_ms = ms();
