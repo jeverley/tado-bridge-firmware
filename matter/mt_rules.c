@@ -4,6 +4,8 @@
 
 #include <string.h>
 
+struct mt_list mt_list;
+
 /* A node, or a group of nodes with a version; of messages to groups, a group. */
 static bool subject_is_right(uint64_t v, uint8_t auth) {
     if (auth != MT_AUTH_CASE) {
@@ -134,6 +136,28 @@ enum mt_status mt_rules_write(const struct mt_ask *a, uint16_t id, const struct 
     return s;
 }
 
+/* Which of an app's rules changed, by whom. */
+static void rules_told(const struct mt_session *s, uint8_t app) {
+    for (unsigned i = 0; i < MT_RULES; i++) {
+        const struct mt_rule *was = &mt_rules[app][i], *is = &mt_list.rules[i];
+        if (memcmp(was, is, sizeof *is) != 0) {
+            mt_rule_told(s,
+                         app,
+                         was->privilege == 0u  ? MT_E_ADDED
+                         : is->privilege == 0u ? MT_E_REMOVED
+                                               : MT_E_CHANGED);
+        }
+    }
+}
+void mt_rule_told(const struct mt_session *s, uint8_t app, uint8_t how) {
+    struct mt_event *e     = mt_event_add(MT_E_RULE, 0);
+    bool             pairs = s->state != MT_CASE;
+    e->app                 = app;
+    e->flags               = (how | (pairs ? MT_E_PAIRS : 0u)) & 31u;
+    e->value               = (uint32_t)s->peer;
+    e->more                = (uint32_t)(s->peer >> 32);
+}
+
 bool mt_rules_end(struct mt_exch *e) {
     if (!e->writes) {
         return false;
@@ -141,6 +165,7 @@ bool mt_rules_end(struct mt_exch *e) {
     uint8_t app  = mt_sessions[e->session].app;
     bool    good = mt_list.exch == e && !mt_list.wrong && app < MT_APPS;
     if (good) {
+        rules_told(&mt_sessions[e->session], app);
         memcpy(mt_rules[app], mt_list.rules, sizeof mt_rules[app]);
         mt_touch(0, MT_C_RULES);
         mt_keep_app(app);

@@ -116,7 +116,7 @@ Three cases need care, as apps often send what is already so:
 - **On by hand before a boost, it goes to its schedule afterwards** and not back to on. Home Assistant turns it on before each boost, and would otherwise never get it back to the schedule.
 - **A boost ends early** when the schedule has its next change, or when somebody turns the hot water off at its device or sets it back to its schedule on the config page. "On" at its device looks the same as the boost, which goes on. If the hot water is set to hold a manual change until it is changed, the schedule does not end the boost.
 - **A boost does not go on after a restart.** The bridge writes to the flash that there is one before it turns the hot water on, and a restart ends it once the hot water's device has spoken. Otherwise a power cut could leave the hot water on.
-- **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes and says what became of it (`bridge_command_state_get()`). If it gave up, the bridge sends the end again after 5, 10, 20, 40 and 80 minutes, about three hours in all if the device is not heard. Once the device says that it is still on, the pause is 5 minutes, and the tries are used up sooner. It stops when the device has it, when somebody changes the hot water, or when it follows its schedule again. After the last try the hot water can still be on, until its schedule's next change, and without a schedule until somebody turns it off.
+- **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes and says what became of it (`bridge_command_state_get()`). If it gave up, the bridge sends the end again after 5, 10, 20, 40 and 80 minutes, about three hours in all if the device is not heard. Once the device says that it is still on, the pause is 5 minutes, and the tries are used up sooner. It stops when the device has it, when somebody changes the hot water, or when it follows its schedule again. After the last try the hot water can still be on, until its schedule's next change, and until somebody turns it off if there is no schedule or a manual change is to hold until it is changed.
 - **An "off" that is sent again can win over the schedule.** If the hot water was off by hand before the boost, and a block that has it on begins while the end is still lost, the hot water can stay off until the block after it. The bridge cannot see that such a block has begun. This errs towards off.
 - **Somebody who turns the hot water on just after a boost** keeps it on. Only if the end got lost can the bridge not tell that from the boost, and sends the end again.
 - **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
@@ -125,6 +125,28 @@ Three cases need care, as apps often send what is already so:
 When a manual change ends (at the next block, or once it is changed) has no place in the standard. It stays the framework's setting.
 
 Matter gives the limits of 5 to 25 °C that the framework has, passes each change on, and returns the framework's answer. A valid change counts as done once the framework has it, even if a TRV cannot be told yet.
+
+## Events
+
+An event is a numbered note that something happened. The values say how things are now. The events say what happened, and in which order, also to an app that was away for a while.
+
+| What happened | Event of the standard | Who can have it |
+| :--- | :--- | :--- |
+| The bridge started | `StartUp`, with the software's version | Every app that may look |
+| Why it started: power, a short drop of the supply, the watchdog, its software, or not known | `BootReason` | The same |
+| A room, device or the hot water can no longer be reached, or can again | `ReachableChanged` | The same |
+| A boost was accepted, also one during a boost, with what the app asked for | `BoostStarted` | The same |
+| A boost is over, whatever ended it | `BoostEnded` | The same |
+| Somebody changed an app's rules | `AccessControlEntryChanged`, with who did it but not the rule itself, which the standard allows | That app alone, if it may manage |
+
+- **The last 16 are kept, in memory.** A restart clears them.
+- **A number is never used twice.** Apps skip numbers that they have had. The table in the flash has a number that is not in use yet, 64 ahead, and no event is told before the flash has a number above it. That is one more writing after each start and for about every 32 events. All of them together may have 20 writings in a row, and then one every 10 minutes. Until then the events wait.
+- **The time is counted from the bridge's start,** as the standard allows. Matter has no clock from the framework. It begins again after 49.7 days, so the numbers give the order and not the time.
+- **One app can push out the others' events,** as each boost during a boost is one more. It needs the right to manage the hot water. The values are still told at once.
+- **They are told as soon as a change is,** whether the app marks them as urgent or not.
+- **A device that is quiet when it is added** is no event. A boost that began before a restart ends with one after it, also if its end was told already and had not arrived yet.
+- **An app has three paths for each subscription,** for values and events together, which is the standard's least.
+- **Home Assistant** does nothing with the events of the hot water (S1, `water_heater.py`, `event.py`) **[D]**.
 
 ## Readings, battery and quiet devices
 
@@ -412,9 +434,10 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | The hot water's week | -792 | +4 | 0 |
 | The framework again: what became of a command | -832 | 0 | 0 |
 | The end of a boost is sent again | -128 | 0 | 0 |
-| **Free in the image now** | **103,140** | **8,524** | **12,258** |
+| Events | -2,472 | +112 | 0 |
+| **Free in the image now** | **100,668** | **8,636** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **103,140** | **8,524** | **7,778** |
+| **Left with full features** | **100,668** | **8,636** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
@@ -432,16 +455,16 @@ The heap at rest is worked out from the code and not read on a bridge **[I]**. A
 | Rules, 256 for each of five apps | 1,280 | 1,200 |
 | Storage: one record's copy and the request | 480 | 0 |
 | The framework's records | 196 | 0 |
-| 15 subscriptions, 60 each | 900 | 1,440 |
+| 15 subscriptions, 64 each | 960 | 1,440 |
 | A week that is being edited, and one that is being read | 586 | 970 |
 | A list of rules while it is written | 264 | 0 |
 | Five apps, 160 each | 800 | 720 |
 | One pairing or connection being made | 760 | 1,800 |
 | Setup code, undoing a failed pairing, and the like | 550 | 420 |
-| Events | 520 | 512 |
+| Events, the last 16 | 264 | 512 |
 | What has changed | 419 | 600 |
 | Rooms, devices and hot water | 522 | 440 |
-| Long reads under way, one for each app and one more | 820 | 300 |
+| Long reads under way, one for each app and one more | 868 | 300 |
 | 2 short messages and a longer one kept while the bridge is busy | 316 | 0 |
 | 8 groups, 4 sets of keys and 8 senders | 552 | 0 |
 | 8 conversations | 192 | 320 |
@@ -465,6 +488,7 @@ The numbers are those with groups built, with five apps, 16 rooms and full weeks
 
 - **Against real controllers,** in a virtual machine with IPv6: Home Assistant's Matter server 1.6.2, with its option for test certificates, and the official SDK's Python controller 2025.7.0. Both pair and read, and the official one also connects again and removes the bridge.
 - **Messages to a group,** `tests/host/test_matter_group.c`: 27 tests, with keys and results from the official SDK's own tests, 16 rooms and the hot water by one message, each byte of a message changed, old messages, two apps, and power cuts. The official controller set up a group in the virtual machine and set two rooms and the hot water by real multicast, and the bridge sent nothing back but its usual reports **[V host]**.
+- **Events,** `tests/host/test_matter_event.c`: each kind with all that it says, each way a boost ends, an end that got lost, rules that no other app hears of, reads from a number on, long reports, paths that are refused, a flash that fails or is slow, and restarts at any moment, after which no number came twice.
 - **Under random bad messages (M7),** `tests/host/test_matter_random.c`: messages that the tests really send, with bytes changed, cut, repeated, mixed or too long. They come from an app that may do everything, one that may only look, one that is pairing, and a stranger who also sends old messages again. Address and undefined-behaviour checkers are on. Whatever comes, the bridge gets to rest, only an app that may changes anything, no key is in an answer, and an app can still pair and connect. Every test run sends a few thousand of these inputs, and `test_matter_random <seed> <seeds>` sends more. The code as it is had 225,000 inputs of up to ten steps, and about 50,000 more from a tool that looks for new paths by itself (libFuzzer), with no fault **[V host]**.
 - **Under attack (M7),** `tests/host/test_matter_attacks.c`: one test or more for each finding of the review ("Security review").
 - **At the bridge's speed,** with 350 ms added to each step, more than most take: about 23 seconds to pair with the official controller and 38 with Home Assistant's server, both on a slow virtual machine.
@@ -500,7 +524,6 @@ Several apps at once showed more of them:
 - **A kind of device as the target of a rule.** It is refused. A part of the bridge or a kind of function works.
 - **How often the bridge has restarted.** It always says 0, as nothing counts it.
 - **Another key for connecting.** An app can store keys for groups, but not replace the key that it paired with. It is told that there is no room.
-- **Events.** The standard also wants a notice in the list of events when a device can no longer be reached, and when a boost starts and ends. The value itself changes and is told, which is what Home Assistant uses (S1, `entity.py`, `water_heater.py`) **[D]**.
 
 ### What only a bridge can show
 

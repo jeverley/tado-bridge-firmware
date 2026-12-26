@@ -24,6 +24,16 @@ void matter_port_groups_changed(void);
 /* One line for the log. Never a key, a code or a name of the home. */
 void matter_port_log(const char *what, uint32_t value);
 
+/* Why it started, by the numbers of the standard. */
+enum matter_boot {
+    MATTER_BOOT_UNKNOWN,
+    MATTER_BOOT_POWER,
+    MATTER_BOOT_BROWNOUT, /* the supply dropped for a moment */
+    MATTER_BOOT_WATCHDOG = 4,
+    MATTER_BOOT_SOFTWARE = 6,
+};
+enum matter_boot matter_port_boot(void);
+
 /* What each app leaves, in records that stay over a restart. Writing replaces
  * a record in one go: after a power cut it is the old one or the new one.
  * MATTER_IO_BUSY: not yet, call again with the same arguments. The memory

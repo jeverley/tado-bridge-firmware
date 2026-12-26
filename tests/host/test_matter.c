@@ -56,6 +56,10 @@ void matter_port_log(const char *what, uint32_t value) {
     (void)value;
 }
 
+enum matter_boot matter_port_boot(void) {
+    return MATTER_BOOT_POWER;
+}
+
 static struct {
     uint8_t p[MATTER_RECORD_MAX];
     size_t  n;
@@ -885,6 +889,8 @@ static void item_add(struct fact *f, const struct mt_reader *v) {
     f->set |= v->type == MT_UINT && v->value < 64u ? (uint64_t)1 << v->value : 0u;
 }
 
+static void (*events_in)(const struct mt_reader *list); /* for test_matter_event.c */
+
 /* Takes one message in: how many attributes, and what else it says. */
 static unsigned collect(const uint8_t *p, size_t n, bool *more, uint32_t *id, bool *quiet) {
     struct mt_reader r, list, one, in, x;
@@ -931,6 +937,8 @@ static unsigned collect(const uint8_t *p, size_t n, bool *more, uint32_t *id, bo
                 }
             }
             CHECK(!list.bad);
+        } else if (r.tag == 2 && events_in != NULL) {
+            events_in(&r);
         } else if (r.tag == 3) {
             *more = r.value != 0u;
         } else if (r.tag == 4) {
@@ -3780,7 +3788,7 @@ static void test_five(void) {
     be(2);
     pair_as(code_of(code_text));
     CHECK_EQ(page_count(), 5);
-    CHECK_EQ(records[MT_APPS][0].n, 329);
+    CHECK_EQ(records[MT_APPS][0].n, 333);
     /* A sixth has no place, and leaves nothing behind. */
     be(0);
     CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(99, 180, 97, 1000)).status, 0);

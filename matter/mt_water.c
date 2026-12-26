@@ -86,7 +86,24 @@ static bool is_held_on(void) {
     return is_manual(&manual) && manual && bridge_hot_water_get()->on;
 }
 
+/* What the app that has it asked for, and whether it is still being written to the flash. */
+static uint8_t boost_flags;
+static bool    boost_waits;
+static void    boost_begun(void) {
+    struct mt_event *e = mt_event_add(MT_E_BOOST, MT_WATER_AT);
+    e->value           = boost_left;
+    e->more            = (uint32_t)target();
+    e->flags           = boost_flags & 31u;
+    boost_waits        = false;
+}
+static void boost_ended(void) {
+    if (is_boosted() && !boost_waits) {
+        (void)mt_event_add(MT_E_BOOST_ENDED, MT_WATER_AT);
+    }
+}
+
 static void boost_is(uint8_t is) {
+    boost_ended();
     if (mt_boost != is) {
         mt_boost = is;
         mt_keep_table();
@@ -136,6 +153,7 @@ static enum mt_status boost_end(void) {
     if (!bridge_command_send(0, off ? BRIDGE_COMMAND_HOT_WATER : BRIDGE_COMMAND_RESUME, 0)) {
         return MT_S_FAILURE;
     }
+    boost_ended();
     boost_over = 1;
     mt_touch(MT_WATER_AT, MT_C_ON);
     return MT_S_OK;
@@ -314,6 +332,9 @@ static enum mt_status boost_kept(void) {
     if (s == MT_S_FAILURE) {
         boost_forget();
     }
+    if (s == MT_S_OK) {
+        boost_begun();
+    }
     boost_tick_at = mt_now + 1000u;
     return s;
 }
@@ -321,6 +342,7 @@ static enum mt_status boost_kept(void) {
 static enum mt_status boost_do(struct mt_command *c, uint8_t command) {
     struct mt_reader in, f;
     uint32_t         seconds = 0;
+    uint8_t          flags   = 0;
     if (command == 1u) {
         return is_boosted() ? boost_end() : MT_S_OK;
     }
@@ -343,15 +365,22 @@ static enum mt_status boost_do(struct mt_command *c, uint8_t command) {
             if ((int64_t)f.value != target()) {
                 return MT_S_CONSTRAINT;
             }
+            flags |= MT_E_HAS_TARGET;
         } else if (f.tag == 0 || f.tag == 4 || f.tag == 5 || (f.tag < 3 && f.type != MT_BOOL)) {
             return MT_S_INVALID_COMMAND; /* 4 and 5 are of a tank that knows how full it is */
+        } else if (f.tag == 1) {
+            flags |= MT_E_HAS_ONE_SHOT | (f.value != 0u ? MT_E_ONE_SHOT : 0u);
+        } else if (f.tag == 2) {
+            flags |= MT_E_HAS_EMERGENCY | (f.value != 0u ? MT_E_EMERGENCY : 0u);
         }
     }
     if (f.bad || seconds == 0u) {
         return MT_S_INVALID_COMMAND;
     }
     if (is_boosted() && is_held_on()) {
-        boost_left = seconds; /* from now on */
+        boost_left  = seconds; /* from now on */
+        boost_flags = flags;
+        boost_begun();
         return MT_S_OK;
     }
     bool manual;
@@ -367,7 +396,9 @@ static enum mt_status boost_do(struct mt_command *c, uint8_t command) {
                      : has_schedule()              ? MT_BOOST_ON
                                                    : MT_BOOST_ON | MT_BOOST_STAYS;
     boost_is(MT_BOOST | before);
-    boost_left = seconds;
+    boost_left  = seconds;
+    boost_flags = flags;
+    boost_waits = true;
     return MT_S_AGAIN;
 }
 

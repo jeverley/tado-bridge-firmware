@@ -115,6 +115,10 @@ static uint32_t due_at(const struct mt_sub *s) {
     return s->told_at + most - most / 8u;
 }
 
+static bool may_have_news(const struct mt_sub *s) {
+    return s->told != mt_change || s->event < mt_event_end();
+}
+
 bool mt_sub_poll(void) {
     static uint8_t last;
     /* One report at a time. An app that is gone then holds one place for a
@@ -129,10 +133,11 @@ bool mt_sub_poll(void) {
             continue;
         }
         bool due = mt_due(due_at(s));
-        if (!due && s->told != mt_change && mt_due(s->told_at + 1000u * s->least)) {
+        if (!due && may_have_news(s) && mt_due(s->told_at + 1000u * s->least)) {
             due = mt_im_has_news(s);
             if (!due) {
-                s->told = mt_change; /* what changed is not of its concern */
+                s->told  = mt_change; /* what changed is not of its concern */
+                s->event = mt_event_end();
             }
         }
         if (due && mt_im_report_begin(i)) {
@@ -153,7 +158,7 @@ uint32_t mt_sub_next(void) {
         if (!s->live) {
             continue;
         }
-        for (unsigned k = 0; k < (s->told != mt_change ? 2u : 1u); k++) {
+        for (unsigned k = 0; k < (may_have_news(s) ? 2u : 1u); k++) {
             uint32_t at   = k == 0u ? due_at(s) : s->told_at + 1000u * s->least;
             uint32_t left = mt_due(at) ? 20u : at - mt_now; /* it waits for room */
             next          = left < next ? left : next;

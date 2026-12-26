@@ -168,6 +168,8 @@ static enum mt_status basic(const struct mt_ask *a, uint16_t id, int tag, unsign
             break;
         case 7:
         case 9:
+            mt_put_uint(a->w, tag, MT_SOFTWARE);
+            break;
         case 22:
         case 24:
             mt_put_uint(a->w, tag, 1);
@@ -808,6 +810,7 @@ static enum mt_status app_add(struct mt_command *c, unsigned *result) {
     mt_failsafe.owner = mt_failsafe.app;
     /* From here on the connection that pairs acts for this app. */
     mt_sessions[mt_rx.exch->session].app = mt_failsafe.app;
+    mt_rule_told(&mt_sessions[mt_rx.exch->session], mt_failsafe.app, MT_E_ADDED);
     mt_touch(0, MT_C_RULES);
     mt_touch(0, MT_C_APPS);
     mt_mdns_announce();

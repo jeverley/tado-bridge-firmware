@@ -91,10 +91,10 @@ mt_store_write(uint8_t app, enum matter_record what, const struct matter_part *p
 }
 
 /* --- The records --------------------------------------------------------------- */
-#define VERSION   2u
+#define VERSION   3u
 #define RULE_LEN  (2u + 8u * MT_SUBJECTS + 7u * MT_TARGETS)
 #define APP_LEN   (5u + 8u + 8u + MT_POINT + MT_KEY + 33u + RULE_LEN * MT_RULES)
-#define TABLE_LEN (5u + 4u * MT_PLACES)
+#define TABLE_LEN (9u + 4u * MT_PLACES)
 /* An app's record ends with its groups and then its key sets, as they are in memory. The key
  * sets are parts of their own, so that the copy need not have room for them. */
 #define GROUPS_LEN (MT_GROUPS * sizeof(struct mt_group))
@@ -269,6 +269,7 @@ static size_t table_put(void) {
     uint8_t *p = put(put(buf, VERSION, 1), mt_last_index, 1);
     p          = put(p, after(next_endpoint, more ? AHEAD : left), 2);
     p          = put(p, mt_boost, 1);
+    p          = put(p, mt_event_ahead(), 4);
     for (unsigned i = 0; i < MT_PLACES; i++) {
         p = put(p, mt_places[i].endpoint, 2);
         p = put(p, mt_places[i].who & ~MT_SHOWN, 2);
@@ -284,6 +285,7 @@ static void table_get(const uint8_t *rec, size_t n) {
     mt_last_index = (uint8_t)get(&p, 1);
     next_endpoint = (uint16_t)get(&p, 2);
     mt_boost      = (uint8_t)get(&p, 1);
+    mt_event_start((uint32_t)get(&p, 4));
     for (unsigned i = 0; i < MT_PLACES; i++) {
         mt_places[i].endpoint = (uint16_t)get(&p, 2);
         mt_places[i].who      = (uint16_t)get(&p, 2);
@@ -305,6 +307,7 @@ static uint32_t want, failed, retry_at;
 static uint8_t  doing = JOBS; /* JOBS: nothing */
 static size_t   doing_n;
 static bool     doing_more;
+static uint32_t doing_events;
 
 static void wants(uint32_t bits) {
     want |= bits;
@@ -363,7 +366,7 @@ bool mt_keep_is_stuck(uint8_t app) {
 static struct {
     uint32_t at;
     uint8_t  n;
-} often[MT_APPS + 5u];
+} often[MT_APPS + 6u];
 
 static bool has_turn(unsigned who, unsigned most, uint32_t every_ms) {
     uint32_t past = (mt_now - often[who].at) / every_ms;
@@ -405,6 +408,12 @@ bool mt_keep_boosts_have_turn(void) {
     return has_turn(MT_APPS + 4u, IN_A_ROW, 600000u);
 }
 
+/* Numbers of events, 64 for each writing. An app that sends one command after another makes many.
+ */
+bool mt_keep_events_have_turn(void) {
+    return has_turn(MT_APPS + 5u, IN_A_ROW, 600000u);
+}
+
 /* One that has just paired has a few, whatever the one before it used up. */
 void mt_keep_new(uint8_t app) {
     if (often[app].n > IN_A_ROW - 5u) {
@@ -423,8 +432,9 @@ static bool begin(void) {
     }
     want &= ~BIT(doing);
     if (doing == WRITE_TABLE) {
-        doing_more = more;
-        doing_n    = table_put();
+        doing_more   = more;
+        doing_events = mt_event_ahead();
+        doing_n      = table_put();
     } else if (doing >= WRITE_APP(0)) {
         doing_n = app_put((uint8_t)(doing - WRITE_APP(0)));
     }
@@ -461,9 +471,10 @@ bool mt_keep_poll(bool answered) {
         retry_at = mt_now + RETRY_MS;
     } else {
         failed &= ~BIT(doing);
-        if (doing == WRITE_TABLE && doing_more) {
-            left = AHEAD;
-            more = false;
+        if (doing == WRITE_TABLE) {
+            mt_event_kept(doing_events);
+            left = doing_more ? AHEAD : left;
+            more = more && !doing_more;
         }
     }
     mt_wipe(buf, sizeof buf);
@@ -506,8 +517,10 @@ bool mt_keep_load(void) {
     }
     mt_wipe(rec, sizeof mt_rx.buf);
     if (app++ == TABLE_APP) {
-        app      = 0;
-        mt_ready = true;
+        app                                  = 0;
+        mt_ready                             = true;
+        mt_event_add(MT_E_STARTED, 0)->value = MT_SOFTWARE;
+        mt_event_add(MT_E_WHY, 0)->value     = (uint32_t)matter_port_boot();
         matter_port_groups_changed();
         matter_port_log("ready, apps", matter_apps_count());
         mt_mdns_announce();

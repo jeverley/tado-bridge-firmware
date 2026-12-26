@@ -815,7 +815,6 @@ static void forget_silent(void) {
 
 void matter_init(uint32_t now_ms) {
     mt_now = now_ms;
-    mt_tables_keep();
     mt_page_start();
     matter_port_random(&plain_ctr, sizeof plain_ctr);
     plain_ctr = (plain_ctr & 0x0FFFFFFFu) + 1u;

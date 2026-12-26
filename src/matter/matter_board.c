@@ -15,6 +15,8 @@
 #include "FreeRTOS.h"
 #include "task.h"
 
+#include <libopencm3/stm32/rcc.h>
+
 static bool begun, more;
 
 static uint32_t now(void) {
@@ -73,6 +75,16 @@ void matter_port_random(void *out, size_t n) {
 
 void matter_port_log(const char *what, uint32_t value) {
     LOG("matter: %s %lu", what, (unsigned long)value);
+}
+
+/* A power cut sets the flag of a brown-out too, so it is asked for first. */
+enum matter_boot matter_port_boot(void) {
+    uint32_t csr = watchdog_reset_csr();
+    return (csr & RCC_CSR_IWDGRSTF) != 0u  ? MATTER_BOOT_WATCHDOG
+           : (csr & RCC_CSR_SFTRSTF) != 0u ? MATTER_BOOT_SOFTWARE
+           : (csr & RCC_CSR_PORRSTF) != 0u ? MATTER_BOOT_POWER
+           : (csr & RCC_CSR_BORRSTF) != 0u ? MATTER_BOOT_BROWNOUT
+                                           : MATTER_BOOT_UNKNOWN;
 }
 
 /* The framework's records, three for each app and one more. */

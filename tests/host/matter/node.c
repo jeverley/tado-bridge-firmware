@@ -141,6 +141,10 @@ void matter_port_log(const char *what, uint32_t value) {
     node_log(what, value);
 }
 
+enum matter_boot matter_port_boot(void) {
+    return MATTER_BOOT_POWER;
+}
+
 /* --- Ethernet --------------------------------------------------------------------- */
 static err_t out(struct netif *nif, struct pbuf *p) {
     (void)nif;

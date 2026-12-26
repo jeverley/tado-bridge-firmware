@@ -180,6 +180,7 @@ void mt_app_remove(uint8_t app) {
     mt_sessions_close(app, NULL);
     mt_wipe(a, sizeof *a);
     memset(mt_rules[app], 0, sizeof mt_rules[app]);
+    mt_events_forget(app);
     mt_groups_forget(app);
     mt_keep_forget(app);
     mt_touch(0, MT_C_RULES);

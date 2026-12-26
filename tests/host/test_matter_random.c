@@ -7,8 +7,8 @@
  * Built with -DLIBFUZZER and clang's -fsanitize=fuzzer it looks for new paths by itself
  * (matter/fuzz.sh). */
 #define _GNU_SOURCE
-#define WEEK_MAIN week_main
-#include "test_matter_week.c"
+#define EVENT_MAIN event_main
+#include "test_matter_event.c"
 #define GROUP_IN_ANOTHER
 #include "test_matter_group.c"
 
@@ -353,6 +353,9 @@ static void begin_all(void) {
     full_day_and_week();
     refused_weeks();
     steps();
+    boosts();
+    refusals();
+    events_in = NULL;
     sets();
     maps_and_members();
     group_from = corpus_n;

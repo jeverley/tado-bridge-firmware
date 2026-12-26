@@ -303,6 +303,7 @@ extern uint8_t mt_boost;
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
 uint8_t                  mt_spot_of(uint16_t endpoint); /* or MT_NO_SPOT */
 const struct mt_cluster *mt_clusters_at(unsigned spot, unsigned *n);
+const struct mt_cluster *mt_cluster_find(unsigned spot, uint32_t id); /* mt_im.c; or NULL */
 bool                     mt_home_is_ready(void);
 void                     mt_home_poll(void); /* takes what changed from the framework */
 
@@ -345,6 +346,7 @@ struct mt_path {
     uint32_t cluster, attribute; /* MT_ANY: all */
     uint16_t endpoint;           /* MT_ANY_EP: all */
     bool     append;             /* writing: one more item for a list */
+    bool     event;              /* of an event, and `attribute` is that one's number */
 };
 #define MT_ANY    0xFFFFFFFFu
 #define MT_ANY_EP 0xFFFFu
@@ -356,6 +358,7 @@ struct mt_sub {
     uint32_t       id;
     uint32_t       told;        /* the number of the last change it knows */
     uint32_t       told_at;     /* when the last report began */
+    uint32_t       event;       /* the number of the next one to tell */
     uint16_t       least, most; /* seconds between two reports */
     uint8_t        session, n;
     bool           used, live; /* live: it has its first report */
@@ -378,9 +381,10 @@ struct mt_read {
     uint8_t         n, path, spot, cluster, attribute;
     uint16_t        item; /* of a list, + 1; 0: has not begun */
     bool            own_only, done, ready;
-    uint8_t         sub;   /* whose report it is, or MT_NO_SUB */
-    bool            first; /* its first one, which has everything */
-    uint32_t        upto;  /* the last change when it began */
+    uint8_t         sub;              /* whose report it is, or MT_NO_SUB */
+    bool            first;            /* its first one, which has everything */
+    uint32_t        upto;             /* the last change when it began */
+    uint32_t        event, event_end; /* the next one, and where they ended when it began */
 };
 extern struct mt_read mt_reads[MT_READS];
 
@@ -402,6 +406,7 @@ enum mt_status {
     MT_S_TIMEOUT         = 0x94,
     MT_S_BUSY            = 0x9C,
     MT_S_NO_CLUSTER      = 0xC3,
+    MT_S_NO_EVENT        = 0xC7,
     MT_S_PATHS           = 0xC8,
     MT_S_NEED_TIMED      = 0xC6,
     MT_S_TIMED_MISMATCH  = 0xC9,
@@ -442,6 +447,50 @@ struct mt_command {
 /* A field of it, by its tag. */
 bool mt_field(const struct mt_command *c, int tag, struct mt_reader *r);
 
+/* mt_event.c: what happened, by its number. */
+enum mt_event_kind {
+    MT_E_NONE,
+    MT_E_STARTED, /* value: the software's version */
+    MT_E_WHY,     /* value: enum matter_boot */
+    MT_E_REACH,   /* value: whether it is there */
+    MT_E_RULE,    /* value, more: the node that changed it */
+    MT_E_BOOST,   /* value: seconds, more: the target */
+    MT_E_BOOST_ENDED,
+};
+struct mt_event {
+    uint32_t at, value, more;
+    uint16_t endpoint;
+    uint8_t  kind : 3, flags : 5;
+    uint8_t  app; /* whose it is, or MT_NO_APP for everyone */
+};
+/* The flags of a boost, as the app gave them, and of a rule. */
+#define MT_E_ONE_SHOT      1u
+#define MT_E_HAS_ONE_SHOT  2u
+#define MT_E_EMERGENCY     4u
+#define MT_E_HAS_EMERGENCY 8u
+#define MT_E_HAS_TARGET    16u
+enum { MT_E_CHANGED, MT_E_ADDED, MT_E_REMOVED };
+#define MT_E_HOW    3u
+#define MT_E_PAIRS  4u
+#define MT_SOFTWARE 1u /* its version, as Basic Information says it */
+struct mt_event *mt_event_add(enum mt_event_kind kind, unsigned spot); /* to be filled in */
+void             mt_events_forget(uint8_t app);
+void             mt_event_poll(void);
+/* For mt_keep.c: the number to write, that it is written, and the one there was at the start. */
+uint32_t mt_event_ahead(void);
+void     mt_event_kept(uint32_t ahead);
+void     mt_event_start(uint32_t kept);
+/* Those that can be told: from this number, or the first that is still there, to before the end. */
+uint32_t       mt_event_from(uint32_t number);
+uint32_t       mt_event_end(void);
+bool           mt_event_wanted(const struct mt_session *s,
+                               const struct mt_path    *paths,
+                               unsigned                 n,
+                               uint32_t                 number);
+void           mt_event_put(struct mt_writer *w, uint32_t number);
+enum mt_status mt_event_refusal(const struct mt_session *s, const struct mt_path *p);
+void           mt_event_refuse(struct mt_writer *w, const struct mt_path *p, enum mt_status s);
+
 struct mt_cluster {
     uint32_t        id;
     uint32_t        features;
@@ -471,6 +520,8 @@ struct mt_cluster {
 enum mt_status mt_rules_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
 /* The list that this conversation wrote is whole. True if it is in force now. */
 bool mt_rules_end(struct mt_exch *e);
+/* One of an app's rules is told of as MT_E_ADDED, MT_E_REMOVED or MT_E_CHANGED. */
+void mt_rule_told(const struct mt_session *s, uint8_t app, uint8_t how);
 
 /* mt_root.c: the clusters of the bridge itself and of the aggregator. */
 extern const struct mt_cluster mt_root[], mt_aggregator[];
@@ -528,8 +579,6 @@ enum mt_status        mt_keys_write(const struct mt_ask *a, uint16_t id, const s
 extern const uint8_t  mt_dac[], mt_pai[], mt_cd[], mt_dac_key[MT_PRIV];
 extern const uint16_t mt_dac_n, mt_pai_n, mt_cd_n;
 
-/* mt_tables.c */
-void mt_tables_keep(void);
 /* What an app has sent of its rules, until they are whole. One app at a time. */
 struct mt_list {
     struct mt_exch *exch; /* whose */
@@ -566,6 +615,7 @@ bool     mt_keep_pairing_has_turn(void);
 bool     mt_keep_weeks_have_turn(void);
 bool     mt_keep_groups_have_turn(void);
 bool     mt_keep_boosts_have_turn(void);
+bool     mt_keep_events_have_turn(void);
 void     mt_keep_new(uint8_t app);
 void     mt_keep_table(void);
 bool     mt_keep_poll(bool answered);

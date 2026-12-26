@@ -864,6 +864,7 @@ if(MATTER)
         ../matter/mt_cert.c
         ../matter/mt_crypto.c
         ../matter/mt_device.c
+        ../matter/mt_event.c
         ../matter/mt_group.c
         ../matter/mt_home.c
         ../matter/mt_im.c
@@ -876,7 +877,6 @@ if(MATTER)
         ../matter/mt_root.c
         ../matter/mt_rules.c
         ../matter/mt_sub.c
-        ../matter/mt_tables.c
         ../matter/mt_tlv.c
         ../matter/mt_water.c
         ../matter/mt_week.c

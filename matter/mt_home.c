@@ -100,7 +100,29 @@ static void renamed(unsigned spot, uint16_t is) {
     }
 }
 
-static void tell(unsigned spot, uint8_t changed, const uint8_t bits[][2], size_t n) {
+static bool is_reached(unsigned spot) {
+    uint8_t reach = spot < MT_DEVICES_AT ? bridge_zone_slot_get(spot - MT_ROOMS_AT)->reach
+                    : spot == MT_WATER_AT
+                        ? bridge_hot_water_get()->reach
+                        : bridge_device_get((uint8_t)(spot - MT_DEVICES_AT))->reach;
+    return reach != BRIDGE_REACH_QUIET;
+}
+
+/* What an app was last told, a bit for each spot. One that has only just come is no news. */
+static void reach_poll(unsigned spot, bool came) {
+    static uint8_t quiet[(MT_SPOTS + 7u) / 8u];
+    bool           there = is_reached(spot);
+    uint8_t        bit   = (uint8_t)(1u << spot % 8u);
+    if (((quiet[spot / 8u] & bit) == 0u) != there) {
+        quiet[spot / 8u] ^= bit;
+        if (!came && mt_endpoint_at(spot) != MT_ANY_EP) { /* it may have to wait for its number */
+            mt_event_add(MT_E_REACH, spot)->value = there;
+        }
+    }
+}
+
+static void tell(unsigned spot, bool came, uint8_t changed, const uint8_t bits[][2], size_t n) {
+    reach_poll(spot, came);
     for (size_t k = 0; k < n; k++) {
         if ((changed & bits[k][0]) != 0u) {
             mt_touch(spot, bits[k][1]);
@@ -165,7 +187,7 @@ static bool room_poll(unsigned i, bool slow) {
     uint8_t                   changed   = bridge_zone_changes_take(i);
     bool                      parts     = place_update(spot, z->used, shown, who_of(z));
     if (shown) {
-        tell(spot, changed, bits, sizeof bits / sizeof bits[0]);
+        tell(spot, parts, changed, bits, sizeof bits / sizeof bits[0]);
         renamed(spot, sum(z->name));
         bool    edited = bridge_schedule_changes_take(z->zone); /* by an app or on the page */
         int16_t plan   = slow || parts || edited ? mt_planned(z) : mt_plans[i];
@@ -205,7 +227,7 @@ static bool device_poll(uint8_t dev, bool slow) {
     bool    parts   = place_update(spot, used && (shown || who != 0u), shown, who);
     uint8_t changed = bridge_device_changes_take(dev);
     if (shown) {
-        tell(spot, changed, bits, sizeof bits / sizeof bits[0]);
+        tell(spot, parts, changed, bits, sizeof bits / sizeof bits[0]);
         if (slow || parts) {
             char     name[MT_NAME_MAX + 1u];
             uint16_t battery             = mt_battery_is_known(d) ? HAS_BATTERY : 0u;
@@ -226,16 +248,17 @@ static bool water_poll(void) {
                                       {BRIDGE_CHANGE_REACH, MT_C_ABOUT}};
     bool                 shown     = bridge_hot_water_get() != NULL;
     uint8_t              changed   = bridge_hot_water_changes_take();
-    bool                 parts     = place_update(MT_WATER_AT, true, shown, 1);
+    if (!shown && is_known()) {
+        mt_water_gone(); /* while its part is there, as the end of a boost is told of */
+    }
+    bool parts = place_update(MT_WATER_AT, true, shown, 1);
     if (shown) {
-        tell(MT_WATER_AT, changed, bits, sizeof bits / sizeof bits[0]);
+        tell(MT_WATER_AT, parts, changed, bits, sizeof bits / sizeof bits[0]);
         renamed(MT_WATER_AT, sum(bridge_hot_water_name_get()));
         if (bridge_schedule_changes_take(0)) {
             mt_touch(MT_WATER_AT, MT_C_PLAN);
         }
         mt_water_poll();
-    } else if (is_known()) {
-        mt_water_gone();
     }
     return parts;
 }
@@ -272,6 +295,7 @@ void mt_home_poll(void) {
         mt_touch(1, MT_C_PARTS);
     }
     mt_week_poll();
+    mt_event_poll();
 }
 
 /* --- Identify: nothing here has a way to show itself with ------------------------ */
@@ -324,10 +348,7 @@ enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i
         case 0x11: {
             /* The framework says when one is quiet. After a start nothing is known
              * of any for a while, which does not make them all go. */
-            uint8_t reach = room    ? bridge_zone_slot_get(a->spot - MT_ROOMS_AT)->reach
-                            : water ? bridge_hot_water_get()->reach
-                                    : bridge_device_get(dev)->reach;
-            mt_put_bool(a->w, tag, reach != BRIDGE_REACH_QUIET);
+            mt_put_bool(a->w, tag, is_reached(a->spot));
             break;
         }
         default:
