@@ -233,8 +233,11 @@ enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id) {
 
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
     const struct exchange_program *p = &held[zone];
-    *s                               = (struct bridge_schedule_now){
-        .on = p->on, .c100_known = p->c100_known, .c100 = p->c100, .manual = p->manual};
+    *s                               = (struct bridge_schedule_now){.on         = p->on,
+                                                                    .c100_known = p->c100_known,
+                                                                    .c100       = p->c100,
+                                                                    .manual     = p->manual,
+                                                                    .due        = schedule_is_due(zone)};
     return home_unknown ? BRIDGE_NOT_KNOWN : BRIDGE_OK;
 }
 

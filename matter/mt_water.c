@@ -142,9 +142,20 @@ enum mt_status mt_water_resume(void) {
     return MT_S_OK;
 }
 
+/* A block that has begun meanwhile ends the manual change, once its device can be told. Matter's
+ * own end would be a newer change by hand, and the hot water off until the block after it. */
+static bool block_is_due(void) {
+    struct bridge_schedule_now s;
+    return bridge_schedule_now_get(0, &s) == BRIDGE_OK && s.due;
+}
+
 /* On by hand before, it goes back to its schedule all the same: Home Assistant turns it on before
  * it asks for a boost. */
 static enum mt_status boost_end(void) {
+    if (block_is_due()) {
+        boost_forget();
+        return MT_S_OK;
+    }
     bool plan = has_schedule(), off = (mt_boost & MT_BOOST_OFF) != 0u || !plan;
     if (!plan && (mt_boost & MT_BOOST_STAYS) != 0u) {
         boost_forget();

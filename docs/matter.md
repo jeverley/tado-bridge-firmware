@@ -117,7 +117,7 @@ Three cases need care, as apps often send what is already so:
 - **A boost ends early** when the schedule has its next change, or when somebody turns the hot water off at its device or sets it back to its schedule on the config page. "On" at its device looks the same as the boost, which goes on. If the hot water is set to hold a manual change until it is changed, the schedule does not end the boost.
 - **A boost does not go on after a restart.** The bridge writes to the flash that there is one before it turns the hot water on, and a restart ends it once the hot water's device has spoken. Otherwise a power cut could leave the hot water on.
 - **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes and says what became of it (`bridge_command_state_get()`). If it gave up, the bridge sends the end again after 5, 10, 20, 40 and 80 minutes, about three hours in all if the device is not heard. Once the device says that it is still on, the pause is 5 minutes, and the tries are used up sooner. It stops when the device has it, when somebody changes the hot water, or when it follows its schedule again. After the last try the hot water can still be on, until its schedule's next change, and until somebody turns it off if there is no schedule or a manual change is to hold until it is changed.
-- **An "off" that is sent again can win over the schedule.** If the hot water was off by hand before the boost, and a block that has it on begins while the end is still lost, the hot water can stay off until the block after it. The bridge cannot see that such a block has begun. This errs towards off.
+- **A block of the schedule that begins meanwhile wins over the end of a boost.** If the hot water was off by hand before the boost, Matter's "off" would count as a newer change by hand and drop that block. So Matter looks at `due` in `bridge_schedule_now_get()` before each end that it sends, and leaves the rest to the framework if a block waits. A device that was out of reach is asked every hour, so the block can be that late. `due` does not know of a block that began before a restart. There the "off" can still win, and the hot water stays off until the block after.
 - **Somebody who turns the hot water on just after a boost** keeps it on. Only if the end got lost can the bridge not tell that from the boost, and sends the end again.
 - **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
 - **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
@@ -435,9 +435,10 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | The framework again: what became of a command | -832 | 0 | 0 |
 | The end of a boost is sent again | -128 | 0 | 0 |
 | Events | -2,472 | +112 | 0 |
-| **Free in the image now** | **100,668** | **8,636** | **12,258** |
+| The framework again: a block that waits, and what a boost does with it | -128 | 0 | 0 |
+| **Free in the image now** | **100,540** | **8,636** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **100,668** | **8,636** | **7,778** |
+| **Left with full features** | **100,540** | **8,636** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.

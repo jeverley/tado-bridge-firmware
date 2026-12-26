@@ -1415,6 +1415,37 @@ static void water_lost_end_and_block(void) {
     }
 }
 
+/* Off by hand before a boost, and a block that has it on begins while its device hears nothing:
+ * after the end of the boost, or in the boost. The block wins, also if the device is silent for
+ * hours, and not where a manual change is to hold until it is changed. */
+static void water_lost_off_and_block(void) {
+    for (unsigned i = 0; i < 12u; i++) {
+        bool     holds = i % 2u != 0u, in_it = i / 2u % 2u != 0u;
+        unsigned silent = i / 4u;
+        uint8_t  day;
+        uint16_t minute;
+        water_too();
+        CHECK(home_time_get(&day, &minute));
+        unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
+        struct plan p = {2, {{0x7F, last, OFF}, {0x7F, next, 5500}}};
+        CHECK_EQ(set_week(W, 0, &p), 0);
+        CHECK_EQ(schedule_until_changed_set(0, holds), SCHEDULE_OK);
+        CHECK_EQ(turn(W, false), 0);
+        water_waits(5);
+        CHECK_EQ(boost(W, in_it ? 1200 : 20), 0);
+        CHECK(bridge_hot_water_get()->on && mt_boost == (MT_BOOST | MT_BOOST_OFF));
+        CHECK(home_do("water gets nothing"));
+        water_waits(silent == 0u ? 1250 : silent == 1u ? 4000 : 14000);
+        CHECK(home_do("water gets all") && home_do("water says"));
+        water_waits(300); /* one that was under way is given up */
+        CHECK(home_do("water says"));
+        water_waits(700);
+        CHECK_EQ(bridge_hot_water_get()->on, !holds || silent == 2u);
+        CHECK_EQ(water_follows(), !holds);
+        CHECK_EQ(mt_boost, 0);
+    }
+}
+
 /* A week for OpenTherm runs, and then a relay switches it. */
 static void water_was_opentherm(void) {
     water_too();
@@ -1558,6 +1589,7 @@ static const struct {
     T(water_next_block),
     T(water_lost_end),
     T(water_lost_end_and_block),
+    T(water_lost_off_and_block),
     T(water_was_opentherm),
     T(water_and_the_page),
     T(water_and_a_room_that_goes),
