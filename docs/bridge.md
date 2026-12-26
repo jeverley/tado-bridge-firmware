@@ -44,7 +44,7 @@ flowchart TB
 ```
 
 - **Read:** what the home does and how it is set up: zones, devices, the system configuration, each zone's scheduled target now and whether a manual change stands over it, with any server or none.
-- **Command:** what the owner wants now: a target, off, hot water, or back to the schedule (`bridge_command_send()`).
+- **Command:** what the owner wants now: a target, off, hot water, or back to the schedule (`bridge_command_send()`). Whether the device got it is in `bridge_command_state_get()`.
 - **Configure:** how the home is set up: schedules, the time zone, zones and offsets. `BRIDGE_CONFIGURABLE` says at build time whether this image may. Beside a server it answers "not here", and a read of it what was seen, or "not known". Nothing uses it yet.
 
 A protocol includes `bridge.h` and nothing else of the framework. It also keeps its own keys there, in a store or records of its own (`local-apps.md`), and provides the calls that the core makes on it. The coordinator uses the model, messaging and storage, and none of those uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `bridge_network.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework uses nothing of the firmware's: it builds without `src/`. The firmware sees only `bridge/include/`; its include path in `cmake/CMakeLists.txt` has no other folder of the framework, and the script checks it too.

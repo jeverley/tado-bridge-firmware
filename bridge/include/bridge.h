@@ -64,6 +64,7 @@
 #define BRIDGE_CHANGE_ON       (1u << 4) /* hot water: on */
 #define BRIDGE_CHANGE_REACH    (1u << 6) /* zone, device or hot water: reach */
 #define BRIDGE_CHANGE_DEMAND   (1u << 7) /* zone: heating demand */
+#define BRIDGE_CHANGE_COMMAND  (1u << 7) /* hot water: bridge_command_state_get() */
 
 #define BRIDGE_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
 #define BRIDGE_DEMAND_NONE 0xFFu /* no demand reported yet */
@@ -279,6 +280,20 @@ enum bridge_command {
     BRIDGE_COMMAND_RESUME
 };
 bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value);
+
+/* What became of the last message that sets the zone, 0 the hot water: a command, or the
+ * schedule's own at a block, which carries the whole state and so takes the command's place. One
+ * that could not be sent changes nothing here. */
+enum bridge_command_state {
+    /* None since the start, or the zone was changed since, at its device or by the server. */
+    BRIDGE_COMMAND_NOT_KNOWN,
+    BRIDGE_COMMAND_SENDING, /* no answer yet: it goes again for nearly 4 minutes */
+    BRIDGE_COMMAND_ARRIVED, /* the device said that it has it */
+    /* No answer, or refused. The bridge asks the device for its state then. Until that comes, a
+     * read gives what was sent, and after it this stays as it is. */
+    BRIDGE_COMMAND_GIVEN_UP,
+};
+enum bridge_command_state bridge_command_state_get(uint8_t zone);
 
 /* --- Configure: what it answers ----------------------------------- */
 /* 1 if this image owns the schedules and the zones. Fixed by the build, so a

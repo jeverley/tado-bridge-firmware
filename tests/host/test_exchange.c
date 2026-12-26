@@ -2091,6 +2091,103 @@ static void test_resend(void) {
     CHECK_EQ(sent.n, 15);
 }
 
+/* The state of the hot water's last command, and whether its changes tell of it. */
+static bool hot_state(enum bridge_command_state state, bool told) {
+    CHECK_EQ(bridge_command_state_get(0), state);
+    CHECK_EQ(bridge_command_state_get(0), exchange_command_state_get(0));
+    return ((bridge_hot_water_changes_take() & BRIDGE_CHANGE_COMMAND) != 0) == told;
+}
+
+/* What became of a command, each way it can end. */
+static void test_command_state(void) {
+    struct msg m = {0};
+    uint16_t   mid;
+    uint8_t    tok[4];
+    fresh();
+    zone_hot_water_add();
+    CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
+    CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN); /* no such zone */
+    cloud_hot_water_write(0, 2);
+    cloud_room_write(1, 3, 0);
+    CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
+
+    /* It arrives. An answer to the one before it says nothing. */
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 100));
+    sent_ids(&mid, tok);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true) && hot_state(BRIDGE_COMMAND_SENDING, false));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 110));
+    uint16_t mid2;
+    sent_ids(&mid2, tok);
+    CHECK(answer_code(0, mid, 0x44, 111));
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, false));
+    CHECK(answer_code(0, mid2, 0x44, 112) && hot_state(BRIDGE_COMMAND_ARRIVED, true));
+    exchange_poll(2000, false);
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, false));
+
+    /* An empty answer says only that its answer follows. */
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 1000));
+    sent_ids(&mid, tok);
+    CHECK(answer_code(0, mid, 0, 1001) && hot_state(BRIDGE_COMMAND_SENDING, true));
+    uint8_t sep[8] = {0x44, 0x44, 0x77, 0x01, tok[0], tok[1], tok[2], tok[3]}, from[16];
+    addr(from, 0);
+    CHECK(exchange_reply_receive(from, sep, sizeof sep, 1005));
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, true));
+
+    /* One that cannot be sent leaves the answer as it is. */
+    sent.refuse = true;
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 2001));
+    sent.refuse = false;
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, false));
+
+    /* No answer. What the device says it is on then does not change that. */
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 3000));
+    for (uint32_t t = 3000; t < 3230; t++) {
+        exchange_poll(t, false);
+        CHECK_EQ(bridge_command_state_get(0), BRIDGE_COMMAND_SENDING);
+    }
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    exchange_poll(3230, false);
+    CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, true) && hot_state(BRIDGE_COMMAND_GIVEN_UP, false));
+
+    /* Refused; the hot water's changes do not tell of a room's. */
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 4000));
+    sent_ids(&mid, tok);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    CHECK(answer_code(0, mid, 0x84, 4001) && hot_state(BRIDGE_COMMAND_GIVEN_UP, true));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 4002));
+    CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_SENDING);
+    CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, false));
+
+    /* Back to its schedule: the schedule's own message counts too. */
+    CHECK(exchange_program_set(0, true, 5500, true, 4100));
+    sent_ids(&mid, tok);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    CHECK(answer_code(0, mid, 0x44, 4101) && hot_state(BRIDGE_COMMAND_ARRIVED, true));
+
+    /* Somebody switches it at its device, while a command waits and after one was lost. */
+    for (unsigned lost = 0; lost < 2u; lost++) {
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 5000));
+        sent_ids(&mid, tok);
+        if (lost != 0) {
+            CHECK(answer_code(0, mid, 0x84, 5001));
+        }
+        (void)bridge_hot_water_changes_take();
+        request(&m, 0x03, "h/1234/z/2/overlay", NULL, NULL, 0);
+        tlv(&m, 0x6240, 2, 1);
+        tlv(&m, 0x6260, 1, 1);
+        up(0, &m, 5002);
+        CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true));
+    }
+
+    /* The hot water goes, and a restart. */
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 6000));
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    exchange_hot_water_drop();
+    CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
+    exchange_reset();
+    CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
+}
+
 /* With no server: what is not known is read from the owner. */
 static void test_ask(void) {
     fresh();
@@ -2221,5 +2318,6 @@ int main(void) {
     test_command_owner();
     test_command_hot_water();
     test_command_answer();
+    test_command_state();
     return TEST_REPORT("test_exchange");
 }

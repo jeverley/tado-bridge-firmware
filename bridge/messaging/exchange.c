@@ -71,6 +71,7 @@ static struct block {
     uint8_t  owner; /* its slot, or OWNER_NONE */
     uint16_t has;
     uint8_t  b[B_BYTES];
+    uint8_t  state; /* enum bridge_command_state */
     int16_t  program, setpoint;
     /* The command that waits for the owner's answer: how often it went, 0
      * for none, when it is due again, and the message it is. */
@@ -190,6 +191,15 @@ static struct block *block_of(uint8_t z, bool make) {
         }
     }
     return NULL;
+}
+
+static void state_is(struct block *k, enum bridge_command_state state) {
+    if (k->state != state) {
+        k->state = (uint8_t)state;
+        if (k->zone == EXCHANGE_HOT_WATER || k->zone == hot_water_zone) {
+            zone_hot_water_command_changed();
+        }
+    }
 }
 
 static bool heating_zone(uint8_t z);
@@ -552,11 +562,12 @@ static bool older_than_command(uint8_t z, const struct coap_msg *m) {
            && c100 != k->setpoint;
 }
 
-/* Something newer than the command that waits, or its answer. */
+/* Something newer than the last command, which may still wait. */
 static void command_done(uint8_t z) {
     struct block *k = block_of(z, false);
     if (k) {
         k->sends = 0;
+        state_is(k, BRIDGE_COMMAND_NOT_KNOWN);
     }
 }
 
@@ -1049,6 +1060,7 @@ static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
     nb->sends = 1;
     nb->due_s = now_s + SEND_GAP_S;
     *k        = *nb;
+    state_is(k, BRIDGE_COMMAND_SENDING);
     return true;
 }
 
@@ -1105,6 +1117,11 @@ static struct block *known_block(uint8_t zone) {
     return k && (k->has & HAS_HEAD) == HAS_HEAD ? k : NULL;
 }
 
+enum bridge_command_state exchange_command_state_get(uint8_t zone) {
+    const struct block *k = known_block(zone);
+    return k ? (enum bridge_command_state)k->state : BRIDGE_COMMAND_NOT_KNOWN;
+}
+
 bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
     const struct block *k = known_block(zone);
     if (k == NULL) {
@@ -1158,6 +1175,7 @@ static void given_up(struct block *k, uint32_t now_s) {
     k->unsure = true;
     k->asks   = 0;
     k->ask_s  = now_s;
+    state_is(k, BRIDGE_COMMAND_GIVEN_UP);
 }
 
 /* The answer to a command, or to a read. */
@@ -1181,6 +1199,7 @@ static void answered(const struct push *p, const struct coap_msg *m, uint32_t no
         k->mid = mid_new(k->token); /* the device would only repeat its answer */
     } else if (m->code >> 5 == 2u) {
         k->sends = 0;
+        state_is(k, BRIDGE_COMMAND_ARRIVED);
     } else {
         given_up(k, now_s);
     }

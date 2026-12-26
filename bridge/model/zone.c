@@ -336,6 +336,12 @@ void zone_hot_water_reach_update(uint8_t dev) {
     }
 }
 
+void zone_hot_water_command_changed(void) {
+    if (hot_water.used) {
+        hot_water.changed |= BRIDGE_CHANGE_COMMAND;
+    }
+}
+
 uint8_t bridge_hot_water_changes_take(void) {
     uint8_t c         = hot_water.changed;
     hot_water.changed = 0;

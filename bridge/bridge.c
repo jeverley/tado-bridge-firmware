@@ -33,6 +33,10 @@ bool bridge_is_saved(void) {
     return kvs_is_saved() && snapshot_is_saved();
 }
 
+enum bridge_command_state bridge_command_state_get(uint8_t zone) {
+    return exchange_command_state_get(zone);
+}
+
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
     struct exchange_program p;
     *s = (struct bridge_schedule_now){0};

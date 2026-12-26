@@ -125,6 +125,9 @@ bool exchange_load(const uint8_t *in, size_t len);
  * the zone has no known block or owner, or the port refused the push. */
 bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s);
 
+/* bridge_command_state_get() (bridge/include/bridge.h), of a command or a scheduled target. */
+enum bridge_command_state exchange_command_state_get(uint8_t zone);
+
 /* --- The scheduled target, with no server (bridge/coordinator/schedule.h) ----------
  * The part of a zone's state under a manual change: 61e0 and 6200. */
 struct exchange_program {
