@@ -1,0 +1,16 @@
+#!/bin/busybox sh
+# The first program of the virtual machine: the whole disk of the host, read only, with a layer in
+# memory over it, and the folder of the run on /out.
+B=/bin/busybox
+$B mount -t proc p /proc; $B mount -t sysfs s /sys; $B mount -t devtmpfs d /dev
+for m in netfs 9pnet 9pnet_virtio 9p overlay; do $B insmod /m/$m.ko; done
+$B mount -t 9p -o trans=virtio,version=9p2000.L,msize=512000,cache=loose,ro host /lower
+$B mount -t tmpfs t /up; $B mkdir /up/u /up/w
+$B mount -t overlay -o lowerdir=/lower,upperdir=/up/u,workdir=/up/w o /new
+$B mkdir -p /new/proc /new/sys /new/dev /new/out
+$B mount -t proc p /new/proc; $B mount -t sysfs s /new/sys; $B mount -t devtmpfs d /new/dev
+$B mkdir -p /new/dev/shm; $B mount -t tmpfs t /new/dev/shm
+$B mount -t 9p -o trans=virtio,version=9p2000.L,msize=512000 out /new/out
+$B ip link set lo up
+$B chroot /new /bin/bash /out/start.sh > /new/out/log.txt 2>&1
+$B sync; $B umount /new/out; $B poweroff -f

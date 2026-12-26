@@ -512,6 +512,8 @@ The numbers are those with groups built, with five apps, 16 rooms and full weeks
 
 ### How it was tested
 
+How to start the runs with real apps, and how long each takes, is in [`tests/host/matter/README.md`](../tests/host/matter/README.md).
+
 - **Against real controllers,** in a virtual machine with IPv6: Home Assistant's Matter server 1.6.2, with its option for test certificates, and the official SDK's Python controller 2025.7.0. Both pair and read, and the official one also connects again and removes the bridge.
 - **Messages to a group,** `tests/host/test_matter_group.c`: 27 tests, with keys and results from the official SDK's own tests, 16 rooms and the hot water by one message, each byte of a message changed, old messages, two apps, and power cuts. The official controller set up a group in the virtual machine and set two rooms and the hot water by real multicast, and the bridge sent nothing back but its usual reports **[V host]**.
 - **Events,** `tests/host/test_matter_event.c`: each kind with all that it says, each way a boost ends, an end that got lost, rules that no other app hears of, reads from a number on, long reports, paths that are refused, a flash that fails or is slow, and restarts at any moment, after which no number came twice.
