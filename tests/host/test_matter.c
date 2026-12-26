@@ -2165,6 +2165,21 @@ static void water_by_schedule(uint16_t water) {
     CHECK(water_shows(water, true, false, WATER_PLAN));
 }
 
+/* The end of a boost of 20 s gets lost, and its device then says that it is still on. */
+static void water_loses_end(uint16_t water) {
+    CHECK(home_do("water gets nothing"));
+    water_waits(22 + 232);
+    CHECK(home_do("water says"));
+    (void)hear(1000);
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    CHECK(home_do("water gets all"));
+    unsigned n = home_sent;
+    water_waits(290);
+    CHECK(home_sent == n && bridge_hot_water_get()->on);
+    water_waits(20);
+    CHECK(!bridge_hot_water_get()->on);
+}
+
 /* A boost goes over the mode that there was, and back to it. */
 static void water_boost_goes_back(uint16_t water) {
     /* Off by hand, against a schedule that has it on: off again, and not on by the schedule. */
@@ -2179,9 +2194,7 @@ static void water_boost_goes_back(uint16_t water) {
     CHECK(water_shows(water, false, false, WATER_OFF));
     /* That got lost too: its device is told again that it is off, and not to follow. */
     CHECK_EQ(boost(water, 20), 0);
-    water_waits(252);
-    CHECK(home_do("water on"));
-    water_waits(2);
+    water_loses_end(water);
     CHECK(water_shows(water, false, false, WATER_OFF));
     /* The mode that it shows can be picked, which ends the boost. */
     CHECK_EQ(boost(water, 60), 0);
@@ -2224,10 +2237,66 @@ static void water_boost_ends(uint16_t water) {
     CHECK_EQ(boost(water, 20), 0);
     water_waits(22);
     CHECK(water_shows(water, false, false, WATER_OFF));
-    water_waits(230);
-    CHECK(home_do("water on"));
+    CHECK(mt_boost == 0u);
+    CHECK_EQ(boost(water, 20), 0);
+    water_loses_end(water);
     water_waits(2);
-    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK(water_shows(water, false, false, WATER_OFF) && mt_boost == 0u);
+    /* Its device is never heard: again after 5, 10, 20, 40 and 80 minutes, and no more. */
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(22);
+    for (unsigned i = 0; i < 5u; i++) {
+        unsigned n    = home_sent;
+        uint32_t from = now, want = 1000u * (230u + (300u << i));
+        while (home_sent == n && now - from < 2u * want) {
+            water_waits(1);
+        }
+        CHECK(now - from + 10000u > want && now - from < want + 10000u);
+    }
+    unsigned last = home_sent;
+    water_waits(9000);
+    CHECK(home_sent == last && mt_boost == 0u);
+    /* Lost twice, and then its device says that it is still on: no longer pause than after once. */
+    CHECK(home_do("water gets all") && home_do("water off"));
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(22 + 232 + 302 + 232);
+    CHECK(home_do("water says") && home_do("water gets all"));
+    water_waits(280);
+    CHECK(bridge_hot_water_get()->on);
+    water_waits(40);
+    CHECK(water_shows(water, false, false, WATER_OFF) && mt_boost == 0u);
+    /* While its end is sent or waits to be sent again, "on" at the device is what it was before,
+     * and the end goes on. Off there is newer, and so is what an app picks. */
+    for (unsigned i = 0; i < 4u; i++) {
+        CHECK(home_do("water gets all") && home_do("water off"));
+        CHECK_EQ(boost(water, 20), 0);
+        CHECK(home_do("water gets nothing"));
+        water_waits(i % 2u == 0u ? 100 : 400);
+        CHECK(mt_boost != 0u);
+        unsigned n = home_sent;
+        if (i < 2u) {
+            CHECK(home_do("water on") && home_do("water off"));
+            water_waits(1000);
+            CHECK(home_sent == n && water_shows(water, false, false, WATER_OFF));
+        } else {
+            CHECK(home_do("water gets all"));
+            CHECK_EQ(mode(water, WATER_MANUAL), 0);
+            water_waits(1000);
+            CHECK(home_sent == n + 1u && water_shows(water, true, false, WATER_MANUAL));
+        }
+        CHECK(mt_boost == 0u);
+    }
+    /* A schedule that is made meanwhile has the last word over "off". */
+    CHECK(home_do("water gets all") && home_do("water off"));
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(300);
+    CHECK(home_do("water plan 5500"));
+    water_waits(1000);
+    CHECK(water_shows(water, true, false, WATER_PLAN) && mt_boost == 0u);
+    CHECK(home_do("water plan 0") && home_do("water gets all"));
     /* That is no boost any more: someone at home has it on, soon or much later. */
     CHECK(home_do("water on"));
     water_waits(700);

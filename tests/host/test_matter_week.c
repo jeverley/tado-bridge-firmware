@@ -1371,13 +1371,47 @@ static void water_lost_end(void) {
         CHECK(home_do("water plan off"));
         settle();
         CHECK_EQ(boost(W, 20), 0);
-        water_waits(222);
+        CHECK(home_do("water gets nothing"));
+        water_waits(253);
         CHECK(connect(true));
         CHECK(way != 1u || mode(W, WATER_PLAN) == 0u);
         CHECK(way != 2u || activate(W, W) == 0u);
-        CHECK(home_do("water on"));
+        CHECK(home_do("water gets all") && home_do("water says"));
+        CHECK(bridge_hot_water_get()->on);
+        water_waits(310);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && mt_boost == 0u);
+    }
+}
+
+/* The end got lost, and the next block begins before its device is heard again. The framework then
+ * sends the block at once, with the "on" by hand still in it. */
+static void water_lost_end_and_block(void) {
+    for (unsigned i = 0; i < 6u; i++) {
+        uint8_t  day;
+        uint16_t minute;
+        water_too();
+        CHECK(home_time_get(&day, &minute));
+        unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
+        struct plan p = {2, {{0x7F, last, 5500}, {0x7F, next, OFF}}};
+        CHECK_EQ(set_week(W, 0, &p), 0);
+        CHECK_EQ(schedule_until_changed_set(0, i % 2u != 0u), SCHEDULE_OK);
+        CHECK_EQ(mode(W, WATER_PLAN), 0);
         water_waits(5);
-        CHECK(!bridge_hot_water_get()->on && water_follows());
+        CHECK_EQ(boost(W, 20), 0);
+        CHECK(home_do("water gets nothing"));
+        water_waits(i / 2u != 1u ? 850 : 4200);
+        CHECK(mt_boost != 0u);
+        if (i >= 4u) { /* and that block gets lost too */
+            CHECK(home_do("water says"));
+            water_waits(100);
+            CHECK(bridge_hot_water_get()->on && mt_boost != 0u);
+            water_waits(140);
+        }
+        CHECK(home_do("water gets all") && home_do("water says"));
+        water_waits(5); /* after a long time its next turn is due, and it goes at once */
+        CHECK_EQ(bridge_hot_water_get()->on, i / 2u != 1u);
+        water_waits(310);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && mt_boost == 0u);
     }
 }
 
@@ -1523,6 +1557,7 @@ static const struct {
     T(water_random_weeks),
     T(water_next_block),
     T(water_lost_end),
+    T(water_lost_end_and_block),
     T(water_was_opentherm),
     T(water_and_the_page),
     T(water_and_a_room_that_goes),

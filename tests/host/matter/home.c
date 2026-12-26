@@ -102,9 +102,17 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *value, size_t n, ui
     return true;
 }
 
+/* What became of the last command to the hot water, as bridge_command_state_get() has it, and what
+ * its device is on, which a command that got lost does not change. */
+static enum bridge_command_state sent_is;
+static bool                      loses, tank_on, tank_manual;
+static bool                      unsure; /* one was given up, and its device not heard since */
+static uint32_t                  sent_ms;
+#define GIVEN_UP_MS 230000u
+
 bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
     *p         = held[zone];
-    p->settled = true;
+    p->settled = zone != 0u || (sent_is != BRIDGE_COMMAND_SENDING && !unsure);
     return (zone == 0u ? bridge_hot_water_get() != NULL : bridge_zone_get(zone) != NULL)
            && !home_unknown;
 }
@@ -128,8 +136,38 @@ static bool program_set(uint8_t zone, bool on, int16_t c100, bool resume) {
     }
     return true;
 }
+static void water_sent(void) {
+    sent_is = loses ? BRIDGE_COMMAND_SENDING : BRIDGE_COMMAND_ARRIVED;
+    sent_ms = now_ms;
+    if (!loses) {
+        tank_on     = bridge_hot_water_get()->on;
+        tank_manual = held[0].manual;
+        unsure      = false;
+    }
+}
+enum bridge_command_state bridge_command_state_get(uint8_t zone) {
+    return zone == 0u ? sent_is : BRIDGE_COMMAND_NOT_KNOWN;
+}
+/* It says what it is on, as it was before a command that it never got. */
+static void water_says(void) {
+    if (sent_is == BRIDGE_COMMAND_GIVEN_UP) {
+        if (tank_on == bridge_hot_water_get()->on && tank_manual == held[0].manual) {
+            sent_is = BRIDGE_COMMAND_ARRIVED;
+        }
+        held[0].manual = tank_manual;
+        unsure         = false;
+        (void)zone_hot_water_set(tank_on);
+    }
+}
+
 bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
-    return !home_refuse && program_set(zone, on, c100, resume);
+    if (home_refuse || !program_set(zone, on, c100, resume)) {
+        return false;
+    }
+    if (zone == 0u) {
+        water_sent();
+    }
+    return true;
 }
 
 bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
@@ -142,6 +180,9 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     if (what != BRIDGE_COMMAND_RESUME) {
         held[zone].manual = true;
         held[zone].changes++;
+        if (zone == 0u) {
+            water_sent();
+        }
     }
     return true;
 }
@@ -205,6 +246,10 @@ bool home_time_get(uint8_t *day, uint16_t *minute) {
 void home_run(uint32_t now) {
     uint32_t utc = NOON + now / 1000u;
     now_ms       = now;
+    if (sent_is == BRIDGE_COMMAND_SENDING && now - sent_ms >= GIVEN_UP_MS) {
+        sent_is = BRIDGE_COMMAND_GIVEN_UP;
+        unsure  = true;
+    }
     schedule_poll(now, &utc);
     if (schedule_store_is_due() && waited++ >= home_flash_slow) {
         waited = 0;
@@ -283,6 +328,8 @@ void home_reset(void) {
     seconds     = 0;
     home_refuse = home_unknown = false;
     home_sent                  = 0;
+    sent_is                    = BRIDGE_COMMAND_NOT_KNOWN;
+    loses = tank_on = tank_manual = unsure = false;
     memset(held, 0, sizeof held);
     memset(flash, 0xFF, sizeof flash);
     home_flash_broken = false;
@@ -359,14 +406,31 @@ static bool do_line(const char *line) {
             wired = (uint16_t)strtol(line, NULL, 10);
             return true;
         }
+        if (is(&line, "gets")) {
+            loses = strcmp(line, "nothing") == 0;
+            return true;
+        }
+        if (strcmp(line, "says") == 0) {
+            water_says();
+            return true;
+        }
         if (is(&line, "seems")) {
             return zone_hot_water_set(strcmp(line, "on") == 0);
         }
         if (is(&line, "plan")) {
             return plan(0, strcmp(line, "off") == 0 ? OFF : (int16_t)strtol(line, NULL, 10));
         }
+        if (tank_manual && on == tank_on
+            && (sent_is == BRIDGE_COMMAND_SENDING || sent_is == BRIDGE_COMMAND_GIVEN_UP)) {
+            water_says(); /* the framework takes that for what it was on before the command */
+            return true;
+        }
         held[0].manual = true;
         held[0].changes++;
+        unsure      = false;
+        sent_is     = BRIDGE_COMMAND_NOT_KNOWN;
+        tank_on     = on;
+        tank_manual = true;
         return (on || strcmp(line, "off") == 0) && zone_hot_water_set(on);
     }
     if (is(&line, "clock")) { /* without a time zone no schedule can be set */

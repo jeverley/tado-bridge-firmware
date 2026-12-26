@@ -7,17 +7,17 @@
  * before the water goes on, as a power cut would otherwise leave it on. After a restart nothing
  * is left of its time, which ends it.
  *
- * That the last command was sent does not mean that the device got it. The framework tries for
- * nearly four minutes, and then asks the device. So the boost is watched for a while after its
- * end: water that is on again by hand after that time never heard of it, and is told again. On
- * again before, it is someone at home. */
+ * That its end was sent does not mean that the device got it. If the framework gave it up, it is
+ * sent again a few times, with a longer pause each time as nobody knows what the water is on. If
+ * the device says that it is still on, the pause stays short. */
 uint8_t         mt_boost;
 static uint32_t boost_left;    /* seconds */
-static uint16_t boost_over;    /* seconds since its end was sent, and 1 at once; 0: it goes on */
+static uint16_t boost_over;    /* 1 once its end was sent, and seconds since that was given up */
+static uint8_t  boost_again;   /* so often its end was sent again */
 static uint32_t boost_tick_at; /* the next second */
 static bool     seen;          /* the hot water, since the start */
-#define LOST_S  200u
-#define WATCH_S 600u
+#define AGAIN_S   300u
+#define AGAIN_MAX 5u
 
 static bool is_boosted(void) {
     return mt_boost != 0u && boost_over == 0u;
@@ -92,6 +92,7 @@ static void boost_is(uint8_t is) {
         mt_keep_table();
     }
     boost_over    = 0;
+    boost_again   = 0;
     boost_tick_at = mt_now + 1000u;
     mt_touch(MT_WATER_AT, MT_C_ON);
 }
@@ -140,6 +141,27 @@ static enum mt_status boost_end(void) {
     return MT_S_OK;
 }
 
+/* Its end was sent: until the device has it, or something newer than that end. Nobody but Matter
+ * turns the hot water on through the bridge, which forgets the boost. So "on" by hand that has
+ * arrived is a block of the schedule, which goes out with the manual change that the device still
+ * has: the end was lost. */
+static void boost_end_second(void) {
+    enum bridge_command_state s  = bridge_command_state_get(0);
+    bool                      on = is_held_on();
+    bool     lost  = s == BRIDGE_COMMAND_GIVEN_UP || (s == BRIDGE_COMMAND_ARRIVED && on);
+    uint32_t pause = on ? AGAIN_S : AGAIN_S << boost_again;
+    if (s == BRIDGE_COMMAND_SENDING) {
+        boost_over = 1;
+    } else if (!lost || boost_again == AGAIN_MAX
+               || ((mt_boost & MT_BOOST_OFF) != 0u && follows())) {
+        boost_forget();
+    } else if (boost_over <= pause) {
+        boost_over++;
+    } else if (boost_end() == MT_S_OK) {
+        boost_again++;
+    }
+}
+
 static void boost_second(void) {
     bool manual;
     if (!is_manual(&manual)) {
@@ -151,14 +173,8 @@ static void boost_second(void) {
         } else if (boost_left == 0u || --boost_left == 0u) {
             (void)boost_end(); /* if it cannot be sent, again in a second */
         }
-    } else if (is_held_on()) {
-        if (boost_over < LOST_S) {
-            boost_forget();
-        } else {
-            (void)boost_end();
-        }
-    } else if (++boost_over > WATCH_S) {
-        boost_forget();
+    } else {
+        boost_end_second();
     }
 }
 

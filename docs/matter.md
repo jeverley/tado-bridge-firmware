@@ -6,7 +6,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 
 ## In short
 
-- **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 102 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
+- **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 100 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
 - **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its rooms and devices as they come, change and go, and set them, at the speed of the bridge's processor.
 - **Rooms fit Matter well.** Hot water fits as a water heater whose water temperature nobody knows.
 - **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the Schedules tab on the config page stays, for homes without Home Assistant.
@@ -116,7 +116,9 @@ Three cases need care, as apps often send what is already so:
 - **On by hand before a boost, it goes to its schedule afterwards** and not back to on. Home Assistant turns it on before each boost, and would otherwise never get it back to the schedule.
 - **A boost ends early** when the schedule has its next change, or when somebody turns the hot water off at its device or sets it back to its schedule on the config page. "On" at its device looks the same as the boost, which goes on. If the hot water is set to hold a manual change until it is changed, the schedule does not end the boost.
 - **A boost does not go on after a restart.** The bridge writes to the flash that there is one before it turns the hot water on, and a restart ends it once the hot water's device has spoken. Otherwise a power cut could leave the hot water on.
-- **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes. If the hot water then turns out to be on by hand, within ten minutes of the end, the bridge ends the boost again. Somebody who turns it on at its device or on the config page just then has to do so twice. If the device cannot be reached for more than about six minutes, or refuses the command, the bridge can miss that the end got lost. The hot water then stays on until its schedule's next change, and without a schedule until somebody turns it off. To close this, the framework would need to tell whether its last command has arrived.
+- **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes and says what became of it (`bridge_command_state_get()`). If it gave up, the bridge sends the end again after 5, 10, 20, 40 and 80 minutes, about three hours in all if the device is not heard. Once the device says that it is still on, the pause is 5 minutes, and the tries are used up sooner. It stops when the device has it, when somebody changes the hot water, or when it follows its schedule again. After the last try the hot water can still be on, until its schedule's next change, and without a schedule until somebody turns it off.
+- **An "off" that is sent again can win over the schedule.** If the hot water was off by hand before the boost, and a block that has it on begins while the end is still lost, the hot water can stay off until the block after it. The bridge cannot see that such a block has begun. This errs towards off.
+- **Somebody who turns the hot water on just after a boost** keeps it on. Only if the end got lost can the bridge not tell that from the boost, and sends the end again.
 - **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
 - **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
 
@@ -408,9 +410,11 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | Messages to groups, and one longer message kept | -5,692 | -1,084 | 0 |
 | Hot water as a water heater | -1,584 | -24 | 0 |
 | The hot water's week | -792 | +4 | 0 |
-| **Free in the image now** | **104,100** | **8,524** | **12,258** |
+| The framework again: what became of a command | -832 | 0 | 0 |
+| The end of a boost is sent again | -128 | 0 | 0 |
+| **Free in the image now** | **103,140** | **8,524** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **104,100** | **8,524** | **7,778** |
+| **Left with full features** | **103,140** | **8,524** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.

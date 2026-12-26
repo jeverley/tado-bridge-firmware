@@ -318,7 +318,8 @@ static void still_well(bool trusted) {
 }
 
 static unsigned group_from, group_to; /* those of the corpus that are about groups */
-static void     begin_all(void) {
+#define WEEK_MS (7u * 24u * 3600u * 1000u)
+static void begin_all(void) {
     test_known();
     remember();
     home_reset();
@@ -345,6 +346,8 @@ static void     begin_all(void) {
     news.n = 0;
     test_rules_written();
     test_window();
+    now += WEEK_MS - now % WEEK_MS; /* the next ones start on a Wednesday at noon, as home.h */
+    settle();
     what_there_is();
     active();
     full_day_and_week();

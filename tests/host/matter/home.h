@@ -28,6 +28,8 @@ void home_reset(void);
  *   water on       also off, as if at its device, and none for a home without hot water
  *   water seems off  as the framework has it, and on; after a start it is off until its device
  *                    has spoken
+ *   water gets nothing  no command arrives, until: water gets all
+ *   water says     its device says what it is on, unasked by anyone
  *   water plan 5500  its schedule's target all week, off for off, 0 for no schedule
  *   water wired 71   by OpenTherm, 1 by a relay
  *   tank N         the receiver that switches the hot water
