@@ -103,7 +103,8 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *value, size_t n, ui
 }
 
 bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
-    *p = held[zone];
+    *p         = held[zone];
+    p->settled = true;
     return (zone == 0u ? bridge_hot_water_get() != NULL : bridge_zone_get(zone) != NULL)
            && !home_unknown;
 }
@@ -177,6 +178,18 @@ unsigned bridge_schedule_count_get(void) {
 bool bridge_schedule_changes_take(uint8_t zone) {
     return schedule_changes_take(zone);
 }
+/* How the hot water's device is wired: 71 is OpenTherm, 1 a relay. */
+static uint16_t wired = 1;
+enum bridge_rc  bridge_hot_water_device_get(uint8_t *dev) {
+    *dev = tank != 0xFFu ? tank : 40u;
+    return BRIDGE_OK;
+}
+enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id) {
+    (void)dev;
+    *id = wired;
+    return BRIDGE_OK;
+}
+
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
     const struct exchange_program *p = &held[zone];
     *s                               = (struct bridge_schedule_now){
@@ -185,6 +198,10 @@ enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now 
 }
 
 #define NOON 1767787200u /* a Wednesday, 7 January 2026 */
+bool home_time_get(uint8_t *day, uint16_t *minute) {
+    return schedule_local_get(NOON + now_ms / 1000u, day, minute);
+}
+
 void home_run(uint32_t now) {
     uint32_t utc = NOON + now / 1000u;
     now_ms       = now;
@@ -261,6 +278,7 @@ void home_reset(void) {
     memset(present, 0, sizeof present);
     memset(serials, 0, sizeof serials);
     strcpy(water_name, "Hot water");
+    wired       = 1;
     tank        = 0xFF;
     seconds     = 0;
     home_refuse = home_unknown = false;
@@ -337,6 +355,10 @@ static bool do_line(const char *line) {
             return true;
         }
         zone_hot_water_add();
+        if (is(&line, "wired")) {
+            wired = (uint16_t)strtol(line, NULL, 10);
+            return true;
+        }
         if (is(&line, "seems")) {
             return zone_hot_water_set(strcmp(line, "on") == 0);
         }

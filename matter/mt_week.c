@@ -1,7 +1,7 @@
-/* A room's week as an app sees it, and how it writes one. The framework has a day
- * program for each day, from midnight on (bridge.h). Matter has a list of changes, each
- * with its days. An app writes in three steps (an "atomic write"): it begins, sends the
- * week, and commits. Whether a week is right for the room is for the framework to say. */
+/* A week as an app sees it, a room's or the hot water's, and how it writes one. The framework has a
+ * day program for each day, from midnight on (bridge.h). Matter has a list of changes, each with
+ * its days. An app writes in three steps (an "atomic write"): it begins, sends the week, and
+ * commits. Whether a week is right for the room is for the framework to say. */
 #include "mt_home.h"
 
 #include <string.h>
@@ -59,17 +59,31 @@ static enum mt_status not_yet(uint32_t most, enum mt_status late) {
     return wait.on ? MT_S_AGAIN : late;
 }
 
-/* The rooms whose week could not be read. A report that leaves it out counts as told, so the
- * apps are told again a while later. Once one took too long, the others do not wait either
- * until then: Matter does nothing else during a wait. */
+/* What the two kinds of spot differ in. The hot water is the framework's zone 0, so a room that is
+ * gone must never be asked for its number. */
+static bool is_there(unsigned spot) {
+    return spot == MT_WATER_AT ? bridge_hot_water_get() != NULL : mt_room_is_there(spot);
+}
+static uint8_t zone_at(unsigned spot) {
+    return spot == MT_WATER_AT ? 0u : mt_room_at(spot)->zone;
+}
+static bool follows(unsigned spot) {
+    return spot == MT_WATER_AT ? mt_water_follows() : mt_room_at(spot)->follows;
+}
+
+/* The rooms whose week could not be read, and after them the hot water. A report that leaves it out
+ * counts as told, so the apps are told again a while later. Once one took too long, the others do
+ * not wait either until then: Matter does nothing else during a wait. */
 #define UNREAD_MS 30000u
 static struct {
     uint32_t rooms, due;
     bool     slow;
 } unread;
+#define UNREAD_WATER MT_ROOMS
 static void read_later(unsigned spot) {
+    unsigned i = spot == MT_WATER_AT ? UNREAD_WATER : spot - MT_ROOMS_AT;
     unread.due = unread.rooms == 0u ? mt_now + UNREAD_MS : unread.due;
-    unread.rooms |= 1u << (spot - MT_ROOMS_AT);
+    unread.rooms |= 1u << i;
 }
 
 /* --- The framework's week --------------------------------------------------- */
@@ -182,9 +196,9 @@ static bool is_mine(const struct mt_session *s, uint16_t endpoint) {
     return edit.endpoint == endpoint && s->app == edit.app && s->peer == edit.peer;
 }
 
-bool mt_week_is_there(const struct bridge_zone *z) {
+bool mt_week_is_there(uint8_t zone) {
     bool until_changed;
-    return bridge_schedule_until_changed_get(z->zone, &until_changed) != BRIDGE_NO_SCHEDULE;
+    return bridge_schedule_until_changed_get(zone, &until_changed) != BRIDGE_NO_SCHEDULE;
 }
 
 /* The list is one value, so that an app never sees it without what is in it. */
@@ -195,9 +209,9 @@ static enum mt_status week_read(const struct mt_ask *a, int tag) {
     if (is_mine(a->session, endpoint) && edit.written) { /* the one who writes sees that */
         week = edit.week;
         n    = edit.has && edit.wrong == MT_S_OK ? edit.size : 0u;
-    } else if (mt_room_is_there(a->spot)) {
+    } else if (is_there(a->spot)) {
         /* The report may have waited for the flash, and the room gone in the meantime. */
-        enum bridge_rc rc = bridge_schedule_get(mt_room_at(a->spot)->zone, work.week, &n);
+        enum bridge_rc rc = bridge_schedule_get(zone_at(a->spot), work.week, &n);
         enum mt_status s  = rc != BRIDGE_BUSY ? MT_S_FAILURE
                             : unread.slow     ? MT_S_BUSY
                                               : not_yet(READ_MS, MT_S_BUSY);
@@ -245,7 +259,7 @@ enum mt_status mt_week(const struct mt_ask *a, uint16_t id, int tag, unsigned i)
             break;
         case 0x4F:
             handle_of(mt_endpoint_at(a->spot), handle);
-            if (mt_room_at(a->spot)->follows) {
+            if (follows(a->spot)) {
                 mt_put_bytes(w, tag, handle, HANDLE_N);
             } else {
                 mt_put_null(w, tag);
@@ -259,11 +273,15 @@ enum mt_status mt_week(const struct mt_ask *a, uint16_t id, int tag, unsigned i)
 
 /* --- What an app writes ----------------------------------------------------- */
 /* One change, sorted into each of its days. */
-static enum mt_status change_read(const struct mt_reader *v) {
+static enum mt_status change_read(unsigned spot, const struct mt_reader *v) {
     struct mt_reader r;
+    int16_t          least = BRIDGE_TARGET_C100_MIN, most = BRIDGE_TARGET_C100_MAX;
     unsigned         days = 0, minute = DAY_MIN, mode = HEAT, c100 = 0;
     if (v->type != MT_STRUCT || !mt_enter(v, &r)) {
         return MT_S_CONSTRAINT;
+    }
+    if (spot == MT_WATER_AT) {
+        mt_water_limits(&least, &most);
     }
     while (mt_next(&r)) {
         if (r.type == MT_NULL) {
@@ -275,8 +293,8 @@ static enum mt_status change_read(const struct mt_reader *v) {
             minute = (unsigned)r.value;
         } else if (r.tag == 3 && mt_is_uint(&r, HEAT) && (r.value == OFF || r.value == HEAT)) {
             mode = (unsigned)r.value;
-        } else if (r.tag == 5 && r.type == MT_INT && (int64_t)r.value >= BRIDGE_TARGET_C100_MIN
-                   && (int64_t)r.value <= BRIDGE_TARGET_C100_MAX) {
+        } else if (r.tag == 5 && r.type == MT_INT && (int64_t)r.value >= least
+                   && (int64_t)r.value <= most) {
             c100 = (unsigned)r.value;
         } else if (r.tag >= 0 && r.tag <= 5) {
             return MT_S_CONSTRAINT; /* a preset or a cooling target among them */
@@ -368,14 +386,14 @@ static enum mt_status schedule_read(const struct mt_ask *a, const struct mt_read
             named      = r.type == MT_NULL || mt_is_bytes(&r, 1, 16);
             edit.fresh = r.type == MT_NULL;
             if (named && !edit.fresh
-                && !(is_handle_of(edit.endpoint, &r) && mt_week_is_there(mt_room_at(a->spot)))) {
+                && !(is_handle_of(edit.endpoint, &r) && mt_week_is_there(zone_at(a->spot)))) {
                 s = MT_S_NOT_FOUND;
             }
         } else if (r.tag == 1) {
             heats = r.type == MT_UINT && r.value == HEAT;
         } else if (r.tag == 4 && r.type == MT_ARRAY && mt_enter(&r, &in)) {
             while (s == MT_S_OK && mt_next(&in)) {
-                s      = change_read(&in);
+                s      = change_read(a->spot, &in);
                 listed = true;
             }
             r.bad |= in.bad;
@@ -443,28 +461,32 @@ static enum mt_status status_of(enum bridge_rc rc) {
 }
 
 /* Takes several passes: the app has its answer once the framework says what it kept. */
-static enum mt_status commit(const struct bridge_zone *z) {
+static enum mt_status commit(unsigned spot) {
     enum bridge_rc rc;
     size_t         n;
+    if (!is_there(spot)) {
+        return MT_S_NOT_FOUND;
+    }
+    uint8_t zone = zone_at(spot);
     if (edit.step == OPEN) {
-        bool there = mt_week_is_there(z);
+        bool there = mt_week_is_there(zone);
         if (edit.wrong != MT_S_OK || !edit.written || (!edit.has && !there)) {
             return edit.wrong; /* or there is nothing to do */
         }
-        if ((!edit.has || edit.fresh) && there && z->follows) {
+        if ((!edit.has || edit.fresh) && there && follows(spot)) {
             return MT_S_WRONG_STATE; /* the active one would be removed */
         }
         if (!mt_keep_weeks_have_turn()) {
             return MT_S_BUSY;
         }
         if (!edit.has) {
-            return status_of(bridge_schedule_clear(z->zone));
+            return status_of(bridge_schedule_clear(zone));
         }
         edit.step = SET;
         wait.on   = false;
     }
     if (edit.step == SET) {
-        rc = bridge_schedule_set(z->zone, edit.week, edit.size);
+        rc = bridge_schedule_set(zone, edit.week, edit.size);
         if (rc != BRIDGE_OK) {
             return rc == BRIDGE_BUSY ? not_yet(WRITE_MS, MT_S_BUSY) : status_of(rc);
         }
@@ -472,7 +494,7 @@ static enum mt_status commit(const struct bridge_zone *z) {
         wait.on   = false;
         return MT_S_AGAIN;
     }
-    rc = bridge_schedule_get(z->zone, work.week, &n);
+    rc = bridge_schedule_get(zone, work.week, &n);
     if (rc == BRIDGE_BUSY) {
         return not_yet(WRITE_MS, MT_S_TIMEOUT);
     }
@@ -484,9 +506,25 @@ static enum mt_status commit(const struct bridge_zone *z) {
 #define SCHEDULES 0x51u
 enum { BEGIN, COMMIT, ROLLBACK };
 
+/* The place of an attribute among those of this thermostat; 32 or more: it has none. */
+static unsigned place_of(unsigned spot, uint16_t attribute) {
+    unsigned                 n;
+    const struct mt_cluster *c = mt_clusters_at(spot, &n);
+    while (n > 0u && c->id != 0x0201u) {
+        c++;
+        n--;
+    }
+    for (unsigned i = 0; n > 0u && i < c->n_attributes; i++) {
+        if (MT_ID(c->attributes[i]) == attribute) {
+            return i;
+        }
+    }
+    return 32u;
+}
+
 /* What the app wants to write at once. Only the schedules can be: MT_S_OK if it is those
  * alone. Each other one is told apart in the answer. */
-static enum mt_status list_check(const struct mt_reader *list) {
+static enum mt_status list_check(unsigned spot, const struct mt_reader *list) {
     struct mt_reader r;
     uint32_t         seen  = 0;
     bool             other = false;
@@ -494,7 +532,7 @@ static enum mt_status list_check(const struct mt_reader *list) {
         return MT_S_INVALID_COMMAND;
     }
     while (mt_next(&r)) {
-        unsigned i = mt_is_uint(&r, 0xFF) ? mt_thermostat_place((uint16_t)r.value) : 32u;
+        unsigned i = mt_is_uint(&r, 0xFF) ? place_of(spot, (uint16_t)r.value) : 32u;
         if (i >= 32u || (seen >> i & 1u) != 0u) {
             return MT_S_INVALID_COMMAND; /* there is none, or it is there twice */
         }
@@ -537,7 +575,7 @@ static enum mt_status atomic(struct mt_command *c) {
         || !mt_field(c, 1, &list)) {
         return MT_S_INVALID_COMMAND;
     }
-    enum mt_status st    = list_check(&list);
+    enum mt_status st    = list_check(c->ask.spot, &list);
     bool           mine  = is_mine(s, endpoint);
     enum mt_status right = mt_may(s, endpoint, 0x0201, MT_MANAGE) ? MT_S_OK : MT_S_DENIED;
     if (st == MT_S_INVALID_COMMAND) {
@@ -564,9 +602,7 @@ static enum mt_status atomic(struct mt_command *c) {
     if (!mine || st != MT_S_OK) {
         return MT_S_WRONG_STATE;
     }
-    st = what.value == ROLLBACK ? MT_S_OK
-         : right != MT_S_OK     ? right
-                                : commit(mt_room_at(c->ask.spot));
+    st = what.value == ROLLBACK ? MT_S_OK : right != MT_S_OK ? right : commit(c->ask.spot);
     if (st == MT_S_AGAIN) {
         return st;
     }
@@ -575,18 +611,22 @@ static enum mt_status atomic(struct mt_command *c) {
 }
 
 enum mt_status mt_week_do(struct mt_command *c, uint8_t command) {
-    const struct bridge_zone *z = mt_room_at(c->ask.spot);
-    struct mt_reader          r;
+    unsigned         spot = c->ask.spot;
+    struct mt_reader r;
     if (command == MT_ATOMIC) {
         return atomic(c);
     }
     /* Back to the schedule, as the preset does. */
     if (!mt_field(c, 0, &r) || !is_handle_of(mt_endpoint_at(c->ask.spot), &r)
-        || !mt_week_is_there(z)) {
+        || !mt_week_is_there(zone_at(spot))) {
         return MT_S_INVALID_COMMAND;
     }
-    return z->follows || bridge_command_send(z->zone, BRIDGE_COMMAND_RESUME, 0) ? MT_S_OK
-                                                                                : MT_S_FAILURE;
+    if (spot == MT_WATER_AT) {
+        return mt_water_resume();
+    }
+    return follows(spot) || bridge_command_send(zone_at(spot), BRIDGE_COMMAND_RESUME, 0)
+               ? MT_S_OK
+               : MT_S_FAILURE;
 }
 
 /* --- An edit that is not finished ------------------------------------------- */
@@ -608,6 +648,9 @@ void mt_week_poll(void) {
             if ((unread.rooms >> i & 1u) != 0u && mt_room_is_there(MT_ROOMS_AT + i)) {
                 mt_touch(MT_ROOMS_AT + i, MT_C_PLAN);
             }
+        }
+        if ((unread.rooms >> UNREAD_WATER & 1u) != 0u && is_there(MT_WATER_AT)) {
+            mt_touch(MT_WATER_AT, MT_C_PLAN);
         }
         unread.rooms = 0;
         unread.slow  = false;

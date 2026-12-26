@@ -1988,7 +1988,7 @@ static void test_quiet(void) {
 /* --- Hot water: a water heater --------------------------------------------------- */
 #define BOOST 0x94u
 #define MODES 0x9Eu
-enum { WATER_OFF, WATER_ON, WATER_PLAN };
+enum { WATER_OFF, WATER_MANUAL, WATER_PLAN };
 static unsigned turn(uint16_t endpoint, bool on) {
     return write_uint(endpoint, THERMOSTAT, MODE, on ? 4u : 0u);
 }
@@ -2048,11 +2048,11 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(home_sent, n);
     CHECK_EQ(turn(water, true), 0);
     CHECK(home_sent == n + 1u && hear(1000) > 0);
-    CHECK(water_is(water, true, false, WATER_ON));
+    CHECK(water_is(water, true, false, WATER_MANUAL));
     CHECK_EQ(mode(water, WATER_OFF), 0);
     CHECK(hear(1000) > 0 && water_is(water, false, false, WATER_OFF));
-    CHECK_EQ(mode(water, WATER_ON), 0);
-    CHECK(water_shows(water, true, false, WATER_ON));
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
     n = home_sent;
     CHECK_EQ(mode(water, WATER_PLAN), 3);
     CHECK_EQ(mode(water, 3), 1);
@@ -2067,6 +2067,14 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(is_now(water, THERMOSTAT, 3), 5500);
     CHECK_EQ(is_now(water, THERMOSTAT, 4), 5500);
     CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 5500);
+    CHECK(home_do("water wired 71")); /* OpenTherm: a schedule can have any, and an app sees that */
+    CHECK(hear(1000) > 0 && is_now(water, THERMOSTAT, 3) == 3000);
+    CHECK_EQ(is_now(water, THERMOSTAT, 4), 6500);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5500), 0);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), MT_S_FAILURE); /* no call for it */
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6501), MT_S_CONSTRAINT);
+    CHECK(home_do("water wired 1") && hear(1000) > 0);
+    CHECK_EQ(is_now(water, THERMOSTAT, 4), 5500);
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5500), 0);
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 2100), MT_S_CONSTRAINT);
     CHECK_EQ(write_uint(water, THERMOSTAT, TARGET, 5500), MT_S_WRONG_TYPE);
@@ -2079,23 +2087,23 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(home_sent, n);
     home_refuse = true;
     CHECK_EQ(turn(water, true), MT_S_FAILURE);
-    CHECK_EQ(mode(water, WATER_ON), 2);
+    CHECK_EQ(mode(water, WATER_MANUAL), 2);
     CHECK_EQ(boost(water, 60), MT_S_FAILURE);
     home_refuse = false;
     CHECK(water_shows(water, false, false, WATER_OFF));
     /* A boost goes back to what it was, also if it was asked for twice. */
     CHECK_EQ(boost(water, 10), 0);
     CHECK_EQ(boost(water, 60), 0);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_OFF));
     water_waits(57);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_OFF));
     water_waits(5);
     CHECK(water_shows(water, false, false, WATER_OFF));
     CHECK_EQ(turn(water, true), 0);
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    CHECK(home_sent == n && water_shows(water, true, false, WATER_ON));
+    CHECK(home_sent == n && water_shows(water, true, false, WATER_MANUAL));
 }
 
 static void water_by_schedule(uint16_t water) {
@@ -2105,9 +2113,9 @@ static void water_by_schedule(uint16_t water) {
     CHECK_EQ(turn(water, true), 0);
     CHECK_EQ(boost(water, 3600), 0);
     CHECK(hear_all() > 0);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_MANUAL));
     CHECK_EQ(turn(water, true), 0); /* no change, and the boost goes on */
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_MANUAL));
     water_waits(3602);
     CHECK(water_shows(water, false, false, WATER_PLAN));
     /* Another one in the meantime counts from then. */
@@ -2115,11 +2123,11 @@ static void water_by_schedule(uint16_t water) {
     water_waits(40);
     CHECK_EQ(boost(water, 60), 0);
     water_waits(40);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_PLAN));
     /* If its end cannot be sent, it is tried again. */
     home_refuse = true;
     water_waits(40);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_PLAN));
     home_refuse = false;
     water_waits(2);
     CHECK(water_shows(water, false, false, WATER_PLAN));
@@ -2131,8 +2139,8 @@ static void water_by_schedule(uint16_t water) {
     /* Off stays off, though Home Assistant then stops the boost too. */
     CHECK(home_do("water plan 6000") && hear_all() > 0);
     CHECK(water_shows(water, true, false, WATER_PLAN));
-    CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 6000);
-    CHECK_EQ(is_now(water, THERMOSTAT, 4), 6000);
+    CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 5500); /* a relay's, always */
+    CHECK_EQ(is_now(water, THERMOSTAT, 4), 5500);
     CHECK_EQ(boost(water, 60), 0);
     CHECK_EQ(turn(water, false), 0);
     CHECK_EQ(boost_stop(water), 0);
@@ -2157,6 +2165,57 @@ static void water_by_schedule(uint16_t water) {
     CHECK(water_shows(water, true, false, WATER_PLAN));
 }
 
+/* A boost goes over the mode that there was, and back to it. */
+static void water_boost_goes_back(uint16_t water) {
+    /* Off by hand, against a schedule that has it on: off again, and not on by the schedule. */
+    CHECK(home_do("water plan 5500"));
+    CHECK_EQ(mode(water, WATER_OFF), 0);
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(water_shows(water, true, true, WATER_OFF));
+    water_waits(22);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    /* That got lost too: its device is told again that it is off, and not to follow. */
+    CHECK_EQ(boost(water, 20), 0);
+    water_waits(252);
+    CHECK(home_do("water on"));
+    water_waits(2);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    /* The mode that it shows can be picked, which ends the boost. */
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK_EQ(mode(water, WATER_OFF), 0);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK_EQ(mode(water, WATER_PLAN), 0);
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK(water_shows(water, true, true, WATER_PLAN));
+    CHECK_EQ(mode(water, WATER_PLAN), 0);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    /* On by hand, as Home Assistant has it first: to the schedule. */
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(water_shows(water, true, true, WATER_MANUAL));
+    water_waits(22);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    /* The same, and the schedule is deleted meanwhile: it does not stay on. */
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(home_do("water plan 0"));
+    CHECK(water_shows(water, true, true, WATER_MANUAL));
+    water_waits(22);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    /* On by hand without a schedule, and one is made meanwhile. */
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+    CHECK_EQ(boost(water, 60), 0);
+    CHECK(water_shows(water, true, true, WATER_MANUAL));
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    now += 20u * 600000u; /* so many boosts have their turn again */
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
+}
+
 /* Hot water that a boost could leave on, or turn off when it should not. */
 static void water_boost_ends(uint16_t water) {
     /* The device never got the end. The framework tries for nearly four minutes, asks it, and
@@ -2172,26 +2231,26 @@ static void water_boost_ends(uint16_t water) {
     /* That is no boost any more: someone at home has it on, soon or much later. */
     CHECK(home_do("water on"));
     water_waits(700);
-    CHECK(water_shows(water, true, false, WATER_ON));
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
     CHECK(home_do("water off"));
     CHECK_EQ(boost(water, 20), 0);
     water_waits(700);
     CHECK(home_do("water on"));
     water_waits(20);
-    CHECK(water_shows(water, true, false, WATER_ON) && mt_boost == 0u);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && mt_boost == 0u);
     /* An app has it on or boosts it again after a boost. */
     CHECK(home_do("water off"));
     CHECK_EQ(boost(water, 20), 0);
     water_waits(222);
     CHECK_EQ(turn(water, true), 0);
     water_waits(20);
-    CHECK(water_shows(water, true, false, WATER_ON));
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
     CHECK(home_do("water off"));
     CHECK_EQ(boost(water, 20), 0);
     water_waits(222);
     CHECK_EQ(boost(water, 60), 0);
     water_waits(20);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_OFF));
     /* Its schedule is deleted meanwhile: off, whatever it had on before. */
     CHECK_EQ(boost_stop(water), 0);
     CHECK(home_do("water plan 5500"));
@@ -2215,7 +2274,7 @@ static void water_boost_ends(uint16_t water) {
     CHECK(home_do("water off"));
     CHECK_EQ(boost(water, 60), 0);
     water_waits(3);
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_OFF));
     /* The home has no hot water for a while, and it is on when it is back. */
     CHECK(home_do("water none"));
     settle();
@@ -2288,7 +2347,7 @@ static void water_boost_words(uint16_t water) {
         }
         mt_put_end(&w);
         CHECK_EQ(command_at(water, BOOST, 0, fields_of, w.n).status, want[k]);
-        CHECK(water_shows(water, true, want[k] == 0u, want[k] == 0u ? WATER_ON : WATER_PLAN));
+        CHECK(water_shows(water, true, want[k] == 0u, WATER_PLAN));
         CHECK_EQ(boost_stop(water), 0);
     }
     CHECK_EQ(command_at(water, BOOST, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
@@ -2308,12 +2367,13 @@ static void test_hot_water(void) {
     CHECK_EQ(boost(2, 60), MT_S_NO_CLUSTER);
     water_by_hand(water);
     water_by_schedule(water);
+    water_boost_goes_back(water);
     water_boost_ends(water);
     water_boost_words(water);
     CHECK(home_do("water plan 0") && home_do("water on"));
     struct mt_rule was       = mt_rules[0][0];
     mt_rules[0][0].privilege = MT_OPERATE;
-    CHECK_EQ(mode(water, WATER_ON), 0);
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
     CHECK_EQ(boost(water, 60), MT_S_DENIED); /* the standard asks more for these */
     CHECK_EQ(turn(water, false), MT_S_DENIED);
     mt_rules[0][0].privilege = MT_VIEW;
@@ -2697,7 +2757,7 @@ static void test_restart(void) {
     uint16_t water = named("Hot water");
     CHECK(home_do("water plan off") && boost(water, 3600) == 0u);
     settle();
-    CHECK(water_shows(water, true, true, WATER_ON));
+    CHECK(water_shows(water, true, true, WATER_PLAN));
     home_unknown = true;
     restart();
     CHECK(bridge_hot_water_get()->on);
@@ -2706,6 +2766,16 @@ static void test_restart(void) {
     settle();
     CHECK(!bridge_hot_water_get()->on && connect(true));
     CHECK(water_shows(water, false, false, WATER_PLAN));
+    /* It was off by hand, which the flash has too. */
+    CHECK(home_do("water plan 5500") && mode(water, WATER_OFF) == 0u && boost(water, 3600) == 0u);
+    settle();
+    home_unknown = true;
+    restart();
+    home_unknown = false;
+    now += 2000;
+    settle();
+    CHECK(connect(true) && water_shows(water, false, false, WATER_OFF));
+    CHECK(home_do("water plan off"));
     /* The water goes on only once the flash has it that there is a boost, and the one before
      * is no longer watched. */
     CHECK(subscribe(60) != 0u);

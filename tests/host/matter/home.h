@@ -29,6 +29,7 @@ void home_reset(void);
  *   water seems off  as the framework has it, and on; after a start it is off until its device
  *                    has spoken
  *   water plan 5500  its schedule's target all week, off for off, 0 for no schedule
+ *   water wired 71   by OpenTherm, 1 by a relay
  *   tank N         the receiver that switches the hot water
  *   clock none     no time zone is set; clock set   it is */
 bool home_do(const char *line);
@@ -41,7 +42,8 @@ extern unsigned home_sent;    /* commands so far */
  * when the clock of the test is 0. */
 void            home_run(uint32_t now_ms); /* in every pass, before Matter's */
 extern bool     home_flash_broken;         /* no read or write of a schedule is done */
-extern unsigned home_flash_slow;           /* so many passes go by before one is */
-extern unsigned home_flash_jobs;           /* so far */
+bool            home_time_get(uint8_t *day, uint16_t *minute); /* its clock */
+extern unsigned home_flash_slow; /* so many passes go by before one is */
+extern unsigned home_flash_jobs; /* so far */
 
 #endif

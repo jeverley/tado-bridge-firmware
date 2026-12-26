@@ -18,13 +18,11 @@ static inline const struct bridge_zone *mt_room_at(unsigned spot) {
 }
 /* A report that waited for the flash asks again whether the spot still has its room. */
 bool mt_room_is_there(unsigned spot);
-/* The place of a thermostat's attribute among those it has; 32 or more: it has none. */
-unsigned mt_thermostat_place(uint16_t attribute);
 
-/* mt_week.c: a room's schedule. */
+/* mt_week.c: the schedule of a room, or of the hot water, the framework's zone 0. */
 #define MT_ATOMIC    0xFEu /* the command that begins and ends the writing of one */
 #define MT_SCHEDULES 0x51u /* the attribute that has it */
-bool           mt_week_is_there(const struct bridge_zone *z);
+bool           mt_week_is_there(uint8_t zone);
 enum mt_status mt_week(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
 enum mt_status mt_week_write(const struct mt_ask *a, const struct mt_reader *v);
 enum mt_status mt_week_do(struct mt_command *c, uint8_t command);
@@ -33,6 +31,11 @@ void           mt_week_poll(void);
 #define MT_WATER_C100 5500
 void mt_water_poll(void);
 void mt_water_gone(void);
+/* Its mode is that of the schedule, also in a boost that goes back to it. */
+bool           mt_water_follows(void);
+enum mt_status mt_water_resume(void);
+/* The least and the most that it can be set to, 0.01 C. */
+void mt_water_limits(int16_t *least, int16_t *most);
 /* It has reported its battery, or that it is low. */
 bool mt_battery_is_known(const struct bridge_device *d);
 

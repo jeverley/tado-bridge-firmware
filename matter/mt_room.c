@@ -12,7 +12,7 @@ static enum mt_status sent(bool ok) {
  * is shown as the least that can be set. */
 int16_t mt_planned(const struct bridge_zone *z) {
     struct bridge_schedule_now s;
-    if (!mt_week_is_there(z)) {
+    if (!mt_week_is_there(z->zone)) {
         return MT_NO_PLAN;
     }
     if (bridge_schedule_now_get(z->zone, &s) != BRIDGE_OK || (s.on && !s.c100_known)) {
@@ -51,15 +51,6 @@ static const uint16_t thermostat_a[] = {0 | MT_TELLS(MT_C_TEMP),
                                         MT_SCHEDULES | MT_IS_WHOLE | MT_WRITE(MT_MANAGE)
                                             | MT_TELLS(MT_C_PLAN)};
 static const uint8_t  thermostat_c[] = {0, 5, 6, MT_ATOMIC}, thermostat_r[] = {0xFD};
-
-unsigned mt_thermostat_place(uint16_t attribute) {
-    for (unsigned i = 0; i < MT_N(thermostat_a); i++) {
-        if (MT_ID(thermostat_a[i]) == attribute) {
-            return i;
-        }
-    }
-    return 32u;
-}
 
 static int16_t target_of(const struct bridge_zone *z) {
     return z->target_c100 < BRIDGE_TARGET_C100_MIN   ? BRIDGE_TARGET_C100_MIN

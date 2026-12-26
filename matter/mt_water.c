@@ -1,5 +1,6 @@
-/* The hot water as an app sees it: a water heater, with a thermostat that has one target, a boost
- * and three modes. How warm the water is nobody measures, so that value stays empty. */
+/* The hot water as an app sees it: a water heater, with a thermostat that no app can set a
+ * target of, its week (mt_week.c), a boost and three modes. How warm the water is nobody measures,
+ * so that value stays empty. */
 #include "mt_home.h"
 
 /* A boost: the water is on for a time, and then as it was before. The byte is kept in the flash
@@ -23,8 +24,7 @@ static bool is_boosted(void) {
 }
 
 static bool has_schedule(void) {
-    bool until_changed;
-    return bridge_schedule_until_changed_get(0, &until_changed) != BRIDGE_NO_SCHEDULE;
+    return mt_week_is_there(0);
 }
 
 /* False until its device has said what it is on. */
@@ -40,9 +40,44 @@ static bool follows(void) {
     return has_schedule() && is_manual(&manual) && !manual;
 }
 
+/* A relay has the one target. A boiler with OpenTherm takes a temperature, though the framework
+ * has only the schedule's for it. */
+#define OPENTHERM      71u
+#define WATER_C100_MIN 3000 /* bridge.h, "Configure: schedules" */
+#define WATER_C100_MAX 6500
+static bool has_opentherm(void) {
+    uint8_t  dev;
+    uint16_t id;
+    return bridge_hot_water_device_get(&dev) == BRIDGE_OK && dev != BRIDGE_DEVICE_NONE
+           && bridge_controller_interface_get(dev, &id) == BRIDGE_OK && id == OPENTHERM;
+}
+
+/* A relay's stays the same, also with a week that was made for OpenTherm. */
 static int16_t target(void) {
     struct bridge_schedule_now s;
-    return bridge_schedule_now_get(0, &s) == BRIDGE_OK && s.c100_known ? s.c100 : MT_WATER_C100;
+    return has_opentherm() && bridge_schedule_now_get(0, &s) == BRIDGE_OK && s.c100_known
+               ? s.c100
+               : MT_WATER_C100;
+}
+
+void mt_water_limits(int16_t *least, int16_t *most) {
+    bool any = has_opentherm();
+    *least   = any ? WATER_C100_MIN : target();
+    *most    = any ? WATER_C100_MAX : target();
+}
+
+/* A boost is no mode: it goes over the one that there was, which it leaves as it is. */
+enum { MODE_OFF, MODE_MANUAL, MODE_SCHEDULE, MODES };
+static uint8_t mode_now(void) {
+    if (is_boosted()) {
+        return (mt_boost & MT_BOOST_ON) != 0u                       ? MODE_MANUAL
+               : (mt_boost & MT_BOOST_OFF) != 0u || !has_schedule() ? MODE_OFF
+                                                                    : MODE_SCHEDULE;
+    }
+    return follows() ? MODE_SCHEDULE : bridge_hot_water_get()->on ? MODE_MANUAL : MODE_OFF;
+}
+bool mt_water_follows(void) {
+    return mode_now() == MODE_SCHEDULE;
 }
 
 /* On by hand, as a boost has it. */
@@ -75,21 +110,29 @@ static enum mt_status turn(bool on) {
     return MT_S_OK;
 }
 
-static enum mt_status resume(void) {
-    if (!follows() && !bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0)) {
+enum mt_status mt_water_resume(void) {
+    if (follows()) {
+        if (is_boosted()) {
+            boost_forget();
+        }
+        return MT_S_OK; /* the end of a boost can still turn out to be lost */
+    }
+    if (!bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0)) {
         return MT_S_FAILURE;
     }
     boost_forget();
     return MT_S_OK;
 }
 
+/* On by hand before, it goes back to its schedule all the same: Home Assistant turns it on before
+ * it asks for a boost. */
 static enum mt_status boost_end(void) {
-    if (!has_schedule() && (mt_boost & MT_BOOST_WAS_ON) != 0u) {
+    bool plan = has_schedule(), off = (mt_boost & MT_BOOST_OFF) != 0u || !plan;
+    if (!plan && (mt_boost & MT_BOOST_STAYS) != 0u) {
         boost_forget();
         return MT_S_OK;
     }
-    if (!bridge_command_send(
-            0, has_schedule() ? BRIDGE_COMMAND_RESUME : BRIDGE_COMMAND_HOT_WATER, 0)) {
+    if (!bridge_command_send(0, off ? BRIDGE_COMMAND_HOT_WATER : BRIDGE_COMMAND_RESUME, 0)) {
         return MT_S_FAILURE;
     }
     boost_over = 1;
@@ -136,7 +179,8 @@ void mt_water_poll(void) {
         boost_tick_at += 1000u;
         boost_second();
     }
-    uint16_t is = (uint16_t)((uint16_t)target() << 1 | (follows() ? 1u : 0u));
+    uint16_t is =
+        (uint16_t)((uint16_t)target() << 3 | mode_now() << 1 | (has_opentherm() ? 1u : 0u));
     if (is != was) {
         was = is;
         mt_touch(MT_WATER_AT, MT_C_ON);
@@ -144,21 +188,38 @@ void mt_water_poll(void) {
 }
 
 /* --- Thermostat ------------------------------------------------------------------- */
-#define OFF  0u
-#define HEAT 4u
+#define OFF      0u
+#define HEAT     4u
+#define HAS_HEAT 0x001u
+#define HAS_WEEK 0x080u
 static const uint16_t thermostat_a[] = {0,
                                         3 | MT_TELLS(MT_C_ON),
                                         4 | MT_TELLS(MT_C_ON),
                                         0x12 | MT_WRITE(MT_OPERATE) | MT_TELLS(MT_C_ON),
                                         0x1B,
-                                        0x1C | MT_WRITE(MT_MANAGE) | MT_TELLS(MT_C_ON)};
-static const uint8_t  thermostat_c[] = {0};
+                                        0x1C | MT_WRITE(MT_MANAGE) | MT_TELLS(MT_C_ON),
+                                        0x49 | MT_IS_LIST,
+                                        0x4B,
+                                        0x4C,
+                                        0x4D,
+                                        0x4F | MT_TELLS(MT_C_ON),
+                                        MT_SCHEDULES | MT_IS_WHOLE | MT_WRITE(MT_MANAGE)
+                                            | MT_TELLS(MT_C_PLAN)};
+static const uint8_t  thermostat_c[] = {0, 5, MT_ATOMIC}, thermostat_r[] = {0xFD};
 
 static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    (void)i;
+    int16_t least, most;
     switch (id) {
         case 0:
             mt_put_null(a->w, tag);
+            break;
+        case 3:
+        case 4:
+            mt_water_limits(&least, &most);
+            mt_put_int(a->w, tag, id == 3u ? least : most);
+            break;
+        case 0x12: /* no app can change it */
+            mt_put_int(a->w, tag, target());
             break;
         case 0x1B:
             mt_put_uint(a->w, tag, 2); /* it only heats */
@@ -166,20 +227,25 @@ static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, u
         case 0x1C:
             mt_put_uint(a->w, tag, bridge_hot_water_get()->on ? HEAT : OFF);
             break;
-        default: /* the target, and the least and the most that it can be: no app can change it */
-            mt_put_int(a->w, tag, target());
-            break;
+        default: /* the schedule's */
+            return mt_week(a, id, tag, i);
     }
     return MT_S_OK;
 }
 
 static enum mt_status
 thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v) {
-    (void)a;
+    if (id == MT_SCHEDULES) {
+        return mt_week_write(a, v);
+    }
     if (id == 0x12u) {
-        return v->type != MT_INT               ? MT_S_WRONG_TYPE
-               : (int64_t)v->value != target() ? MT_S_CONSTRAINT
-                                               : MT_S_OK;
+        int64_t c100 = (int64_t)v->value;
+        int16_t least, most;
+        mt_water_limits(&least, &most);
+        return v->type != MT_INT             ? MT_S_WRONG_TYPE
+               : c100 < least || c100 > most ? MT_S_CONSTRAINT
+               : c100 != target()            ? MT_S_FAILURE /* the framework has no call for it */
+                                             : MT_S_OK;
     }
     if (v->type != MT_UINT) {
         return MT_S_WRONG_TYPE;
@@ -196,7 +262,9 @@ thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v)
 /* Warmer or colder: it stays at the one target that it has. */
 static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
     struct mt_reader r;
-    (void)command;
+    if (command != 0u) {
+        return mt_week_do(c, command);
+    }
     if (!mt_field(c, 0, &r) || !mt_is_uint(&r, 2) || r.value == 1u) {
         return MT_S_INVALID_COMMAND; /* 1 is to cool */
     }
@@ -277,27 +345,25 @@ static enum mt_status boost_do(struct mt_command *c, uint8_t command) {
     if (!mt_keep_boosts_have_turn()) {
         return MT_S_BUSY;
     }
-    /* What a schedule has it on for is not what it goes back to if that is deleted meanwhile. */
-    bool was_on = bridge_hot_water_get()->on && !has_schedule();
-    boost_is(MT_BOOST | (was_on ? MT_BOOST_WAS_ON : 0u));
+    /* On while there is a schedule, it does not stay on if that is deleted meanwhile. */
+    uint8_t before = follows()                     ? 0u
+                     : !bridge_hot_water_get()->on ? MT_BOOST_OFF
+                     : has_schedule()              ? MT_BOOST_ON
+                                                   : MT_BOOST_ON | MT_BOOST_STAYS;
+    boost_is(MT_BOOST | before);
     boost_left = seconds;
     return MT_S_AGAIN;
 }
 
 /* --- Mode ---------------------------------------------------------------------------- */
-enum { MODE_OFF, MODE_ON, MODE_SCHEDULE, MODES };
 static const uint16_t mode_a[] = {0 | MT_IS_LIST, 1 | MT_TELLS(MT_C_ON)};
 static const uint8_t  mode_c[] = {0}, mode_r[] = {1};
 
 static enum mt_status mode(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    static const char *const names[MODES] = {"Off", "On", "Schedule"};
+    static const char *const names[MODES] = {"Off", "Manual", "Schedule"};
     struct mt_writer        *w            = a->w;
     if (id == 1u) {
-        mt_put_uint(w,
-                    tag,
-                    follows()                    ? MODE_SCHEDULE
-                    : bridge_hot_water_get()->on ? MODE_ON
-                                                 : MODE_OFF);
+        mt_put_uint(w, tag, mode_now());
         return MT_S_OK;
     }
     if (i >= MODES) {
@@ -329,8 +395,10 @@ static enum mt_status mode_do(struct mt_command *c, uint8_t command) {
     } else if (r.value == MODE_SCHEDULE && !has_schedule()) {
         how = NOT_NOW;
     } else {
-        how = (r.value == MODE_SCHEDULE ? resume() : turn(r.value == MODE_ON)) == MT_S_OK ? DONE
-                                                                                          : FAILED;
+        how =
+            (r.value == MODE_SCHEDULE ? mt_water_resume() : turn(r.value == MODE_MANUAL)) == MT_S_OK
+                ? DONE
+                : FAILED;
     }
     mt_put_uint(c->ask.w, 0, how);
     if (how != DONE) {
@@ -374,15 +442,15 @@ const struct mt_cluster mt_water[] = {
      mode_do,
      NULL},
     {0x0201,
-     1,
+     HAS_HEAT | HAS_WEEK,
      7,
      MT_OPERATE,
      thermostat_a,
      thermostat_c,
-     NULL,
+     thermostat_r,
      MT_N(thermostat_a),
      sizeof thermostat_c,
-     0,
+     sizeof thermostat_r,
      thermostat,
      thermostat_do,
      thermostat_write},

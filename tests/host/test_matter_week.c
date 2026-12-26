@@ -1041,9 +1041,30 @@ static void apps_are_told(void) {
     CHECK_EQ(fact(A, THERMOSTAT, WEEK)->items, 0);
 }
 
-/* 16 rooms with full weeks, and five apps that read them all at once. */
-static void full_home(void) {
+/* --- The hot water's ------------------------------------------------------------------------- */
+static uint16_t W;
+static void     water_too(void) {
     one_app();
+    facts_n = 0;
+    CHECK(read_all(MT_ANY_EP, ABOUT, 5) != 0u);
+    W = named("Hot water");
+    CHECK(W != 0u);
+}
+static bool water_follows(void) {
+    struct bridge_schedule_now s;
+    return bridge_schedule_now_get(0, &s) == BRIDGE_OK && !s.manual;
+}
+/* As a relay has it, or with any temperature. */
+static struct plan heated(struct plan p, bool any) {
+    for (unsigned i = 0; i < p.n; i++) {
+        p.c[i].c100 = p.c[i].c100 == OFF ? OFF : any ? 3000 + (p.c[i].c100 - 500) * 7 / 4 : 5500;
+    }
+    return p;
+}
+
+/* 16 rooms and the hot water with full weeks, and five apps that read them all at once. */
+static void full_home(void) {
+    water_too();
     char line[40];
     for (unsigned i = 3; i <= 16u; i++) {
         snprintf(line, sizeof line, "room %u Room %u", i, i);
@@ -1069,14 +1090,18 @@ static void full_home(void) {
         CHECK_EQ(read_week(rooms[i], &p), 1);
         CHECK_EQ(p.n, 84);
     }
+    CHECK(home_do("water wired 71"));
+    struct plan hot = heated(full_plan(0), true);
+    CHECK_EQ(set_week(W, 0, &hot), 0);
+    is_the_week(W, 0, &hot);
     /* Each one asks for all of them before any has the first answer. */
     static unsigned got[5];
     for (unsigned i = 0; i < 5u; i++) {
         be(i);
         facts_n = 0;
         got[i]  = read_all(MT_ANY_EP, THERMOSTAT, WEEK);
-        CHECK_EQ(got[i], 16);
-        CHECK_EQ(facts_n, 16);
+        CHECK_EQ(got[i], 17);
+        CHECK_EQ(facts_n, 17);
         for (unsigned k = 0; k < facts_n; k++) {
             CHECK_EQ(facts[k].items, 1);
         }
@@ -1087,14 +1112,14 @@ static void full_home(void) {
 /* A flash that takes its time, with a clock that goes on: an app that reads all rooms at once has
  * the week of each, however long that takes. One that cannot be had is told later. */
 static unsigned weeks_heard(void) {
-    unsigned n = 0;
+    unsigned n = fact(W, THERMOSTAT, WEEK) != NULL;
     for (unsigned i = 1; i <= 16u; i++) {
         n += rooms[i] != 0u && fact(rooms[i], THERMOSTAT, WEEK) != NULL;
     }
     return n;
 }
 static void slow_flash(void) {
-    one_app();
+    water_too();
     char line[40];
     for (unsigned i = 3; i <= 16u; i++) {
         snprintf(line, sizeof line, "room %u Room %u", i, i);
@@ -1107,14 +1132,16 @@ static void slow_flash(void) {
         struct plan p = simple(2000 + 10 * (int32_t)i);
         CHECK_EQ(set_week(rooms[i], 0, &p), 0);
     }
+    struct plan hot = {2, {{0x7F, 360, 5500}, {0x7F, 450, OFF}}};
+    CHECK_EQ(set_week(W, 0, &hot), 0);
     now += 60000;
     settle();
     pace = 10;
     for (unsigned ms = 20; ms <= 1500u; ms = ms * 5u / 2u) {
         home_flash_slow = ms / pace;
         facts_n         = 0;
-        CHECK_EQ(read_all(MT_ANY_EP, THERMOSTAT, WEEK), 16);
-        CHECK_EQ(weeks_heard(), 16);
+        CHECK_EQ(read_all(MT_ANY_EP, THERMOSTAT, WEEK), 17);
+        CHECK_EQ(weeks_heard(), 17);
     }
     /* After a save that took long the next room's has its own time. */
     home_flash_slow = 230;
@@ -1127,13 +1154,13 @@ static void slow_flash(void) {
     facts_n         = 0;
     CHECK(subscribe_to(false, 1, 600, 1, MT_ANY_EP, THERMOSTAT, WEEK) != 0u);
     unsigned heard = weeks_heard();
-    CHECK(heard < 16u);
+    CHECK(heard < 17u);
     home_flash_slow = 0;
-    for (unsigned i = 0; i < 4u && heard < 16u; i++) {
+    for (unsigned i = 0; i < 4u && heard < 17u; i++) {
         (void)hear(40000);
         heard += weeks_heard();
     }
-    CHECK_EQ(heard, 16);
+    CHECK_EQ(heard, 17);
     CHECK_EQ(hear(100000), -1);
     /* A flash that never answers costs one wait and not one for each room. */
     home_flash_slow = 1000000;
@@ -1189,6 +1216,271 @@ static void given_up(void) {
     }
 }
 
+static void water_week(void) {
+    water_too();
+    struct plan p, week = {2, {{0x7F, 360, 5500}, {0x7F, 450, OFF}}};
+    CHECK_EQ(read_week(W, &p), 0);
+    facts_n = 0;
+    CHECK(read_all(W, THERMOSTAT, MT_ANY) != 0u);
+    CHECK_EQ(is_now(W, THERMOSTAT, 0xFFFC), 0x81);
+    CHECK_EQ(fact(W, THERMOSTAT, 0x49)->items, 1);
+    CHECK_EQ(is_now(W, THERMOSTAT, 0x4B), 1);
+    CHECK_EQ(is_now(W, THERMOSTAT, 0x4C), 84);
+    CHECK_EQ(is_now(W, THERMOSTAT, 0x4D), 12);
+    CHECK_EQ(is_now(W, THERMOSTAT, ACTIVE), -1);
+    CHECK_EQ(fact(W, THERMOSTAT, 0xFFF9)->items, 3);
+    CHECK_EQ(fact(W, THERMOSTAT, 0xFFF8)->items, 1);
+    CHECK_EQ(activate(W, W), MT_S_INVALID_COMMAND);                  /* there is none */
+    CHECK_EQ(atomic_of(W, BEGIN, 0x50, 1000), MT_S_INVALID_COMMAND); /* only a room has that */
+    CHECK_EQ(set_week(W, W, &week), MT_S_NOT_FOUND);
+    CHECK_EQ(set_week(W, 0, &week), 0);
+    is_the_week(W, 0, &week);
+    CHECK_EQ(read_week(A, &p), 0);
+    CHECK_EQ(set_week(W, A, &week), MT_S_NOT_FOUND);
+    /* Activated, as by the mode, and in use it cannot be removed, also not in a boost over it. */
+    CHECK_EQ(turn(W, true), 0);
+    CHECK_EQ(read_all(W, THERMOSTAT, ACTIVE), 1);
+    CHECK_EQ(is_now(W, THERMOSTAT, ACTIVE),
+             bridge_hot_water_get()->on && !water_follows() ? -1 : 0);
+    CHECK_EQ(mode(W, WATER_MANUAL), 0);
+    CHECK_EQ(activate(W, A), MT_S_INVALID_COMMAND);
+    CHECK_EQ(activate(W, W), 0);
+    settle();
+    CHECK(water_follows() && !bridge_hot_water_get()->on);
+    facts_n = 0;
+    CHECK_EQ(read_all(W, THERMOSTAT, ACTIVE), 1);
+    CHECK_EQ(fact(W, THERMOSTAT, ACTIVE)->type, MT_BYTES);
+    CHECK_EQ(remove_week(W), MT_S_WRONG_STATE);
+    CHECK_EQ(set_week(W, 0, &week), MT_S_WRONG_STATE);
+    CHECK_EQ(boost(W, 60), 0);
+    CHECK_EQ(remove_week(W), MT_S_WRONG_STATE);
+    CHECK_EQ(activate(W, W), 0); /* that ends the boost */
+    CHECK(mt_boost == 0u && water_follows());
+    /* Another week in a boost: the boost goes on, and then back to the new one. */
+    CHECK_EQ(boost(W, 3000), 0);
+    week.c[0].minute = 300;
+    CHECK_EQ(set_week(W, W, &week), 0);
+    CHECK_EQ(boost_stop(W), 0);
+    settle();
+    CHECK(water_follows() && !bridge_hot_water_get()->on);
+    is_the_week(W, 0, &week);
+    CHECK_EQ(mode(W, WATER_OFF), 0);
+    CHECK_EQ(remove_week(W), 0);
+    now += 2000;
+    settle();
+    CHECK_EQ(read_week(W, &p), 0);
+    CHECK_EQ(bridge_schedule_count_get(), 0);
+    CHECK_EQ(mode(W, WATER_PLAN), 3);
+}
+
+/* What it can be set to depends on what switches it. */
+static void water_targets(void) {
+    water_too();
+    static const struct {
+        int32_t c100;
+        bool    relay, opentherm;
+    } t[]           = {{5500, true, true},
+                       {5490, false, true},
+                       {3000, false, true},
+                       {6500, false, true},
+                       {2999, false, false},
+                       {6501, false, false},
+                       {2000, false, false},
+                       {0, false, false}};
+    struct plan old = {2, {{0x7F, 360, 5500}, {0x7F, 450, OFF}}};
+    CHECK_EQ(set_week(W, 0, &old), 0);
+    CHECK_EQ(mode(W, WATER_PLAN), 0);
+    for (unsigned any = 0; any < 2u; any++) {
+        CHECK(home_do(any != 0u ? "water wired 71" : "water wired 1"));
+        settle();
+        for (unsigned i = 0; i < sizeof t / sizeof *t; i++) {
+            struct plan p = old;
+            p.c[0].c100   = t[i].c100;
+            bool ok       = any != 0u ? t[i].opentherm : t[i].relay;
+            CHECK_EQ(set_week(W, W, &p), ok ? 0u : MT_S_CONSTRAINT);
+            is_the_week(W, 0, ok ? &p : &old);
+            CHECK_EQ(set_week(W, W, &old), 0);
+        }
+    }
+    /* A room's stay as they are. */
+    struct plan p = simple(2600);
+    CHECK_EQ(set_week(A, 0, &p), MT_S_CONSTRAINT);
+}
+
+static void water_random_weeks(void) {
+    water_too();
+    for (unsigned i = 0; i < 300u; i++) {
+        bool any = i % 3u != 0u;
+        CHECK(home_do(any ? "water wired 71" : "water wired 1"));
+        struct plan p = heated(dice_plan(12), any), q;
+        in_parts      = dice(2) != 0u;
+        now += 600001u;
+        CHECK_EQ(set_week(W, i == 0u ? 0 : W, &p), 0);
+        is_the_week(W, 0, &p);
+        CHECK_EQ(read_week(W, &q), 1);
+        now += 600001u;
+        CHECK_EQ(set_week(W, W, &q), 0); /* as it was read */
+        is_the_week(W, 0, &p);
+    }
+    in_parts         = false;
+    struct plan full = heated(full_plan(0), true), q;
+    CHECK(home_do("water wired 71"));
+    now += 600001u;
+    CHECK_EQ(set_week(W, W, &full), 0);
+    is_the_week(W, 0, &full);
+    CHECK_EQ(read_week(W, &q), 1);
+}
+
+/* The next block ends a boost, whatever there was before it. */
+static void water_next_block(void) {
+    for (unsigned i = 0; i < 8u; i++) {
+        bool     goes_on = i % 2u != 0u;
+        uint8_t  day;
+        uint16_t minute;
+        water_too();
+        CHECK(home_time_get(&day, &minute));
+        unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
+        struct plan p = {2,
+                         {{0x7F, last, goes_on ? OFF : 5500}, {0x7F, next, goes_on ? 5500 : OFF}}};
+        CHECK_EQ(set_week(W, 0, &p), 0);
+        CHECK_EQ(mode(W, WATER_PLAN), 0);
+        water_waits(5);
+        CHECK_EQ(bridge_hot_water_get()->on, !goes_on);
+        if (i / 2u == 1u) {
+            CHECK_EQ(mode(W, WATER_OFF), 0);
+        } else if (i / 2u == 2u) {
+            CHECK_EQ(mode(W, WATER_MANUAL), 0);
+        } else if (i / 2u == 3u) {
+            CHECK(home_do("water off"));
+        }
+        CHECK(connect(true));
+        CHECK_EQ(boost(W, 3600), 0);
+        water_waits(500);
+        CHECK(bridge_hot_water_get()->on && mt_boost != 0u);
+        water_waits(200);
+        CHECK(bridge_hot_water_get()->on == goes_on && water_follows() && mt_boost == 0u);
+        water_waits(3700);
+        CHECK(bridge_hot_water_get()->on == goes_on && water_follows());
+    }
+}
+
+/* The end of a boost got lost, and the schedule is picked before its device says so. */
+static void water_lost_end(void) {
+    for (unsigned way = 0; way < 3u; way++) {
+        water_too();
+        CHECK(home_do("water plan off"));
+        settle();
+        CHECK_EQ(boost(W, 20), 0);
+        water_waits(222);
+        CHECK(connect(true));
+        CHECK(way != 1u || mode(W, WATER_PLAN) == 0u);
+        CHECK(way != 2u || activate(W, W) == 0u);
+        CHECK(home_do("water on"));
+        water_waits(5);
+        CHECK(!bridge_hot_water_get()->on && water_follows());
+    }
+}
+
+/* A week for OpenTherm runs, and then a relay switches it. */
+static void water_was_opentherm(void) {
+    water_too();
+    struct plan p = {1, {{0x7F, 0, 6000}}}, relay = {1, {{0x7F, 0, 5500}}}, q;
+    CHECK(home_do("water wired 71"));
+    CHECK_EQ(set_week(W, 0, &p), 0);
+    CHECK_EQ(mode(W, WATER_PLAN), 0);
+    water_waits(5);
+    (void)read_all(W, THERMOSTAT, 0x12);
+    CHECK_EQ(is_now(W, THERMOSTAT, 0x12), 6000);
+    CHECK(home_do("water wired 1"));
+    settle();
+    (void)read_all(W, THERMOSTAT, 0x12);
+    (void)read_all(W, THERMOSTAT, 4);
+    CHECK_EQ(is_now(W, THERMOSTAT, 0x12), 5500);
+    CHECK_EQ(is_now(W, THERMOSTAT, 4), 5500);
+    CHECK_EQ(read_week(W, &q), 1);
+    CHECK_EQ(set_week(W, W, &q), MT_S_CONSTRAINT);
+    CHECK_EQ(set_week(W, W, &relay), 0);
+    is_the_week(W, 0, &relay);
+}
+
+/* The page saves or deletes it, the flash fails, the hot water goes. */
+static void water_and_the_page(void) {
+    water_too();
+    uint8_t     w[5] = {0x7F, 1};
+    struct plan p, week = {1, {{0x7F, 0, OFF}}};
+    bridge_schedule_block_put(w + 2, 0, 550);
+    CHECK(subscribe_to(false, 1, 600, 1, W, THERMOSTAT, MT_ANY) != 0u);
+    CHECK_EQ(bridge_schedule_set(0, w, sizeof w), BRIDGE_OK);
+    hear_week(W);
+    CHECK_EQ(fact(W, THERMOSTAT, WEEK)->items, 1);
+    while (hear(30000) > 0) {
+    }
+    CHECK_EQ(bridge_schedule_clear(0), BRIDGE_OK);
+    hear_week(W);
+    CHECK_EQ(fact(W, THERMOSTAT, WEEK)->items, 0);
+    while (hear(30000) > 0) {
+    }
+    CHECK_EQ(set_week(W, 0, &week), 0);
+    p = simple(2000);
+    CHECK_EQ(set_week(A, 0, &p), 0); /* the framework has the last one at hand */
+    now += 61000;
+    settle();
+    /* One that cannot be read is told once it can be. */
+    CHECK(connect(true));
+    home_flash_broken = true;
+    facts_n           = 0;
+    CHECK(subscribe_to(false, 1, 600, 1, W, THERMOSTAT, WEEK) != 0u);
+    CHECK(fact(W, THERMOSTAT, WEEK) == NULL);
+    CHECK_EQ(read_week(W, &p), -1);
+    home_flash_broken = false;
+    now += 61000;
+    hear_week(W);
+    is_the_week(W, 0, &week);
+    /* It goes while an app is at it. */
+    CHECK_EQ(begin(W), 0);
+    CHECK_EQ(write_week(W, W, &week), 0);
+    CHECK(home_do("water none"));
+    settle();
+    CHECK_EQ(commit(W), MT_S_NO_ENDPOINT);
+    CHECK_EQ(begin(A), 0);
+    CHECK_EQ(rollback(A), 0);
+}
+
+/* A room that goes at any time of its commit never takes the hot water's week with it. */
+static void water_and_a_room_that_goes(void) {
+    water_too();
+    struct plan week = {2, {{0x7F, 360, 5500}, {0x7F, 450, OFF}}}, off = {1, {{0x7F, 0, OFF}}};
+    CHECK_EQ(set_week(W, 0, &week), 0);
+    for (unsigned i = 0; i < 40u; i++) {
+        rooms_find();
+        uint16_t at = rooms[1];
+        now += 600001u;
+        bool clears = i % 2u != 0u;
+        if (clears) {
+            CHECK_EQ(set_week(at, 0, &off), 0);
+            CHECK_EQ(write_int(at, THERMOSTAT, TARGET, 2350), 0);
+        }
+        CHECK_EQ(begin(at), 0);
+        CHECK_EQ(clears ? write_part(at, WHOLE, true, false, 0, NULL, 0) : write_week(at, 0, &off),
+                 0);
+        home_flash_slow = 5;
+        owner_does      = room_is_gone;
+        owner_after     = i / 2u;
+        (void)commit(at);
+        owner_does      = NULL;
+        home_flash_slow = 0;
+        settle();
+        if (bridge_zone_get(1) != NULL) {
+            room_is_gone();
+        }
+        settle();
+        is_the_week(W, 0, &week);
+        CHECK(home_do("room 1 Room 1"));
+        now += 2000;
+        settle();
+    }
+}
+
 /* After a restart the same week, by the same handle. */
 static void over_a_restart(void) {
     one_app();
@@ -1226,6 +1518,14 @@ static const struct {
     T(over_a_restart),
     T(slow_flash),
     T(given_up),
+    T(water_week),
+    T(water_targets),
+    T(water_random_weeks),
+    T(water_next_block),
+    T(water_lost_end),
+    T(water_was_opentherm),
+    T(water_and_the_page),
+    T(water_and_a_room_that_goes),
 };
 
 /* They run beside each other, four at a time. */

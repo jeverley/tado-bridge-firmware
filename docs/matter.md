@@ -1,6 +1,6 @@
 # Matter
 
-Status: **steps M1 to M7 are done, and it still fits.** M8, the first run on a bridge, waits for the owner. Each room shows as a thermostat that an app can read, watch and set, each device with its readings and battery, and the hot water as a water heater with a boost. An app can also read, make, change and remove each room's week. Five apps can do so at the same time, and they stay over a restart. They are added and removed on the config page. All of it runs on a computer only, and nothing was flashed. What the next steps need from the framework is there ("Steps"). With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
+Status: **steps M1 to M7 are done, and it still fits.** M8, the first run on a bridge, waits for the owner. Each room shows as a thermostat that an app can read, watch and set, each device with its readings and battery, and the hot water as a water heater with a boost. An app can also read, make, change and remove each room's week and the hot water's. Five apps can do so at the same time, and they stay over a restart. They are added and removed on the config page. All of it runs on a computer only, and nothing was flashed. What the next steps need from the framework is there ("Steps"). With no server (`SERVER_MODE=none`) and in place of HomeKit, it lets Home Assistant and other apps run the home over the local network.
 
 Tags follow `README.md`, plus **[V build]** for a size read from a linked image and **[V host]** for something run on a computer. Sources outside the repository are listed at the end, with the version read on 24 December 2026, and cited as (S1) and so on.
 
@@ -9,7 +9,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 - **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 102 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
 - **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its rooms and devices as they come, change and go, and set them, at the speed of the bridge's processor.
 - **Rooms fit Matter well.** Hot water fits as a water heater whose water temperature nobody knows.
-- **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the Schedules tab on the config page stays, for homes without Home Assistant and for hot water.
+- **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the Schedules tab on the config page stays, for homes without Home Assistant.
 - **Matter needed three things from the framework,** and it has them now (`local-apps.md`).
 
 ## How the home shows in Matter
@@ -40,7 +40,15 @@ Matter does not list humidity among a thermostat's own parts, only as something 
 
 - **How warm the water is stays empty,** as nothing in the home measures it. The standard allows that (S3, `Thermostat.xml`) **[D]**.
 - **Its target cannot be changed.** A relay has none, and the bridge shows the 55 °C that the config page gives its schedule. For a boiler that takes a temperature for the water it shows the schedule's. To set that one, the framework would need a call for it.
-- **Its weekly schedule stays on the config page.** An app can only go back to it.
+- **Its weekly schedule is there as a room's is** ("Weekly schedules"). The mode "Schedule" has the standard's tag "Timed", which means the schedule of this thermostat (S3) **[D]**. A block is off, or on at the one target of a relay, 55 °C. A week that was made for OpenTherm has to be set to that before an app can save it for a relay. With OpenTherm it can have any from 30 to 65 °C, and those are then the limits that an app is told. Setting the target itself is refused in both cases.
+
+| What an app reads | What it means |
+| :--- | :--- |
+| `SystemMode` heat | On: the tank is heated if it needs it |
+| `SystemMode` off | Not heated, by the schedule or by hand |
+| Mode "Off", "Manual" or "Schedule" | Off by hand, on by hand, or by the schedule. The framework calls both of the first two manual |
+| `HeatDemand` | Heat is asked for. Whether the tank takes any now, only its own thermostat knows, and the bridge is not told. The standard has no value for "not known" |
+| `BoostState` | A boost goes on over the mode, which stays as it was |
 
 **Home Assistant leaves the water heater itself out for now,** because it wants a water temperature that is not empty (S1, `water_heater.py`, `discovery.py`) **[D]**. It takes an empty one from a thermostat, so this looks like an oversight, and one line there changes it. The owner reports it there. Until then Home Assistant shows only whether a boost is on and a button that stops one, so **it cannot turn the hot water on or off** **[V host]**.
 
@@ -82,9 +90,9 @@ Matter never makes or deletes rooms.
 | Sets a target | `OccupiedHeatingSetpoint` | `BRIDGE_COMMAND_TARGET` |
 | Turns a room off or on | `SystemMode`, off or heat | `BRIDGE_COMMAND_MODE` |
 | Follows the schedule again | The preset "Schedule", or `SetActiveScheduleRequest` | `BRIDGE_COMMAND_RESUME` |
-| Makes, changes or removes a week | An atomic write of `Schedules` | `bridge_schedule_set()` or `bridge_schedule_clear()` |
-| Turns hot water on or off | `SystemMode`, off or heat, or the mode "On" or "Off" | `BRIDGE_COMMAND_HOT_WATER` |
-| Has the hot water follow its schedule | The mode "Schedule" | `BRIDGE_COMMAND_RESUME` |
+| Makes, changes or removes a week, also the hot water's | An atomic write of `Schedules` | `bridge_schedule_set()` or `bridge_schedule_clear()` |
+| Turns hot water on or off | `SystemMode`, off or heat, or the mode "Manual" or "Off" | `BRIDGE_COMMAND_HOT_WATER` |
+| Has the hot water follow its schedule | The mode "Schedule", or activating the schedule | `BRIDGE_COMMAND_RESUME` |
 | Boosts the hot water, and stops that | `Boost` and `CancelBoost` | `BRIDGE_COMMAND_HOT_WATER`, then `BRIDGE_COMMAND_RESUME` or the first one again |
 
 **"Follow the schedule" is a preset.** Home Assistant offers no automatic mode for a thermostat that only heats, and does show presets, with the name the device gives (S1, `climate.py`) **[D]**. So each room has one fixed preset called "Schedule". It is active while the room follows its schedule. After a manual change none is active, and Home Assistant shows "none". Choosing "none" keeps the target as it is now, as a manual change. A room without a schedule has no such preset, and Home Assistant shows only "none".
@@ -100,16 +108,17 @@ Three cases need care, as apps often send what is already so:
 | What a person picks | The hot water | Then |
 | :--- | :--- | :--- |
 | Mode "Schedule" | Follows its schedule. Refused if it has none | |
-| Mode "On" or "Off" | On or off by hand | Until the schedule's next change, as with a room |
-| Boost, "high demand" in Home Assistant for an hour | On for that time | Back to its schedule. Without one, back to on or off as it was. If its schedule is deleted meanwhile, off |
+| Mode "Manual" or "Off" | On or off by hand | Until the schedule's next change, as with a room |
+| Boost, "high demand" in Home Assistant for an hour | On for that time. The mode stays as it was | Off if it was off by hand (not from Home Assistant, see below), else back to its schedule. Without one, back to on or off as it was. If its schedule is deleted meanwhile, off |
 | "Eco" in Home Assistant | On, and a boost ends | If there was a boost, back to its schedule |
 | "Off", also during a boost | Off, and the boost ends | Until the schedule's next change |
 
+- **On by hand before a boost, it goes to its schedule afterwards** and not back to on. Home Assistant turns it on before each boost, and would otherwise never get it back to the schedule.
 - **A boost ends early** when the schedule has its next change, or when somebody turns the hot water off at its device or sets it back to its schedule on the config page. "On" at its device looks the same as the boost, which goes on. If the hot water is set to hold a manual change until it is changed, the schedule does not end the boost.
 - **A boost does not go on after a restart.** The bridge writes to the flash that there is one before it turns the hot water on, and a restart ends it once the hot water's device has spoken. Otherwise a power cut could leave the hot water on.
 - **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes. If the hot water then turns out to be on by hand, within ten minutes of the end, the bridge ends the boost again. Somebody who turns it on at its device or on the config page just then has to do so twice. If the device cannot be reached for more than about six minutes, or refuses the command, the bridge can miss that the end got lost. The hot water then stays on until its schedule's next change, and without a schedule until somebody turns it off. To close this, the framework would need to tell whether its last command has arrived.
 - **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
-- **Home Assistant turns the hot water on before it boosts it.** Without a schedule, what it was before the boost is therefore always "on", and it stays on.
+- **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
 
 When a manual change ends (at the next block, or once it is changed) has no place in the standard. It stays the framework's setting.
 
@@ -258,7 +267,7 @@ Few devices have been tried with it. One public report, on an IKEA TRV, had the 
 | Targets in hundredths of a degree | Targets in tenths | Rounded to the nearest tenth |
 | Days start at Sunday | Days start at Monday | Shift the days |
 | Off is a mode on a change | Off is the target 0 | Translate |
-| Several schedules to choose from | One for each room | `NumberOfSchedules` is 1 |
+| Several schedules to choose from | One for each room and for the hot water | `NumberOfSchedules` is 1 |
 | Its own limits | 12 blocks a day, 84 a week | Give those as Matter's limits. The added midnight block counts too, so a day with 12 changes and none at midnight is refused |
 | A change can point to a preset | Targets only | Refuse those |
 | A schedule needs at least one change (S3) | A room may have none | Show an empty list |
@@ -272,7 +281,7 @@ Reading back gives the same week, though perhaps with days grouped differently t
 
 ### How an app changes a week
 
-An app says that it begins, sends the whole week, and commits. The room's old week stays until the commit, and also if anything goes wrong.
+An app says that it begins, sends the whole week, and commits. The old week stays until the commit, and also if anything goes wrong.
 
 ```mermaid
 sequenceDiagram
@@ -293,7 +302,7 @@ sequenceDiagram
 - **One edit at a time in the whole home.** Another app that begins is told "busy". An edit ends after 30 seconds at most, and at once when its connection, its app or its room goes.
 - **An app and the config page at once** give one week or the other, never a mix. The last one to save wins, and the app is told of a failure if the page's week is the one that stayed.
 - **It needs the right to manage** (S3). An app that may only look, or only set a target, cannot change a week.
-- **The schedule that a room follows cannot be removed** by an app, nor replaced by a "new" one. It can be changed. After a manual change it can be removed too.
+- **The schedule that a room or the hot water follows cannot be removed** by an app, nor replaced by a "new" one. It can be changed. After a manual change it can be removed too. In a boost over the mode "Schedule" it counts as followed.
 - **The flash is protected.** All apps together may save 60 times in a row, and then once every 10 minutes. More than that gets "busy".
 - **A week that cannot be read** from the flash is reported as an error and never as "no schedule".
 
@@ -312,7 +321,7 @@ sequenceDiagram
 
 **Built, by the owner's decision of 25 December 2026,** before the first run on a bridge. Editing schedules from an app is the main reason to offer Matter as well as HomeKit. It costs 4 KB of flash, and the image even takes a little less memory than before, as a table that was kept for it since M1 got smaller.
 
-**The Schedules tab on the config page stays** (`schedule-page.md`). It works with any app, needs no Home Assistant, and also covers hot water, whose schedule Matter has no place for. Both show and change the same week.
+**The Schedules tab on the config page stays** (`schedule-page.md`). It works with any app, and needs no Home Assistant. Both show and change the same week.
 
 ## How it is built
 
@@ -335,7 +344,7 @@ flowchart LR
 
 ## What Matter asks of the framework
 
-The owner agreed to A, B and C in principle (24 December 2026). **All three are built,** and are in this branch since 25 December: `local-apps.md` has their design. What follows is what Matter asked for. C is in use since M3, A since M4 and B since M5. D is not needed, as hot water stays a switch.
+The owner agreed to A, B and C in principle (24 December 2026). **All three are built,** and are in this branch since 25 December: `local-apps.md` has their design. What follows is what Matter asked for. C is in use since M3, A since M4 and B since M5. D was about the hot water, and is not needed.
 
 ### A. A place for larger records
 
@@ -398,9 +407,10 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | M6, weekly schedules | -3,860 | +104 | 0 |
 | Messages to groups, and one longer message kept | -5,692 | -1,084 | 0 |
 | Hot water as a water heater | -1,584 | -24 | 0 |
-| **Free in the image now** | **104,892** | **8,520** | **12,258** |
+| The hot water's week | -792 | +4 | 0 |
+| **Free in the image now** | **104,100** | **8,524** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **104,892** | **8,520** | **7,778** |
+| **Left with full features** | **104,100** | **8,524** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
@@ -456,14 +466,14 @@ The numbers are those with groups built, with five apps, 16 rooms and full weeks
 - **At the bridge's speed,** with 350 ms added to each step, more than most take: about 23 seconds to pair with the official controller and 38 with Home Assistant's server, both on a slow virtual machine.
 - **With rooms, against the same two (M2).** A pretend home on the framework's own model starts with two rooms. While the app watches, a temperature changes, a room is made, renamed on the config page, renamed by the app, given a target, turned off and removed, and a new room then takes its number. Each change reached the app: values within about 2 seconds, and a new room or a rename right after it within 6, all with the 350 ms added to each step. The new room got an endpoint of its own. A target of 30 °C was refused. After more than a minute of silence with Home Assistant's server the next change still arrived.
 - **With devices and hot water, against the same two (M3).** The pretend home starts with two rooms, a wall thermostat, two TRVs and hot water. While the app watches, a TRV's temperature and battery change, its battery gets low and is fine again, it goes quiet and is heard again, and the only TRV of a room does the same. The hot water is switched from the app and from home, and renamed. A TRV is added, moved to the other room and removed, another takes its place, and the hot water goes and comes back. Each change reached the app: values within about 2 seconds, and a new device within 6. The new TRV got an endpoint of its own, and the hot water its old one.
-- **The water heater, against the same two.** Turned on and off by the app and at home, each of its modes, "Schedule" refused in words where there is none, and boosts that run out, are stopped or end by "off". The messages are the ones that Home Assistant's water heater sends, in its order. The empty water temperature was read as empty **[V host]**. What Home Assistant's server had stored was also loaded into its Matter integration (development version of 25 December 2026), with the one line and without it. With it, "high demand", "eco" and "off" sent the messages that the bridge had taken from the server **[V host]**.
+- **The water heater, against the same two.** Turned on and off by the app and at home, each of its modes, "Schedule" refused in words where there is none, and boosts that run out, are stopped or end by "off". The messages are the ones that Home Assistant's water heater sends, in its order. The empty water temperature was read as empty **[V host]**. What Home Assistant's server had stored was also loaded into its Matter integration (development version of 25 December 2026), with the one line and without it. With it, "high demand", "eco" and "off" sent the messages that the bridge had taken from the server **[V host]**. The official controller also wrote a week for the hot water and read the same one back, and one at 60 °C was refused, as a relay has it **[V host]**.
 - **With a full home,** 16 rooms, 63 devices and hot water: Home Assistant's server pairs, reads all 80 parts below the bridge (4,386 values), and a change arrives in 0.2 seconds. This run had only 20 ms added to each step.
 - **In Home Assistant itself.** What its server had stored was loaded into the Matter integration of Home Assistant 2026.10.4. Each room is a device with a climate entity: off and heat, 5 to 25 °C, humidity, and the preset "Schedule" where the room has a schedule. Each TRV and wall thermostat is a device with its model, serial, temperature, humidity and battery, and the hot water was a switch then (it is a water heater now). A quiet TRV shows as unavailable, and its room, where another device still speaks, does not. The messages that it sends for a target, off and both presets are ones that the tests cover. This was not one live run, as the server and Home Assistant were tried one after the other.
 - **With five apps and restarts (M4).** Four apps of the official controller, each with its own certificates, and Home Assistant's server as the fifth. Each is let in by one that is there already, about 10 seconds each. A change of temperature reaches all five in 1.6 seconds. Four set a target at the same moment, and all see the last one. Each has its own rules, with one to four of them. A second window at the same time is refused, and one app closes another's. The bridge's program was ended twice in the middle of a change of rules. Once the old rules were there and once the new ones, which the app had been told of. All five apps kept their number, and the rooms their endpoints. All were connected and up to date after about a minute, half of which the official controller takes to notice. A new room reached all, two apps were removed, and three were left, also after another restart. This run had 100 ms added to each step.
 - **On the config page, in a browser (M5).** Chromium with the real page, the framework and Matter in one program, and two apps of the official controller. The owner unlocks the page, presses "Add an app", and the code shows after about 2 seconds. An app pairs with that code, names itself with characters that a browser could take for its own, reads a room and sets it. A code that was stopped lets nobody in. A second app pairs, "Remove" asks first and "Cancel" keeps the app, and the app that is removed can set nothing more while the other goes on. The page has five tabs, as before. This run had 350 ms added to each step.
 - **Weekly schedules from the app's own page (M6).** Chromium with the page of Home Assistant's Matter Server app and the config page side by side, over the framework and Matter in one program. Without a time zone the app shows its error and no week is made. With one, the week made in the app is on the config page, and is the active one. A change in the app, with other days and "off", shows on the config page, and a week saved on the config page shows in the app within 0.3 seconds. After a change by hand "Set active" brings the room back to its schedule. Twelve changes a day with none at midnight are refused and the old week stays. "Remove" works after a change by hand only. This run had 350 ms added to each step.
 - **A full home of weeks (M6).** 16 rooms, each with 84 different changes, the most there can be, written by four apps of the official controller. Four that edit at the same moment get one edit at a time. All five apps, Home Assistant's server among them, then read all 16 weeks at once and get every change right. This run had 20 ms added to each step: a step for a week takes up to 0.5 million instructions, which is 5 to 10 ms on the bridge **[I]**. Reading them all took each app 12 to 14 seconds on a slow virtual machine. The first runs failed, and showed the last two faults in the list below. With 100 ms added to each step, far more than the bridge takes, an app could still lose a write; that was before the fixes and is not tried again.
-- **Weeks on every test run,** `tests/host/test_matter_week.c`, over the framework's real schedules on a pretend flash: 400 random weeks from an app and 400 from the config page, both compared minute by minute with a second calculation of what they mean. Also full weeks, weeks that must be refused, steps in the wrong order, no time zone, two apps, the page saving at any moment of a commit, edits that are left, a room deleted at any moment of a commit, a flash that fails or is slow, rights, reports, and a restart. The random messages have edits among them too. The finished code had 60,000 inputs, which wrote about 1,280 weeks that all were ones the framework takes, and 23,000 more from libFuzzer, with no fault **[V host]**.
+- **Weeks on every test run,** `tests/host/test_matter_week.c`, for a room and the hot water, over the framework's real schedules on a pretend flash: 400 random weeks from an app and 400 from the config page, both compared minute by minute with a second calculation of what they mean. Also full weeks, weeks that must be refused, steps in the wrong order, no time zone, two apps, the page saving at any moment of a commit, edits that are left, a room deleted at any moment of a commit, a flash that fails or is slow, rights, reports, and a restart. The random messages have edits among them too. The finished code had 60,000 inputs, which wrote about 1,280 weeks that all were ones the framework takes, and 23,000 more from libFuzzer, with no fault **[V host]**.
 - **On every test run,** `tests/host/test_matter.c`: public certificates and values of the SDK, an app that pairs and connects, lost messages, slow and failing storage, wrong codes, pairings that stop in the middle, and 26,000 random or damaged messages from the network. For rooms also every value and change, changes in the middle of a long report, 15 subscriptions, apps that go away, and random messages to the rooms. For devices every reading, a battery that is low by its level or its motor, moving, leaving and coming back, another device in the same place, quiet devices and rooms, the hot water, and a full home. For several apps also five at once with 15 connections that all hear of a change, rules that are right, wrong, too many or cut into several messages, two apps that write rules at once, windows that an app opens and closes, storage that fails, and a restart: at rest, and with the power cut at each write of a pairing, of a change of rules, of a removal and of a new room. For the config page also "Remove" at every point of connecting, of setting a target and of naming, and "Stop" at every point of a pairing: an app that is removed sets nothing more, and a pairing is there whole or not at all.
 
 The tests found these faults, now fixed. Acknowledgements were lost while a long step ran, so that pairing stopped. Home Assistant's root certificate has the number 0, which was refused. An app that went away in the middle of a long read kept its place for good.
@@ -648,7 +658,7 @@ Q1 to Q5 are of 24 December 2026, Q6 to Q8 came after M1.
 | :--- | :--- | :--- |
 | Q1 | Start M1? | Yes, with the network task's stack in the budget and all tables at full size. Then stop and show the numbers |
 | Q2 | Should the framework get A, B and C? | In principle yes. The framework session builds them once M1 has passed |
-| Q3 | Is hot water as a switch enough? | Yes, for now. **Then: a water heater, by the standard** (25 December 2026) |
+| Q3 | Is hot water as a switch enough? | Yes, for now. **Then: a water heater, by the standard** (25 December 2026), with its week (26 December 2026) |
 | Q4 | Are Matter schedules built? | Yes, last. The Schedules tab on the config page is built since (25 December 2026), and the owner decided again: yes, now, before M8. Editing schedules from an app is the main reason to offer Matter as well as HomeKit |
 | Q5 | Is it fine to leave out group messages? | For now (see Q8) |
 | Q6 | Start M2? | Yes, tested against Home Assistant's Matter server as well as the official controller, with a room made, renamed and removed while the app watches. Then stop and show the result |

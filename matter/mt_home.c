@@ -230,6 +230,9 @@ static bool water_poll(void) {
     if (shown) {
         tell(MT_WATER_AT, changed, bits, sizeof bits / sizeof bits[0]);
         renamed(MT_WATER_AT, sum(bridge_hot_water_name_get()));
+        if (bridge_schedule_changes_take(0)) {
+            mt_touch(MT_WATER_AT, MT_C_PLAN);
+        }
         mt_water_poll();
     } else if (is_known()) {
         mt_water_gone();
