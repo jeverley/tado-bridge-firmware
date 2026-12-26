@@ -445,17 +445,24 @@ static void next_job(uint32_t now_ms) {
 }
 
 /* --- Running it ------------------------------------------------------------------- */
+/* Not if it is done, or the manual change is another one by now, made after the block began. */
+static bool still_owed(const struct run *r, const struct exchange_program *p) {
+    return r->owed && r->changes == p->changes && (p->manual || !p->settled);
+}
+
+bool schedule_is_due(uint8_t zone) {
+    const struct run       *r = run_of(zone);
+    struct exchange_program p;
+    return r && exchange_program_get(zone, &p) && still_owed(r, &p);
+}
+
 static void run_one(struct run *r, uint32_t now_ms) {
     struct exchange_program p;
     if (!zone_exists(r->zone) || !exchange_program_get(r->zone, &p)) {
         return;
     }
     (void)zone_follows_set(r->zone, !p.manual);
-    /* Done, or the manual change is another one by now, made after the
-     * block began. */
-    if (r->owed && (r->changes != p.changes || (p.settled && !p.manual))) {
-        r->owed = false;
-    }
+    r->owed = still_owed(r, &p);
     if (!r->known || !timed || !p.settled
         || (!r->owed && p.on == r->on && (!r->on || (p.c100_known && p.c100 == r->c100)))
         || (r->sent == (uint16_t)((unsigned)r->c100 << 1 | r->owed)

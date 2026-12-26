@@ -91,7 +91,16 @@ static void test_schedule_now(void) {
     CHECK_EQ(bridge_schedule_count_get(), 1u);
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.on && s.c100_known && s.c100 == 2100);
     wheel(2350); /* the schedule goes on under a manual change */
-    CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100);
+    CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100 && !s.due);
+    /* A block began that ends it, and is not sent while a command waits. */
+    skip_to(AT(0, 8, 59));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, now_ms / 1000u));
+    skip_to(AT(0, 9, 0));
+    second();
+    CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100 && s.due);
+    confirm(5);
+    second();
+    CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && !s.manual && s.c100 == 1600 && !s.due);
 }
 
 static void test_time_zone(void) {
