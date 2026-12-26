@@ -10,6 +10,7 @@
 #include "store.h"
 
 #include "flash_layout.h"
+#include "flash_sum.h"
 
 #include "test.h"
 
@@ -176,14 +177,8 @@ static void flash_fresh(void) {
     fm.area = false;
 }
 
-static uint32_t outside_sum(void) {
-    uint32_t h = 2166136261u;
-    for (uint32_t a = 0; a < FLASH_SIZE; a++) {
-        if (a < FLASH_ETAG_BEGIN || a >= FLASH_ETAG_END) {
-            h = (h ^ mem[a]) * 16777619u;
-        }
-    }
-    return h;
+static uint64_t outside_sum(void) {
+    return flash_sum_without(mem, FLASH_ETAG_BEGIN, FLASH_ETAG_END);
 }
 
 /* --- Helpers ------------------------------------------------------------------ */
@@ -225,7 +220,8 @@ static void test_format(void) {
     fm.rnd = 1;
     flash_fresh();
     reboot();
-    uint32_t          sum = outside_sum(), seq = 0;
+    uint64_t          sum = outside_sum();
+    uint32_t          seq = 0;
     bool              wrote;
     struct store_etag e = mk(3, 1);
     CHECK(save(&e, &wrote, &seq));
@@ -292,7 +288,8 @@ static void test_save_wear(void) {
     fm.rnd = 2;
     flash_fresh();
     reboot();
-    uint32_t seq = 0, sum = outside_sum();
+    uint32_t seq = 0;
+    uint64_t sum = outside_sum();
     bool     wrote = true, found;
     unsigned ops   = fm.programs + fm.erases;
     CHECK(save(&NONE, &wrote, &seq)); /* clear on a blank flash */
@@ -455,7 +452,8 @@ static void test_cuts(void) {
                 fm.rnd = seed * 7919u + k * 31u + history + 1u;
                 flash_fresh();
                 reboot();
-                uint32_t          sum = outside_sum(), seq = 0, old_seq = 0;
+                uint64_t          sum = outside_sum();
+                uint32_t          seq = 0, old_seq = 0;
                 struct store_etag old = NONE, neu = (seed & 1u) ? mk(8, 40) : mk(1, 41);
                 bool              wrote;
                 for (unsigned h = 0; h < history; h++) {
@@ -555,7 +553,8 @@ static void test_module(void) {
     fm.rnd = 5;
     flash_fresh();
     reboot();
-    uint32_t              sum = outside_sum(), seq = 0, t = 1000u;
+    uint64_t              sum = outside_sum();
+    uint32_t              seq = 0, t = 1000u;
     uint8_t               len = 0;
     bool                  found;
     struct etag_boot_info info;

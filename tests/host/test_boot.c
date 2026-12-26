@@ -766,12 +766,17 @@ static void restore_setup(void) {
     memcpy(intf + (FWIMG_APP_BASE - INT_BASE), saved_app, sizeof saved_app);
 }
 
+/* The power cuts are most of this program's work, so that it can run as several programs
+ * side by side: test_boot <part> <parts>. Each case starts from the same setup and its
+ * own seed, whichever part runs it. Part 0 has all other tests too. */
+static unsigned cut_part, cut_parts = 1;
+
 /* A power cut at every step of interest of an update A -> B, through to
  * B confirmed (good) or rolled back (bad), with 4 tears each. The images
  * are small (A in sector 4 only, B across sectors 4 and 5) to keep the
  * run short. */
 static void test_cut_everywhere(void) {
-    unsigned cases = 0, ended_new = 0, ended_old = 0, cut_kind[5] = {0};
+    unsigned points = 0, cases = 0, ended_new = 0, ended_old = 0, cut_kind[5] = {0};
     make_img(0, 9000u);
     make_img(1, 70000u);
     for (int good = 0; good < 2; good++) {
@@ -788,7 +793,7 @@ static void test_cut_everywhere(void) {
         oplog.on       = false;
         unsigned steps = oplog.n;
         for (unsigned k = 1; k <= steps; k++) {
-            if (!cut_point(k)) {
+            if (!cut_point(k) || points++ % cut_parts != cut_part) {
                 continue;
             }
             for (unsigned tear = 0; tear < 4; tear++) {
@@ -913,7 +918,15 @@ static void test_largest(void) {
     make_img(5, 100000u);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc == 3) {
+        cut_part  = (unsigned)atoi(argv[1]);
+        cut_parts = (unsigned)atoi(argv[2]);
+    }
+    if ((argc != 1 && argc != 3) || cut_part >= cut_parts) {
+        printf("usage: test_boot [<part from 0> <parts>]\n");
+        return 2;
+    }
     m.rnd = 4242u;
     make_img(0, 161392u);
     make_img(1, 170000u);
@@ -921,19 +934,23 @@ int main(void) {
     make_img(3, 70000u); /* fits sector 4 and part of 5 */
     make_img(4, 200004u);
     make_img(5, 100000u);
-    test_formats();
-    test_plain_boot();
-    test_update_confirmed();
-    test_rollback();
-    test_rejected();
-    test_no_rollback();
-    test_external();
-    test_int_failures();
-    test_state_unwritable();
-    test_bad_read();
-    test_largest();
+    if (cut_part == 0) {
+        test_formats();
+        test_plain_boot();
+        test_update_confirmed();
+        test_rollback();
+        test_rejected();
+        test_no_rollback();
+        test_external();
+        test_int_failures();
+        test_state_unwritable();
+        test_bad_read();
+        test_largest();
+    }
     test_cut_everywhere();
-    test_random();
+    if (cut_part == 0) {
+        test_random();
+    }
     for (int i = 0; i < NIMG; i++) {
         free(img[i].bytes);
     }

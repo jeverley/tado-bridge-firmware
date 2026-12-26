@@ -4,7 +4,7 @@ Pull requests are welcome against `main`. Keep changes small and focused, and ma
 
 ## Build and test
 
-Clone with `git clone --recursive`. Build with `make` and run the host tests with `make test`. Options and toolchain: [`docs/build.md`](docs/build.md). CI (`.github/workflows/build.yml`) builds the default image and runs the host tests on every push and pull request.
+Clone with `git clone --recursive`. Build with `make` and run the host tests with `make -j4 test`. Options and toolchain: [`docs/build.md`](docs/build.md). CI (`.github/workflows/build.yml`) builds the default image and runs the host tests on every push and pull request.
 
 ## Rules
 

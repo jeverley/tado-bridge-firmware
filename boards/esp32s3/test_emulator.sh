@@ -31,11 +31,13 @@ time_port=12123 # as in sdkconfig.emulator
 started=()
 trap 'kill "${started[@]}" 2> /dev/null' EXIT
 
+# The emulated clock counts instructions and skips the time in which the board only waits
+# (-icount), so the minute until the framework saves is still a minute for the board.
 start() { # <name> <log> [options]: sets pid
     local name=$1 log=$2
     shift 2
     : > "$out/$log" # now, or until_line may still see the last run's
-    qemu-system-xtensa -nographic -machine esp32s3 -no-reboot \
+    qemu-system-xtensa -nographic -machine esp32s3 -no-reboot -icount shift=5,sleep=off \
         -drive "file=$out/$name.flash.bin,if=mtd,format=raw" "$@" > "$out/$log" 2>&1 < /dev/null &
     pid=$!
     started+=("$pid")
