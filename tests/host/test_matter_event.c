@@ -245,19 +245,21 @@ static void boosts(void) {
     CHECK(is(0, W, BOOST, 0) && has(0, 0, 600) && heard[0].priority == 1u);
     CHECK(has_no(0, 1) && has_no(0, 2) && has_no(0, 3) && has_no(0, 4));
     uint32_t number = heard[0].number;
-    /* All that an app can say with it. A boost in a boost is one more. */
+    /* All that an app can say with it. A boost in a boost is one more, with its own temperature. */
+    CHECK(home_do("water wired 71"));
+    (void)told_in(3);
     for (unsigned i = 0; i < 4u; i++) {
         struct mt_writer w = start_fields();
         mt_put_start(&w, 0, MT_STRUCT);
         mt_put_uint(&w, 0, 700u + i);
         mt_put_bool(&w, 1, i % 2u != 0u);
         mt_put_bool(&w, 2, i >= 2u);
-        mt_put_int(&w, 3, 5500);
+        mt_put_int(&w, 3, 6200 + 100 * (int)i);
         mt_put_end(&w);
         CHECK_EQ(command_at(W, BOOST, 0, fields_of, w.n).status, 0);
         CHECK_EQ(told_in(3), 1);
         CHECK(is(0, W, BOOST, 0) && has(0, 0, 700u + i) && has(0, 1, i % 2u != 0u)
-              && has(0, 2, i >= 2u) && has(0, 3, 5500) && heard[0].number == ++number);
+              && has(0, 2, i >= 2u) && has(0, 3, 6200u + 100u * i) && heard[0].number == ++number);
     }
     CHECK_EQ(boost(W, 0), MT_S_CONSTRAINT); /* refused, so there is none */
     CHECK_EQ(told_in(3), 0);

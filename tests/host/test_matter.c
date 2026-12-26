@@ -2075,14 +2075,6 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(is_now(water, THERMOSTAT, 3), 5500);
     CHECK_EQ(is_now(water, THERMOSTAT, 4), 5500);
     CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 5500);
-    CHECK(home_do("water wired 71")); /* OpenTherm: a schedule can have any, and an app sees that */
-    CHECK(hear(1000) > 0 && is_now(water, THERMOSTAT, 3) == 3000);
-    CHECK_EQ(is_now(water, THERMOSTAT, 4), 6500);
-    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5500), 0);
-    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), MT_S_FAILURE); /* no call for it */
-    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6501), MT_S_CONSTRAINT);
-    CHECK(home_do("water wired 1") && hear(1000) > 0);
-    CHECK_EQ(is_now(water, THERMOSTAT, 4), 5500);
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5500), 0);
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 2100), MT_S_CONSTRAINT);
     CHECK_EQ(write_uint(water, THERMOSTAT, TARGET, 5500), MT_S_WRONG_TYPE);
@@ -2112,6 +2104,292 @@ static void water_by_hand(uint16_t water) {
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
     CHECK(home_sent == n && water_shows(water, true, false, WATER_MANUAL));
+}
+
+static void restart(void);
+/* What an app sees as the target, and what the water is on at or was last. */
+static bool water_at(uint16_t water, long shown, int16_t is) {
+    facts_n = 0;
+    (void)read_all(water, THERMOSTAT, MT_ANY);
+    return is_now(water, THERMOSTAT, TARGET) == shown && bridge_hot_water_get()->target_c100 == is;
+}
+static unsigned boost_at(uint16_t endpoint, uint32_t seconds, int32_t c100) {
+    struct mt_writer w = start_fields();
+    mt_put_start(&w, 0, MT_STRUCT);
+    mt_put_uint(&w, 0, seconds);
+    mt_put_int(&w, 3, c100);
+    mt_put_end(&w);
+    return command_at(endpoint, BOOST, 0, fields_of, w.n).status;
+}
+
+/* Over OpenTherm it has a temperature. */
+static void water_by_target(uint16_t water) {
+    CHECK(home_do("water plan 0") && home_do("water off"));
+    (void)hear_all();
+    CHECK(home_do("water wired 71"));
+    CHECK(hear(1000) > 0 && is_now(water, THERMOSTAT, 3) == 3000);
+    CHECK_EQ(is_now(water, THERMOSTAT, 4), 6500);
+    CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5500, 5500));
+    unsigned n = home_sent;
+    /* What it is already changes nothing, nor does one that it cannot have. */
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5500), 0);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6501), MT_S_CONSTRAINT);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 2999), MT_S_CONSTRAINT);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 65535 + 5500), MT_S_CONSTRAINT);
+    CHECK_EQ(warmer(water, 0, 5), 0); /* it is off */
+    CHECK_EQ(home_sent, n);
+    /* Another one turns it on. */
+    (void)hear_all();
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), 0);
+    CHECK(home_sent == n + 1u && hear(1000) > 0 && is_now(water, THERMOSTAT, TARGET) == 6000);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && water_at(water, 6000, 6000));
+    CHECK_EQ(turn(water, false), 0);
+    CHECK_EQ(turn(water, true), 0);
+    CHECK(water_at(water, 6000, 6000));
+    /* Whole degrees, and a step is one at least. */
+    static const struct {
+        int32_t set;
+        int     by;
+        int16_t is;
+    } steps[] = {{4949, 0, 4900},
+                 {5150, 0, 5200},
+                 {5300, 1, 5400},
+                 {5300, -1, 5200},
+                 {5300, 20, 5500},
+                 {5300, 127, 6500},
+                 {5300, -128, 4000},
+                 {3000, -5, 3000},
+                 {3100, -100, 3000},
+                 {6499, 0, 6500},
+                 {6500, 5, 6500}};
+    for (unsigned i = 0; i < sizeof steps / sizeof *steps; i++) {
+        CHECK_EQ(write_int(water, THERMOSTAT, TARGET, steps[i].set), 0);
+        CHECK_EQ(warmer(water, 0, steps[i].by), 0);
+        CHECK(water_at(water, steps[i].is, steps[i].is));
+    }
+    home_refuse = true;
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), MT_S_FAILURE);
+    home_refuse = false;
+    CHECK(water_at(water, 6500, 6500));
+    /* A target that is no whole degree can come from elsewhere: written back it is no change. */
+    CHECK(home_do("water at 5550") && home_do("water off"));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5550), 0);
+    CHECK(!bridge_hot_water_get()->on && water_at(water, 5550, 5550));
+    /* And so can the boiler's limit. */
+    CHECK(home_do("water max 5750"));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5750), 0);
+    CHECK(bridge_hot_water_get()->on && water_at(water, 5750, 5750));
+    CHECK(home_do("water max 6500"));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6500), 0);
+    /* The boiler names a limit of its own. */
+    (void)hear_all();
+    CHECK(home_do("water max 6000") && hear(1000) > 0);
+    CHECK(is_now(water, THERMOSTAT, 4) == 6000 && is_now(water, THERMOSTAT, TARGET) == 6000);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6001), MT_S_CONSTRAINT);
+    CHECK_EQ(boost_at(water, 60, 6001), MT_S_CONSTRAINT);
+    CHECK(home_do("water max 6500"));
+    /* At its device. */
+    (void)hear_all();
+    CHECK(home_do("water at 4500") && hear(1000) > 0);
+    CHECK_EQ(is_now(water, THERMOSTAT, TARGET), 4500);
+    /* How warm it is, if the boiler says so. */
+    CHECK(home_do("water measures 4812") && hear(1000) > 0);
+    CHECK_EQ(is_now(water, THERMOSTAT, 0), 4812);
+    CHECK(home_do("water measures 0") && hear(1000) > 0);
+    CHECK_EQ(is_now(water, THERMOSTAT, 0), -1);
+    /* A schedule: a target by hand holds until its next change, the same one leaves it. */
+    CHECK(home_do("water plan 5000"));
+    CHECK(water_shows(water, true, false, WATER_PLAN) && water_at(water, 5000, 5000));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5800), 0);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && water_at(water, 5800, 5800));
+    CHECK_EQ(mode(water, WATER_PLAN), 0);
+    CHECK(water_at(water, 5000, 5000));
+    CHECK(home_do("water plan 0") && home_do("water off"));
+    now += 20u * 600000u;
+    CHECK(connect(true) && subscribe(60) != 0u);
+}
+
+/* A boost at 65 over water at 50: off by hand, on by hand, or by its schedule at 50 or off. The
+ * target that an app sees stays 50, and that is what it is on at afterwards, whatever ends it. */
+static void water_boost_at(uint16_t water) {
+    enum { OUT, STOP, SAME_MODE, TURN_ON, NEW, CUT, WAYS };
+    for (unsigned was = 0; was < 4u; was++) {
+        for (unsigned way = 0; way < WAYS; way++) {
+            now += 20u * 600000u;
+            CHECK(connect(true) && subscribe(60) != 0u);
+            CHECK(home_do("water plan 0") && home_do("water at 5000"));
+            CHECK(was != 0u || home_do("water off"));
+            CHECK(was != 2u || home_do("water plan 5000"));
+            CHECK(was != 3u || home_do("water plan off"));
+            unsigned in = was == 0u ? WATER_OFF : was == 1u ? WATER_MANUAL : WATER_PLAN;
+            bool     on = was == 1u || was == 2u;
+            CHECK(water_shows(water, on, false, in) && water_at(water, 5000, 5000));
+            CHECK_EQ(boost(water, 600), 0); /* at the target, and then hotter */
+            CHECK(water_at(water, 5000, 5000));
+            CHECK_EQ(boost_at(water, 60, 6500), 0);
+            CHECK(water_shows(water, true, true, in) && water_at(water, 5000, 6500));
+            CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0); /* no change */
+            CHECK(water_shows(water, true, true, in));
+            switch (way) {
+                case OUT:
+                    water_waits(62);
+                    break;
+                case STOP:
+                    CHECK_EQ(boost_stop(water), 0);
+                    break;
+                case SAME_MODE:
+                    CHECK_EQ(mode(water, in), 0);
+                    break;
+                case TURN_ON:
+                    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+                    on = true;
+                    in = WATER_MANUAL;
+                    break;
+                case NEW:
+                    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5700), 0);
+                    CHECK(water_shows(water, true, false, WATER_MANUAL));
+                    CHECK(water_at(water, 5700, 5700));
+                    CHECK_EQ(turn(water, false), 0);
+                    water_waits(3);
+                    CHECK(water_at(water, 5700, 5700));
+                    continue;
+                default:
+                    restart();
+                    CHECK(connect(true));
+                    break;
+            }
+            water_waits(3);
+            CHECK(water_shows(water, on, false, in) && mt_boost == 0u);
+            CHECK(water_at(water, 5000, on ? 5000 : 6500));
+            CHECK_EQ(turn(water, true), 0);
+            water_waits(3);
+            CHECK(water_at(water, 5000, 5000));
+        }
+    }
+    /* Off at the device in it: "on" is not the boost's either, nor is a boost without its own. */
+    for (unsigned i = 0; i < 2u; i++) {
+        now += 20u * 600000u;
+        CHECK(connect(true) && home_do("water plan 0") && home_do("water at 5000"));
+        CHECK_EQ(boost_at(water, 60, 6500), 0);
+        CHECK(home_do("water off"));
+        water_waits(3);
+        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 6500));
+        CHECK_EQ(i == 0u ? turn(water, true) : boost(water, 60), 0);
+        CHECK(water_at(water, 5000, 5000));
+    }
+    CHECK_EQ(boost_stop(water), 0);
+    /* On without a schedule: that it is back at 50 got lost, and is sent again. */
+    CHECK(home_do("water at 5000"));
+    CHECK_EQ(boost_at(water, 20, 6500), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(22 + 232);
+    CHECK(home_do("water says"));
+    CHECK(water_at(water, 5000, 6500) && mt_boost != 0u);
+    CHECK(home_do("water gets all"));
+    water_waits(310);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && water_at(water, 5000, 5000));
+    CHECK(mt_boost == 0u);
+    /* The same, and its device is not heard at all: that goes out again all the same. */
+    CHECK_EQ(boost_at(water, 20, 6500), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(22 + 232);
+    unsigned n = home_sent;
+    water_waits(310);
+    CHECK(home_sent == n + 1u && mt_boost != 0u);
+    CHECK(home_do("water gets all"));
+    water_waits(900);
+    CHECK(mt_boost == 0u && water_at(water, 5000, 5000));
+    /* Off after a boost, the target from before stays also if the boiler takes less, but not over
+     * a schedule that has it on, though at the boost's. */
+    CHECK_EQ(boost_at(water, 60, 6500), 0);
+    CHECK_EQ(turn(water, false), 0);
+    CHECK(home_do("water max 6000"));
+    water_waits(3);
+    CHECK(water_at(water, 5000, 6000));
+    CHECK(home_do("water max 6500") && home_do("water plan 6500"));
+    water_waits(3);
+    CHECK(water_at(water, 6500, 6500));
+    CHECK_EQ(turn(water, false), 0);
+    CHECK(water_at(water, 6500, 6500) && home_do("water plan 0"));
+    /* That of a boost long over does not come back with a restart. */
+    CHECK_EQ(mt_water_before, 0);
+    mt_water_before = 4500;
+    mt_keep_table();
+    settle();
+    restart();
+    CHECK(connect(true) && water_at(water, 6500, 6500));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
+    /* So long as it is not heard the pause gets longer, as after any boost. */
+    CHECK_EQ(boost_at(water, 20, 6500), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(3600);
+    CHECK(mt_boost != 0u);
+    CHECK(home_do("water gets all") && home_do("water says"));
+    water_waits(5000);
+    CHECK(connect(true));
+    CHECK(mt_boost == 0u && water_at(water, 5000, 5000) && home_do("water says"));
+    CHECK(water_at(water, 5000, 5000));
+    /* A second boost, back at the target, gets lost: the end is sent for all that. */
+    CHECK_EQ(boost_at(water, 600, 6500), 0);
+    CHECK(home_do("water gets nothing"));
+    CHECK_EQ(boost(water, 600), 0);
+    CHECK(home_do("water gets all"));
+    n = home_sent;
+    CHECK_EQ(boost_stop(water), 0);
+    water_waits(3);
+    CHECK(home_sent == n + 1u && mt_boost == 0u && water_at(water, 5000, 5000));
+    /* A boost that got lost, and the same one once more. */
+    CHECK(home_do("water gets nothing"));
+    CHECK_EQ(boost_at(water, 600, 6500), 0);
+    CHECK(home_do("water gets all"));
+    n = home_sent;
+    CHECK_EQ(boost_at(water, 600, 6500), 0);
+    CHECK_EQ(home_sent, n + 1u);
+    CHECK_EQ(boost_at(water, 600, 6500), 0);
+    CHECK_EQ(home_sent, n + 1u);
+    CHECK_EQ(boost_stop(water), 0);
+    /* An app that sets the boost's own temperature means it. */
+    CHECK_EQ(boost_at(water, 60, 6500), 0);
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6500), 0);
+    CHECK_EQ(turn(water, false), 0);
+    CHECK(water_at(water, 6500, 6500));
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
+    /* On before, and "Off" is picked in it. That gets lost, and then the power goes, also in a
+     * second boost: off is what counts. */
+    for (unsigned i = 0; i < 2u; i++) {
+        CHECK_EQ(turn(water, true), 0);
+        CHECK_EQ(boost_at(water, 600, 6500), 0);
+        CHECK(home_do("water gets nothing"));
+        CHECK_EQ(mode(water, WATER_OFF), 0);
+        CHECK(i == 0u || boost_at(water, 600, 6500) == 0u);
+        water_waits(235);
+        CHECK(home_do("water says") && home_do("water gets all"));
+        restart();
+        CHECK(connect(true));
+        water_waits(3);
+        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 6500));
+        water_waits(3);
+    }
+    CHECK_EQ(turn(water, true), 0);
+    /* A boost at the target that it is on at already needs nothing afterwards. */
+    CHECK_EQ(boost(water, 60), 0);
+    n = home_sent;
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(home_sent == n && mt_boost == 0u && water_at(water, 5000, 5000));
+    /* In it the boiler takes less, and then its device is a relay. */
+    CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), 0);
+    CHECK_EQ(boost_at(water, 60, 6500), 0);
+    CHECK(home_do("water max 5800") && water_at(water, 5800, 5800));
+    CHECK(home_do("water wired 1") && water_at(water, 5500, 0));
+    CHECK_EQ(boost_stop(water), 0);
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    CHECK_EQ(boost_at(water, 60, 6500), MT_S_CONSTRAINT);
+    CHECK(home_do("water off"));
+    now += 20u * 600000u;
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
 }
 
 static void water_by_schedule(uint16_t water) {
@@ -2186,6 +2464,55 @@ static void water_loses_end(uint16_t water) {
     CHECK(home_sent == n && bridge_hot_water_get()->on);
     water_waits(20);
     CHECK(!bridge_hot_water_get()->on);
+}
+
+/* "Off", or its schedule, picked in a boost or just after it, gets lost: it is sent again, by a
+ * relay as well as over OpenTherm. What is picked after that counts. */
+static void water_loses_mode(uint16_t water) {
+    /* Picked after some tries it has all of its own. */
+    CHECK(home_do("water plan 0") && home_do("water off") && home_do("water wired 1"));
+    CHECK_EQ(boost(water, 20), 0);
+    CHECK(home_do("water gets nothing"));
+    water_waits(2500);
+    CHECK_EQ(mode(water, WATER_OFF), 0);
+    unsigned n = home_sent;
+    water_waits(225 + 290);
+    CHECK_EQ(home_sent, n);
+    water_waits(30);
+    CHECK_EQ(home_sent, n + 1u);
+    CHECK(home_do("water gets all"));
+    water_waits(1000);
+    CHECK_EQ(mt_boost, 0);
+    for (unsigned i = 0; i < 16u; i++) {
+        bool     plan = i % 2u != 0u, hot = i / 4u % 2u != 0u,
+                 over = i / 2u % 2u != 0u && (plan || hot); /* a relay that stays on has no end */
+        unsigned to   = plan ? WATER_PLAN : WATER_OFF;
+        now += 20u * 600000u;
+        CHECK(connect(true) && subscribe(60) != 0u && home_do("water plan 0"));
+        CHECK(home_do(hot ? "water wired 71" : "water wired 1"));
+        CHECK(!hot || home_do("water at 4500"));
+        CHECK(!plan || home_do("water plan off"));
+        CHECK_EQ(mode(water, WATER_MANUAL), 0);
+        CHECK_EQ(hot ? boost_at(water, 60, 6500) : boost(water, 60), 0);
+        CHECK(home_do("water gets nothing"));
+        CHECK(!over || boost_stop(water) == 0u);
+        CHECK_EQ(mode(water, to), 0);
+        CHECK(water_shows(water, false, false, to));
+        water_waits(235);
+        CHECK(home_do("water says"));
+        CHECK(bridge_hot_water_get()->on);
+        CHECK(home_do("water gets all"));
+        if (i >= 8u) {
+            CHECK_EQ(mode(water, WATER_MANUAL), 0);
+        }
+        water_waits(310);
+        CHECK(water_shows(water, i >= 8u, false, i >= 8u ? WATER_MANUAL : to) && mt_boost == 0u);
+        CHECK(!hot || water_at(water, 4500, i >= 8u ? 4500 : 6500));
+    }
+    CHECK(home_do("water plan 0") && home_do("water off") && home_do("water wired 1"));
+    now += 20u * 600000u;
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
 }
 
 /* A boost goes over the mode that there was, and back to it. */
@@ -2443,6 +2770,9 @@ static void test_hot_water(void) {
     CHECK(is_now(water, ABOUT, 0x11) == 1 && fact(water, MODES, 0)->items == 3u);
     CHECK_EQ(boost(2, 60), MT_S_NO_CLUSTER);
     water_by_hand(water);
+    water_by_target(water);
+    water_boost_at(water);
+    water_loses_mode(water);
     water_by_schedule(water);
     water_boost_goes_back(water);
     water_boost_ends(water);
@@ -3788,7 +4118,7 @@ static void test_five(void) {
     be(2);
     pair_as(code_of(code_text));
     CHECK_EQ(page_count(), 5);
-    CHECK_EQ(records[MT_APPS][0].n, 333);
+    CHECK_EQ(records[MT_APPS][0].n, 335);
     /* A sixth has no place, and leaves nothing behind. */
     be(0);
     CHECK_EQ(command_timed(0x3C, 0, window_buf, window_fields(99, 180, 97, 1000)).status, 0);

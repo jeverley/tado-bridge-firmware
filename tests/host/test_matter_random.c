@@ -188,6 +188,7 @@ static void back_to_start(void) {
     crowd_at = ADMIN_APP;
     calls    = 0;
     old_n    = 0;
+    sent.n   = 0; /* an answer to the last input is none to this one */
     home_first();
     CHECK(home_do("plan 1 1800"));
 }

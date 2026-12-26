@@ -8,7 +8,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 
 - **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 100 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
 - **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its rooms and devices as they come, change and go, and set them, at the speed of the bridge's processor.
-- **Rooms fit Matter well.** Hot water fits as a water heater whose water temperature nobody knows.
+- **Rooms fit Matter well.** Hot water fits as a water heater. How warm the water is, only a boiler with OpenTherm can say.
 - **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the Schedules tab on the config page stays, for homes without Home Assistant.
 - **Matter needed three things from the framework,** and it has them now (`local-apps.md`).
 
@@ -38,9 +38,9 @@ Matter does not list humidity among a thermostat's own parts, only as something 
 
 **Hot water is a water heater,** as the standard has it (device type 0x050F) **[D]**. Three things about it are special:
 
-- **How warm the water is stays empty,** as nothing in the home measures it. The standard allows that (S3, `Thermostat.xml`) **[D]**.
-- **Its target cannot be changed.** A relay has none, and the bridge shows the 55 °C that the config page gives its schedule. For a boiler that takes a temperature for the water it shows the schedule's. To set that one, the framework would need a call for it.
-- **Its weekly schedule is there as a room's is** ("Weekly schedules"). The mode "Schedule" has the standard's tag "Timed", which means the schedule of this thermostat (S3) **[D]**. A block is off, or on at the one target of a relay, 55 °C. A week that was made for OpenTherm has to be set to that before an app can save it for a relay. With OpenTherm it can have any from 30 to 65 °C, and those are then the limits that an app is told. Setting the target itself is refused in both cases.
+- **How warm the water is** stays empty with a relay, as nothing in the home measures it. The standard allows that (S3, `Thermostat.xml`) **[D]**. Over OpenTherm it is what the boiler reports, and empty until it does. Some boilers never do.
+- **Its target can be changed over OpenTherm,** from 30 to 65 °C or to the boiler's own limit if that is lower ("Temperature over OpenTherm"). A relay has no target, and the bridge shows the 55 °C that the config page gives its schedule.
+- **Its weekly schedule is there as a room's is** ("Weekly schedules"). The mode "Schedule" has the standard's tag "Timed", which means the schedule of this thermostat (S3) **[D]**. A block is off, or on at a target within the limits that an app is told: the one of a relay, 55 °C, or those of OpenTherm. A week with a target outside them, from before the boiler named its limit or before a relay, has to be changed before an app can save it.
 
 | What an app reads | What it means |
 | :--- | :--- |
@@ -50,7 +50,7 @@ Matter does not list humidity among a thermostat's own parts, only as something 
 | `HeatDemand` | Heat is asked for. Whether the tank takes any now, only its own thermostat knows, and the bridge is not told. The standard has no value for "not known" |
 | `BoostState` | A boost goes on over the mode, which stays as it was |
 
-**Home Assistant leaves the water heater itself out for now,** because it wants a water temperature that is not empty (S1, `water_heater.py`, `discovery.py`) **[D]**. It takes an empty one from a thermostat, so this looks like an oversight, and one line there changes it. The owner reports it there. Until then Home Assistant shows only whether a boost is on and a button that stops one, so **it cannot turn the hot water on or off** **[V host]**.
+**Home Assistant leaves the water heater itself out for now,** because it wants a water temperature that is not empty (S1, `water_heater.py`, `discovery.py`) **[D]**. It takes an empty one from a thermostat, so this looks like an oversight, and one line there changes it. The owner reports it there. With OpenTherm it should show once the boiler has reported a temperature **[I]**. Until then Home Assistant shows only whether a boost is on and a button that stops one, so **it cannot turn the hot water on or off** **[V host]**.
 
 With that line it has the water heater, with "off", "eco" and "high demand" **[V host]**. It has nothing for the list of modes, so it cannot pick "Schedule". The hot water goes back to its schedule at the next change, after a boost, or on the config page.
 
@@ -87,13 +87,13 @@ Matter never makes or deletes rooms.
 
 | What a person does | What Matter sends | What the bridge does |
 | :--- | :--- | :--- |
-| Sets a target | `OccupiedHeatingSetpoint` | `BRIDGE_COMMAND_TARGET` |
+| Sets a target, also the hot water's over OpenTherm | `OccupiedHeatingSetpoint` | `BRIDGE_COMMAND_TARGET` |
 | Turns a room off or on | `SystemMode`, off or heat | `BRIDGE_COMMAND_MODE` |
 | Follows the schedule again | The preset "Schedule", or `SetActiveScheduleRequest` | `BRIDGE_COMMAND_RESUME` |
 | Makes, changes or removes a week, also the hot water's | An atomic write of `Schedules` | `bridge_schedule_set()` or `bridge_schedule_clear()` |
-| Turns hot water on or off | `SystemMode`, off or heat, or the mode "Manual" or "Off" | `BRIDGE_COMMAND_HOT_WATER` |
+| Turns hot water on or off | `SystemMode`, off or heat, or the mode "Manual" or "Off" | `BRIDGE_COMMAND_HOT_WATER`. On over OpenTherm: `BRIDGE_COMMAND_TARGET` with the target that shows |
 | Has the hot water follow its schedule | The mode "Schedule", or activating the schedule | `BRIDGE_COMMAND_RESUME` |
-| Boosts the hot water, and stops that | `Boost` and `CancelBoost` | `BRIDGE_COMMAND_HOT_WATER`, then `BRIDGE_COMMAND_RESUME` or the first one again |
+| Boosts the hot water, and stops that | `Boost` and `CancelBoost` | On as above, then `BRIDGE_COMMAND_RESUME`, or off or on as above |
 
 **"Follow the schedule" is a preset.** Home Assistant offers no automatic mode for a thermostat that only heats, and does show presets, with the name the device gives (S1, `climate.py`) **[D]**. So each room has one fixed preset called "Schedule". It is active while the room follows its schedule. After a manual change none is active, and Home Assistant shows "none". Choosing "none" keeps the target as it is now, as a manual change. A room without a schedule has no such preset, and Home Assistant shows only "none".
 
@@ -101,7 +101,7 @@ Three cases need care, as apps often send what is already so:
 
 - **"Heat" to a room that already heats** changes nothing, so the room goes on following its schedule.
 - **A target always is a manual change,** also when it is the same as now, because that is how a person holds a room at it. It turns on a room that is off.
-- **Hot water that is told by `SystemMode` what it already is** goes on with its schedule, as a room does.
+- **Hot water that is told by `SystemMode` what it already is** goes on with its schedule, as a room does. So does hot water that is told the target it has, which a room would hold. The mode "Manual" holds the hot water.
 
 ### Boost and modes of the hot water
 
@@ -113,11 +113,34 @@ Three cases need care, as apps often send what is already so:
 | "Eco" in Home Assistant | On, and a boost ends | If there was a boost, back to its schedule |
 | "Off", also during a boost | Off, and the boost ends | Until the schedule's next change |
 
+### Temperature over OpenTherm
+
+It is there if the device that switches the hot water says that it is connected by OpenTherm **[V host]**. No real boiler has seen any of it, and with a receiver it is untested there too, as only wall thermostats were captured doing this ([`boiler-connection.md`](boiler-connection.md)).
+
+| What a person does | The hot water |
+| :--- | :--- |
+| Sets another target | On at it by hand, also if it was off or in a boost, which ends. Until the schedule's next change |
+| Turns it on | On at the target that shows |
+| Boosts it | On at the target that shows |
+| Boosts it at a temperature of its own | On at that one. The target that shows stays the one from before, and counts again afterwards, whatever ended the boost |
+| Makes it warmer or cooler, alone or with a group | By one degree at least. Off stays off |
+
+- **Whole degrees.** Any other target is rounded, as the tado app has whole degrees only and nothing else was seen to be taken. A target or a limit that already is no whole degree, from the boiler or a schedule, can be written back as it is.
+- **The target in a boost** is this bridge's reading of the standard, which has the boost's own as a temporary one and does not say what the target shows meanwhile **[I]**. The event `BoostStarted` has the boost's.
+- **The target from before a boost** is written to the flash with the boost, so it counts after a power cut too.
+- **On before the boost and with no schedule,** the hot water has to be told its target again afterwards. If that gets lost, it is sent again like any other end of a boost.
+- **Another temperature that somebody sets at the device in a boost** does not end the boost. Afterwards the target from before counts.
+- **If the device is out of reach for more than about three hours,** the hot water can stay on at the boost's temperature, as with any boost whose end got lost ("More on boosts"). The target from before is then lost too.
+- **If the connection stops being OpenTherm in a boost,** which takes a change of the wiring, the bridge cannot send a temperature any more, and a boiler that was on with no schedule keeps the boost's.
+
+### More on boosts
+
 - **On by hand before a boost, it goes to its schedule afterwards** and not back to on. Home Assistant turns it on before each boost, and would otherwise never get it back to the schedule.
 - **A boost ends early** when the schedule has its next change, or when somebody turns the hot water off at its device or sets it back to its schedule on the config page. "On" at its device looks the same as the boost, which goes on. If the hot water is set to hold a manual change until it is changed, the schedule does not end the boost.
 - **A boost does not go on after a restart.** The bridge writes to the flash that there is one before it turns the hot water on, and a restart ends it once the hot water's device has spoken. Otherwise a power cut could leave the hot water on.
 - **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes and says what became of it (`bridge_command_state_get()`). If it gave up, the bridge sends the end again after 5, 10, 20, 40 and 80 minutes, about three hours in all if the device is not heard. Once the device says that it is still on, the pause is 5 minutes, and the tries are used up sooner. It stops when the device has it, when somebody changes the hot water, or when it follows its schedule again. After the last try the hot water can still be on, until its schedule's next change, and until somebody turns it off if there is no schedule or a manual change is to hold until it is changed.
 - **A block of the schedule that begins meanwhile wins over the end of a boost.** If the hot water was off by hand before the boost, Matter's "off" would count as a newer change by hand and drop that block. So Matter looks at `due` in `bridge_schedule_now_get()` before each end that it sends, and leaves the rest to the framework if a block waits. A device that was out of reach is asked every hour, so the block can be that late. `due` does not know of a block that began before a restart. There the "off" can still win, and the hot water stays off until the block after.
+- **"Off" or "Schedule" picked in a boost** is its end, so it is sent again too if it gets lost. An "Off" without a boost, "Manual" and a new target are not: the framework tries for nearly four minutes, and then the app shows what the device says.
 - **Somebody who turns the hot water on just after a boost** keeps it on. Only if the end got lost can the bridge not tell that from the boost, and sends the end again.
 - **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
 - **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
@@ -242,7 +265,7 @@ sequenceDiagram
 ```
 
 - **Nobody answers such a message.** It is sent once, and can get lost on the way. An app that watches the rooms sees from the reports whether it worked.
-- **What a group can do:** set a target, make rooms warmer or cooler, and turn rooms and the hot water off or on. For the last the standard wants a rule with more rights. A target for the rooms does not touch the hot water. It cannot change a schedule, boost the hot water, change a name, a rule or a group. The app must also have a rule that lets the group do it.
+- **What a group can do:** set a target, make rooms and hot water over OpenTherm warmer or cooler, and turn rooms and the hot water off or on. For the last the standard wants a rule with more rights. A target for the rooms does not touch the hot water. It cannot change a schedule, boost the hot water, change a name, a rule or a group. The app must also have a rule that lets the group do it.
 - **TRVs, wall thermostats and sensors are in no group.** Their room is.
 - **A room that is deleted leaves its groups.** What comes in its place is in none.
 - **They stay over a restart,** with their keys. An app that is removed takes its groups with it.
@@ -410,7 +433,7 @@ The code must not be in the page's log, and not be sent once the window is close
 
 ## What is measured
 
-What it can do: be found over IPv6, pair five apps with a setup code each, make encrypted connections, let an app set its rules, keep all that over a restart, and remove an app. An app can read and watch each room's temperature, humidity, target, mode, heating and name, and set the target, off or heat, the name and "follow the schedule". It can read, make, change and remove the room's week. It can watch each device's temperature, humidity, battery and whether it is quiet, and watch the hot water, turn it off and on, boost it and have it follow its schedule. The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
+What it can do: be found over IPv6, pair five apps with a setup code each, make encrypted connections, let an app set its rules, keep all that over a restart, and remove an app. An app can read and watch each room's temperature, humidity, target, mode, heating and name, and set the target, off or heat, the name and "follow the schedule". It can read, make, change and remove the room's week. It can watch each device's temperature, humidity, battery and whether it is quiet, and watch the hot water, turn it off and on, set its target over OpenTherm, boost it and have it follow its schedule. The tables have their full size for five apps, 15 connections, 15 subscriptions, their rules, and 16 rooms, 64 devices and hot water.
 
 ### Does it fit
 
@@ -436,9 +459,11 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | The end of a boost is sent again | -128 | 0 | 0 |
 | Events | -2,472 | +112 | 0 |
 | The framework again: a block that waits, and what a boost does with it | -128 | 0 | 0 |
-| **Free in the image now** | **100,540** | **8,636** | **12,258** |
+| The framework again: hot water over OpenTherm | -1,860 | -32 | 0 |
+| Its temperature in an app, and "Off" in a boost sent again | -728 | -8 | 0 |
+| **Free in the image now** | **97,952** | **8,596** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **100,540** | **8,636** | **7,778** |
+| **Left with full features** | **97,952** | **8,596** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
@@ -496,6 +521,7 @@ The numbers are those with groups built, with five apps, 16 rooms and full weeks
 - **With rooms, against the same two (M2).** A pretend home on the framework's own model starts with two rooms. While the app watches, a temperature changes, a room is made, renamed on the config page, renamed by the app, given a target, turned off and removed, and a new room then takes its number. Each change reached the app: values within about 2 seconds, and a new room or a rename right after it within 6, all with the 350 ms added to each step. The new room got an endpoint of its own. A target of 30 °C was refused. After more than a minute of silence with Home Assistant's server the next change still arrived.
 - **With devices and hot water, against the same two (M3).** The pretend home starts with two rooms, a wall thermostat, two TRVs and hot water. While the app watches, a TRV's temperature and battery change, its battery gets low and is fine again, it goes quiet and is heard again, and the only TRV of a room does the same. The hot water is switched from the app and from home, and renamed. A TRV is added, moved to the other room and removed, another takes its place, and the hot water goes and comes back. Each change reached the app: values within about 2 seconds, and a new device within 6. The new TRV got an endpoint of its own, and the hot water its old one.
 - **The water heater, against the same two.** Turned on and off by the app and at home, each of its modes, "Schedule" refused in words where there is none, and boosts that run out, are stopped or end by "off". The messages are the ones that Home Assistant's water heater sends, in its order. The empty water temperature was read as empty **[V host]**. What Home Assistant's server had stored was also loaded into its Matter integration (development version of 25 December 2026), with the one line and without it. With it, "high demand", "eco" and "off" sent the messages that the bridge had taken from the server **[V host]**. The official controller also wrote a week for the hot water and read the same one back, and one at 60 °C was refused, as a relay has it **[V host]**.
+- **Hot water over OpenTherm, against the same two.** The pretend home changed to OpenTherm while they watched: the limits, a measured temperature of 48.12 °C, a target of 50 and one that is refused, and with the official controller a boost at 60 in which the target stayed 50, and a boiler with a limit of 60 **[V host]**. The boosts were also run over the framework's real code for commands and schedules with a pretend thermostat, 1,092 of them, where commands, answers or the thermostat were gone for up to 200 minutes. No loss of a few minutes left the hot water at the boost's temperature.
 - **With a full home,** 16 rooms, 63 devices and hot water: Home Assistant's server pairs, reads all 80 parts below the bridge (4,386 values), and a change arrives in 0.2 seconds. This run had only 20 ms added to each step.
 - **In Home Assistant itself.** What its server had stored was loaded into the Matter integration of Home Assistant 2026.10.4. Each room is a device with a climate entity: off and heat, 5 to 25 °C, humidity, and the preset "Schedule" where the room has a schedule. Each TRV and wall thermostat is a device with its model, serial, temperature, humidity and battery, and the hot water was a switch then (it is a water heater now). A quiet TRV shows as unavailable, and its room, where another device still speaks, does not. The messages that it sends for a target, off and both presets are ones that the tests cover. This was not one live run, as the server and Home Assistant were tried one after the other.
 - **With five apps and restarts (M4).** Four apps of the official controller, each with its own certificates, and Home Assistant's server as the fifth. Each is let in by one that is there already, about 10 seconds each. A change of temperature reaches all five in 1.6 seconds. Four set a target at the same moment, and all see the last one. Each has its own rules, with one to four of them. A second window at the same time is refused, and one app closes another's. The bridge's program was ended twice in the middle of a change of rules. Once the old rules were there and once the new ones, which the app had been told of. All five apps kept their number, and the rooms their endpoints. All were connected and up to date after about a minute, half of which the official controller takes to notice. A new room reached all, two apps were removed, and three were left, also after another restart. This run had 100 ms added to each step.

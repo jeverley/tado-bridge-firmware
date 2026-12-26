@@ -106,6 +106,7 @@ bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *value, size_t n, ui
  * its device is on, which a command that got lost does not change. */
 static enum bridge_command_state sent_is;
 static bool                      loses, tank_on, tank_manual;
+static int16_t                   tank_c100;
 static bool                      unsure; /* one was given up, and its device not heard since */
 static uint32_t                  sent_ms;
 #define GIVEN_UP_MS 230000u
@@ -125,8 +126,14 @@ static bool program_set(uint8_t zone, bool on, int16_t c100, bool resume) {
         p->c100_known = true;
         p->c100       = c100;
     }
+    if (on && zone == 0u) {
+        zone_hot_water_program_set(c100);
+    }
     if (!p->manual && zone == 0u) {
         (void)zone_hot_water_set(on);
+        if (on) {
+            zone_hot_water_target_set(c100);
+        }
     } else if (!p->manual) {
         (void)zone_mode_set(zone, on);
         if (on) {
@@ -142,6 +149,7 @@ static void water_sent(void) {
     if (!loses) {
         tank_on     = bridge_hot_water_get()->on;
         tank_manual = held[0].manual;
+        tank_c100   = tank_on ? bridge_hot_water_get()->target_c100 : tank_c100;
         unsure      = false;
     }
 }
@@ -151,12 +159,17 @@ enum bridge_command_state bridge_command_state_get(uint8_t zone) {
 /* It says what it is on, as it was before a command that it never got. */
 static void water_says(void) {
     if (sent_is == BRIDGE_COMMAND_GIVEN_UP) {
-        if (tank_on == bridge_hot_water_get()->on && tank_manual == held[0].manual) {
+        const struct bridge_hot_water *h = bridge_hot_water_get();
+        if (tank_on == h->on && tank_manual == held[0].manual
+            && (!tank_on || h->max_c100 == 0 || h->target_c100 == tank_c100)) {
             sent_is = BRIDGE_COMMAND_ARRIVED;
         }
         held[0].manual = tank_manual;
         unsure         = false;
         (void)zone_hot_water_set(tank_on);
+        if (tank_on) {
+            zone_hot_water_target_set(tank_c100);
+        }
     }
 }
 
@@ -219,17 +232,8 @@ unsigned bridge_schedule_count_get(void) {
 bool bridge_schedule_changes_take(uint8_t zone) {
     return schedule_changes_take(zone);
 }
-/* How the hot water's device is wired: 71 is OpenTherm, 1 a relay. */
-static uint16_t wired = 1;
-enum bridge_rc  bridge_hot_water_device_get(uint8_t *dev) {
-    *dev = tank != 0xFFu ? tank : 40u;
-    return BRIDGE_OK;
-}
-enum bridge_rc bridge_controller_interface_get(uint8_t dev, uint16_t *id) {
-    (void)dev;
-    *id = wired;
-    return BRIDGE_OK;
-}
+/* The highest target over OpenTherm, 0 for a relay. */
+static int16_t water_max;
 
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
     const struct exchange_program *p = &held[zone];
@@ -326,7 +330,8 @@ void home_reset(void) {
     memset(present, 0, sizeof present);
     memset(serials, 0, sizeof serials);
     strcpy(water_name, "Hot water");
-    wired       = 1;
+    water_max   = 0;
+    tank_c100   = 5500;
     tank        = 0xFF;
     seconds     = 0;
     home_refuse = home_unknown = false;
@@ -406,8 +411,23 @@ static bool do_line(const char *line) {
         }
         zone_hot_water_add();
         if (is(&line, "wired")) {
-            wired = (uint16_t)strtol(line, NULL, 10);
+            water_max = strcmp(line, "71") == 0 ? BRIDGE_HOT_WATER_C100_MAX : 0;
             return true;
+        }
+        if (is(&line, "max")) { /* the boiler's own */
+            water_max = (int16_t)strtol(line, NULL, 10);
+            return true;
+        }
+        if (is(&line, "measures")) {
+            int16_t c100 = (int16_t)strtol(line, NULL, 10);
+            zone_hot_water_temp_set(c100 != 0, c100);
+            return true;
+        }
+        if (is(&line, "at")) { /* someone turns it on at its device, at a temperature */
+            tank_c100 = (int16_t)strtol(line, NULL, 10);
+            zone_hot_water_target_set(tank_c100);
+            on   = true;
+            line = "on";
         }
         if (is(&line, "gets")) {
             loses = strcmp(line, "nothing") == 0;
@@ -518,6 +538,7 @@ static bool do_line(const char *line) {
 
 bool home_do(const char *line) {
     bool ok = do_line(line);
+    zone_hot_water_max_set(water_max);
     zone_hot_water_reach_update(tank); /* as the framework does at every pass */
     return ok;
 }

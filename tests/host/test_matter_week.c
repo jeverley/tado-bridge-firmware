@@ -1255,6 +1255,8 @@ static void water_week(void) {
     CHECK_EQ(boost(W, 60), 0);
     CHECK_EQ(remove_week(W), MT_S_WRONG_STATE);
     CHECK_EQ(activate(W, W), 0); /* that ends the boost */
+    CHECK(water_follows());
+    water_waits(3);
     CHECK(mt_boost == 0u && water_follows());
     /* Another week in a boost: the boost goes on, and then back to the new one. */
     CHECK_EQ(boost(W, 3000), 0);
@@ -1302,6 +1304,12 @@ static void water_targets(void) {
             CHECK_EQ(set_week(W, W, &old), 0);
         }
     }
+    /* The boiler's own limit. */
+    struct plan hot = {1, {{0x7F, 0, 6000}}}, hotter = {1, {{0x7F, 0, 6010}}};
+    CHECK(home_do("water max 6000"));
+    CHECK_EQ(set_week(W, W, &hotter), MT_S_CONSTRAINT);
+    CHECK_EQ(set_week(W, W, &hot), 0);
+    is_the_week(W, 0, &hot);
     /* A room's stay as they are. */
     struct plan p = simple(2600);
     CHECK_EQ(set_week(A, 0, &p), MT_S_CONSTRAINT);
@@ -1444,6 +1452,60 @@ static void water_lost_off_and_block(void) {
         CHECK_EQ(water_follows(), !holds);
         CHECK_EQ(mt_boost, 0);
     }
+}
+
+/* A boost at 65 over a target of 45, and a block that begins shortly before its end. Its device
+ * gets neither, and says that it is on at 65. The block has the last word, and then 45 counts
+ * again. With a second boost, back at 45, which gets lost too, it is no different. */
+static void water_block_after_hot(void) {
+    for (unsigned i = 0; i < 4u; i++) {
+        uint8_t  day;
+        uint16_t minute;
+        water_too();
+        CHECK(home_do("water wired 71") && home_time_get(&day, &minute));
+        unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
+        struct plan p = {2, {{0x7F, last, 5000}, {0x7F, next, OFF}}};
+        CHECK_EQ(set_week(W, 0, &p), 0);
+        CHECK_EQ(write_int(W, THERMOSTAT, TARGET, 4500), 0);
+        CHECK(i % 2u != 0u || turn(W, false) == 0u);
+        water_waits(5);
+        CHECK_EQ(boost_at(W, 610, 6500), 0);
+        water_waits(400);
+        CHECK(home_do("water gets nothing"));
+        CHECK(i < 2u || boost(W, 210) == 0u);
+        water_waits(225);
+        CHECK_EQ(mt_boost, 0);
+        CHECK_EQ(bridge_hot_water_get()->on, i >= 2u); /* else the block went out at once */
+        water_waits(240);
+        home_refuse = true; /* the block cannot go out again yet */
+        CHECK(home_do("water says"));
+        water_waits(3);
+        CHECK(bridge_hot_water_get()->on && water_at(W, 6500, 6500));
+        home_refuse = false;
+        CHECK(home_do("water gets all"));
+        water_waits(700);
+        CHECK(!bridge_hot_water_get()->on && water_at(W, 4500, 6500));
+        CHECK_EQ(turn(W, true), 0);
+        CHECK(water_at(W, 4500, 4500));
+    }
+    /* The boost ends while the block still waits for its turn. */
+    uint8_t  day;
+    uint16_t minute;
+    water_too();
+    CHECK(home_do("water wired 71") && home_time_get(&day, &minute));
+    unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
+    struct plan p = {2, {{0x7F, last, 4500}, {0x7F, next, OFF}}};
+    CHECK_EQ(set_week(W, 0, &p), 0);
+    CHECK_EQ(mode(W, WATER_PLAN), 0);
+    water_waits(5);
+    CHECK_EQ(boost_at(W, 610, 6500), 0);
+    water_waits(400);
+    home_refuse = true;
+    water_waits(225);
+    CHECK(mt_boost == 0u && bridge_hot_water_get()->on && water_at(W, 6500, 6500));
+    home_refuse = false;
+    water_waits(60);
+    CHECK(!bridge_hot_water_get()->on && water_at(W, 4500, 6500));
 }
 
 /* A week for OpenTherm runs, and then a relay switches it. */
@@ -1590,6 +1652,7 @@ static const struct {
     T(water_lost_end),
     T(water_lost_end_and_block),
     T(water_lost_off_and_block),
+    T(water_block_after_hot),
     T(water_was_opentherm),
     T(water_and_the_page),
     T(water_and_a_room_that_goes),

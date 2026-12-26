@@ -298,6 +298,7 @@ extern struct mt_place mt_places[MT_PLACES];
 #define MT_BOOST_OFF   4u
 #define MT_BOOST_STAYS 8u
 extern uint8_t mt_boost;
+extern int16_t mt_water_before; /* the target from before a boost, kept with it */
 
 /* mt_home.c */
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
@@ -454,7 +455,7 @@ enum mt_event_kind {
     MT_E_WHY,     /* value: enum matter_boot */
     MT_E_REACH,   /* value: whether it is there */
     MT_E_RULE,    /* value, more: the node that changed it */
-    MT_E_BOOST,   /* value: seconds, more: the target */
+    MT_E_BOOST,   /* value: seconds, more: its temperature */
     MT_E_BOOST_ENDED,
 };
 struct mt_event {

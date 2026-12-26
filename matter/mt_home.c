@@ -245,6 +245,7 @@ static bool device_poll(uint8_t dev, bool slow) {
 
 static bool water_poll(void) {
     static const uint8_t bits[][2] = {{BRIDGE_CHANGE_ON, MT_C_ON},
+                                      {BRIDGE_CHANGE_TEMP, MT_C_TEMP},
                                       {BRIDGE_CHANGE_REACH, MT_C_ABOUT}};
     bool                 shown     = bridge_hot_water_get() != NULL;
     uint8_t              changed   = bridge_hot_water_changes_take();
