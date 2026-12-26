@@ -85,7 +85,7 @@ In short: back up the stock firmware, set up tanoclo and its certificates, build
 
 ## Development
 
-Build with `make` (see [`docs/build.md`](docs/build.md)) and run the host tests with `make test`. Clone with `git clone --recursive`.
+Build with `make` (see [`docs/build.md`](docs/build.md)) and run the host tests with `make -j4 test`. Clone with `git clone --recursive`.
 
 Contributing rules: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
