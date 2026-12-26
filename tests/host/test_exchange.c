@@ -2188,6 +2188,336 @@ static void test_command_state(void) {
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
 }
 
+/* The device in this slot reports what a zone is on, as it does unasked: 0 its schedule, 1 on by
+ * hand, 2 off by hand. */
+enum { HOT_SCHEDULE, HOT_ON, HOT_OFF };
+static void hot_says(unsigned what, uint32_t t) {
+    struct msg m = {0};
+    if (what != HOT_SCHEDULE) {
+        tlv(&m, 0x6240, 2, 1);
+        tlv(&m, 0x6260, what == HOT_ON, 1);
+    }
+    request(&m, what == HOT_SCHEDULE ? 0x04 : 0x03, "h/1234/z/2/overlay", NULL, NULL, 0);
+    up(0, &m, t);
+}
+/* The same as its whole state, which it pushes and gives when asked. */
+static void hot_holds(unsigned what, uint32_t t) {
+    struct msg m = {0};
+    uint8_t    a[16];
+    tlv(&m, 0x6160, 1, 1);
+    tlv(&m, 0x6180, 0, 1);
+    tlv(&m, 0x6020, 2, 1);
+    tlv(&m, 0x61E0, 0, 1);
+    tlv(&m, 0x6240, what == HOT_SCHEDULE ? 0u : 2u, 1);
+    if (what != HOT_SCHEDULE) {
+        tlv(&m, 0x6260, what == HOT_ON, 1);
+    }
+    tlv(&m, 0x62E0, 0, 1);
+    request(&m, 0x03, "z/s", "lid=2", NULL, 0);
+    addr(a, 0);
+    exchange_push_receive(a, m.b, m.len, t);
+}
+/* The hot water is on by hand, and its device has said so. */
+static void hot_on(void) {
+    uint16_t mid;
+    uint8_t  tok[4];
+    fresh();
+    zone_hot_water_add();
+    cloud_hot_water_write(0, 2);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+    sent_ids(&mid, tok);
+    CHECK(answer_code(0, mid, 0x44, 11));
+    (void)bridge_hot_water_changes_take();
+}
+/* "Off", or back to its schedule, which is off. */
+static uint16_t hot_end(bool resume, uint32_t t) {
+    uint16_t mid;
+    uint8_t  tok[4];
+    CHECK(resume ? exchange_program_set(0, false, 0, true, t)
+                 : exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, t) && zone_hot_water_set(false));
+    sent_ids(&mid, tok);
+    return mid;
+}
+
+/* A device says what it is on more often than somebody changes it. */
+static void test_command_repeated(void) {
+    /* It has the command, and says so itself a moment later. */
+    struct exchange_program had, has;
+    hot_on();
+    CHECK(exchange_program_get(0, &had));
+    hot_says(HOT_ON, 16);
+    hot_holds(HOT_ON, 17);
+    CHECK(exchange_program_get(0, &has) && has.changes == had.changes);
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, false) && bridge_hot_water_get()->on);
+    /* Its answer got lost, so its report is the answer. */
+    (void)hot_end(false, 20);
+    CHECK(exchange_program_get(0, &had));
+    hot_says(HOT_OFF, 25);
+    CHECK(exchange_program_get(0, &has) && has.changes == had.changes);
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, true) && !bridge_hot_water_get()->on);
+    const unsigned n = sent.n;
+    exchange_poll(200, false);
+    CHECK_EQ(sent.n, n);
+
+    for (int resume = 0; resume < 2; resume++) {
+        struct exchange_program p, q;
+        /* It says again what it was on before: the command goes on, and arrives. */
+        hot_on();
+        uint16_t mid = hot_end(resume != 0, 100);
+        CHECK(exchange_program_get(0, &p));
+        hot_says(HOT_ON, 105);
+        hot_holds(HOT_ON, 106);
+        CHECK(hot_state(BRIDGE_COMMAND_SENDING, true) && !bridge_hot_water_get()->on);
+        CHECK(exchange_program_get(0, &q) && q.changes == p.changes && !q.settled);
+        const unsigned before = sent.n;
+        exchange_poll(110, false);
+        CHECK_EQ(sent.n, before + 1u);
+        CHECK(answer_code(0, mid, 0x44, 111) && hot_state(BRIDGE_COMMAND_ARRIVED, true));
+
+        /* The same once it was given up, by no answer or a refusal. What it says is taken. */
+        for (int refused = 0; refused < 2; refused++) {
+            hot_on();
+            mid = hot_end(resume != 0, 100);
+            if (refused != 0) {
+                CHECK(answer_code(0, mid, 0x84, 101));
+            } else {
+                for (uint32_t t = 101; t <= 330; t++) {
+                    exchange_poll(t, false);
+                }
+            }
+            CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, true));
+            hot_says(HOT_ON, 4000);
+            CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, false) && bridge_hot_water_get()->on);
+            hot_holds(HOT_ON, 4001);
+            hot_says(HOT_ON, 4002);
+            CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, false) && bridge_hot_water_get()->on);
+            CHECK(exchange_program_get(0, &q) && q.settled && q.manual);
+            /* Now somebody changes it. */
+            if (resume != 0) {
+                hot_says(HOT_OFF, 4003);
+            } else {
+                hot_says(HOT_SCHEDULE, 4003);
+            }
+            CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true));
+        }
+
+        /* It was given up, and turns out to have arrived; or is on something else. */
+        hot_on();
+        (void)answer_code(0, hot_end(resume != 0, 100), 0x84, 101);
+        hot_holds(resume != 0 ? HOT_SCHEDULE : HOT_OFF, 200);
+        CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, true));
+        hot_on();
+        (void)answer_code(0, hot_end(resume != 0, 100), 0x84, 101);
+        hot_holds(resume != 0 ? HOT_OFF : HOT_SCHEDULE, 200);
+        CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true));
+
+        /* Somebody changes it while the command waits: that ends it. */
+        hot_on();
+        (void)hot_end(resume != 0, 100);
+        hot_says(resume != 0 ? HOT_OFF : HOT_SCHEDULE, 105);
+        CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true));
+        const unsigned last = sent.n;
+        exchange_poll(200, false);
+        CHECK_EQ(sent.n, last);
+    }
+
+    /* A room, by its target: 20 again is old, and 21 is somebody's. */
+    for (int new = 0; new < 2; new++) {
+        struct msg m = {0};
+        uint16_t   mid;
+        uint8_t    tok[4];
+        fresh();
+        cloud_room_write(1, 3, 0);
+        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2000, 10));
+        sent_ids(&mid, tok);
+        CHECK(answer_code(1, mid, 0x44, 11));
+        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
+        tlv(&m, 0x6280, new ? 2100 : 2000, 2);
+        tlv(&m, 0x6240, 2, 1);
+        tlv(&m, 0x6260, 1, 1);
+        request(&m, 0x03, "h/1234/z/3/overlay", NULL, NULL, 0);
+        up(1, &m, 105);
+        CHECK_EQ(bridge_command_state_get(3),
+                 new ? BRIDGE_COMMAND_NOT_KNOWN : BRIDGE_COMMAND_SENDING);
+    }
+}
+
+/* The owner in this slot reports a room's target, 0 for none named. */
+static void room_says(uint8_t slot, uint16_t c100, uint32_t t) {
+    struct msg m = {0};
+    if (c100 != 0) {
+        tlv(&m, 0x6280, c100, 2);
+    }
+    tlv(&m, 0x6240, 2, 1);
+    tlv(&m, 0x6260, 1, 1);
+    request(&m, 0x03, "h/1234/z/3/overlay", NULL, NULL, 0);
+    up(slot, &m, t);
+}
+
+/* Reports that could be taken for the wrong thing. */
+static void test_command_mistaken(void) {
+    uint16_t mid;
+    uint8_t  tok[4];
+    /* "On" arrives and its answer is lost, then "off" follows, at once or once "on" was given
+     * up. The device says "on": that is not somebody's, and "off" goes on. */
+    for (int lost = 0; lost < 2; lost++) {
+        fresh();
+        zone_hot_water_add();
+        cloud_hot_water_write(0, 2);
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+        sent_ids(&mid, tok);
+        if (lost != 0) {
+            CHECK(answer_code(0, mid, 0x84, 12));
+        }
+        mid = hot_end(false, 13);
+        hot_says(HOT_ON, 15);
+        CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+        const unsigned n = sent.n;
+        exchange_poll(23, false);
+        CHECK_EQ(sent.n, n + 1u);
+        /* The same once "off" is given up too, and by the device's whole state. */
+        CHECK(answer_code(0, mid, 0x84, 24) && hot_state(BRIDGE_COMMAND_GIVEN_UP, true));
+        hot_holds(HOT_ON, 25);
+        CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, false));
+        /* It had "on", so its schedule, as before "on", is a change now. */
+        hot_says(HOT_SCHEDULE, 26);
+        CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true));
+    }
+
+    for (int waits = 0; waits < 2; waits++) {
+        fresh();
+        zone_hot_water_add();
+        cloud_hot_water_write(0, 2);
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+        mid = hot_end(false, 13);
+        if (waits != 0) {
+            /* It said "on", so its schedule, a moment later, is somebody's. */
+            hot_says(HOT_ON, 15);
+            hot_says(HOT_SCHEDULE, 16);
+            CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true));
+        } else {
+            /* The first that is heard is its whole state, once "off" is given up. */
+            CHECK(answer_code(0, mid, 0x84, 14) && hot_state(BRIDGE_COMMAND_GIVEN_UP, true));
+            hot_holds(HOT_ON, 25);
+            CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, false) && bridge_hot_water_get()->on);
+        }
+    }
+
+    /* "Off" arrives, and somebody turns it on before that is heard of. It looks like a repeat,
+     * so the device is asked once it answers. */
+    hot_on();
+    exchange_poll(20, true);
+    mid = hot_end(false, 100);
+    hot_says(HOT_ON, 105);
+    CHECK(answer_code(0, mid, 0x44, 111) && hot_state(BRIDGE_COMMAND_ARRIVED, true));
+    const unsigned asked = exchange_counts()->asked;
+    exchange_poll(120, true); /* not at once: it may not have taken it yet */
+    CHECK_EQ(exchange_counts()->asked, asked);
+    exchange_poll(121, true);
+    CHECK_EQ(exchange_counts()->asked, asked + 1u);
+    hot_holds(HOT_ON, 113);
+    CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, true) && bridge_hot_water_get()->on);
+
+    /* It is off, "on" has no answer, and "off" follows. An "off" from before "on" is no answer to
+     * that, as "on" may still arrive. */
+    for (int whole = 0; whole < 2; whole++) {
+        hot_on();
+        mid = hot_end(false, 100);
+        CHECK(answer_code(0, mid, 0x44, 101));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 110));
+        mid = hot_end(false, 113);
+        if (whole != 0) {
+            hot_holds(HOT_OFF, 114);
+        } else {
+            hot_says(HOT_OFF, 114);
+        }
+        CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+        hot_says(HOT_ON, 115);
+        CHECK(hot_state(BRIDGE_COMMAND_SENDING, false));
+        CHECK(answer_code(0, mid, 0x44, 116) && hot_state(BRIDGE_COMMAND_ARRIVED, true));
+    }
+
+    /* With no such report nobody is asked. */
+    hot_on();
+    mid = hot_end(false, 100);
+    CHECK(answer_code(0, mid, 0x44, 111));
+    exchange_poll(130, true);
+    CHECK_EQ(exchange_counts()->asked, 0);
+
+    /* It says itself that it is on what the command asked for: no answer is needed. */
+    hot_on();
+    (void)hot_end(false, 100);
+    hot_holds(HOT_OFF, 105);
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, true));
+    const unsigned n = sent.n;
+    exchange_poll(200, false);
+    CHECK_EQ(sent.n, n);
+    /* Also after it was given up. */
+    hot_on();
+    struct exchange_program a, b;
+    CHECK(answer_code(0, hot_end(false, 100), 0x84, 101) && exchange_program_get(0, &a));
+    hot_says(HOT_OFF, 105);
+    CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, true));
+    CHECK(exchange_program_get(0, &b) && a.changes == b.changes);
+
+    /* A scheduled target under a manual change: the report does not say whether it has it. */
+    hot_on();
+    CHECK(exchange_program_set(0, true, 5500, false, 100));
+    hot_says(HOT_ON, 105);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+
+    /* The same if the manual change is a command with no answer yet. */
+    fresh();
+    zone_hot_water_add();
+    cloud_hot_water_write(0, 2);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+    CHECK(exchange_program_set(0, true, 5500, false, 13));
+    hot_says(HOT_ON, 15);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+
+    /* Turned at the device, then a command, then that turn again. */
+    hot_on();
+    hot_says(HOT_OFF, 50);
+    (void)bridge_hot_water_changes_take();
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 100));
+    hot_says(HOT_OFF, 105);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    /* The same after the server's write, and after a whole state from the device. */
+    for (int whole = 0; whole < 2; whole++) {
+        hot_on();
+        if (whole != 0) {
+            hot_holds(HOT_SCHEDULE, 50);
+        } else {
+            cloud_hot_water_write(0, 2);
+        }
+        (void)bridge_hot_water_changes_take();
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 100));
+        hot_says(HOT_SCHEDULE, 105);
+        CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    }
+
+    /* A room whose target was not named before: any that is named now is new. */
+    fresh();
+    cloud_room_write(1, 3, 0);
+    room_says(1, 0, 10);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
+    room_says(1, 2500, 105);
+    CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
+
+    /* Another device measures the room now: what the one before it had says nothing. */
+    fresh();
+    cloud_room_write(1, 3, 0);
+    room_says(1, 2000, 10);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
+    room_says(2, 2000, 105);
+    CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
+    /* Also if that one was removed. */
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 200));
+    exchange_device_drop(2);
+    room_says(1, 2000, 205);
+    CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
+}
+
 /* With no server: what is not known is read from the owner. */
 static void test_ask(void) {
     fresh();
@@ -2319,5 +2649,7 @@ int main(void) {
     test_command_hot_water();
     test_command_answer();
     test_command_state();
+    test_command_repeated();
+    test_command_mistaken();
     return TEST_REPORT("test_exchange");
 }

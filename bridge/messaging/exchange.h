@@ -116,7 +116,8 @@ bool exchange_load(const uint8_t *in, size_t len);
  * and 150 s after the first (the radio link has given up by then), and
  * given up at 230 s. Only the newest command of a zone waits: a second one
  * takes the first one's place. A turn of the dial, or the server's own
- * write, is newer than a command that waits, and ends it. An answer of 5.03
+ * write, is newer than a command that waits, and ends it. An owner that
+ * says again what it was on before the command does not. An answer of 5.03
  * says the device is reading its configuration: the command then goes again
  * as a new message. From the owner on, the devices see to the rest: it
  * passes the block to the others and repeats it itself. */
