@@ -359,12 +359,14 @@ PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_
 # so that none is left alone at the end.
 SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
     test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation
-# test_boot runs as four programs, which share its power cuts.
-BOOT_PARTS := 0 1 2 3
-SLOW    := test_direct_tool test_matter_attacks test_server_tool $(addprefix test_boot-,$(BOOT_PARTS)) test_matter test_matter_random test_matter_group test_devlist test_zone_random
-RUNS    := $(filter-out test_tls_trust test_boot,$(notdir $(PROGRAMS))) $(SCRIPTS)
+# These run as four programs each, which share the test that takes them longest.
+PARTS   := 0 1 2 3
+IN_PARTS := test_boot test_matter_attacks
+PART_RUNS = $(foreach t,$(IN_PARTS),$(addprefix $t-,$(PARTS)))
+SLOW    := test_direct_tool test_server_tool $(PART_RUNS) test_matter test_matter_random test_matter_group test_devlist test_zone_random
+RUNS    := $(filter-out test_tls_trust $(IN_PARTS),$(notdir $(PROGRAMS))) $(SCRIPTS)
 CHECKS  := $(addprefix run-,$(SLOW) $(filter-out $(SLOW),$(RUNS)))
-.PHONY: checks $(CHECKS) run-test_boot
+.PHONY: checks $(CHECKS) $(addprefix run-,$(IN_PARTS))
 run:
 	@if $(MAKE) -k --no-print-directory checks; then echo "host tests: all passed"; \
 	else echo "host tests: FAILED"; exit 1; fi
@@ -374,9 +376,12 @@ MAKEFLAGS += --output-sync=target
 
 $(addprefix run-,$(filter-out $(SCRIPTS),$(RUNS))): run-%: $(OUT)/%
 	@$<
-$(addprefix run-test_boot-,$(BOOT_PARTS)): run-test_boot-%: $(OUT)/test_boot
-	@$< $* $(words $(BOOT_PARTS))
-run-test_boot: $(addprefix run-test_boot-,$(BOOT_PARTS))
+define in_parts
+$(addprefix run-$1-,$(PARTS)): run-$1-%: $(OUT)/$1
+	@$$< $$* $(words $(PARTS))
+run-$1: $(addprefix run-$1-,$(PARTS))
+endef
+$(foreach t,$(IN_PARTS),$(eval $(call in_parts,$t)))
 run-test_tls_trust: $(OUT)/test_tls_trust
 	@./test_tls_trust.sh $< $(OUT)/tls-trust
 run-test_identity_tool: identity-tool

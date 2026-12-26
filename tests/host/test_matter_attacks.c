@@ -675,6 +675,14 @@ static void n1_mdns_random(void) {
     CHECK(connect(true));
 }
 /* N2. The first messages of pairing and connecting, damaged. */
+static unsigned n2_part, n2_parts = 1; /* test_matter_attacks <part> <parts> */
+static unsigned exchanges_taken(void) {
+    unsigned n = 0;
+    for (unsigned i = 0; i < MT_EXCHANGES; i++) {
+        n += mt_exchanges[i].used;
+    }
+    return n;
+}
 static void n2_first_messages_damaged(void) {
     one_app();
     window_open();
@@ -688,7 +696,12 @@ static void n2_first_messages_damaged(void) {
     (void)pase(code_of(code_text));
     memcpy(m[1], message, n[1] = message_n);
     deaf = false;
-    for (unsigned i = 0; i < 20000u; i++) {
+    now += 70000;
+    settle();
+    const unsigned taken = exchanges_taken();
+    /* Each part has messages of its own, and dice of its own for the damage. */
+    random_state += n2_part;
+    for (unsigned i = 20000u / n2_parts * n2_part, end = i + 20000u / n2_parts; i < end; i++) {
         uint8_t  c[MATTER_MTU];
         unsigned w = i & 1u;
         memcpy(c, m[w], n[w]);
@@ -705,6 +718,8 @@ static void n2_first_messages_damaged(void) {
             window_open();
         }
     }
+    /* A place lost only now and then shows too, though a part has fewer messages. */
+    CHECK_EQ(exchanges_taken(), taken);
     CHECK_EQ(matter_apps_count(), 1);
     CHECK(connect(true));
     CHECK_EQ(read_all(0, 0x28, 2), 1);
@@ -1146,10 +1161,23 @@ static const struct {
     T(n3_clock_wraps),
 };
 
+/* All of them, those whose name starts with a word, or one part of so many: N2 takes
+ * most of the time and is shared out, and part 0 has all others too. */
 int main(int argc, char **argv) {
     int bad = 0;
+    if (argc == 3) {
+        n2_part  = (unsigned)atoi(argv[1]);
+        n2_parts = (unsigned)atoi(argv[2]);
+        if (n2_part >= n2_parts || 20000u % n2_parts != 0u) {
+            printf("usage: test_matter_attacks [<name> | <part from 0> <parts>]\n");
+            return 2;
+        }
+    }
     for (unsigned i = 0; i < sizeof tests / sizeof tests[0]; i++) {
-        if (argc > 1 && strncmp(argv[1], tests[i].name, strlen(argv[1])) != 0) {
+        if (argc == 2 && strncmp(argv[1], tests[i].name, strlen(argv[1])) != 0) {
+            continue;
+        }
+        if (n2_part != 0u && tests[i].run != n2_first_messages_damaged) {
             continue;
         }
         fflush(stdout);
