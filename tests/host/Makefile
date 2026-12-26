@@ -359,10 +359,12 @@ PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_
 # so that none is left alone at the end.
 SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
     test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation
-SLOW    := test_direct_tool test_server_tool test_boot test_devlist test_zone_random
-RUNS    := $(filter-out test_tls_trust,$(notdir $(PROGRAMS))) $(SCRIPTS)
+# test_boot runs as four programs, which share its power cuts.
+BOOT_PARTS := 0 1 2 3
+SLOW    := test_direct_tool test_server_tool $(addprefix test_boot-,$(BOOT_PARTS)) test_devlist test_zone_random
+RUNS    := $(filter-out test_tls_trust test_boot,$(notdir $(PROGRAMS))) $(SCRIPTS)
 CHECKS  := $(addprefix run-,$(SLOW) $(filter-out $(SLOW),$(RUNS)))
-.PHONY: checks $(CHECKS)
+.PHONY: checks $(CHECKS) run-test_boot
 run:
 	@if $(MAKE) -k --no-print-directory checks; then echo "host tests: all passed"; \
 	else echo "host tests: FAILED"; exit 1; fi
@@ -372,6 +374,9 @@ MAKEFLAGS += --output-sync=target
 
 $(addprefix run-,$(filter-out $(SCRIPTS),$(RUNS))): run-%: $(OUT)/%
 	@$<
+$(addprefix run-test_boot-,$(BOOT_PARTS)): run-test_boot-%: $(OUT)/test_boot
+	@$< $* $(words $(BOOT_PARTS))
+run-test_boot: $(addprefix run-test_boot-,$(BOOT_PARTS))
 run-test_tls_trust: $(OUT)/test_tls_trust
 	@./test_tls_trust.sh $< $(OUT)/tls-trust
 run-test_identity_tool: identity-tool
