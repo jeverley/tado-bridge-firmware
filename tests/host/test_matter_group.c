@@ -1062,18 +1062,83 @@ static void full_tables(void) {
 }
 
 /* While a long read is being answered a message to a group waits its turn, as nobody sends it
- * again. A second one is lost, and so is one that is of no key here. */
+ * again. There are four places. A fifth one is lost, and so is one that is of no key here. */
 static void while_others_talk(void) {
     an_app();
     set_up();
     unsigned was = home_sent;
     from.silent  = true;
-    for (unsigned i = 0; i < 3u; i++) {
+    for (unsigned i = 0; i < 6u; i++) {
         group_write(THERMOSTAT, TARGET, 2100 + 50 * (int)i);
     }
     settle();
-    CHECK_EQ(home_sent, was + 4u);
-    CHECK(both_at(2150));
+    CHECK_EQ(home_sent, was + 10u); /* one at work and four that wait, for two rooms */
+    CHECK(both_at(2300));
+}
+
+/* Somebody presses a button four times while an app connects, when the bridge works for more than a
+ * second on one message. Whenever that is, each press counts, once, also if the network brings it
+ * twice. */
+static void four_presses(void) {
+    from.silent = true;
+    for (unsigned i = 0; i < 4u; i++) {
+        group_warmer(1);
+        (void)matter_receive(&us, gm, gm_n);
+    }
+    from.silent = false;
+}
+static void while_one_connects(void) {
+    an_app();
+    set_up();
+    for (unsigned pass = 0; pass < 16u; pass++) {
+        CHECK(home_do("target 1 1000") && home_do("target 2 1000"));
+        owner_does  = four_presses;
+        owner_after = pass;
+        CHECK(connect(true));
+        settle();
+        CHECK(owner_does == NULL);
+        CHECK(both_at(1040));
+        now += 20000;
+        settle();
+    }
+}
+
+/* Five at once, and the network brings each of them twice. */
+static void each_twice(void) {
+    an_app();
+    set_up();
+    CHECK(home_do("target 1 1000") && home_do("target 2 1000"));
+    from.silent = true;
+    for (unsigned i = 0; i < 5u; i++) {
+        group_warmer(1);
+        (void)matter_receive(&us, gm, gm_n);
+    }
+    from.silent = false;
+    settle();
+    CHECK(both_at(1050));
+}
+
+/* What apps ask for has one place, so that three are left for messages to a group. */
+static void one_place_for_requests(void) {
+    an_app();
+    set_up();
+    CHECK(home_do("target 1 1000") && home_do("target 2 1000"));
+    unsigned was = home_sent;
+    names        = 5;
+    keep_busy();
+    deaf = hasty = from.silent = true;
+    (void)write_int(2, THERMOSTAT, TARGET, 1700);
+    CHECK(message_n > 64u && matter_receive(&us, message, message_n)); /* it is kept, once */
+    (void)write_int(2, THERMOSTAT, TARGET, 1800);
+    CHECK(!matter_receive(&us, message, message_n));
+    for (unsigned i = 0; i < 3u; i++) {
+        group_write(THERMOSTAT, TARGET, 1900 + 10 * (int)i);
+    }
+    deaf = hasty = from.silent = false;
+    settle();
+    CHECK_EQ(home_sent - was, 1u + 3u * 2u);
+    CHECK(both_at(1920));
+    names = 0;
 }
 
 /* Four senders for each app. A fifth is not heard, as another one's old messages would work again
@@ -1156,11 +1221,11 @@ static void same_keys_again(void) {
 }
 
 /* What an app asks for while another message is being worked on waits too, whatever its head names.
- * So does a message to a group. If that one comes second it takes the place of the other, as the
- * app sends its own again. */
+ * So does a message to a group, and neither keeps the other out. With no place left, the one to a
+ * group takes that of the other, as the app sends its own again. */
 static void request_while_busy(void) {
     static const uint8_t heads[] = {0, 1, 4, 5};
-    enum { ALONE, AFTER_GROUP, BEFORE_GROUP, AFTER_SHORT, WAYS };
+    enum { ALONE, AFTER_GROUP, BEFORE_GROUP, BEFORE_FOUR, AFTER_SHORT, WAYS };
     an_app();
     set_up();
     for (unsigned i = 0; i < WAYS * sizeof heads; i++) {
@@ -1182,15 +1247,18 @@ static void request_while_busy(void) {
         }
         (void)write_int(2, THERMOSTAT, TARGET, to);
         CHECK_EQ(zone(1)->target_c100, 1000);
-        deaf = hasty = false;
-        if (way == BEFORE_GROUP) {
-            group_write(THERMOSTAT, TARGET, 2300);
+        deaf = hasty  = false;
+        unsigned more = way == BEFORE_GROUP ? 1u : way == BEFORE_FOUR ? 4u : 0u, was = home_sent;
+        for (unsigned k = more; k-- > 0u;) {
+            group_write(THERMOSTAT, TARGET, 2300 + 10 * (int)k);
         }
         from.silent = false;
         settle();
-        /* After the group's there is only a short place left. */
-        bool lost = way == BEFORE_GROUP || (way == AFTER_GROUP && names != 0u);
-        CHECK_EQ(zone(1)->target_c100, lost ? 2300 : to);
+        /* The last one stays. A short one has a place of its own, and is worked on first. */
+        CHECK_EQ(zone(1)->target_c100, more != 0u ? 2300 : to);
+        if (more != 0u) { /* two rooms for each, and the app's own */
+            CHECK_EQ(home_sent - was, 2u * more + (way == BEFORE_GROUP || names == 0u));
+        }
         CHECK_EQ(zone(2)->target_c100, way == ALONE || way == AFTER_SHORT ? 1000 : 2300);
         names = 0;
         now += 40000;
@@ -1380,7 +1448,8 @@ static const struct {
     T(full_tables),      T(slider_while_busy),
     T(more_while_busy),  T(more_than_places),
     T(same_keys_again),  T(forged_while_busy),
-    T(not_without_end),
+    T(not_without_end),  T(while_one_connects),
+    T(each_twice),       T(one_place_for_requests),
 };
 
 int main(int argc, char **argv) {

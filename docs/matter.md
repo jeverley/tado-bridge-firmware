@@ -461,9 +461,10 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | The framework again: a block that waits, and what a boost does with it | -128 | 0 | 0 |
 | The framework again: hot water over OpenTherm | -1,860 | -32 | 0 |
 | Its temperature in an app, and "Off" in a boost sent again | -728 | -8 | 0 |
-| **Free in the image now** | **97,952** | **8,596** | **12,258** |
+| Four messages to groups kept while the bridge is busy, not one | -140 | -452 | 0 |
+| **Free in the image now** | **97,812** | **8,144** | **12,258** |
 | The highest use of the heap: cryptography 3,456, an update 1,024 | 0 | 0 | -4,480 |
-| **Left with full features** | **97,952** | **8,596** | **7,778** |
+| **Left with full features** | **97,812** | **8,144** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
 Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
@@ -491,12 +492,12 @@ The heap at rest is worked out from the code and not read on a bridge **[I]**. A
 | What has changed | 419 | 600 |
 | Rooms, devices and hot water | 522 | 440 |
 | Long reads under way, one for each app and one more | 868 | 300 |
-| 2 short messages and a longer one kept while the bridge is busy | 316 | 0 |
+| 2 short messages and 4 longer ones kept while the bridge is busy | 768 | 0 |
 | 8 groups, 4 sets of keys and 8 senders | 552 | 0 |
 | 8 conversations | 192 | 320 |
 | Being found | 60 | 300 |
 | IPv6, multicast and the rest | about 2,700 | 2,568 |
-| **All** | **about 17,700** | **17,450** |
+| **All** | **about 18,150** | **17,450** |
 
 ### The network task's stack
 
@@ -515,7 +516,7 @@ The numbers are those with groups built, with five apps, 16 rooms and full weeks
 How to start the runs with real apps, and how long each takes, is in [`tests/host/matter/README.md`](../tests/host/matter/README.md).
 
 - **Against real controllers,** in a Linux of their own with IPv6: Home Assistant's Matter server 1.6.2, with its option for test certificates, and the official SDK's Python controller 2025.7.0. Both pair and read, and the official one also connects again and removes the bridge.
-- **Messages to a group,** `tests/host/test_matter_group.c`: 27 tests, with keys and results from the official SDK's own tests, 16 rooms and the hot water by one message, each byte of a message changed, old messages, two apps, and power cuts. The official controller set up a group in the virtual machine and set two rooms and the hot water by real multicast, and the bridge sent nothing back but its usual reports **[V host]**.
+- **Messages to a group,** `tests/host/test_matter_group.c`: 30 tests, with keys and results from the official SDK's own tests, 16 rooms and the hot water by one message, each byte of a message changed, old messages, two apps, and power cuts. The official controller set up a group in the virtual machine and set two rooms and the hot water by real multicast, and the bridge sent nothing back but its usual reports **[V host]**.
 - **Events,** `tests/host/test_matter_event.c`: each kind with all that it says, each way a boost ends, an end that got lost, rules that no other app hears of, reads from a number on, long reports, paths that are refused, a flash that fails or is slow, and restarts at any moment, after which no number came twice.
 - **Under random bad messages (M7),** `tests/host/test_matter_random.c`: messages that the tests really send, with bytes changed, cut, repeated, mixed or too long. They come from an app that may do everything, one that may only look, one that is pairing, and a stranger who also sends old messages again. Address and undefined-behaviour checkers are on. Whatever comes, the bridge gets to rest, only an app that may changes anything, no key is in an answer, and an app can still pair and connect. Every test run sends a few thousand of these inputs, and `test_matter_random <seed> <seeds>` sends more. The code as it is had 225,000 inputs of up to ten steps, and about 50,000 more from a tool that looks for new paths by itself (libFuzzer), with no fault **[V host]**.
 - **Under attack (M7),** `tests/host/test_matter_attacks.c`: one test or more for each finding of the review ("Security review").
@@ -544,6 +545,7 @@ Several apps at once showed more of them:
 - **An app's long message was dropped until the app gave up (found with M6).** The bridge works on one long message at a time, and trusts the app to send others again. The bridge asks for a second between tries, but said so only in its answers over mDNS. An app that connects from what it remembers used 0.3 seconds, and gave up after 2 to 4. The bridge says it in the first answer of each pairing and connection now, so the app goes on for about 7 seconds or more **[I]**.
 - **Home Assistant lost a read while other apps read a lot (found with M6).** The short answers that the bridge keeps while it is busy were only known in one form. Home Assistant's server also puts the numbers of both sides in the head of a message, so its answers were dropped. All forms are kept now.
 - **Home Assistant lost a read when the bridge had more to do (found with groups).** It asks five times in 8 seconds. With four other apps reading 16 full weeks at once, the bridge was at work each time and dropped it, as its message was one byte too long to be kept. One longer message has a place of its own now, which the short ones cannot take.
+- **Messages to a group were lost while the bridge was busy (found with groups).** Each comes once only, and nobody hears that it is missing. The bridge kept one while it worked on another message, so further ones were lost: when an app connected, which is one message of about 1.1 seconds of work **[I]**, only one or two of four presses of "warmer" counted. It also happened with three messages right after each other. Four are kept now, in their order. A fifth is lost.
 - **One of five apps that read a lot at the same time could give up (found with groups).** After each part an app says that it wants the next one. The bridge kept two such words while it was busy, so with five apps one of them could have bad luck each time. That word counts at once now, and needs no place.
 - **An older target could win over a newer one.** Somebody who moves a slider while the bridge is busy sends several targets, and the ones that waited were not done in their order. The oldest is done first now.
 

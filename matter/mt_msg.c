@@ -438,27 +438,52 @@ static struct {
 } later[MT_TX];
 static uint8_t came;
 
-/* And one longer message: what an app asks for, as Home Assistant's to read something has 65 bytes
- * and is sent five times in 8 seconds, or a message to a group. That one comes once only, from most
- * senders, so it takes the place of the other. */
+/* And longer ones. Messages to a group come once only, from most senders, and the bridge works for
+ * more than a second on one message when an app connects: whoever presses a button a few times then
+ * wants each to count. And one of what an app asks for, as Home Assistant's to read something has
+ * 65 bytes and is sent five times in 8 seconds. So a message to a group takes that one's place if
+ * there is no other. */
+#define LONG 4u
 static struct {
     struct matter_addr from;
     uint8_t            n, at, buf[MT_GROUP_MAX];
     bool               to_group;
-} later_long;
+} later_long[LONG];
 
-static void keep_long(const struct matter_addr *from, const uint8_t *data, size_t n, bool group) {
-    memcpy(later_long.buf, data, n);
-    later_long.from     = *from;
-    later_long.n        = (uint8_t)n;
-    later_long.at       = came++;
-    later_long.to_group = group;
+/* False if there is no place. The same one again needs none: whoever repeats what he hears would
+ * keep others out. */
+static bool keep_long(const struct matter_addr *from, const uint8_t *data, size_t n, bool group) {
+    unsigned place = LONG, asked = LONG;
+    if (mt_rx.exch == NULL && mt_rx.n == n && memcmp(mt_rx.buf, data, n) == 0) {
+        return true; /* that one is not opened yet, so its counter is still new */
+    }
+    for (unsigned k = 0; k < LONG; k++) {
+        if (later_long[k].n == 0u) {
+            place = k;
+        } else if (later_long[k].n == n && memcmp(later_long[k].buf, data, n) == 0) {
+            return true;
+        } else if (!later_long[k].to_group) {
+            asked = k;
+        }
+    }
+    if (group && place == LONG) {
+        place = asked;
+    }
+    if (place == LONG || (!group && asked != LONG)) {
+        return false;
+    }
+    memcpy(later_long[place].buf, data, n);
+    later_long[place].from     = *from;
+    later_long[place].n        = (uint8_t)n;
+    later_long[place].at       = came++;
+    later_long[place].to_group = group;
+    return true;
 }
 
 /* What it acknowledges counts at once. The rest of it waits. */
 __attribute__((noinline)) static bool
 while_busy(const struct matter_addr *from, const uint8_t *data, size_t n) {
-    uint8_t p[sizeof later_long.buf], no[13];
+    uint8_t p[MT_GROUP_MAX], no[13];
     if (n == PLAIN_LEN) {
         return plain_acknowledges(data);
     }
@@ -506,13 +531,7 @@ while_busy(const struct matter_addr *from, const uint8_t *data, size_t n) {
         return true;
     }
     if (!alone && n > sizeof later[0].buf) { /* a short one would keep these out */
-        if (later_long.n == 0u) {
-            keep_long(from, data, n, false);
-            return true;
-        }
-        if (later_long.n == n && memcmp(later_long.buf, data, n) == 0) {
-            return true; /* the same one, sent again */
-        }
+        return keep_long(from, data, n, false);
     }
     for (unsigned k = 0; !alone && n <= sizeof later[0].buf && k < MT_TX; k++) {
         if (later[k].n == 0u) {
@@ -554,10 +573,13 @@ static void take_kept(void) {
             from = &later[k].from;
         }
     }
-    if (later_long.n != 0u && (uint8_t)(came - later_long.at) > age) {
-        n    = &later_long.n;
-        data = later_long.buf;
-        from = &later_long.from;
+    for (unsigned k = 0; k < LONG; k++) {
+        if (later_long[k].n != 0u && (uint8_t)(came - later_long[k].at) > age) {
+            age  = (uint8_t)(came - later_long[k].at);
+            n    = &later_long[k].n;
+            data = later_long[k].buf;
+            from = &later_long[k].from;
+        }
     }
     if (from != NULL) {
         (void)begin_with(from, data, *n);
@@ -569,11 +591,8 @@ bool matter_receive(const struct matter_addr *from, const void *data, size_t n) 
     take_kept();
     if (mt_rx.n != 0u) {
         /* Only a real one: a forged one would take the place of others. */
-        if ((later_long.n == 0u || !later_long.to_group) && mt_group_would_open(data, n)) {
-            keep_long(from, data, n, true);
-            return true;
-        }
-        return while_busy(from, data, n);
+        return mt_group_would_open(data, n) ? keep_long(from, data, n, true)
+                                            : while_busy(from, data, n);
     }
     return begin_with(from, data, n);
 }

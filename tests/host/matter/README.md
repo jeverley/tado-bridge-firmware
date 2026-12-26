@@ -57,10 +57,6 @@ All eight on 26 December 2026, on 4 cores, in seconds. The bridge's own time is 
 - **Nothing in two different runs is shared,** as each has its own Linux, network and folder. But `run.sh` builds the programs first, so two calls of it at once would change them under each other, and the same run cannot go twice.
 - **They count seconds.** The scripts wait 8 to 40 seconds for each change, and 130 for the server to start. So do not start more at once than there are processors (`JOBS`).
 
-## `groups` fails now
-
-With the runs at full speed `groups` fails most times at "five in a row": of five messages to a group, 0.41 s apart, one is not carried out. The bridge takes 350 ms and more for each here, and it keeps only one message to a group while it works on another. In QEMU they came 0.46 s apart, and it passed. Whether that can happen on the bridge, whose steps are shorter, is open. Until it is decided, a failure of `groups` with that line first is this one.
-
 ## Runs that failed for no real reason
 
 - **`devices_ha`, once:** `NO SERVER`. Home Assistant's server took more than 130 seconds to start while other checks ran beside it. Passed when it was run again.
@@ -89,6 +85,7 @@ Faults in the bridge's code only. For those marked "tried", the fault was put ba
 | Runs for M6 | An app was not told how long to wait, and gave up on a long message | Yes, tried |
 | `five_weeks` | Home Assistant's short answers were dropped, as their head is longer | Yes, tried |
 | `five_weeks` | Its request was one byte too long to be kept | Yes, tried |
+| `groups`, at full speed | Messages to a group were lost while the bridge was busy, as it kept only one. This run finds it by chance: with 350 ms added to a step the fault passed 3 times of 3 on one machine and failed most times on another, and with 600 ms it failed 1 time of 2 | Yes, tried: `test_matter_group`, each time |
 | `five_weeks` | One of five apps could find no place for its "go on" each time | Yes, tried |
 | Fuzzer | One byte read beyond a message that is too short | **No.** The normal compiler leaves that read out, so only the build with clang shows it |
 | Fuzzer, by looking into a false alarm | An app that was paired already could take steps in another one's pairing | `test_matter_attacks`. The reviewer found it too |
