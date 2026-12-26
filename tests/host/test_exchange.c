@@ -65,11 +65,9 @@ void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
     }
 }
 
-bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
-    (void)zone;
-    (void)what;
-    (void)value;
-    return true;
+static bool commands_go; /* else they only count as sent */
+bool        command_send(uint8_t zone, enum bridge_command what, int32_t value) {
+    return !commands_go || exchange_command_send(zone, what, value, 10);
 }
 
 /* Slot 61's device was removed after the exchange heard it: no address to
@@ -1518,8 +1516,8 @@ static void test_learn(void) {
     CHECK(!bridge_system_missing_get(&w));
     system_save(s);
     const uint8_t *r = s + SYSTEM_SAVE_HEAD; /* the thermostat's */
-    CHECK(r[0] == 4 && r[1] == 80 && r[4] == 5 && r[20] == 1 && r[21] == 5 && r[22] == 0x20
-          && r[25] == 0x12);
+    CHECK(r[0] == 4 && r[1] == 80 && r[6] == 5 && r[22] == 1 && r[23] == 5 && r[24] == 0x20
+          && r[27] == 0x12);
 
     /* A record that does not hold together changes nothing. */
     uint8_t s2[SYSTEM_SAVE_LEN];
@@ -1529,9 +1527,10 @@ static void test_learn(void) {
     } bad[] = {{7, BRIDGE_DEVICES_MAX}, /* controls the hot water */
                {SYSTEM_SAVE_HEAD, BRIDGE_DEVICES_MAX},
                {SYSTEM_SAVE_HEAD + 2u, 0x7F + 1}, /* the interface */
-               {SYSTEM_SAVE_HEAD + 3u, 0xFF},
-               {SYSTEM_SAVE_HEAD + 20u, 0}, /* a document of no circuit */
-               {SYSTEM_SAVE_HEAD + 21u, SYSTEM_CIRCUIT_MAX + 1u}};
+               {SYSTEM_SAVE_HEAD + 4u, 0xFF}, /* the hot water's limit */
+               {SYSTEM_SAVE_HEAD + 5u, 0xFF},
+               {SYSTEM_SAVE_HEAD + 22u, 0}, /* a document of no circuit */
+               {SYSTEM_SAVE_HEAD + 23u, SYSTEM_CIRCUIT_MAX + 1u}};
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
         memcpy(s2, s, sizeof s);
         s2[bad[i].at] = bad[i].v;
@@ -2518,6 +2517,235 @@ static void test_command_mistaken(void) {
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
 }
 
+/* A wall thermostat in this slot that switches the hot water, connected in this way. */
+static void hot_device(uint8_t slot, unsigned interface) {
+    struct msg m = {0};
+    tlv(&m, 0x012D, 2100, 2);
+    request(&m, 0x03, "d/RU1234567890/sen", NULL, NULL, 0);
+    up(slot, &m, 1);
+    system_hot_water_device_set(slot);
+    cloud_hot_water_write(slot, 0);
+    tlv(&m, 0x015D, interface, 1);
+    request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
+    up(slot, &m, 2);
+    exchange_poll(3, false);
+}
+/* One value of the boiler's, as the device reports it. */
+static void boiler_says(uint8_t slot, const char *path, uint16_t tag, uint32_t v, unsigned n) {
+    struct msg m = {0};
+    tlv(&m, tag, v, n);
+    request(&m, 0x03, path, NULL, NULL, 0);
+    up(slot, &m, 4);
+    exchange_poll(5, false);
+}
+static bool tag_of(const struct coap_msg *m, uint16_t tag, uint32_t *v) {
+    const uint8_t *p;
+    size_t         l;
+    if (!tlv_find(m->payload, m->payload_len, tag, &p, &l) || l == 0 || l > 2u) {
+        return false;
+    }
+    *v = l == 1u ? p[0] : (uint32_t)(p[0] << 8 | p[1]);
+    return true;
+}
+/* What the last message sets by hand: 0 off, 1 on with no temperature, else that. */
+static int hot_sent(void) {
+    struct coap_msg p;
+    uint32_t        v;
+    int16_t         c100;
+    CHECK(coap_parse(sent.b, sent.len, &p) && tag_of(&p, 0x6240, &v) && v == 2);
+    CHECK(tag_of(&p, 0x6260, &v));
+    const bool has = tag_of(&p, 0x6280, &v);
+    c100           = has ? (int16_t)v : 1;
+    CHECK(tag_of(&p, 0x6260, &v) && (v != 0 || !has));
+    return v != 0 ? c100 : 0;
+}
+static bool hot_send(enum bridge_command what, int32_t v) {
+    return bridge_command_send(0, what, v);
+}
+
+/* The hot water's temperature, with a device that is connected to the boiler by OpenTherm. */
+static void test_hot_water_temperature(void) {
+    const struct bridge_hot_water *h;
+    commands_go = true;
+    /* A relay: on and off, as before. */
+    fresh();
+    hot_device(2, 1);
+    h = bridge_hot_water_get();
+    CHECK(h != NULL && h->max_c100 == 0 && h->target_c100 == 0 && !h->has_temp);
+    unsigned n = sent.n;
+    CHECK(!hot_send(BRIDGE_COMMAND_TARGET, 5000) && sent.n == n);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_TARGET, 5000, 10) && sent.n == n);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && hot_sent() == 1 && h->target_c100 == 0);
+
+    /* OpenTherm. Nothing is known: 55. */
+    fresh();
+    hot_device(2, 71);
+    h = bridge_hot_water_get();
+    CHECK(h->max_c100 == 6500 && h->target_c100 == 5500);
+    CHECK(bridge_hot_water_changes_take() & BRIDGE_CHANGE_TARGET);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 0) && hot_sent() == 0 && !h->on);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && hot_sent() == 5500 && h->on);
+    CHECK_EQ(bridge_hot_water_changes_take() & BRIDGE_CHANGE_TARGET, 0);
+    /* Only one inside the limits. */
+    n = sent.n;
+    static const int32_t wrong[] = {2999, 6501, 0, -5000, 5000 + 65536};
+    for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
+        CHECK(!hot_send(BRIDGE_COMMAND_TARGET, wrong[i]));
+        CHECK(!exchange_command_send(0, BRIDGE_COMMAND_TARGET, wrong[i], 10));
+    }
+    CHECK(sent.n == n && h->target_c100 == 5500);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_MODE, 0, 10) && sent.n == n);
+    /* On at a temperature, from off too; the last one is what "on" takes. */
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 0) && h->target_c100 == 5500);
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 6000) && hot_sent() == 6000);
+    CHECK(h->on && h->target_c100 == 6000);
+    CHECK_EQ(bridge_hot_water_changes_take() & (BRIDGE_CHANGE_TARGET | BRIDGE_CHANGE_TEMP),
+             BRIDGE_CHANGE_TARGET);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 0) && hot_send(BRIDGE_COMMAND_HOT_WATER, 1));
+    CHECK(hot_sent() == 6000 && h->target_c100 == 6000);
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 3000) && hot_sent() == 3000);
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 6500) && hot_sent() == 6500);
+    /* One that cannot be sent changes nothing. */
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 5000) && hot_send(BRIDGE_COMMAND_HOT_WATER, 0));
+    sent.refuse = true;
+    CHECK(!hot_send(BRIDGE_COMMAND_TARGET, 4000) && !h->on && h->target_c100 == 5000);
+    CHECK(!hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && !h->on && h->target_c100 == 5000);
+    sent.refuse = false;
+
+    /* The schedule's counts while it is followed, and then is the last one. */
+    CHECK(exchange_program_set(0, true, 4800, false, 20) && h->target_c100 == 5000);
+    CHECK(exchange_program_set(0, true, 4800, true, 30) && h->on && h->target_c100 == 4800);
+    CHECK(exchange_program_set(0, false, 0, true, 40) && !h->on && h->target_c100 == 4800);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && hot_sent() == 4800);
+    /* What it is set to at the device, in its report, and back by its whole state. */
+    uint16_t mid;
+    uint8_t  tok[4];
+    sent_ids(&mid, tok);
+    CHECK(answer_code(2, mid, 0x44, 41));
+    struct msg m = {0};
+    tlv(&m, 0x6280, 5700, 2);
+    tlv(&m, 0x6240, 2, 1);
+    tlv(&m, 0x6260, 1, 1);
+    request(&m, 0x03, "h/1234/z/0/overlay", NULL, NULL, 0);
+    up(2, &m, 50);
+    CHECK(h->on && h->target_c100 == 5700);
+    CHECK_EQ(bridge_command_state_get(0), BRIDGE_COMMAND_NOT_KNOWN);
+
+    /* The schedule's, if nothing else is known: it was off by hand when the bridge started. */
+    fresh();
+    hot_device(2, 71);
+    h = bridge_hot_water_get();
+    tlv(&m, 0x6160, 1, 1);
+    tlv(&m, 0x6180, 0, 1);
+    tlv(&m, 0x6020, 2, 1);
+    tlv(&m, 0x61E0, 1, 1);
+    tlv(&m, 0x6200, 5200, 2);
+    tlv(&m, 0x6240, 2, 1);
+    tlv(&m, 0x6260, 0, 1);
+    tlv(&m, 0x62E0, 0, 1);
+    request(&m, 0x03, "z/s", "id=0", NULL, 0);
+    down(2, &m);
+    CHECK(!h->on && h->target_c100 == 5200);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && hot_sent() == 5200);
+    /* It is on at that by hand, so another schedule changes nothing. */
+    CHECK(exchange_program_set(0, true, 4000, false, 20) && h->target_c100 == 5200);
+
+    /* The boiler takes less: what it was set to goes down with it. */
+    (void)bridge_hot_water_changes_take();
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 6200));
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 6000, 2);
+    CHECK(h->max_c100 == 6000 && h->target_c100 == 6000);
+    CHECK(bridge_hot_water_changes_take() & BRIDGE_CHANGE_TARGET);
+    CHECK(!hot_send(BRIDGE_COMMAND_TARGET, 6001) && hot_send(BRIDGE_COMMAND_HOT_WATER, 1));
+    CHECK_EQ(hot_sent(), 6000);
+    /* Values that are no limit, and one above what tado sets. */
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 0, 2);
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 2999, 2);
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 10001, 2);
+    CHECK_EQ(h->max_c100, 6000);
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 8000, 2);
+    CHECK_EQ(h->max_c100, 6500);
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 5000, 2);
+    CHECK(h->max_c100 == 5000 && h->target_c100 == 5000);
+    /* A tank, and both over a restart. */
+    CHECK(!bridge_device_has_tank(2));
+    boiler_says(2, "h/1234/hvac/config", 0x046C, 1, 1);
+    CHECK(bridge_device_has_tank(2) && !bridge_device_has_tank(3));
+    uint8_t s[SYSTEM_SAVE_LEN];
+    system_save(s);
+    system_reset();
+    CHECK(system_hot_water_max_get(2) == 0 && system_load(s, sizeof s));
+    CHECK(system_hot_water_max_get(2) == 5000 && bridge_device_has_tank(2));
+    boiler_says(2, "h/1234/hvac/config", 0x046C, 0, 1);
+    CHECK(!bridge_device_has_tank(2));
+
+    /* The water, as measured: from the device that switches it alone. */
+    (void)bridge_hot_water_changes_take();
+    tlv(&m, 0x012D, 2100, 2);
+    request(&m, 0x03, "d/RU1234567891/sen", NULL, NULL, 0);
+    up(3, &m, 4);
+    boiler_says(3, "h/1234/hvac/mon", 0x045A, 4400, 2);
+    boiler_says(2, "h/1234/hvac/mon", 0x045A, 0x7FFF, 2);
+    CHECK(!h->has_temp && bridge_hot_water_changes_take() == 0);
+    boiler_says(2, "h/1234/hvac/mon", 0x045A, 4850, 2);
+    CHECK(h->has_temp && h->temp_c100 == 4850);
+    CHECK_EQ(bridge_hot_water_changes_take(), BRIDGE_CHANGE_TEMP);
+    boiler_says(2, "h/1234/hvac/mon", 0x045A, 4850, 2);
+    CHECK_EQ(bridge_hot_water_changes_take(), 0);
+    /* What it was set to is above the limit now, so no message carries it any more. */
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 6500, 2);
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 6200) && hot_sent() == 6200);
+    boiler_says(2, "h/1234/hvac/config", 0x0471, 5000, 2);
+    CHECK(exchange_program_set(0, true, 4000, false, 55) && hot_sent() == 5000);
+    /* One that the device was given elsewhere, below 30. */
+    tlv(&m, 0x6280, 1000, 2);
+    tlv(&m, 0x6240, 2, 1);
+    tlv(&m, 0x6260, 1, 1);
+    request(&m, 0x03, "h/1234/z/0/overlay", NULL, NULL, 0);
+    up(2, &m, 56);
+    CHECK(exchange_program_set(0, true, 4000, false, 57) && hot_sent() == 3000);
+    /* Another device switches it: that was the other one's reading. */
+    (void)bridge_hot_water_changes_take();
+    tlv(&m, 0x015D, 71, 1);
+    request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
+    up(3, &m, 58);
+    system_hot_water_device_set(3);
+    exchange_poll(58, false);
+    CHECK(!h->has_temp && (bridge_hot_water_changes_take() & BRIDGE_CHANGE_TEMP));
+    system_hot_water_device_set(2);
+    exchange_poll(58, false);
+    boiler_says(2, "h/1234/hvac/mon", 0x045A, 4850, 2);
+    (void)bridge_hot_water_changes_take();
+    /* Another digital connection: no temperature to set here, and the server's one stays. */
+    CHECK(hot_send(BRIDGE_COMMAND_TARGET, 4500));
+    tlv(&m, 0x015D, 80, 1);
+    request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
+    up(2, &m, 59);
+    exchange_poll(59, false);
+    CHECK(h->max_c100 == 0 && !hot_send(BRIDGE_COMMAND_TARGET, 5000));
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && hot_sent() == 4500);
+    tlv(&m, 0x015D, 71, 1);
+    request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
+    up(2, &m, 59);
+    exchange_poll(59, false);
+    boiler_says(2, "h/1234/hvac/mon", 0x045A, 4850, 2);
+    (void)bridge_hot_water_changes_take();
+    /* It is a relay from now on. */
+    tlv(&m, 0x015D, 5, 1);
+    request(&m, 0x03, "h/1234/hvac/codes", NULL, NULL, 0);
+    up(2, &m, 60);
+    exchange_poll(61, false);
+    CHECK(h->max_c100 == 0 && h->target_c100 == 0 && !h->has_temp);
+    CHECK_EQ(bridge_hot_water_changes_take(), BRIDGE_CHANGE_TARGET | BRIDGE_CHANGE_TEMP);
+    CHECK(exchange_program_set(0, true, 5500, false, 62) && hot_sent() == 1);
+    CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 0) && hot_send(BRIDGE_COMMAND_HOT_WATER, 1));
+    CHECK_EQ(hot_sent(), 1);
+    (void)bridge_hot_water_changes_take();
+    boiler_says(2, "h/1234/hvac/mon", 0x045A, 4850, 2);
+    CHECK(!h->has_temp && bridge_hot_water_changes_take() == 0);
+    commands_go = false;
+}
+
 /* With no server: what is not known is read from the owner. */
 static void test_ask(void) {
     fresh();
@@ -2651,5 +2879,6 @@ int main(void) {
     test_command_state();
     test_command_repeated();
     test_command_mistaken();
+    test_hot_water_temperature();
     return TEST_REPORT("test_exchange");
 }

@@ -335,13 +335,15 @@ function drawHeating() {
     const name = await askName("Rename " + h.name, h.name);
     if (name) change("room_name", 0, name);
   }))];
-  water.push(choose("Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), "No hot water tank"), async v => {
-    if (v === "none" && device(h.device) && !await ask("No hot water tank?", "The hot water's schedule goes too, if it has one.", [["yes", "Go on"]])) return draw();
+  /* Over OpenTherm a combi boiler, which has no tank, can have its hot water controlled as well. */
+  const digital = controllers().some(d => d.interface === 71), none = digital ? "No hot water control" : "No hot water tank";
+  water.push(choose(digital ? "Hot water switched by" : "Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), none), async v => {
+    if (v === "none" && device(h.device) && !await ask(none + "?", "The hot water's schedule goes too, if it has one.", [["yes", "Go on"]])) return draw();
     change("hot_water_device", v);
   }));
   if (h.device !== undefined && h.device !== null) water.push(choose("Controlled from", h.control === undefined ? "?" : chosen(h.control),
     pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "The bridge alone"), v => change("hot_water_control", v)));
-  if ((device(h.device) || {}).quiet) water.push(soft("What switches the tank is not heard, so the hot water may not change.", "needs"));
+  if ((device(h.device) || {}).quiet) water.push(soft("What switches it is not heard, so the hot water may not change.", "needs"));
   return [...cards, el("section", {}, ...water)];
 }
 function runs(s) {
@@ -491,18 +493,21 @@ async function settled(...what) {
   return r;
 }
 const byWater = () => (device(home.hot_water.device) || {}).interface === 71;
-const says = (id, x) => !x.on ? "off" : id === 0 || x.target === undefined ? "on" : x.target / 100 + " °C";
+const says = (id, x) => !x.on ? "off" : id === 0 && !byWater() || x.target === undefined ? "on" : x.target / 100 + " °C";
+/* The highest the hot water can be set to: the boiler may take less than 65 °C. */
+const hottest = () => Math.floor((home.hot_water.max || 6500) / 100);
 const ofRoom = id => plan.schedules.find(s => s.room === id);
 
 async function openWeek(id, name) {
   const s = ofRoom(id), hot = id === 0;
-  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: 55}, {t: "07:30", v: null}] : [{t: "00:00", v: 17}, {t: "06:30", v: 20}, {t: "22:30", v: 17}]]};
+  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: Math.min(55, hottest())}, {t: "07:30", v: null}] : [{t: "00:00", v: 17}, {t: "06:30", v: 20}, {t: "22:30", v: 17}]]};
   if (s.schedule === "yes") {
     try {
       const r = await settled("GET", "schedule/" + id);
       if (r.state) return door(r.state);
       if (r.result) return say(WHY["schedule " + r.result] || WHY[r.result]);
       week = unpack(r.schedule);
+      if (hot) for (const x of week.weeks.flat()) if (x.v !== null) x.v = Math.min(x.v, hottest()); /* as the bridge runs it */
     } catch (e) {
       return say("The bridge did not answer. Try again.");
     }
@@ -551,7 +556,7 @@ async function regroup(to) {
 function choices(now) {
   const list = [];
   if (edit.id === 0 && !byWater()) return [["off", "Off"], ["on", "On"]];
-  for (let v = edit.id === 0 ? 30 : 5; v <= (edit.id === 0 ? 65 : 25); v += edit.id === 0 ? 1 : .5) list.push(v);
+  for (let v = edit.id === 0 ? 30 : 5; v <= (edit.id === 0 ? hottest() : 25); v += edit.id === 0 ? 1 : .5) list.push(v);
   if (now !== null && !list.includes(now)) list.push(now);
   return [["off", "Off"], ...list.sort((a, b) => a - b).map(v => [v, v + " °C"])];
 }
@@ -560,11 +565,13 @@ function drawLine(part, x, i, words) {
   const time = i ? el("input", {type: "time", value: x.t, ariaLabel: words + ", time", onchange: e => x.t = e.target.value}) : el("span", {textContent: x.t});
   const to = el("select", {ariaLabel: words + ", set to"}, ...list.map(([value, textContent]) => el("option", {value, textContent})));
   to.value = x.v === null ? "off" : isOn ? "on" : x.v;
-  to.onchange = () => x.v = to.value === "off" ? null : isOn ? 55 : +to.value;
+  to.onchange = () => { x.v = to.value === "off" ? null : isOn ? 55 : +to.value; edit.warn(); };
   const kids = i ? [el("button", {textContent: "×", ariaLabel: "Remove " + words, onclick: () => { part.splice(i, 1); draw(); }})] : [];
   return el("div", {className: "line"}, time, to, ...kids);
 }
 function drawWeek() {
+  const cool = soft("The boiler has a hot water tank. Below 55 °C, legionella can survive in it.", "needs");
+  (edit.warn = () => cool.hidden = !(edit.id === 0 && byWater() && home.hot_water.tank && edit.weeks.flat().some(x => x.v !== null && x.v < 55)))();
   const name = edit.id === 0 ? home.hot_water.name : room(edit.id).name;
   const others = home.rooms.filter(r => r.id !== edit.id);
   const parts = edit.weeks.map((part, k) => {
@@ -590,7 +597,7 @@ function drawWeek() {
   }));
   return [el("fieldset", {disabled: saving}, el("section", {}, el("h2", {textContent: name}),
     choose("Days", edit.days, [["every", "The same every day"], ["week", "Mon to Fri, Saturday, Sunday"], ["each", "Each day by itself"]], regroup),
-    choose("A manual change ends", edit.until ? "yes" : "no", [["no", "At the next scheduled time"], ["yes", "When someone changes it"]], v => edit.until = v === "yes")),
+    choose("A manual change ends", edit.until ? "yes" : "no", [["no", "At the next scheduled time"], ["yes", "When someone changes it"]], v => edit.until = v === "yes"), cool),
   ...parts, el("section", {}, ...copy, keysOf(...keys)))];
 }
 /* One room at a time. A week counts as saved once the bridge reads the same from its flash. Nothing

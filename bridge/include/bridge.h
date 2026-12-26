@@ -55,10 +55,10 @@
 /* Change bits, one per value the local protocol can be told about. A
  * zone's, a device's and the hot water's are kept apart: a zone's go to its
  * thermostat, a device's to its sensor. So one bit can mean another value for each. */
-#define BRIDGE_CHANGE_TEMP     (1u << 0) /* zone or device: current temperature */
+#define BRIDGE_CHANGE_TEMP     (1u << 0) /* zone, device or hot water: current temperature */
 #define BRIDGE_CHANGE_HUMIDITY (1u << 1) /* zone or device */
 #define BRIDGE_CHANGE_BATTERY  (1u << 2) /* device: battery level or low */
-#define BRIDGE_CHANGE_TARGET   (1u << 3) /* zone: target temperature */
+#define BRIDGE_CHANGE_TARGET   (1u << 3) /* zone or hot water: target; hot water: its limit too */
 #define BRIDGE_CHANGE_MODE     (1u << 4) /* zone: heat, off, or following its schedule */
 #define BRIDGE_CHANGE_HEATING  (1u << 5) /* zone: heating now */
 #define BRIDGE_CHANGE_ON       (1u << 4) /* hot water: on */
@@ -148,7 +148,19 @@ struct bridge_hot_water {
     bool    on;
     uint8_t reach; /* enum bridge_reach: that of the device that switches it */
     uint8_t changed;
+    /* A temperature only if that device says that it is connected to the boiler by OpenTherm (its
+     * interface is 71). Else, a relay for one, max_c100 and target_c100 are 0 and it is on or off.
+     * Only wall thermostats were seen to do this: with a receiver it is untested. */
+    int16_t max_c100; /* 0.01 °C: BRIDGE_HOT_WATER_C100_MAX, or the boiler's own if lower */
+    /* The one that counts now, by hand or by the schedule. While it is off, the one that
+     * BRIDGE_COMMAND_HOT_WATER turns it on with: the last one, else the schedule's, else 55 °C.
+     * The last one is not kept over a restart. */
+    int16_t target_c100;
+    int16_t temp_c100; /* the water, as the boiler measured it last */
+    bool    has_temp;  /* false until it was reported: some boilers do not */
 };
+#define BRIDGE_HOT_WATER_C100_MIN 3000
+#define BRIDGE_HOT_WATER_C100_MAX 6500
 
 /* --- Read: zones ----------------------------------------------------------- */
 /* The zone, or NULL. */
@@ -231,6 +243,8 @@ uint8_t bridge_device_circuit_get(uint8_t dev, const uint8_t **doc, size_t *n);
 /* The device that switches the hot water. False if not learned; *dev is
  * BRIDGE_DEVICE_NONE if there is no hot water. */
 bool bridge_system_hot_water_device_get(uint8_t *dev);
+/* The boiler said to this device over OpenTherm that it has a hot water tank. */
+bool bridge_device_has_tank(uint8_t dev);
 /* The device in the home to control the hot water from, a sensor or a wall
  * thermostat, beside the one that switches it, or BRIDGE_DEVICE_NONE: a home need
  * have none, and it can be removed without the hot water. */
@@ -272,7 +286,8 @@ uint32_t bridge_kvs_writes_get(void);
  * sent. A new target or mode is a manual
  * change; BRIDGE_COMMAND_RESUME ends it, for a zone with a
  * schedule (its value is not used), which then sets the target. Zone 0 is
- * the hot water. */
+ * the hot water. BRIDGE_COMMAND_TARGET turns it on at a temperature, 0.01 °C, and is refused
+ * without max_c100 (struct bridge_hot_water) or outside BRIDGE_HOT_WATER_C100_MIN to that. */
 enum bridge_command {
     BRIDGE_COMMAND_TARGET,
     BRIDGE_COMMAND_MODE,
@@ -362,7 +377,9 @@ enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now 
  * A block, little endian: bits 0-10 the minute it starts at, bits 11-20 the
  * target in 0.1 C, 0 for off, the rest 0. The programs cover the seven days,
  * each once. A program starts at minute 0 and its blocks come in order. A
- * heating zone takes 5 to 25 C, the hot water 30 to 65 C. */
+ * heating zone takes 5 to 25 C, the hot water 30 to 65 C, or to max_c100 if that is lower (struct
+ * bridge_hot_water). One that was made before the boiler named its limit is kept, and run at the
+ * limit. */
 #define BRIDGE_SCHEDULE_BLOCKS_MAX 12u
 #define BRIDGE_SCHEDULE_MAX        (7u * (2u + 3u * BRIDGE_SCHEDULE_BLOCKS_MAX))
 static inline void bridge_schedule_block_put(uint8_t out[3], unsigned minute, unsigned c10) {

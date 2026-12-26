@@ -138,6 +138,10 @@ static void hot_water(struct text *t) {
     add_text(t, bridge_hot_water_name_get());
     if (bridge_hot_water_device_get(&dev) == BRIDGE_OK) {
         add_device(t, "device", dev);
+        const struct bridge_hot_water *h = bridge_hot_water_get();
+        if (h != NULL && h->max_c100 != 0) {
+            add(t, ",\"max\":%d,\"tank\":%s", h->max_c100, yes_no(bridge_device_has_tank(dev)));
+        }
     }
     if (bridge_hot_water_control_get(&dev) == BRIDGE_OK) {
         add_device(t, "control", dev);

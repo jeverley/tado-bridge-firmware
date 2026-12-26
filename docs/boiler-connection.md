@@ -58,7 +58,17 @@ The code is what an installer picks in the menu on the device (104210, steps 4 a
 
 ## Hot water temperature
 
-The app shows a temperature if the server says that the home's hot water can have one, else on and off **[D]**. It needs a digital connection with hot water control **[I]**. For this bridge it comes later: on and off are enough to start with.
+The app shows a temperature if the server says that the home's hot water can have one, else on and off **[D]**. It needs a digital connection with hot water control **[I]**.
+
+**This bridge** (2026-12-26) **[V host]** gives the hot water a temperature if the device that switches it reports 71, OpenTherm. A relay stays on and off, as does another digital connection such as eBUS: a temperature from a server stays there, and cannot be set here.
+
+- **The limits** are 30 to 65 °C, or up to the boiler's own limit if that is lower: `0471` in the device's `hvac/config` report (`freedo/docs/PROTOCOL.md:1909`) **[D]**. It is kept over a restart.
+- **Setting it by hand** is the manual change of a room with the hot water's zone, `6240`=2, `6260`=1 and the temperature in `6280`, as captured from the cloud (`:376-388`) **[D]**.
+- **Plain "on"** takes the last temperature, else the schedule's, else 55 °C, the cloud's in a capture (`:208`) **[D]**. The last one is forgotten when the bridge restarts.
+- **A schedule** made before the limit was known is kept, and run at the limit.
+- **Every message is held to this.** A temperature from before is lowered to the limit in the next one, and left out once the device is a relay.
+- **The water's own temperature** is `045a` in the `hvac/mon` report. The device sends that by itself when the value changes, and the bridge answers it with no server too **[V host]**. So it should come without a server **[I]**, but no capture without one was seen. An idle boiler may send none for hours (`:1873-1875`) **[D]**, a boiler may not measure it at all, and after a restart it is not known until the next report.
+- **A receiver on OpenTherm is untested.** Only wall thermostats were captured doing this.
 
 ## For the config page
 

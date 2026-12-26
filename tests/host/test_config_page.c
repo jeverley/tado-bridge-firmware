@@ -67,6 +67,9 @@ enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now 
 const struct bridge_hot_water *bridge_hot_water_get(void) {
     return &water;
 }
+bool bridge_device_has_tank(uint8_t dev) {
+    return dev == 63;
+}
 enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
     week_reads++;
     *n = has_schedule[zone] == BRIDGE_OK ? week_n : 0;
@@ -554,6 +557,9 @@ static void test_home(void) {
                     "\"heard_s\":4294967295,\"quiet\":false,\"low\":false,\"due\":false,\"needs\":[],\"controls\":false,"
                     "\"interface\":65535,\"water_max\":75}]") != NULL);
     CHECK(strstr(s, "\"hot_water\":{\"name\":\"Hot water\",\"device\":63,\"control\":null}}") != NULL);
+    water.max_c100 = 6000;
+    CHECK(strstr(home(), "\"device\":63,\"max\":6000,\"tank\":true,\"control\":null}}") != NULL);
+    water.max_c100 = 0;
 
     /* What is not known is left out, or says so. */
     told          = false;
@@ -668,6 +674,11 @@ static void test_schedules(void) {
                  "{\"room\":9,\"schedule\":\"no\"" NOW "false}},"
                  "{\"room\":99,\"schedule\":\"busy\"" NOW "false}},"
                  "{\"room\":0,\"schedule\":\"yes\"" NOW "true}}]}\n") == 0);
+    /* The hot water's temperature, over OpenTherm. */
+    water.max_c100    = 6000;
+    water.target_c100 = 5800;
+    CHECK(strstr(json("GET /api/schedules"), "{\"room\":0,\"schedule\":\"yes\"" NOW "true,\"target\":5800}}]}") != NULL);
+    water.max_c100 = 0;
     /* The time, off, on without a target, and a room that nothing was heard of. */
     has_time = true;
     says_now = (struct bridge_schedule_now){0};

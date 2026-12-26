@@ -59,7 +59,7 @@ enum kvs_store {
 #define KVS_STORES (BRIDGE_PROTOCOL_KVS ? 2u : 1u)
 
 /* An arena: entries of domain u8 | key u8 | length u16 (LE) | value. What
- * the framework learned is 1042 bytes (bridge/storage/snapshot.h) and
+ * the framework learned is 1058 bytes (bridge/storage/snapshot.h) and
  * the home set up with no server 894 (bridge/coordinator/zone_config.h),
  * with the time zone rule 51 more (bridge/coordinator/schedule.h). HomeKit's 16
  * pairings of 70 bytes are 1184 with their headers, its setup information 428, the

@@ -26,7 +26,7 @@ flowchart LR
 | Rooms | Rename a room. Choose its measuring device and its Zone Controller |
 | Devices | Put a device in a room or in a new one, set its temperature offset, remove it |
 | Schedules | Give each room and the hot water a weekly schedule, and set the time zone ([`schedule-page.md`](schedule-page.md)) |
-| Heating | Say what each wall thermostat switches, whether there is a hot water tank and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
+| Heating | Say what each wall thermostat switches, whether there is a hot water tank (with a Zone Controller on OpenTherm: hot water control) and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
 | Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
 
 **The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no room and no device.

@@ -108,7 +108,7 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 
 ## Limits, storage and cost
 
-- 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Rooms 5 to 25 °C, hot water 30 to 65 °C, or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
+- 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Rooms 5 to 25 °C, hot water 30 to 65 °C, or to the boiler's own limit if that is lower ([`boiler-connection.md`](boiler-connection.md)), or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
 - 3 bytes a block, at most 284 bytes a zone with the header and the checksum. 16 rooms and the hot water, each with its own two 4 KB sectors: 136 KB from `0x110000`, which no firmware has used on the bench unit. It is a new writable area, which only an image with no server can select. A write goes to the older of the two sectors and is read back, so a power cut leaves the week before.
 - Written only when a week or its rule for manual changes really changes. The time zone goes into the framework's store. A local protocol's own reset leaves them, a factory reset clears both.
 - 1.2 KB of RAM and 6 KB of code. The image with no server then has 7.0 KB above its reserve.

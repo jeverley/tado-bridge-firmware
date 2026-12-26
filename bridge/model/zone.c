@@ -11,10 +11,12 @@
 
 static struct bridge_zone      zone_list[BRIDGE_ZONES_MAX];
 static struct bridge_hot_water hot_water;
+static int16_t                 water_last, water_program; /* 0.01 C, 0 for none */
 
 void zone_reset(void) {
     memset(zone_list, 0, sizeof zone_list);
     memset(&hot_water, 0, sizeof hot_water);
+    water_last = water_program = 0;
 }
 
 static struct bridge_zone *zone_find(uint8_t zone) {
@@ -310,6 +312,7 @@ void zone_hot_water_add(void) {
 
 void zone_hot_water_remove(void) {
     memset(&hot_water, 0, sizeof hot_water);
+    water_last = water_program = 0;
 }
 
 const struct bridge_hot_water *bridge_hot_water_get(void) {
@@ -325,6 +328,43 @@ bool zone_hot_water_set(bool on) {
         hot_water.changed |= BRIDGE_CHANGE_ON;
     }
     return true;
+}
+
+#define WATER_USUAL 5500 /* the cloud's, in a capture (freedo docs/PROTOCOL.md:206-210) */
+static void water_target_update(void) {
+    int16_t c100 = water_last != 0 ? water_last : water_program != 0 ? water_program : WATER_USUAL;
+    c100         = c100 < BRIDGE_HOT_WATER_C100_MIN ? BRIDGE_HOT_WATER_C100_MIN : c100;
+    c100         = c100 > hot_water.max_c100 ? hot_water.max_c100 : c100; /* 0 for a relay */
+    if (hot_water.used && hot_water.target_c100 != c100) {
+        hot_water.target_c100 = c100;
+        hot_water.changed |= BRIDGE_CHANGE_TARGET;
+    }
+}
+
+void zone_hot_water_max_set(int16_t c100) {
+    if (hot_water.used && hot_water.max_c100 != c100) {
+        hot_water.max_c100 = c100;
+        hot_water.changed |= BRIDGE_CHANGE_TARGET;
+        water_target_update();
+    }
+}
+
+void zone_hot_water_target_set(int16_t c100) {
+    water_last = c100;
+    water_target_update();
+}
+
+void zone_hot_water_program_set(int16_t c100) {
+    water_program = c100;
+    water_target_update();
+}
+
+void zone_hot_water_temp_set(bool known, int16_t c100) {
+    if (hot_water.used && (hot_water.has_temp != known || hot_water.temp_c100 != c100)) {
+        hot_water.has_temp  = known;
+        hot_water.temp_c100 = c100;
+        hot_water.changed |= BRIDGE_CHANGE_TEMP;
+    }
 }
 
 void zone_hot_water_reach_update(uint8_t dev) {
@@ -357,9 +397,18 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
     bool                      old_h = r ? r->heat : false;
     bool                      old_f = r ? r->follows : false;
     bool                      old_w = hot_water.on;
+    int16_t                   old_l = water_last;
     bool                      ok;
     switch (what) {
         case BRIDGE_COMMAND_TARGET:
+            if (zone == 0) {
+                ok = hot_water.max_c100 != 0 && value >= BRIDGE_HOT_WATER_C100_MIN
+                     && value <= hot_water.max_c100 && zone_hot_water_set(true);
+                if (ok) {
+                    zone_hot_water_target_set((int16_t)value);
+                }
+                break;
+            }
             ok = zone_target_set(zone, (int16_t)value) && zone_follows_set(zone, false);
             break;
         case BRIDGE_COMMAND_MODE:
@@ -367,6 +416,9 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
             break;
         case BRIDGE_COMMAND_HOT_WATER:
             ok = zone == 0 && zone_hot_water_set(value != 0);
+            if (ok && value != 0 && hot_water.max_c100 != 0) {
+                water_last = hot_water.target_c100; /* it counts from now on */
+            }
             break;
         case BRIDGE_COMMAND_RESUME:
             /* The hot water has no such mark: its device says when it is back. */
@@ -378,6 +430,11 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
     }
     if (!ok || command_send(zone, what, value)) {
         return ok;
+    }
+    if (zone == 0) {
+        zone_hot_water_set(old_w);
+        zone_hot_water_target_set(old_l);
+        return false;
     }
     switch (what) {
         case BRIDGE_COMMAND_TARGET:
@@ -392,7 +449,6 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
             zone_follows_set(zone, old_f);
             break;
         default:
-            zone_hot_water_set(old_w);
             break;
     }
     return false;

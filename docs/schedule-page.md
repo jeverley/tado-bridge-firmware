@@ -23,7 +23,7 @@ Design, 2026-12-25. **Built,** and tried in a browser on a computer over the rea
 | Was changed by hand | "Changed by hand to 19 °C. The schedule says 21 °C." | Follow the schedule again, Edit |
 | Has not told its state yet | "Waiting to hear from its devices." | Edit |
 
-The hot water comes last, and only if a device switches it. With "No hot water tank" there is no card. Its "Follow the schedule again" is the only one there is: Apple Home and Matter show it as a switch, which has no such button.
+The hot water comes last, and only if a device switches it. With "No hot water tank" or "No hot water control" there is no card. Its "Follow the schedule again" is the only one there is: Apple Home and Matter show it as a switch, which has no such button.
 
 **One week.** It opens in place of the list:
 
@@ -52,7 +52,8 @@ Without one the bridge refuses a schedule, so that no home heats an hour out. So
 ## The hot water
 
 - **On or off** is all that a relay can do, so the page shows no temperature. The stored form needs one, and the page gives 55 °C, as in freedo's captures (`PROTOCOL.md:208`) **[D]**.
-- **With an OpenTherm boiler** that switches the hot water, a temperature from 30 to 65 °C shows beside "On".
+- **With an OpenTherm boiler** that switches the hot water, the list has temperatures from 30 to 65 °C, or to the boiler's own limit. The home's answer has them as `max`, in 0.01 °C, and `tank`.
+- **Below 55 °C with a tank,** the page says that legionella can survive in it. It says so only for a boiler that reports a tank (`046c`), and Save works all the same.
 - **A receiver was never tried.** The message is the same as for a wall thermostat, which is what freedo and tanoclo do **[D]**. Whether a receiver follows it has to be seen on hardware ([`schedules.md`](schedules.md), H8).
 
 ## The requests
