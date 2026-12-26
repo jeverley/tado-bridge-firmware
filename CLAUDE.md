@@ -23,10 +23,11 @@ Before changing code, read the docs for that part, found through `docs/README.md
 
 ## How much to check
 
-- **While working:** the tests of the files that changed.
-- **Before each push of code:** all host tests (`make -C tests/host run`), `tests/host/check_layers.sh`, `tests/host/check_parts.sh`, and the images that the change can affect (fork owner, 2026-12-24), a `HOMEKIT=1` one among them when memory use grows. Add a test for each change of behaviour.
-- **When storage, radio or what a device is sent has changed:** also `tools/ack-path-diff.sh` for each of those images, breaking the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
-- **Before flashing:** all six images (default, `BRIDGE_MODEL=1`, `RADIO_PSA=0`, `HOMEKIT=1`, `SERVER_MODE=none`, and that with `HOMEKIT=1`), `tools/ack-path-diff.sh` for each, and both ESP32-S3 builds with the emulator test.
+- **In this order:** the tests of the changed files while working, then the review if one is due, and then one full round. A review leads to changes, so a full round before it only has to run again.
+- **While working:** the tests of the files that changed, such as `make -C tests/host run-test_store`. Add a test for each change of behaviour.
+- **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images, `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded. After a late fix, run it again.
+- **When storage, radio or what a device is sent has changed:** also break the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
+- **Before flashing:** `tools/check-all.sh` with ESP-IDF loaded, so that nothing is left out, and both ESP32-S3 builds of `boards/esp32s3/README.md` (Wi-Fi and CC1101), which the emulator test does not compile.
 - **Docs only:** nothing more than `tools/check-no-firmware.sh`, which every push needs.
 
 ## Docs conventions
