@@ -34,6 +34,11 @@ MBEDTLS_CFLAGS := -std=c11 -O1 -g -fsanitize=address,undefined -I. -I$(MBEDTLS)/
 
 AES_OBJS := $(OUT)/aes.o $(OUT)/platform_util.o $(OUT)/sha256.o
 
+# Builds a program and notes in <program>.d each header that it uses, for the end of
+# this file, so that a changed header builds again only what includes it. The compiler
+# adds to that file for each source; -MMD would keep only the last one's headers.
+BUILD = rm -f $@ $@.d; DEPENDENCIES_OUTPUT="$@.d $@" $(CC)
+
 TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coordinator \
          test_mx25r test_mx25r_none test_flash_wipe test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
@@ -348,7 +353,8 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-run: $(addprefix $(OUT)/,$(TESTS)) $(OUT)/framework-neutral.stamp $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update identity-tool server-tool
+PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_coord_update
+run: $(PROGRAMS) $(OUT)/framework-neutral.stamp identity-tool server-tool
 	@fail=0; for t in $(addprefix $(OUT)/,$(TESTS)); do $$t || fail=1; done; \
 	$(OUT)/test_tls_timeout || fail=1; \
 	$(OUT)/test_ws_send || fail=1; \
@@ -421,18 +427,18 @@ $(OUT)/tls:
 $(OUT)/tls/%.o: $(MBEDTLS)/library/%.c mbedtls_tls_config.h $(SRC)/tado_mbedtls_config.h | $(OUT)/tls
 	$(CC) $(TLS_MBEDTLS_CFLAGS) -c $< -o $@
 $(OUT)/test_tls_trust: test_tls_trust.c test.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
+	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
 	    $< $(TLS_OBJS) -o $@
 
 # The connection's time limits: src/server/tls.c itself (included by the test) over
 # a fake TCP, with the same mbedTLS.
 $(OUT)/test_tls_timeout: test_tls_timeout.c test.h $(SRC)/server/tls.c $(SRC)/server/tls.h shim/FreeRTOS.h shim/task.h shim/provision.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=0 -DSTATUS_PAGE=0 -DHOMEKIT=0 \
+	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=0 -DSTATUS_PAGE=0 -DHOMEKIT=0 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(TLS_OBJS) -o $@
 
 # Sending over the WebSocket: src/server/ws.c itself, over a fake TLS.
 $(OUT)/test_ws_send: test_ws_send.c test.h $(SRC)/server/ws.c $(SRC)/server/ws.h $(SRC)/server/ws_ping.c shim/FreeRTOS.h shim/task.h $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
+	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -Wall -Wextra -Werror -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
 	    -Ishim -I$(ROOT)/vendor/lwip/src/include $< $(SRC)/server/ws_ping.c $(TLS_OBJS) -o $@
 
 # The session as a whole, src/server/session.c with all of its own code, over a
@@ -443,8 +449,8 @@ SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server
     server/joiner_report.c server/pair_request.c board/core.c board/devices.c board/image_report.c \
     pair_found.c pair_remote.c relay.c lowpan.c mac.c store.c) \
     $(addprefix $(FW)/core/,coap.c relay.c manage.c members.c uplink_hold.c)
-$(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/board/*.h) $(FRAMEWORK_HDRS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
-	$(CC) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
+$(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
+	$(BUILD) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
 	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
 	    -DRADIO_ALLOW_CH26=0 -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
 	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_COORDINATOR=0 -DBRIDGE_MODEL=$(lastword $(subst _, ,$*)) -DSTATUS_PAGE=$(lastword $(subst _, ,$*)) \
@@ -457,21 +463,21 @@ FRAMEWORK_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize
 
 # The model alone (bridge/model/device.h, zone.h).
 MODEL_SRCS := $(FW)/model/device.c $(FW)/model/zone.c
-$(OUT)/test_model: test_model.c test.h $(MODEL_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) $< $(MODEL_SRCS) -o $@
+$(OUT)/test_model: test_model.c test.h $(MODEL_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) $< $(MODEL_SRCS) -o $@
 
 # The exchange (bridge/messaging/exchange.h): the model from relayed messages.
 EXCHANGE_SRCS := $(FW)/messaging/exchange.c $(FW)/model/device.c $(FW)/model/zone.c \
     $(FW)/storage/snapshot.c $(FW)/model/system.c $(FW)/bridge.c $(FW)/status/status_page.c \
     $(FW)/core/coap.c
-$(OUT)/test_exchange: test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
+$(OUT)/test_exchange: test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
 # What becomes of a command on the bridge, by the build: test_command_
 # server or none, then BRIDGE_SEND.
 COMMAND_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s)))
-$(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $(MODEL_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
+$(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $(MODEL_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
 
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
@@ -479,58 +485,58 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
 # Managing the bridge (core/manage.c) has test_manage.
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
-$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
+$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) \
 	    -DBRIDGE_PROTOCOL_KVS=$(if $(filter server_1 none_0,$*),1,0) $< \
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
 
 # The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
 CONFIG_SRCS := $(addprefix $(FW)/config/,config_change.c config_home.c config_html.S config_lock.c config_page.c config_schedule.c config_status.c)
-$(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
+$(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/config.html | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
 SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c $(FW)/storage/schedule_store.c
 # What changes the home, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
-$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
+$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The page itself, in a browser over the real framework and a made-up home. Not a test:
 #   make config-serve && ../../build/host-tests-psa/config_serve
 .PHONY: config-serve
 config-serve: $(OUT)/config_serve
-$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
+$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The same with changes at random. More of them: test_zone_random <first seed> <seeds>.
-$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
+$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # The zones' schedules, over the real exchange and a flash that can lose power.
-$(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
+$(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
 
 # A local protocol's records, on a flash that can lose power.
 RECORDS_SRCS := $(FW)/storage/records.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c
-$(OUT)/test_records: test_records.c test.h $(RECORDS_SRCS) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_RECORDS=1 -Wconversion -Wno-sign-conversion \
+$(OUT)/test_records: test_records.c test.h $(RECORDS_SRCS) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_RECORDS=1 -Wconversion -Wno-sign-conversion \
 	    $< $(RECORDS_SRCS) -o $@
 
 # How a local protocol configures the home: over the coordinator with no server, and
 # beside a server with nothing of it linked.
-$(OUT)/test_configure: test_configure.c test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
+$(OUT)/test_configure: test_configure.c test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c $(FW)/bridge_configure.c | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(FW)/coordinator/zone_config.c \
 	    $(FW)/coordinator/utc_clock.c -o $@
-$(OUT)/test_configure_server: test_configure.c test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(FRAMEWORK_CFLAGS) -Wconversion \
+$(OUT)/test_configure_server: test_configure.c test_exchange.c test.h $(EXCHANGE_SRCS) $(FW)/bridge_configure.c | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -Wconversion \
 	    -Wno-sign-conversion -Wno-unused-function $< $(EXCHANGE_SRCS) $(FW)/bridge_configure.c -o $@
 
 # The status page's port (src/web/web_tcp.c), over the real lwIP
@@ -542,13 +548,13 @@ WEB_LWIP   := $(addprefix $(LWIP)/core/,init.c def.c inet_chksum.c ip.c mem.c me
     ipv4/acd.c ipv4/dhcp.c ipv4/etharp.c ipv4/icmp.c ipv4/igmp.c ipv4/ip4.c ipv4/ip4_addr.c) \
     $(LWIP)/netif/ethernet.c
 $(OUT)/test_web_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(FW)/include/status_page.h $(SRC)/lwipopts.h | $(OUT)
-	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
+	$(BUILD) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 -DMEMP_NUM_TCP_PCB=4 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c $(WEB_LWIP) -o $@
 # The same port with the config page in the image.
-$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(FRAMEWORK_HDRS) $(SRC)/lwipopts.h | $(OUT)
-	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
+$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(SRC)/lwipopts.h | $(OUT)
+	$(BUILD) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
@@ -561,8 +567,8 @@ $(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS
 COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
     boot/bootctl.c ../bridge/core/coap.c ../bridge/core/manage.c)
-$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h $(SRC)/update_direct/*.h) $(FRAMEWORK_HDRS) $(TLS_OBJS) | $(OUT)
-	$(CC) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
+$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(TLS_OBJS) | $(OUT)
+	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
 	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
@@ -590,7 +596,7 @@ $(OUT)/hk:
 $(OUT)/hk/mbedtls_%.o: $(MBEDTLS)/library/%.c $(SRC)/homekit/homekit_mbedtls_config.h $(SRC)/tado_mbedtls_config.h | $(OUT)/hk
 	$(CC) $(HK_CFLAGS) -c $< -o $@
 $(OUT)/test_hap_crypto: test_hap_crypto.c test.h $(SRC)/homekit/hap_crypto_mbedtls3.c $(SRC)/homekit/hap_crypto_port.h $(SRC)/homekit/homekit_mbedtls_config.h $(HK_MB_OBJS) | $(OUT)
-	$(CC) $(HK_CFLAGS) $< $(SRC)/homekit/hap_crypto_mbedtls3.c $(addprefix $(HK_ADK)/,$(HK_ADK_SRCS)) \
+	$(BUILD) $(HK_CFLAGS) $< $(SRC)/homekit/hap_crypto_mbedtls3.c $(addprefix $(HK_ADK)/,$(HK_ADK_SRCS)) \
 	    $(HK_MB_OBJS) -o $@
 
 # The setup information over the real store and the real SRP
@@ -598,8 +604,8 @@ $(OUT)/test_hap_crypto: test_hap_crypto.c test.h $(SRC)/homekit/hap_crypto_mbedt
 # take the place of the Mock's.
 HK_SETUP_ADK := $(filter-out PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformLog.c \
                 PAL/Mock/HAPPlatformRandomNumber.c,$(HK_ADK_SRCS)) HAP/HAPAccessorySetup.c
-$(OUT)/test_hk_setup: test_hk_setup.c test.h $(addprefix $(SRC)/homekit/,hk_pal.c hk_pal.h hap_crypto_mbedtls3.c) $(FW)/storage/kvs.c $(FRAMEWORK_HDRS) $(HK_MB_OBJS) | $(OUT)
-	$(CC) $(HK_CFLAGS) -I$(FW) -Ishim -ffunction-sections -Wl,--gc-sections $< $(FW)/storage/kvs.c $(SRC)/homekit/hap_crypto_mbedtls3.c \
+$(OUT)/test_hk_setup: test_hk_setup.c test.h $(addprefix $(SRC)/homekit/,hk_pal.c hk_pal.h hap_crypto_mbedtls3.c) $(FW)/storage/kvs.c $(HK_MB_OBJS) | $(OUT)
+	$(BUILD) $(HK_CFLAGS) -I$(FW) -Ishim -ffunction-sections -Wl,--gc-sections $< $(FW)/storage/kvs.c $(SRC)/homekit/hap_crypto_mbedtls3.c \
 	    $(addprefix $(HK_ADK)/,$(HK_SETUP_ADK)) $(HK_MB_OBJS) -o $@
 
 # The ADK's run loop, timers and clock (src/homekit/hk_runloop.h), against
@@ -609,7 +615,7 @@ HK_PAL_BASE := PAL/HAPAssert.c PAL/HAPLog.c PAL/HAPBase+RawBuffer.c PAL/HAPBase+
                PAL/HAPBase+Int.c PAL/HAPBase+UTF8.c PAL/HAPBase+Double.c PAL/HAPBase+Float.c \
                PAL/Mock/HAPPlatformAbort.c PAL/Mock/HAPPlatformLog.c
 $(OUT)/test_hk_runloop: test_hk_runloop.c test.h $(SRC)/homekit/hk_runloop.c $(SRC)/homekit/hk_runloop.h | $(OUT)
-	$(CC) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter \
+	$(BUILD) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter \
 	    -ffunction-sections -Wl,--gc-sections $< $(SRC)/homekit/hk_runloop.c \
 	    $(addprefix $(HK_ADK)/,$(HK_PAL_BASE)) -o $@
 
@@ -619,21 +625,21 @@ HK_ACC_SRCS   := $(MODEL_SRCS) $(addprefix $(SRC)/homekit/,hk_device_db.c hk_db.
 HK_MODEL_ADK  := HAP/HAPAccessoryValidation.c HAP/HAPCharacteristic.c HAP/HAPCharacteristicTypes.c \
                  HAP/HAPServiceTypes.c HAP/HAPUUID.c HAP/HAPRequestHandlers+AccessoryInformation.c \
                  HAP/HAPVersion.c PAL/HAPBase+Crypto.c
-$(OUT)/test_hk_accessories: test_hk_accessories.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/homekit/*.h) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(HK_CFLAGS) -I$(FW) -DBRIDGE_COORDINATOR=1 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter \
+$(OUT)/test_hk_accessories: test_hk_accessories.c test.h $(HK_ACC_SRCS) | $(OUT)
+	$(BUILD) $(HK_CFLAGS) -I$(FW) -DBRIDGE_COORDINATOR=1 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter \
 	    -ffunction-sections -fdata-sections -Wl,--gc-sections $< $(HK_ACC_SRCS) \
 	    $(addprefix $(HK_ADK)/,$(HK_MODEL_ADK) $(HK_PAL_BASE)) -o $@
 
 # A HomeKit write through bridge/command.c, by BRIDGE_SEND.
 HK_SEND_TESTS := $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1
-$(HK_SEND_TESTS): $(OUT)/test_hk_send_%: test_hk_send.c test_hk_accessories.c test_command.c test.h $(FW)/command.c $(HK_ACC_SRCS) $(wildcard $(SRC)/homekit/*.h shim/*.h) $(FRAMEWORK_HDRS) | $(OUT)
-	$(CC) $(HK_CFLAGS) -I$(FW) -Ishim -DBRIDGE_COORDINATOR=0 -DBRIDGE_SEND=$* -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=0 -Wall -Wextra -Werror \
+$(HK_SEND_TESTS): $(OUT)/test_hk_send_%: test_hk_send.c test_hk_accessories.c test_command.c test.h $(FW)/command.c $(HK_ACC_SRCS) | $(OUT)
+	$(BUILD) $(HK_CFLAGS) -I$(FW) -Ishim -DBRIDGE_COORDINATOR=0 -DBRIDGE_SEND=$* -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=0 -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-unused-function -ffunction-sections -fdata-sections -Wl,--gc-sections $< $(HK_ACC_SRCS) \
 	    $(addprefix $(HK_ADK)/,$(HK_MODEL_ADK) $(HK_PAL_BASE)) -o $@
 
 # HomeKit's streams over the same lwIP; memory for two connections, one stream.
 $(OUT)/test_hk_tcp: test_hk_tcp.c test.h $(SRC)/homekit/hk_tcp.c $(SRC)/homekit/hk_tcp.h $(SRC)/homekit/hk_config.h $(SRC)/lwipopts.h | $(OUT)
-	$(CC) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
+	$(BUILD) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=1 -DHK_IP_SESSIONS=2u -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1 \
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 -DHAP_LOG_LEVEL=0 -ffunction-sections -Wl,--gc-sections \
 	    -I. $(FW_INC) -I$(SRC) -I$(SRC)/homekit -isystem $(HK_ADK)/PAL -isystem $(HK_ADK)/HAP -I$(LWIP)/include \
@@ -642,7 +648,7 @@ $(OUT)/test_hk_tcp: test_hk_tcp.c test.h $(SRC)/homekit/hk_tcp.c $(SRC)/homekit/
 # The MFi coprocessor (src/homekit/hk_mfi.h): the probe and the
 # read-and-sign rule, over a fake chip.
 $(OUT)/test_hk_mfi: test_hk_mfi.c test.h $(SRC)/homekit/hk_mfi.c $(SRC)/homekit/hk_mfi.h | $(OUT)
-	$(CC) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
+	$(BUILD) $(HK_CFLAGS) -Wall -Wextra -Werror -Wshadow -Wconversion -Wno-sign-conversion \
 	    -Wno-unused-parameter $< $(SRC)/homekit/hk_mfi.c -o $@
 
 # patches/HomeKitADK: the patched HAPIPAccessoryServer.c
@@ -662,8 +668,8 @@ $(HK_PATCHED)/.stamp: $(HK_PATCHES) | $(OUT)
 	cp -r $(HK_ADK)/HAP $(HK_ADK)/PAL $(HK_PATCHED)/
 	for p in $(HK_PATCHES); do patch -s -p1 --forward -d $(HK_PATCHED) < $$p || exit 1; done
 	touch $@
-$(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/homekit/*.h) $(FRAMEWORK_HDRS) $(HK_PATCHED)/.stamp | $(OUT)
-	$(CC) -I$(HK_PATCHED)/HAP -I$(HK_PATCHED)/PAL $(HK_CFLAGS) -I$(FW) -Wno-unused-function \
+$(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(HK_PATCHED)/.stamp | $(OUT)
+	$(BUILD) -I$(HK_PATCHED)/HAP -I$(HK_PATCHED)/PAL $(HK_CFLAGS) -I$(FW) -Wno-unused-function \
 	    -ffunction-sections -fdata-sections -Wl,--gc-sections \
 	    -Wl,--unresolved-symbols=ignore-in-object-files $< $(HK_ACC_SRCS) \
 	    $(addprefix $(HK_PATCHED)/,$(HK_EVENTS_ADK)) $(HK_ADK)/External/HTTP/util_http_reader.c -o $@
@@ -671,11 +677,11 @@ $(OUT)/test_hk_events: test_hk_events.c test.h $(HK_ACC_SRCS) $(wildcard $(SRC)/
 # The queue between two tasks that run at once: the thread sanitizer, which
 # excludes the address one.
 $(OUT)/test_msgq: test_msgq.c test.h $(SRC)/msgq.c $(SRC)/msgq.h | $(OUT)
-	$(CC) -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=thread -pthread -I. -I$(SRC) $< $(SRC)/msgq.c -o $@
+	$(BUILD) -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=thread -pthread -I. -I$(SRC) $< $(SRC)/msgq.c -o $@
 
 .SECONDEXPANSION:
-$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_freedo.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(wildcard $(SRC)/*.h $(SRC)/server/*.h $(SRC)/boot/*.h) $(FRAMEWORK_HDRS) $(AES_OBJS) | $(OUT)
-	$(CC) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
+$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(AES_OBJS) | $(OUT)
+	$(BUILD) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
 	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
 	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
@@ -686,3 +692,12 @@ $(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h drv_model.h vectors_fr
 	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \
 	    -DTEST_NAME='"test_$*"' \
 	    $< $(addprefix $(SRC)/,$(test_$*_SRCS)) $(AES_OBJS) -lm -o $@
+
+# The headers of each program, as its last build noted them. A program without the
+# note is built again, as is one whose header is gone.
+$(foreach p,$(PROGRAMS),$(if $(wildcard $p.d),,$(eval $p: again)))
+.PHONY: again
+again:
+$(PROGRAMS): Makefile
+%.h: ;
+-include $(wildcard $(OUT)/*.d)
