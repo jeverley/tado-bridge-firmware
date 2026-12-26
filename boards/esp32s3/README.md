@@ -48,7 +48,7 @@ It listens on the test channel, 16, where a home's tado devices are not. The cha
 
 ## Test in the emulator
 
-Needs ESP-IDF's `qemu-xtensa` tool as well (`python $IDF_PATH/tools/idf_tools.py install qemu-xtensa`). It takes about a minute and a half once built, and uses the ports 12180, 12181 and 12123 of the computer.
+Needs ESP-IDF's `qemu-xtensa` tool as well (`python $IDF_PATH/tools/idf_tools.py install qemu-xtensa`). It takes about 20 seconds once built, as the time in which the board only waits is skipped, and uses the ports 12180, 12181 and 12123 of the computer.
 
 ```sh
 ./test_emulator.sh
