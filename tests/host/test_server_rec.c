@@ -17,6 +17,7 @@
 #include "store.h"
 
 #include "flash_layout.h"
+#include "flash_sum.h"
 #include "le.h"
 
 #include "test.h"
@@ -146,14 +147,8 @@ static void flash_stock(void) {
     }
 }
 
-static uint32_t outside_sum(void) {
-    uint32_t h = 2166136261u;
-    for (uint32_t a = 0; a < FLASH_SIZE; a++) {
-        if (a < SRV_BEGIN || a >= SRV_END) {
-            h = (h ^ mem[a]) * 16777619u;
-        }
-    }
-    return h;
+static uint64_t outside_sum(void) {
+    return flash_sum_without(mem, SRV_BEGIN, SRV_END);
 }
 
 /* A made-up "certificate" of n bytes: SEQUENCE with the DER length form n
@@ -346,7 +341,7 @@ static void test_valid(void) {
 static void test_basic(void) {
     flash_stock();
     reboot();
-    uint32_t         sum = outside_sum();
+    uint64_t         sum = outside_sum();
     struct store_srv got, a = make_srv("10.42.0.1", 988, 410, 1);
     uint32_t         seq = 0;
 
@@ -620,7 +615,7 @@ static void test_cuts(void) {
             for (unsigned seed = 0; seed < 8 && !past_end; seed++) {
                 flash_stock();
                 reboot();
-                uint32_t         sum = outside_sum();
+                uint64_t         sum = outside_sum();
                 struct store_srv old = make_srv("old.example", 988, 410, 7), got;
                 struct store_srv neu = make_srv("tanoclo.example.org", 8988, 639, 9);
                 uint32_t         seq = 0, old_seq = 0;

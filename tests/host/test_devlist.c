@@ -12,6 +12,7 @@
 #include "store.h"
 
 #include "flash_layout.h"
+#include "flash_sum.h"
 
 #include "test.h"
 
@@ -199,14 +200,8 @@ static void flash_fresh(void) {
     fm.area = false;
 }
 
-static uint32_t outside_sum(void) {
-    uint32_t h = 2166136261u;
-    for (uint32_t a = 0; a < FLASH_SIZE; a++) {
-        if (a < FLASH_DEVLIST_BEGIN || a >= FLASH_DEVLIST_END) {
-            h = (h ^ mem[a]) * 16777619u;
-        }
-    }
-    return h;
+static uint64_t outside_sum(void) {
+    return flash_sum_without(mem, FLASH_DEVLIST_BEGIN, FLASH_DEVLIST_END);
 }
 
 /* --- Helpers ------------------------------------------------------------------ */
@@ -268,7 +263,8 @@ static void test_format(void) {
     fm.rnd = 1;
     flash_fresh();
     reboot();
-    uint32_t             sum = outside_sum(), seq = 0;
+    uint64_t             sum = outside_sum();
+    uint32_t             seq = 0;
     bool                 wrote;
     struct store_devlist l = mk(1, 3, 9);
     CHECK(save(&l, &wrote, &seq));
@@ -389,7 +385,8 @@ static void test_save_wear(void) {
     fm.rnd = 2;
     flash_fresh();
     reboot();
-    uint32_t             seq = 0, sum = outside_sum();
+    uint32_t             seq = 0;
+    uint64_t             sum = outside_sum();
     bool                 wrote = true, found;
     unsigned             ops = fm.programs + fm.erases, e0 = fm.erases;
     struct store_devlist e1 = mk(1, 0, 0), a = mk(1, 2, 3), b = mk(1, 3, 3), got;
@@ -691,7 +688,8 @@ static void test_cuts(void) {
                 fm.rnd = seed * 7919u + k * 31u + history + 1u;
                 flash_fresh();
                 reboot();
-                uint32_t             sum = outside_sum(), seq = 0, old_seq = 0;
+                uint64_t             sum = outside_sum();
+                uint32_t             seq = 0, old_seq = 0;
                 struct store_devlist old = NONE;
                 struct store_devlist neu = mk(1, (seed & 1u) ? STORE_DEVLIST_MAX : 1u, 40);
                 bool                 wrote;
@@ -775,7 +773,8 @@ static void test_erase(void) {
     fm.rnd = 9;
     flash_fresh();
     reboot();
-    uint32_t             sum = outside_sum(), seq = 0;
+    uint64_t             sum = outside_sum();
+    uint32_t             seq = 0;
     bool                 wrote, found;
     struct store_devlist a = mk(1, 3, 1), b = mk(1, 4, 1), got;
     CHECK(save(&a, &wrote, &seq) && save(&b, &wrote, &seq));
@@ -898,7 +897,8 @@ static void test_module(void) {
     fm.rnd = 11;
     flash_fresh();
     reboot();
-    uint32_t                 sum = outside_sum(), seq = 0, t = 5000u;
+    uint64_t                 sum = outside_sum();
+    uint32_t                 seq = 0, t = 5000u;
     unsigned                 n = 0;
     bool                     found;
     struct devlist_boot_info info;
@@ -1216,7 +1216,7 @@ static void test_module_writes(void) {
     CHECK_EQ(devlist_count(), 6);
 
     /* The factory reset: both slots blank, nothing added or due after. */
-    uint32_t sum = outside_sum();
+    uint64_t sum = outside_sum();
     CHECK(devlist_erase());
     CHECK(!fm.area);
     for (unsigned i = 0; i < 2u * FLASH_SECTOR; i++) {
