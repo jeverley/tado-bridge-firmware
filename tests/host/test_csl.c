@@ -2756,6 +2756,40 @@ static void test_seq_unconfirmed(void) {
  * while the device's queue waits, an entry that passes to a device with
  * frames queued. And anchors far older than the 32-bit fast paths of the
  * guard (143 s) and of the period count (71 minutes). */
+/* An anchor keeps its refresh in 48 bits and works its sample out from it. */
+static void test_anchor_stamps(void) {
+    /* After hours of uptime: every train after the first is short. */
+    static const uint64_t up[] = {UINT64_C(0xFFFF0000), UINT64_C(0x7FFFF0000), UINT64_C(0x123456789AB)};
+    for (unsigned k = 0; k < sizeof up / sizeof up[0]; k++) {
+        reset();
+        now_us = up[k];
+        struct device d;
+        add_device(&d, 0xA0, now_us + 250000u, 0);
+        for (uint16_t id = 1; id <= 4u; id++) {
+            unsigned from = n_sent;
+            CHECK(csl_enqueue_data(d.eui, body, sizeof body, id, 0, CSL_KEY_NETWORK));
+            run_until(now_us + 3000000u);
+            CHECK_EQ(n_reports, id);
+            CHECK_EQ(reports[id - 1u].outcome, CSL_DELIVERED);
+            CHECK_EQ(reports[id - 1u].attempt, 1);
+            CHECK_EQ(reports[id - 1u].anchored, id > 1u);
+            CHECK(id == 1u || count_class(MAC_WAKEUP, from) < 40u);
+        }
+    }
+    /* A phase longer than the uptime: the sample is the next one. */
+    reset();
+    now_us = 500000;
+    struct device d;
+    add_device(&d, 0xA0, 860000, 0);
+    csl_anchor_store(d.eui, 2000u, now_us); /* 640 ms back: at -140 ms */
+    CHECK(csl_enqueue_data(d.eui, body, sizeof body, 1, 0, CSL_KEY_NETWORK));
+    run_until(now_us + 3000000u);
+    CHECK_EQ(n_reports, 1);
+    CHECK_EQ(reports[0].outcome, CSL_DELIVERED);
+    CHECK_EQ(reports[0].attempt, 1);
+    CHECK(reports[0].anchored);
+}
+
 static void test_anchor_index(void) {
     /* X anchored, then 63 newer anchors fill the table. */
     reset();
@@ -4376,6 +4410,7 @@ int main(void) {
     test_seq_history_keeps();
     test_seq_unconfirmed();
     test_seq_many_devices();
+    test_anchor_stamps();
     test_anchor_index();
     test_airtime_cost_bound();
     test_airtime_admission();

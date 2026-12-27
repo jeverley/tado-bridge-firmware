@@ -134,16 +134,36 @@ _Static_assert(CSL_ANCHORS < ANCHOR_NONE, "anchor index fits");
 _Static_assert(sizeof(struct neighbor) == 24u, "the anchor index and air_wait fit the padding");
 
 /* A device of the anchor table (csl.h "Anchors"): its anchor, valid while
- * misses < CSL_ANCHOR_MISSES, and the seqs it last ACKed from us. 16 bytes
- * before the two stamps, as before the history: it takes no RAM. */
+ * misses < CSL_ANCHOR_MISSES, and the seqs it last ACKed from us. */
 struct anchor {
-    bool     used;
-    uint8_t  dev[MAC_EUI_LEN];
-    uint8_t  misses;
-    uint8_t  seqs[CSL_SEQ_HIST]; /* newest first; 0: none (0 is never sent) */
-    uint64_t sample_us, refresh_us;
+    uint32_t         refresh_lo; /* the refresh, 48 bits of us: 8.9 years */
+    uint16_t         refresh_hi;
+    uint16_t         back;  /* the sample lies this many CSL_UNIT_US before it, under a period */
+    struct csl_drift drift; /* its clock drift (#91, src/csl_steer.h) */
+    uint8_t          dev[MAC_EUI_LEN];
+    uint8_t          seqs[CSL_SEQ_HIST]; /* newest first; 0: none (0 is never sent) */
+    uint8_t          misses;
+    bool             used;
 };
-_Static_assert(sizeof(struct anchor) == 32u, "the seq history fits the anchor's padding");
+_Static_assert(sizeof(struct anchor) == 28u, "an anchor stays small");
+_Static_assert(CSL_PERIOD_US % CSL_UNIT_US == 0u, "a period is whole units");
+
+static uint64_t refresh_of(const struct anchor *a) {
+    return (uint64_t)a->refresh_hi << 32 | a->refresh_lo;
+}
+
+static void refresh_set(struct anchor *a, uint64_t us) {
+    a->refresh_lo = (uint32_t)us;
+    a->refresh_hi = (uint16_t)(us >> 32);
+}
+
+/* A phase larger than the uptime moves the anchor one period forward
+ * instead of underflowing. */
+static uint64_t sample_of(const struct anchor *a) {
+    uint64_t end  = refresh_of(a);
+    uint32_t back = a->back * CSL_UNIT_US;
+    return end >= back ? end - back : end + CSL_PERIOD_US - back;
+}
 
 _Static_assert(CSL_STEER_FRAME_US == CSL_WAKE_AIR_US, "the step's frame is a wake-up frame");
 _Static_assert(MAC_WAKE_LEN == 12u, "src/csl_steer.h counts a 12-byte wake-up frame");
@@ -165,9 +185,6 @@ static struct {
     struct neighbor nb[CSL_NEIGHBORS];
     uint8_t         cursor;
     struct anchor   anchors[CSL_ANCHORS];
-    /* Each anchor entry's clock drift (#91, src/csl_steer.h), by index:
-     * apart from struct anchor, whose 32 bytes it would make 40. */
-    struct csl_drift drift[CSL_ANCHORS];
     /* A pairing window's advertisement with Frame Pending has started: its
      * pairing-key copy, behind it in the broadcast queue, was admitted with
      * it (csl.h "Airtime admission"). */
@@ -270,7 +287,7 @@ static struct anchor *dev_evict(void) {
         bool none      = a->misses >= CSL_ANCHOR_MISSES;
         bool best_none = best && best->misses >= CSL_ANCHOR_MISSES;
         if (!best || (none && !best_none)
-            || (none == best_none && a->refresh_us < best->refresh_us)) {
+            || (none == best_none && refresh_of(a) < refresh_of(best))) {
             best = a;
         }
     }
@@ -287,7 +304,7 @@ static struct anchor *anchor_put(const uint8_t dev[MAC_EUI_LEN], uint16_t phase,
     if (!a) {
         a = dev_evict();
         memset(a->seqs, 0, sizeof a->seqs); /* another device's */
-        csl_drift_reset(&g.drift[a - g.anchors]);
+        csl_drift_reset(&a->drift);
         anchor_bind(a, dev);
     }
     memcpy(a->dev, dev, MAC_EUI_LEN);
@@ -297,14 +314,11 @@ static struct anchor *anchor_put(const uint8_t dev[MAC_EUI_LEN], uint16_t phase,
         end_us = now;
     }
     /* The phase counts back to a sample the device woke on; later samples
-     * are whole periods apart, so only the phase modulo one period counts.
-     * A phase larger than the uptime moves the anchor one period forward
-     * instead of underflowing. */
-    uint64_t back = ((uint64_t)phase * CSL_UNIT_US) % CSL_PERIOD_US;
-    a->sample_us  = end_us >= back ? end_us - back : end_us + CSL_PERIOD_US - back;
-    a->refresh_us = end_us;
-    a->misses     = 0;
-    a->used       = true;
+     * are whole periods apart, so only the phase modulo one period counts. */
+    a->back = (uint16_t)(phase % (CSL_PERIOD_US / CSL_UNIT_US));
+    refresh_set(a, end_us);
+    a->misses = 0;
+    a->used   = true;
     return a;
 }
 
@@ -319,21 +333,22 @@ void csl_anchor_store(const uint8_t dev[MAC_EUI_LEN], uint16_t phase, uint64_t e
  * back, as anchor_guard() (fw-reviewer M1 of #65); an anchor that old has
  * drifted by about 130 ms at 30 ppm, still inside half a period. */
 static void anchor_error(const struct anchor *a, uint64_t was, uint64_t then, bool stamp_ok) {
+    uint64_t sample = sample_of(a), refresh = refresh_of(a);
     g.aerr.slot = (uint8_t)(a - g.anchors);
-    if (!stamp_ok || a->refresh_us < then) {
+    if (!stamp_ok || refresh < then) {
         g.aerr.kind = CSL_AERR_NO_STAMP;
         return;
     }
     /* Two ACKs less than a period apart can place the new sample before
      * the old one. */
-    bool     back = a->sample_us < was;
-    uint64_t d    = back ? was - a->sample_us : a->sample_us - was;
+    bool     back = sample < was;
+    uint64_t d    = back ? was - sample : sample - was;
     uint32_t mod  = d <= UINT32_MAX ? (uint32_t)d % CSL_PERIOD_US : (uint32_t)(d % CSL_PERIOD_US);
     if (back && mod != 0u) {
         mod = CSL_PERIOD_US - mod;
     }
     int32_t  err = mod >= CSL_PERIOD_US / 2u ? (int32_t)mod - (int32_t)CSL_PERIOD_US : (int32_t)mod;
-    uint64_t age = a->refresh_us - then;
+    uint64_t age = refresh - then;
     g.aerr.kind  = CSL_AERR_OK;
     g.aerr.err_us = err;
     g.aerr.age_ms = age <= UINT32_MAX          ? (uint32_t)age / 1000u
@@ -373,7 +388,8 @@ static struct anchor *anchor_for(const struct neighbor *n, bool *wide) {
  * that can have built up since the last refresh, times
  * CSL_WIDE_GUARD_FACTOR for a wide retry (src/csl_guard.h, S3-1). */
 static uint32_t anchor_guard(const struct anchor *a, uint64_t sample_us, bool wide) {
-    return csl_guard_us(sample_us > a->refresh_us ? sample_us - a->refresh_us : 0u, wide);
+    uint64_t then = refresh_of(a);
+    return csl_guard_us(sample_us > then ? sample_us - then : 0u, wide);
 }
 
 /* The wake window of a train on anchor a around its sample (S3-1 guard,
@@ -403,8 +419,9 @@ static bool anchor_window(const struct anchor *a,
                           uint32_t             cap,
                           uint64_t             from,
                           struct window       *w) {
-    const struct csl_drift *d = &g.drift[a - g.anchors];
-    int32_t drift = csl_drift_offset_us(d, sample > a->refresh_us ? sample - a->refresh_us : 0u);
+    const struct csl_drift *d     = &a->drift;
+    uint64_t                then  = refresh_of(a);
+    int32_t                 drift = csl_drift_offset_us(d, sample > then ? sample - then : 0u);
     struct csl_steer_window sw =
         csl_steer_window(guard, drift, cap, wide ? CSL_STEER_RETRY_PHASE_US : CSL_STEER_PHASE_US);
     if (sample < from + sw.lead_us) {
@@ -424,7 +441,7 @@ static bool anchor_window(const struct anchor *a,
  * while that sample is less than 71 minutes back (as above, M1). */
 static uint64_t anchor_next_sample(
     const struct anchor *a, uint64_t from, bool wide, uint32_t cap, struct window *w) {
-    uint64_t sample   = a->sample_us;
+    uint64_t sample   = sample_of(a);
     uint64_t earliest = from + CSL_SAMPLE_GUARD_US;
     if (sample < earliest) {
         uint64_t behind  = earliest - sample - 1u; /* periods: ceil((behind + 1) / period) */
@@ -479,10 +496,9 @@ static void seq_unconfirmed(const struct neighbor *n, const struct job *j) {
             a = &g.anchors[i];
             memset(a, 0, sizeof *a);
             memcpy(a->dev, n->dst, MAC_EUI_LEN);
-            csl_drift_reset(&g.drift[i]);      /* a free entry: none (csl_init()) */
-            a->misses     = CSL_ANCHOR_MISSES; /* no anchor */
-            a->refresh_us = csl_port_now();
-            a->used       = true;
+            a->misses = CSL_ANCHOR_MISSES; /* no anchor */
+            refresh_set(a, csl_port_now());
+            a->used = true;
             anchor_bind(a, n->dst);
         }
     }
@@ -1735,12 +1751,12 @@ bool csl_on_frame(const uint8_t *frame, size_t len, bool crc_ok, uint64_t end_us
     const struct anchor *entry   = dev_find(n->dst);
     bool                 dropped = entry && entry->misses >= CSL_ANCHOR_MISSES;
     const struct anchor *old     = dropped ? NULL : entry; /* anchor_find() */
-    uint64_t             was     = old ? old->sample_us : 0u;
-    uint64_t             then    = old ? old->refresh_us : 0u;
+    uint64_t             was     = old ? sample_of(old) : 0u;
+    uint64_t             then    = old ? refresh_of(old) : 0u;
     struct anchor       *a = anchor_put(n->dst, (uint16_t)(frame[21] | frame[22] << 8), end_us);
     /* anchor_put() replaces a stamp from the future or over a period old by
      * now: then the anchor is not the ACK's own either. */
-    stamp_ok = stamp_ok && a->refresh_us == end_us;
+    stamp_ok = stamp_ok && refresh_of(a) == end_us;
     if (old) {
         anchor_error(a, was, then, stamp_ok);
     } else {
@@ -1756,7 +1772,7 @@ bool csl_on_frame(const uint8_t *frame, size_t len, bool crc_ok, uint64_t end_us
      * (run-1216d-psa, 02:21:53). drift_kept counts the new anchors after
      * which an estimate stays that was dropped before: the full train's,
      * the first after a dropped anchor, and a moved grid. */
-    struct csl_drift *d     = &g.drift[a - g.anchors];
+    struct csl_drift *d     = &a->drift;
     bool              had   = d->weight_s != 0u;
     bool              moved = false;
     if (g.aerr.kind == CSL_AERR_OK) {
@@ -1826,9 +1842,9 @@ void csl_hold(bool on) {
 
 bool csl_drift_of(unsigned slot, int16_t *mppm) {
     if (slot >= CSL_ANCHORS || !g.anchors[slot].used || g.anchors[slot].misses >= CSL_ANCHOR_MISSES
-        || g.drift[slot].weight_s == 0u) {
+        || g.anchors[slot].drift.weight_s == 0u) {
         return false;
     }
-    *mppm = g.drift[slot].mppm;
+    *mppm = g.anchors[slot].drift.mppm;
     return true;
 }
