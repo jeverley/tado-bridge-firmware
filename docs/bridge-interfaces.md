@@ -79,7 +79,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | The bridge decides the home's set-up, and no longer waits to learn it from a server | Built 2026-12-23 for the bridge with no server; no protocol offers it yet ([`coordinator.md`](coordinator.md), "The bridge decides") |
 | Several Zone Controllers in a home, each with its rooms, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
 | A room temperature from outside, such as a Home Assistant sensor | Planned, after the first run on a bridge ([`coordinator.md`](coordinator.md), "A room temperature from outside") |
-| A debug log to share, and listening to another network with an ESP32-S3 | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)) |
+| A debug log to share | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)). The listener in the same note is a program of its own and not part of the framework |
 | Matter | Pairing, rooms, devices, hot water, five apps that stay over a restart and their place on the config page, weekly schedules and messages to groups of rooms are built and measured (`MATTER=1`) ([`matter.md`](matter.md)) |
 
 ### The parts

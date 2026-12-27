@@ -181,7 +181,7 @@ The fix changes the IB01's code too, so that needs a review before it is flashed
 
 ### What step 2 measures
 
-It listens on a channel with tado traffic, such as the one a home's own bridge uses. That is allowed as it sends nothing. It logs counts and times, and no address or content.
+It listens on a channel with tado traffic, such as the one a home's own bridge uses. That is allowed as it sends nothing. It logs counts and times, and no address or content. The listener that logs messages as well is a program of its own, for the owner's own home ([`debug-log.md`](debug-log.md)).
 
 | Measure | Good enough | Why |
 | :--- | :--- | :--- |
