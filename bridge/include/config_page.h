@@ -34,8 +34,9 @@ struct config_page_request {
     char        body[PAGE_BODY_MAX]; /* or a room's week, to be answered */
     bool        is_done;             /* what it asks for, once */
     uint8_t     answer;
-    uint8_t     state; /* of the lock, for the answer */
-    uint8_t     room;  /* asked for, or a new one's */
+    uint8_t     state;            /* of the lock, for the answer */
+    uint8_t     room;             /* asked for, or a new one's */
+    uint64_t    log_from, log_to; /* the listener's log, its part that is asked for */
     const char *word;
 };
 /* True once the whole request is in. */

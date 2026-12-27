@@ -1,0 +1,2 @@
+# After sdkconfig.pretend_chip: it starts as a listener.
+CONFIG_BRIDGE_LISTEN_FIRST=y

@@ -11,13 +11,14 @@
 #include <stdio.h>
 #include <string.h>
 
-#define RECEIVERS   16u /* devices whose messages in parts are joined at once */
-#define NAMES       64u
-#define RECENT      64u
-#define FRAME_MS    10000u /* the radio sends a frame again within seconds */
-#define MESSAGE_MS  60000u /* a device sends a whole message again within a minute */
-#define LINE_MAX    6000u
-#define SERIAL_KIND 2u
+#define RECEIVERS       16u /* devices whose messages in parts are joined at once */
+#define NAMES           64u
+#define RECENT          64u
+#define FRAME_MS        10000u /* the radio sends a frame again within seconds */
+#define MESSAGE_MS      60000u /* a device sends a whole message again within a minute */
+#define LISTEN_LINE_MAX 6000u
+#define SERIAL_KIND     2u
+#define ASKED           16u /* sign-ins and pairings that wait for their answer */
 
 /* --- State ------------------------------------------------------------------ */
 struct receiver {
@@ -28,7 +29,7 @@ struct receiver {
 };
 struct memory {
     struct receiver receiver[RECEIVERS];
-    char            line[LINE_MAX];
+    char            line[LISTEN_LINE_MAX];
 };
 /* What was heard lately, to know a repeat. */
 struct recent {
@@ -52,6 +53,13 @@ static struct {
         char    kind[SERIAL_KIND + 1u];
     } names[NAMES];
     unsigned name_at;
+    struct asked {
+        bool     used;
+        uint8_t  by[MAC_EUI_LEN], of[MAC_EUI_LEN];
+        uint16_t mid;
+        uint8_t  tkl, token[8];
+    } asked[ASKED];
+    unsigned asked_at;
 } s;
 
 size_t listen_memory_size(void) {
@@ -193,9 +201,9 @@ static void put(struct line *l, const char *fmt, ...) {
         return;
     }
     va_start(ap, fmt);
-    const int k = vsnprintf(l->b + l->n, LINE_MAX - l->n, fmt, ap);
+    const int k = vsnprintf(l->b + l->n, LISTEN_LINE_MAX - l->n, fmt, ap);
     va_end(ap);
-    if (k < 0 || (size_t)k >= LINE_MAX - l->n) {
+    if (k < 0 || (size_t)k >= LISTEN_LINE_MAX - l->n) {
         l->full = true; /* what did not fit whole is left out */
     } else {
         l->n += (size_t)k;
@@ -204,7 +212,7 @@ static void put(struct line *l, const char *fmt, ...) {
 
 static void put_hex(struct line *l, const uint8_t *p, size_t n) {
     static const char digit[] = "0123456789abcdef";
-    if (l->full || 2u * n >= LINE_MAX - l->n) {
+    if (l->full || 2u * n >= LISTEN_LINE_MAX - l->n) {
         l->full = true;
         return;
     }
@@ -302,6 +310,15 @@ static bool is_tag_list(const uint8_t *p, size_t n) {
     return n > 0 && i == n;
 }
 
+/* A value that is a list of tags itself. Only a whole one, as a schedule can look like a part. */
+static bool is_secret_list(const uint8_t *p, size_t n) {
+    bool secret = false;
+    for (size_t i = 0; i + 3u <= n; i += 3u + p[i + 2u]) {
+        secret = secret || is_secret_tag((uint16_t)(p[i] << 8 | p[i + 1u]));
+    }
+    return secret && is_tag_list(p, n);
+}
+
 static void put_payload(struct line *l, const uint8_t *p, size_t n, bool hide) {
     if (n == 0) {
         return;
@@ -319,7 +336,7 @@ static void put_payload(struct line *l, const uint8_t *p, size_t n, bool hide) {
     for (size_t i = 0; i < n; i += 3u + p[i + 2u]) {
         const uint16_t tag = (uint16_t)(p[i] << 8 | p[i + 1u]);
         const uint8_t  len = p[i + 2u];
-        if (is_secret_tag(tag)) {
+        if (is_secret_tag(tag) || is_secret_list(p + i + 3u, len)) {
             put(l, " %04x[%u]", tag, len);
         } else {
             put(l, " %04x=", tag);
@@ -352,6 +369,64 @@ static void key_learn(const struct coap_msg *m, const uint8_t bridge[MAC_EUI_LEN
     s.n.wrapped += wrapped;
 }
 
+/* An answer has no path. So what was asked with one that hides is kept: its answers, also later
+ * ones of the same token, are hidden too. */
+static bool is_same_exchange(const struct asked *a, const struct coap_msg *m) {
+    return m->tkl > 0 ? a->tkl == m->tkl && memcmp(a->token, m->token, m->tkl) == 0
+                      : a->mid == m->mid;
+}
+static void asked_note(const struct coap_msg *m, const uint8_t *by, const uint8_t *of, bool hide) {
+    struct asked *a = NULL;
+    for (unsigned i = 0; i < ASKED && a == NULL; i++) {
+        struct asked *c = &s.asked[i];
+        a = c->used && memcmp(c->by, by, MAC_EUI_LEN) == 0 && memcmp(c->of, of, MAC_EUI_LEN) == 0
+                    && c->tkl == m->tkl && is_same_exchange(c, m)
+                ? c
+                : NULL;
+    }
+    if (!hide) {
+        if (a != NULL) {
+            a->used = false; /* its token is another request's now */
+        }
+        return;
+    }
+    if (a == NULL) {
+        a          = &s.asked[s.asked_at];
+        s.asked_at = (s.asked_at + 1u) % ASKED;
+    }
+    *a = (struct asked){.used = true, .mid = m->mid, .tkl = m->tkl};
+    memcpy(a->by, by, MAC_EUI_LEN);
+    memcpy(a->of, of, MAC_EUI_LEN);
+    memcpy(a->token, m->token, m->tkl);
+}
+static bool answers_asked(const struct coap_msg *m, const uint8_t *from, const uint8_t *to) {
+    for (unsigned i = 0; i < ASKED; i++) {
+        const struct asked *a = &s.asked[i];
+        if (a->used && memcmp(a->of, from, MAC_EUI_LEN) == 0 && memcmp(a->by, to, MAC_EUI_LEN) == 0
+            && is_same_exchange(a, m)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* In a sign-in or pairing: its known words, and of a query the name. */
+static void put_hidden_part(struct line *l, const uint8_t *p, size_t n) {
+    static const char *const words[] = {"auth", "pair", "token", "key", "found"};
+    const uint8_t           *is      = memchr(p, '=', n);
+    const size_t             name    = is != NULL ? (size_t)(is - p) : n;
+    bool                     known   = false;
+    for (unsigned i = 0; i < sizeof words / sizeof words[0]; i++) {
+        known = known || (strlen(words[i]) == name && memcmp(words[i], p, name) == 0);
+    }
+    if (known) {
+        put_text(l, p, name);
+    }
+    if (!known || is != NULL) {
+        put(l, known ? "=*" : "*");
+    }
+}
+
 /* The path, with serials and the home's number left out, and the options. True if
  * it is a sign-in or a pairing. */
 static bool put_path(struct line *l, const struct coap_msg *m, const uint8_t sender[MAC_EUI_LEN]) {
@@ -377,6 +452,8 @@ static bool put_path(struct line *l, const struct coap_msg *m, const uint8_t sen
             }
         } else if (home) {
             put(l, "*");
+        } else if (hide) {
+            put_hidden_part(l, val, vlen);
         } else {
             put_text(l, val, vlen);
         }
@@ -443,6 +520,11 @@ static void on_message(const uint8_t         dst[MAC_EUI_LEN],
         }
         struct line probe = {.b = s.mem->line};
         hide              = put_path(&probe, &m, from) || hide;
+        if (!group && m.code != 0 && m.code < 32u) {
+            asked_note(&m, from, to, hide);
+        } else if (!group) {
+            hide = answers_asked(&m, from, to) || hide;
+        }
     }
     put(&l, "%s  ", when);
     put_name(&l, from);
@@ -479,7 +561,7 @@ static void on_message(const uint8_t         dst[MAC_EUI_LEN],
     }
     if (l.full) {
         s.n.cut++;
-        l.n = l.n < LINE_MAX - 5u ? l.n : LINE_MAX - 5u;
+        l.n = l.n < LISTEN_LINE_MAX - 5u ? l.n : LISTEN_LINE_MAX - 5u;
         memcpy(l.b + l.n, " cut", 4);
         l.n += 4u;
     }

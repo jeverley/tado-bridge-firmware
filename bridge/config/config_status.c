@@ -1,6 +1,7 @@
 #include "config/config_status.h"
 
 #include "bridge.h"
+#include "bridge_listener.h"
 #include "bridge_manage.h"
 #include "config_page.h"
 
@@ -24,8 +25,9 @@ static bool is_incomplete(uint8_t dev) {
 }
 
 size_t config_status_text(char *out) {
-    struct bridge_info info;
-    unsigned           devices = 0, incomplete = 0, due = 0;
+    struct bridge_info            info;
+    unsigned                      devices = 0, incomplete = 0, due = 0;
+    const struct bridge_listener *listener = bridge_listener_get();
     bridge_info_get(&info);
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         if (bridge_device_is_present(i)) {
@@ -37,7 +39,7 @@ size_t config_status_text(char *out) {
     const int n = snprintf(out,
                            PAGE_PIECE_MAX,
                            "{\"firmware\":\"%.*s\",\"up_s\":%lu,\"devices\":%u,\"incomplete\":%u,"
-                           "\"due\":%u,\"schedules\":\"%s\",\"saved\":%s}\n",
+                           "\"due\":%u,\"schedules\":\"%s\",\"saved\":%s%s}\n",
                            (int)sizeof info.build,
                            info.build,
                            (unsigned long)info.up_s,
@@ -45,6 +47,33 @@ size_t config_status_text(char *out) {
                            incomplete,
                            due,
                            schedules(),
-                           bridge_is_saved() ? "true" : "false");
+                           bridge_is_saved() ? "true" : "false",
+                           listener == NULL    ? ""
+                           : listener->is_on() ? ",\"listening\":true"
+                                               : ",\"listening\":false");
+    return (size_t)n;
+}
+
+size_t config_listener_text(char *out) {
+    static const char *const KEYS[] = {
+        [BRIDGE_LISTENER_KEY_NONE]    = "none",
+        [BRIDGE_LISTENER_KEY_WRAPPED] = "wrapped",
+        [BRIDGE_LISTENER_KEY_FOUND]   = "found",
+        [BRIDGE_LISTENER_KEY_IN_USE]  = "in_use",
+    };
+    struct bridge_listener_status s;
+    bridge_listener_get()->status_get(&s);
+    const int n = snprintf(out,
+                           PAGE_PIECE_MAX,
+                           "{\"key\":\"%s\",\"receiving\":%s,\"messages\":%lu,\"repeats\":%lu,"
+                           "\"damaged\":%lu,\"foreign\":%lu,\"incomplete\":%lu,\"lost\":%lu}\n",
+                           KEYS[s.key],
+                           s.is_receiving ? "true" : "false",
+                           (unsigned long)s.messages,
+                           (unsigned long)s.repeats,
+                           (unsigned long)s.damaged,
+                           (unsigned long)s.foreign,
+                           (unsigned long)s.incomplete,
+                           (unsigned long)s.lost);
     return (size_t)n;
 }

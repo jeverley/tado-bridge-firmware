@@ -75,6 +75,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `GET /api/home` | All rooms and devices with their settings and states | Yes |
 | `GET /api/schedules`, `GET /api/schedule/3` | The schedules, and one room's week ([`schedule-page.md`](schedule-page.md)) | Yes |
 | `POST /api/change` | One change from the list below | Yes |
+| `GET /api/listener`, `GET /api/log`, `GET /log.txt` | The state of the listener, the last lines of its log, and all of it as a file. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
 
 | Change | With | Function |
 | :--- | :--- | :--- |
@@ -92,6 +93,8 @@ The page is one user of these. A script or Home Assistant could be another.
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
 | `app_window` | `open`, for a new code, or `close` | The protocol's (`bridge_apps.h`) |
 | `app_remove` | The app's `id` | The protocol's |
+| `listen` | `yes` or `no`: listens to another tado bridge in place of running a home, after a restart. Only on a board that can | The board's (`bridge_listener.h`) |
+| `listen_forget` | Nothing. Forgets the key of the network it listens to | The board's |
 | `schedule_set` and others, `time_zone` | [`schedule-page.md`](schedule-page.md) has them | |
 
 - **Answers are JSON,** made in small pieces as they are sent. A change is sent as a few lines of text, which are easy to read in little memory.
@@ -100,7 +103,7 @@ The page is one user of these. A script or Home Assistant could be another.
 
 ### How to ask
 
-Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, with the key or, to ask for one, `none`.
+Each request that needs the key, and those to unlock, have the header `X-Config-Key`, with the key or, to ask for one, `none`.
 
 | Answer | Code | When |
 | :--- | :--- | :--- |
@@ -122,6 +125,7 @@ Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, wi
 | `due` | Devices that have not read the last change yet |
 | `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
 | `saved` | All changes are in flash |
+| `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening` |
 
 ### The home
 
@@ -184,16 +188,16 @@ stateDiagram-v2
 | Against | How |
 | :--- | :--- |
 | Anyone on the home network | The home and each change need the key. The bridge checks it, not only the page |
-| A website open in the owner's browser | All requests but the page itself and `GET /api/status` need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
-| A website that points its own name at the bridge | The bridge gives the home and takes changes only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20` and never by a name from the router |
+| A website open in the owner's browser | All requests but the page itself, `GET /api/status` and the listener's three need a header of our own, which a browser lets another site send only if the bridge agrees. It never does. The listener's can be sent, but the browser does not let the site read the answer |
+| A website that points its own name at the bridge | The bridge gives the home and the listener's log, and takes changes, only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20` and never by a name from the router |
 | A room name with code in it | Names are shown as text, never as part of the page |
-| Being kept busy | One connection at a time with a time limit, at the lowest priority |
+| Being kept busy | One connection at a time with a time limit, at the lowest priority. On the ESP32 that is 20 s without progress and 300 s in all, for the listener's log |
 
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
 
 **What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
 
-**Names stay private.** Room names and serials show only once the page is unlocked. What shows before that has none, as anyone on the network can read it.
+**Names stay private.** Room names and serials show only once the page is unlocked. What shows before that has none, as anyone on the network can read it. **The one exception is the listener's log,** which is open to all of the home network while the board listens (fork owner, 2026-12-27).
 
 ## How it is built
 

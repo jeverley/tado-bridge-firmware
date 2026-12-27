@@ -352,6 +352,54 @@ static void test_hidden(void) {
         CHECK(has(paths[i]) && has("hidden[16]") && has("o100[8]"));
         hidden(secret, 16);
     }
+    /* Values in such a path or its query, and its answer, by its token or its number. */
+    for (unsigned i = 0; i < 2u; i++) {
+        n_lines = 0;
+        begin(COAP_CON, COAP_GET, (uint16_t)(0x340u + i), "auth/S3CRETTOKEN");
+        coap_option(&m.w, 15, i ? "auth=S3CRETTOKEN" : "S3CRETTOKEN", i ? 16 : 11);
+        send_msg(&net, bridge, valve);
+        CHECK(has(i ? " auth/*?auth=*  mid" : " auth/*?*  mid"));
+        CHECK(!has("S3C") && !has("TOKEN"));
+        begin(COAP_ACK, COAP_CONTENT, (uint16_t)(i ? 0x340u + i : 0x999u), NULL);
+        if (i) { /* no token */
+            coap_begin(&m.w, m.coap, sizeof m.coap, COAP_ACK, COAP_CONTENT, 0x341, (const uint8_t *)"", 0);
+        }
+        coap_payload(&m.w, secret, 16);
+        send_msg(&net, valve, bridge);
+        CHECK_EQ(n_lines, 2);
+        CHECK(has("hidden[16]"));
+        hidden(secret, 16);
+    }
+    n_lines = 0;
+    begin(COAP_CON, COAP_GET, 0x350, "auth/key");
+    send_msg(&net, bridge, valve);
+    begin(COAP_ACK, COAP_CONTENT, 0x351, NULL);
+    coap_payload(&m.w, secret, 15);
+    send_msg(&net, relay_, valve); /* another sends nothing of it */
+    CHECK(has("raw="));
+    n_lines = 0;
+    begin(COAP_CON, COAP_GET, 0x352, "x"); /* the token is another request's now */
+    send_msg(&net, bridge, valve);
+    begin(COAP_ACK, COAP_CONTENT, 0x352, NULL);
+    coap_payload(&m.w, secret, 14);
+    send_msg(&net, valve, bridge);
+    CHECK(has("raw=") && !has("hidden"));
+    /* A secret tag inside another's value. */
+    n_lines  = 0;
+    size_t k = 0, inner = 0;
+    CHECK(tlv_put(b + 3, sizeof b - 3u, &inner, 0x0261, secret, 16));
+    CHECK(tlv_put(b, sizeof b, &k, 0x7777, b + 3, (uint8_t)inner));
+    begin(COAP_CON, COAP_PUT, 0x360, "x");
+    coap_payload(&m.w, b, k);
+    send_msg(&net, bridge, valve);
+    CHECK(has(" 7777[19]"));
+    hidden(secret, 16);
+    /* A value that only looks a little like it, such as a schedule's, shows. */
+    n_lines = 0;
+    begin(COAP_CON, COAP_PUT, 0x361, "x");
+    coap_payload(&m.w, "\x50\x00\x06\x01\x00\x07\x08\x02\x03", 9);
+    send_msg(&net, bridge, valve);
+    CHECK(has(" 5000=010007080203"));
     /* Everything under the pairing key, also an answer, which has no path. */
     n_lines = 0;
     begin(COAP_ACK, COAP_CONTENT, 0x380, NULL);

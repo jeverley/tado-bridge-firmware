@@ -7,6 +7,7 @@
 #include "config_page.h"
 #include "devices.h"
 #include "network.h"
+#include "settings.h"
 
 #include "bootloader_random.h"
 #include "esp_log.h"
@@ -29,6 +30,7 @@ void app_main(void) {
     bootloader_random_enable();
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
+    settings_start();
     bridge_flash_boot(true);
     bridge_boot();
     devices_start();

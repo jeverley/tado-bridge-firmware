@@ -1,0 +1,2 @@
+# After sdkconfig.emulator: the first start asks for Wi-Fi details, on the emulator's Ethernet.
+CONFIG_BRIDGE_SETUP_FIRST=y

@@ -15,6 +15,8 @@ Nothing in this section has run on a real bridge or board.
 - HomeKit, a build option that is off by default (`HOMEKIT=1`), on top of the local framework. See [`docs/homekit.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/homekit.md). Tested on the host only.
 - Matter, a build option that is off by default (`SERVER_MODE=none MATTER=1`), with up to five apps. See [`docs/matter.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/matter.md). Tested on the host only, and not to be flashed yet.
 - A first step to an ESP32-S3, which runs the framework in an emulator. Its radio only listens. See [`boards/esp32s3/`](https://github.com/jeverley/tado-bridge-firmware/blob/main/boards/esp32s3/README.md).
+- The ESP32-S3 can listen to a home's own tado bridge and log the messages on its config page, to confirm what devices and tado's server send. See [`docs/debug-log.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/debug-log.md). Tested in an emulator only.
+- The ESP32-S3 takes its Wi-Fi details from a phone.
 
 ### Changed
 

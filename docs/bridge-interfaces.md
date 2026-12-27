@@ -30,6 +30,7 @@ flowchart TB
     BI["Board interface<br/>board_interface.h"]
   end
   FI["Firmware<br/>radio, pairing, flash, network<br/>on this bridge or an ESP32-S3"]
+  LI["Listener<br/>in place of the firmware's radio part,<br/>only on an ESP32-S3"]
   DE["tado devices<br/>valves, sensors, thermostat"]
   PG --> PI
   HK --> PI
@@ -53,6 +54,8 @@ flowchart TB
   CR <-->|every message| BI
   BI <-->|messages, time, storage, sending| FI
   FI <-->|radio| DE
+  PG -->|bridge_listener.h| LI
+  DE -.->|only hears| LI
   classDef default fill:none,stroke:#888888
   classDef interface fill:none,stroke:#1f6feb,stroke-width:3px
   style FW fill:none,stroke:#888888,stroke-dasharray:6 4
@@ -79,7 +82,8 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | The bridge decides the home's set-up, and no longer waits to learn it from a server | Built 2026-12-23 for the bridge with no server; no protocol offers it yet ([`coordinator.md`](coordinator.md), "The bridge decides") |
 | Several Zone Controllers in a home, each with its rooms, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
 | A room temperature from outside, such as a Home Assistant sensor | Planned, after the first run on a bridge ([`coordinator.md`](coordinator.md), "A room temperature from outside") |
-| A debug log to share | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)). The listener in the same note is a program of its own and not part of the framework |
+| A debug log to share | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)). Not the listener below |
+| A listener to another tado bridge, on a board that has one | Built 2026-12-27 for the ESP32-S3 and run in an emulator only ([`debug-log.md`](debug-log.md)). It is the board's own, and the config page reaches it through `bridge/include/bridge_listener.h`. No image of the IB01 has it |
 | Matter | Pairing, rooms, devices, hot water, five apps that stay over a restart and their place on the config page, weekly schedules and messages to groups of rooms are built and measured (`MATTER=1`) ([`matter.md`](matter.md)) |
 
 ### The parts

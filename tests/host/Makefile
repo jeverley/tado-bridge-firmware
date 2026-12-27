@@ -49,7 +49,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_wifi_form
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -314,6 +314,14 @@ test_icmp6_SRCS := icmp6.c lowpan.c
 LISTENER := ../boards/esp32s3/listener/core
 test_listen_SRCS := $(LISTENER)/listen.c $(LISTENER)/log_ring.c ../bridge/core/coap.c lowpan.c pair.c mac.c ccm.c
 test_listen_CFLAGS := -I$(ROOT)/boards/esp32s3/listener/core
+# The listener's receiver, as the ESP32-S3 builds it: it cannot send.
+test_listen_radio_SRCS := cc110l.c radio_bringup.c txgate.c mac.c ccm.c airtime.c cca.c
+test_listen_radio_DEPS := cc110l_chip.h
+test_listen_radio_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
+    -Wno-unused-parameter
+test_listen_radio_TX := 0
+test_wifi_form_SRCS := ../boards/esp32s3/main/wifi_form.c
+test_wifi_form_CFLAGS := -I$(ROOT)/boards/esp32s3/main
 # A channel-26 build needs a pairing target, the one device it may send
 # unicast to (src/txgate.h rule 6): the _ch26 programs get the stand-in
 # provision.h of provision/peer/ (a made-up target), as the firmware gets

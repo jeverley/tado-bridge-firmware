@@ -7,6 +7,7 @@
 #include "devlist.h"
 #include "identity.h"
 #include "link.h"
+#include "listener.h"
 #include "radio.h"
 #include "radio_pins.h"
 #include "spi1.h"
@@ -36,6 +37,9 @@ static void radio_task(void *arg) {
 void devices_start(void) {
     support_start();
     spi1_init();
+    if (listener_start()) {
+        return; /* never both: only the radio's own task can send */
+    }
     BaseType_t ok =
         xTaskCreatePinnedToCore(radio_task, "radio", STACK_BYTES, NULL, PRIORITY, NULL, RADIO_CORE);
     configASSERT(ok == pdPASS);
@@ -44,16 +48,17 @@ void devices_start(void) {
 void devices_poll(uint32_t now_ms) {
     static uint8_t b[LINK_PUSH_MAX];
     size_t         n;
+    listener_poll(now_ms);
+#if CONFIG_BRIDGE_DEVICES_PRETEND_CHIP
+    pretend_chip_poll();
+#endif
     if (!board_devices_is_ready()) {
-        return; /* the radio task has not set up its queues yet */
+        return; /* the radio task has not set up its queues yet, or does not run */
     }
     while ((n = link_push_peek(b, sizeof b)) != 0) {
         bridge_push_receive(b, b + LINK_PUSH_HDR, n - LINK_PUSH_HDR, now_ms);
         link_push_pop();
     }
-#if CONFIG_BRIDGE_DEVICES_PRETEND_CHIP
-    pretend_chip_poll();
-#endif
 }
 
 enum bridge_identity_state board_identity_get(const struct store_id **out) {

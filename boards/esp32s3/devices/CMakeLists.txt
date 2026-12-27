@@ -10,15 +10,17 @@ if(CONFIG_BRIDGE_DEVICES_CC1101 OR CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
         radio_csl radio_devlist radio_pair radio_rx relay store txgate txkind zone board/devices)
     list(TRANSFORM shared PREPEND ${src}/)
     list(TRANSFORM shared APPEND .c)
-    set(srcs ${shared} radio/start.c radio/storage.c radio/support.c)
+    set(listener ${CMAKE_CURRENT_LIST_DIR}/../listener)
+    set(srcs ${shared} radio/start.c radio/storage.c radio/support.c ${listener}/listener.c
+        ${listener}/listen_radio.c ${listener}/core/listen.c ${listener}/core/log_ring.c)
     if(CONFIG_BRIDGE_DEVICES_CC1101)
         list(APPEND srcs radio/cc1101.c)
     else()
-        list(APPEND srcs radio/pretend_chip.c)
+        list(APPEND srcs radio/pretend_chip.c radio/pretend_network.c)
     endif()
     # This board's radio_pins.h, so its folder before src/. Of the framework's own
     # headers the shared code uses two.
-    set(dirs radio shim ${src} ${src}/../bridge ${src}/../bridge/core)
+    set(dirs radio shim ${listener} ${listener}/core ${src} ${src}/../bridge ${src}/../bridge/core)
     if(CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
         list(APPEND dirs ${src}/../tests/host)
     endif()
@@ -32,7 +34,7 @@ endif()
 # WHOLE_ARCHIVE: the framework calls back into this component.
 idf_component_register(SRCS ${srcs} INCLUDE_DIRS include PRIV_INCLUDE_DIRS ${dirs}
     PRIV_REQUIRES bridge esp_driver_gpio esp_hw_support esp_partition esp_ringbuf esp_system
-        esp_timer hal mbedtls soc
+        esp_timer hal mbedtls nvs_flash soc
     ${fragment} WHOLE_ARCHIVE)
 
 if(radio)

@@ -10,11 +10,13 @@
 #include <errno.h>
 #include <string.h>
 
-#define TAG        "web"
-#define PORT       80u
-#define PAGE_MS    20000u /* for the request and the whole answer */
-#define PAGE_CHUNK 400u
-#define AGAIN_MS   10000u /* until the port is tried again */
+#define TAG         "web"
+#define PORT        80u
+#define PAGE_MS     20000u  /* for the request, and for the client to take some more */
+#define PAGE_MAX_MS 300000u /* for all of it: the listener's log can be 4 MB */
+#define PAGE_CHUNK  400u
+#define CHUNKS      16u    /* in one pass */
+#define AGAIN_MS    10000u /* until the port is tried again */
 _Static_assert(PAGE_CHUNK >= PAGE_PIECE_MAX, "a piece always fits");
 
 static int listener = -1;
@@ -23,7 +25,7 @@ static struct {
     int                        s; /* -1: no client */
     struct config_page_request req;
     unsigned                   at; /* the next piece */
-    uint32_t                   since_ms;
+    uint32_t                   since_ms, moved_ms;
     size_t                     n, sent; /* of b */
     char                       b[PAGE_CHUNK];
     bool                       heard, asked, end;
@@ -88,8 +90,8 @@ static void fill(void) {
     }
 }
 
-/* False if it failed or all is sent. */
-static bool send_some(void) {
+/* False if it failed or all is sent. *moved: the client took some. */
+static bool send_some(bool *moved) {
     if (page.sent == page.n) {
         if (page.end) {
             return false;
@@ -104,6 +106,7 @@ static bool send_some(void) {
         return would_wait();
     }
     page.sent += (size_t)k;
+    *moved = true;
     return true;
 }
 
@@ -124,13 +127,22 @@ void web_socket_poll(uint32_t now_ms) {
             }
             memset(&page, 0, sizeof page);
             page.s        = s;
-            page.since_ms = now_ms;
+            page.since_ms = page.moved_ms = now_ms;
         }
     }
     if (page.s < 0) {
         return;
     }
-    if (now_ms - page.since_ms >= PAGE_MS || (page.asked && !send_some())) {
+    bool goes_on = now_ms - page.moved_ms < PAGE_MS && now_ms - page.since_ms < PAGE_MAX_MS;
+    bool moved   = page.asked;
+    for (unsigned i = 0; i < CHUNKS && goes_on && moved; i++) {
+        moved   = false;
+        goes_on = send_some(&moved);
+        if (moved) {
+            page.moved_ms = now_ms;
+        }
+    }
+    if (!goes_on) {
         finish();
     }
 }

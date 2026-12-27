@@ -5,6 +5,7 @@
 #include "web/web_tcp.h"
 #if SERVER_MODE_NONE
 #include "bridge.h"
+#include "bridge_listener.h"
 #include "config/config_change.h"
 #include "config/config_home.h"
 #include "config/config_status.h"
@@ -79,6 +80,12 @@ const char *config_schedule_read(uint8_t room, uint8_t *week, size_t *n) {
 }
 size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
     return 0;
+}
+size_t config_listener_text(char *out) {
+    return 0 * (size_t)out[0];
+}
+const struct bridge_listener *bridge_listener_get(void) {
+    return NULL;
 }
 size_t config_status_text(char *out) {
     return (size_t)snprintf(out, PAGE_PIECE_MAX, "how it is\n");

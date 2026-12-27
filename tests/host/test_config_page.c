@@ -2,6 +2,7 @@
  * have, and the list of a made-up home. */
 #include "bridge.h"
 #include "bridge_apps.h"
+#include "bridge_listener.h"
 #include "bridge_manage.h"
 #include "config/config_lock.h"
 #include "config_page.h"
@@ -205,6 +206,39 @@ static enum bridge_rc apps_remove(uint16_t id) {
 const struct bridge_apps *bridge_apps_get(void) {
     static const struct bridge_apps A = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
     return has_apps ? &A : NULL;
+}
+/* A made-up listener, whose log is the letters by their place in it. */
+static bool     has_listener, is_listening;
+static uint64_t log_begin, log_end;
+static bool     listener_is_on(void) {
+    return is_listening;
+}
+static enum bridge_rc listener_set(bool on) {
+    return made_is("listen %u", on);
+}
+static enum bridge_rc listener_forget(void) {
+    return made_is("forget");
+}
+static void listener_status(struct bridge_listener_status *s) {
+    memset(s, 0xFF, sizeof *s); /* the longest numbers */
+    s->key          = BRIDGE_LISTENER_KEY_WRAPPED;
+    s->is_receiving = false;
+}
+static void listener_range(bool all, uint64_t *from, uint64_t *to) {
+    *from = all ? log_begin : log_end - 1000u;
+    *to   = log_end;
+}
+static size_t listener_read(uint64_t *at, char *out, size_t cap) {
+    size_t n = 0;
+    *at      = *at < log_begin ? log_begin : *at;
+    while (n < cap && *at < log_end) {
+        out[n++] = (char)('a' + (*at)++ % 26u);
+    }
+    return n;
+}
+const struct bridge_listener *bridge_listener_get(void) {
+    static const struct bridge_listener L = {listener_is_on, listener_set, listener_forget, listener_status, listener_range, listener_read};
+    return has_listener ? &L : NULL;
 }
 enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone) {
     *zone = 12;
@@ -923,6 +957,80 @@ static void test_changes(void) {
     ask("POST /api/lock", HOST, change_key);
 }
 
+/* The listener's part: open to anyone, but only while it listens and by an address. */
+static const char *body(void) {
+    return strstr(answer, "\r\n\r\n") + 4;
+}
+static void test_listener(void) {
+    static const char *const OPEN[] = {"GET /api/listener", "GET /api/log", "GET /log.txt"};
+    log_begin = 1ull << 40, log_end = log_begin + 20000u;
+    for (unsigned on = 0; on < 2u; on++) {
+        has_listener = on != 0; /* none, and one that is off */
+        for (unsigned i = 0; i < 3u; i++) {
+            CHECK(strcmp(ask(OPEN[i], HOST, "none"), NOT_THERE) == 0);
+        }
+        CHECK((strstr(status(), "\"listening\":false}") != NULL) == has_listener);
+    }
+    is_listening = true;
+    CHECK(strstr(status(), "\"listening\":true}"));
+    for (unsigned i = 0; i < 3u; i++) {
+        ask(OPEN[i], "evil.example", "none");
+        CHECK(has("403") && strlen(body()) == 0);
+    }
+    ask(OPEN[0], HOST, "none");
+    CHECK(has("200 OK") && has("{\"key\":\"wrapped\",\"receiving\":false,\"messages\":4294967295,") && has("\"lost\":4294967295}\n"));
+    ask(OPEN[1], HOST, "none");
+    CHECK(has("200 OK") && has("text/plain") && has("nosniff") && !has("attachment"));
+    CHECK_EQ(strlen(body()), 1000);
+    CHECK_EQ(body()[0], 'a' + (int)((log_end - 1000u) % 26u));
+    ask(OPEN[2], HOST, "none");
+    CHECK(has("attachment") && strlen(body()) == 20000u);
+    for (unsigned i = 0; i < 20000u; i++) {
+        CHECK(body()[i] == 'a' + (int)((log_begin + i) % 26u));
+    }
+    /* While it is sent, lines come and the oldest go: it goes on with what is there, and ends. */
+    struct config_page_request r  = {0};
+    unsigned                   at = 0;
+    char                       piece[PAGE_PIECE_MAX];
+    static const char          GET[] = "GET /log.txt HTTP/1.1\r\nHost: " HOST "\r\n\r\n";
+    const uint64_t             end   = log_end;
+    uint64_t                   next  = log_begin;
+    size_t                     n;
+    CHECK(config_page_input(&r, (const uint8_t *)GET, sizeof GET - 1u));
+    CHECK(config_page_next(&r, &at, piece) != 0);
+    while ((n = config_page_next(&r, &at, piece)) != 0) {
+        next = next < log_begin ? log_begin : next;
+        for (size_t i = 0; i < n; i++) {
+            CHECK(piece[i] == 'a' + (int)(next++ % 26u));
+        }
+        log_begin += 500u, log_end += 500u;
+    }
+    CHECK(next >= end && next <= end + 300u);
+
+    /* What it is set to needs the button. Meanwhile nothing else can be changed. */
+    ask("POST /api/unlock", HOST, "none");
+    key_take(change_key);
+    CHECK(change("listen\nno")[0] == '\0' && has("403"));
+    CHECK(change("listen_forget")[0] == '\0' && has("403"));
+    config_page_press();
+    step(10);
+    CHECK(strcmp(change("listen\nno"), "listen 0") == 0 && has("\"ok\""));
+    CHECK(strcmp(change("listen_forget"), "forget") == 0 && has("\"ok\""));
+    CHECK(change("room_name\n3\nLounge")[0] == '\0' && has("409") && has("{\"result\":\"listening\"}"));
+    CHECK(change("listen")[0] == '\0' && has("not_a_change"));
+    CHECK(change("listen\non")[0] == '\0' && has("not_a_change"));
+    CHECK(change("listen_forget\n")[0] == '\0' && has("not_a_change"));
+    is_listening = false;
+    saved        = false; /* it would be lost with the restart */
+    CHECK(change("listen\nyes")[0] == '\0' && has("busy"));
+    saved = true;
+    CHECK(strcmp(change("listen\nyes"), "listen 1") == 0 && has("\"ok\""));
+    has_listener = false;
+    CHECK(change("listen\nyes")[0] == '\0' && has("not_here"));
+    CHECK(change("listen_forget")[0] == '\0' && has("not_here"));
+    ask("POST /api/lock", HOST, change_key);
+}
+
 int main(void) {
     test_lock();
     test_lock_ends();
@@ -934,5 +1042,6 @@ int main(void) {
     test_full();
     test_schedules();
     test_changes();
+    test_listener();
     return TEST_REPORT("test_config_page");
 }

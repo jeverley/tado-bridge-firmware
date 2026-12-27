@@ -27,6 +27,7 @@ build() { # <name> <project> [options]
 # The computer's ports: the bridge's page, and the time server.
 page_port=12180
 radio_page_port=12181
+listen_page_port=12182
 time_port=12123 # as in sdkconfig.emulator
 started=()
 trap 'kill "${started[@]}" 2> /dev/null' EXIT
@@ -84,21 +85,59 @@ records() { # <name>
         || { echo "test_emulator: no records for $1"; exit 1; }
 }
 
-build board "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_devices"
-build radio "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_chip"
-records radio
+builds=()
+build board "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_devices" &
+builds+=("$!")
+build radio "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_chip;sdkconfig.pretend_setup" &
+builds+=("$!")
+build listen "$here" "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.emulator;sdkconfig.pretend_chip;sdkconfig.pretend_network" &
+builds+=("$!")
 for c in 0 1; do
-    build "framework_$c" "$here/framework_test" -DCOORDINATOR=$c
+    build "framework_$c" "$here/framework_test" -DCOORDINATOR=$c &
+    builds+=("$!")
 done
+for b in "${builds[@]}"; do
+    wait "$b" || exit 1
+done
+records radio
 
 for c in 0 1; do
     run "framework_$c" "framework_$c.log" 'framework_test: ' &
 done
 {
-    start radio radio.log -nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$radio_page_port-:80"
+    # The first start asks for the Wi-Fi details, and the second has them.
+    radio_net=(-nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$radio_page_port-:80")
+    start radio setup.log "${radio_net[@]}"
+    until_line setup.log 'network: address'
+    get / setup_form.txt $radio_page_port
+    get /api/status setup_other.txt $radio_page_port
+    save() { # <file> <form> [options]
+        local file=$1 form=$2
+        shift 2
+        curl --noproxy '*' -s -i --max-time 40 -d "$form" "$@" "http://127.0.0.1:$radio_page_port/save" > "$out/$file"
+    }
+    save setup_short.txt 'name=A+home&password=short'
+    save setup_site.txt 'name=A+home&password=SECRETword' -H 'Origin: http://evil.example'
+    save setup_saved.txt 'name=A+home&password=SECRETword'
+    until_line setup.log 'setup: ends with a restart'
+    stop
+    start radio radio.log "${radio_net[@]}"
     until_line radio.log 'air: all is received'
     get /api/status radio_status.txt $radio_page_port
     stop
+} &
+{
+    # Three starts on one flash: it learns the key, it has the key and is turned off, it is off.
+    listen_net=(-nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$listen_page_port-:80")
+    start listen listen_1.log "${listen_net[@]}"
+    until_line listen_1.log 'network: all is heard'
+    get /api/listener listen_state.txt $listen_page_port
+    get /api/log listen_lines.txt $listen_page_port
+    get /log.txt listen_log.txt $listen_page_port
+    get /api/status listen_status.txt $listen_page_port
+    stop
+    run listen listen_2.log 'restarts, as it was turned off'
+    run listen listen_3.log 'radio: RX on channel'
 } &
 side_runs=$(jobs -p)
 python3 "$here/emulator_time.py" $time_port > "$out/time.log" 2>&1 &
@@ -150,12 +189,46 @@ want radio.log "switched off (receive-only image)"
 want radio.log "air: taken 2, again 1, bad crc 1, not for us 1, wrong key 1, bytes lost 0"
 want radio.log "wake train seq 04: 10 frames (10 crc ok)"
 want radio.log "air: pairing refused 1"
-want radio.log "air: transmit commands 0, bytes to send 0, misuse 0"
+want radio.log "air: channel 16, transmit commands 0, bytes to send 0, misuse 0"
 want radio.log "air: device 0 is a valve, in zone 1"
+want setup_form.txt '<option value="A home"><option value="&quot;&gt;&lt;script&gt;">'
+want setup_other.txt "HTTP/1.1 404"
+want setup_short.txt "HTTP/1.1 400"
+want setup_site.txt "HTTP/1.1 400"
+want setup_saved.txt "HTTP/1.1 200"
+want setup.log "Wi-Fi details saved"
+grep -q SECRETword "$out"/setup*.txt "$out/setup.log" "$out/radio.log" && { echo "test_emulator: the password shows"; fail=1; }
 want radio_status.txt '"devices":1'
+# The listener: the pairing, a message, its long answer in parts, and one with another key.
+want listen_1.log "log and no key"
+want listen_1.log "key found, saved"
+want listen_1.log "network: messages 3, wrong key 1, lost 0"
+want listen_2.log "log and a key"
+want listen_2.log "network: messages 2, wrong key 1, lost 0"
+for log in listen_1.log listen_2.log; do
+    want $log "listener: receives on channel 26, and has no way to send"
+    want $log "network: channel 26, transmit commands 0, bytes to send 0, misuse 0, bytes lost 0"
+done
+want listen_3.log "radio: RX on channel 16"
+grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
+want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0}'
+want listen_status.txt '"listening":true'
+want listen_log.txt "attachment"
+for f in listen_log.txt listen_lines.txt; do
+    want $f "bridge > device-3f21  CON POST d/pair"
+    want $f "valve-3f21 > bridge  CON PUT d/*/sen  mid=0002 tok=0a  012d=0869 025e[4]"
+    want $f "bridge > valve-3f21  ACK 2.05  mid=0002 tok=0a  5000=0000"
+    [ "$(sed '1,/^\r$/d' "$out/$f" | wc -l)" = 3 ] || { echo "test_emulator: $f has not 3 lines"; fail=1; }
+done
+# The made-up network's key and a secret value: in no log and on no page, as text or in hex.
+if grep -liE "somebody|736f6d65626f6479|SECR|53454352" "$out"/listen_[123].log "$out"/listen_*.txt; then
+    echo "test_emulator: a secret shows"
+    fail=1
+fi
 want second.log "kept from the last run: value yes, schedule yes, zone yes"
-for log in first.log second.log radio.log; do
-    [ $log = radio.log ] || want $log "all is set"
+want first.log "all is set"
+want second.log "all is set"
+for log in first.log second.log setup.log radio.log listen_1.log listen_2.log listen_3.log; do
     if grep -E 'Guru Meditation|abort\(\)|task_wdt|no usable partition' "$out/$log"; then
         fail=1
     fi

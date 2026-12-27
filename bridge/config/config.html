@@ -46,6 +46,8 @@ dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);c
 dialog::backdrop{background:#0008}
 dialog input{width:100%}
 dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+a{color:var(--main)}
+#log pre{overflow:auto;max-height:70vh;font-size:.8rem;margin:1rem 0 0}
 #said{pointer-events:none;position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
 #said:empty{display:none}
 </style>
@@ -56,9 +58,10 @@ dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 <section id="door"><p id="how"></p><button id="ask" class="main">Unlock</button></section>
 <section id="brief" hidden></section>
 <div id="home" hidden>
-<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="bridge">Bridge</button></nav>
+<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="log" hidden>Log</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
+<section id="log" hidden><h2>What is heard</h2><div id="heard"></div><p><a href="/log.txt" download>Download the whole log</a></p><p class="soft">It can hold private details of the home, so do not post it.</p><pre id="lines" tabindex="0"></pre></section>
 </main>
 <dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
@@ -93,6 +96,7 @@ const WHY = {
   controller_not_ready: "The Zone Controller of the room is not there. Choose another one.",
   no_app: "That app is gone.",
   no_schedule: "There is no schedule any more.",
+  listening: "The bridge only listens now. Stop that first, on the Log tab.",
   no_time_zone: "Set the time zone first.",
   not_a_change: "The bridge did not take it.",
   "schedule no_room": "Nothing was heard from its devices yet.",
@@ -114,10 +118,11 @@ let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", 
 
 /* One at a time, as the bridge answers one at a time. What only reads is asked for again. */
 let last = Promise.resolve();
-function call(method, path, body) {
+function call(method, path, body, asText) {
   const once = async () => {
     const r = await fetch("/api/" + path, {method, body, headers: {"X-Config-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(20000)});
-    return JSON.parse(await r.text() || "{}");
+    const t = await r.text();
+    return asText ? r.ok ? t : "" : JSON.parse(t || "{}");
   };
   const now = last.then(once).catch(e => {
     if (method !== "GET") throw e;
@@ -148,8 +153,9 @@ function door(now) {
   }
   $("door").hidden = open;
   $("home").hidden = $("done").hidden = !open;
-  $("how").textContent = DOOR[now] || DOOR.locked;
+  $("how").textContent = now === "locked" && listening() ? "Only what is heard shows here. To change something, select Unlock, then press the button on the bridge." : DOOR[now] || DOOR.locked;
   $("brief").hidden = open || !status || now === "lost";
+  showLog();
   $("ask").hidden = now === "checking" || now === "waiting" || now === "lost" || now === "name";
 }
 function forget() {
@@ -357,8 +363,8 @@ function brief() {
   const devices = [];
   if (s.incomplete) devices.push(them(s.incomplete) + (s.incomplete === 1 ? " needs" : " need") + " something");
   if (s.due) devices.push(them(s.due) + (s.due === 1 ? " has" : " have") + " not read the last change yet");
-  return [["Firmware", s.firmware], ["Running for", runs(s.up_s)],
-    ["Devices", !s.devices ? "None paired yet" : devices.length ? devices.join(", ") : "All up to date"]];
+  const all = [["Firmware", s.firmware], ["Running for", runs(s.up_s)]];
+  return listening() ? all : [...all, ["Devices", !s.devices ? "None paired yet" : devices.length ? devices.join(", ") : "All up to date"]];
 }
 const rows = list => list.map(([words, text]) => row(words, text));
 const left = s => s < 60 ? "Less than a minute left." : Math.ceil(s / 60) + " minutes left.";
@@ -377,8 +383,53 @@ function drawApps() {
   else parts.push(row("Another app", button("Add an app", () => change("app_window", "open"))));
   return el("section", {}, ...parts);
 }
+/* --- The listener --- */
+const HEARD = {
+  none: "None yet. Unplug the tado bridge's Ethernet cable, not its power, and pair one valve with it again.",
+  wrapped: "None. A pairing was heard, but only the device can read its key. Is the tado bridge's Ethernet cable unplugged?",
+  found: "Found, but it has not opened a message yet",
+  in_use: "Found and in use"
+};
+let listened = null, listenedAt = 0;
+const listening = () => !!status && status.listening;
+function showLog() {
+  const on = listening(), open = state === "unlocked";
+  if (on && !["log", "bridge"].includes(tab)) tab = "log";
+  if (!on && tab === "log") tab = "bridge";
+  document.querySelectorAll("nav button").forEach(b => b.hidden = b.dataset.tab !== "bridge" && on !== (b.dataset.tab === "log"));
+  $("log").hidden = !on || open && tab !== "log";
+}
+async function listen() {
+  const now = await call("GET", "listener"), pre = $("lines");
+  listenedAt = Date.now();
+  if (!now.key) return;
+  if (!listened || now.messages !== listened.messages) {
+    const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+    pre.textContent = await call("GET", "log", undefined, true) || "Nothing yet.";
+    if (atEnd) pre.scrollTop = pre.scrollHeight;
+  }
+  listened = now;
+  $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Listening. It sends nothing." : "Not working. Check its wires."], ["Key of the network", HEARD[now.key]], ["Messages", now.messages],
+    ["Left out", now.repeats + " repeats, " + now.damaged + " damaged, " + now.foreign + " that the key does not open"],
+    ["Missed", now.incomplete + " with a part missing, " + now.lost + " as the bridge was too slow"]]));
+}
+async function setListen(on) {
+  if (await ask(on ? "Listen to another tado bridge?" : "Stop listening?", on
+    ? "The bridge restarts, then runs no home and sends nothing. It writes down what the other bridge and its devices say. Anyone on this network can read that until you stop it."
+    : "The bridge restarts and runs its own home again. The log goes, so download it first. The key is kept.", [["yes", on ? "Listen" : "Stop"]])) {
+    statusAt = 0;
+    change("listen", on ? "yes" : "no");
+  }
+}
+function drawLog() {
+  return [el("section", {}, keysOf(button("Stop listening", () => setListen(false)), button("Forget the key", async () => {
+    if (await ask("Forget the key?", "It has to be found again with another pairing. Before you give the bridge away, erase its flash over USB instead: traces of the key can stay in it.", [["yes", "Forget it"]])) change("listen_forget");
+  })))];
+}
 function drawBridge() {
+  if (listening()) return [el("section", {}, ...rows(brief()))];
   const apps = home.apps ? [drawApps()] : [];
+  if (status && status.listening === false) apps.push(el("section", {}, el("h2", {textContent: "Listen to another tado bridge"}), soft("To see what it and its devices say to each other."), keysOf(button("Listen", () => setListen(true)))));
   if (!status) return [soft("The bridge has not said yet how it is doing."), ...apps];
   return [el("section", {}, ...rows([...brief(),
     ["Schedules", {none: "None set", no_time_zone: "Waiting for the time zone", no_time: "Waiting for the time", running: "Running"}[status.schedules]],
@@ -647,10 +698,11 @@ async function saveWeek() {
 }
 function draw() {
   keep();
+  showLog();
   if (!home) return;
   document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
-  const parts = {rooms: drawRooms, devices: drawDevices, schedules: drawSchedules, heating: drawHeating, bridge: drawBridge}[tab]();
-  if (!home.ready && home.devices.length) parts.unshift(soft("The bridge is starting. Nothing can be changed yet.", "needs"));
+  const parts = {rooms: drawRooms, devices: drawDevices, schedules: drawSchedules, heating: drawHeating, log: drawLog, bridge: drawBridge}[tab]();
+  if (!home.ready && home.devices.length && !listening()) parts.unshift(soft("The bridge is starting. Nothing can be changed yet.", "needs"));
   $("list").replaceChildren(...parts);
 }
 
@@ -669,7 +721,7 @@ async function look() {
   }
   if (state !== "unlocked") door("unlocked");
   home = now;
-  const all = JSON.stringify([now, tab === "bridge" && status, tab === "schedules" && !edit && plan], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
+  const all = JSON.stringify([now, tab, listening(), tab === "bridge" && status, tab === "schedules" && !edit && plan], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();
@@ -681,6 +733,8 @@ async function news() {
   if (state !== "unlocked") $("brief").replaceChildren(...rows(brief()));
   if (state === "lost" && !key) state = "locked";
   if (state !== "unlocked") door(state);
+  showLog();
+  if (listening() && !$("log").hidden && Date.now() - listenedAt > 4000) await listen();
 }
 async function pass() {
   try {
@@ -692,7 +746,7 @@ async function pass() {
         door(now);
       }
     }
-    if (Date.now() - statusAt > 9000) await news();
+    if (Date.now() - statusAt > (listening() ? 4000 : 9000)) await news();
     if (key && !busy && now === "unlocked") await look();
   } catch (e) {
     statusAt = 0;
@@ -706,7 +760,7 @@ let next;
 function again() {
   clearTimeout(next);
   const soon = home && home.apps && home.apps.open_s || tab === "schedules" && plan && plan.schedules.some(s => s.schedule === "busy");
-  next = setTimeout(pass, state !== "unlocked" ? 1000 : soon ? 2000 : 10000);
+  next = setTimeout(pass, state !== "unlocked" ? 1000 : soon ? 2000 : listening() ? 5000 : 10000);
 }
 
 $("ask").onclick = async () => {
@@ -731,6 +785,7 @@ $("done").onclick = async () => {
 };
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   tab = b.dataset.tab;
+  statusAt = listenedAt = 0;
   draw();
   clearTimeout(next);
   pass();

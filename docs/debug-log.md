@@ -1,9 +1,7 @@
 # Listening to a tado network, and a debug log to share
 
-Two designs, **neither built**:
-
-1. **The listener** (2026-12-27): an ESP32-S3 that records what a home's own tado bridge and devices say to each other. It comes first.
-2. **The debug log** (2026-12-25): a log that an owner of this bridge can attach to an issue. It waits.
+1. **The listener** (2026-12-27): an ESP32-S3 that records what a home's own tado bridge and devices say to each other. **Built, and run in an emulator only.**
+2. **The debug log** (2026-12-25): a log that an owner of this bridge can attach to an issue. **A design, not built.**
 
 Marks as in the other notes: **[D]** read in this repository's source or in the notes named, **[I]** our own inference or choice.
 
@@ -13,8 +11,8 @@ Marks as in the other notes: **[D]** read in this repository's source or in the 
 
 - **It is for confirming message types:** what devices and tado's server really send, to compare with what this firmware does.
 - **It decrypts and writes down, and explains nothing.** The meaning is worked out afterwards from the log, so a mistake of ours does not spoil a recording.
-- **It cannot send.** The transmitter is left out of the image.
-- **It is a small program of its own** for the ESP32-S3, with a CC1101. It has no rooms, no schedules and no config page.
+- **It sends nothing.** While it listens, the code that answers devices does not run.
+- **It is a mode of the normal ESP32-S3 image** with a CC1101 (fork owner, 2026-12-27). The board runs a home of its own, or listens to another bridge's. It is chosen on the config page and stays over a restart.
 
 ```mermaid
 flowchart LR
@@ -64,38 +62,42 @@ One line for each message (made-up values):
 - **Parts of a message are joined first.** The code for it has room for three at once and goes by the sender alone (`src/lowpan.h`) **[D]**. The listener has one for each receiver.
 - **Repeats are dropped and counted:** the same message on the same way within a minute.
 - **Messages with nothing for us,** such as wake-up signals and advertisements, are only counted.
-- **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A restart empties it, so download it before you leave a test.
+- **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A board with 2 MB of PSRAM keeps 1 MB or less. A restart empties it, so download it before you leave a test.
 
 ### What is hidden
 
 | | |
 | :--- | :--- |
-| Tags `0003`, `0007`, `0012`, `025e`, `0261`, `0262`, and the session option 2048 | Their length only |
-| All that is sent for a sign-in or a pairing: paths with `auth` or `pair`, and every message under the pairing key | Type, code, path and length |
+| Tags `0003`, `0007`, `0012`, `025e`, `0261`, `0262`, and the session option 2048 | Their length only, also as a part of another tag's value |
+| All that is sent for a sign-in or a pairing: paths with `auth` or `pair`, the answers to the last 16 of them, and every message under the pairing key | Type, code, the known words of the path, and lengths |
 | The network key, wherever it appears | The whole payload is left out |
 
 **All other values show, known or not,** as unknown ones are the point. One may hold a serial, the home's number or something private. **So the log is not for posting and never goes in this repository.** Only findings do, without addresses or serials.
 
-## The page
+## On the config page
 
-`http://<address>/`: the state at the top, the last 200 lines below, and a link to the whole log as text.
+**Turn it on:** unlock the page, then Bridge, "Listen to another tado bridge". The board restarts as a listener. The Log tab turns it off again.
 
-The state is: listening or not, the key (none, found, or found and in use), how long it has run, and counts of messages, repeats, damaged frames, frames that the key does not open, messages with a missing part, and frames lost because the board was too slow.
+While it listens the page has two tabs, Log and Bridge. Log shows the state, the last 200 lines and a link to the whole log as text (`tado-log.txt`).
 
-- **There is no lock** (fork owner, 2026-12-27, to be confirmed with this design). The config page's lock is opened with a button on the board, which nobody can press from afar. Anyone in the home network, or a tailnet that reaches it, can read the log while the board runs.
-- **The page changes nothing,** and never shows the key.
+The state is: listening or not, the key (none, wrapped, found, or found and in use), and counts of messages, repeats, damaged frames, frames that the key does not open, messages with a missing part, and frames lost because the board was too slow.
+
+- **The log opens without the button, but only while the board listens** (fork owner, 2026-12-27). Nobody can press a button from afar. So anyone in the home network, or on a tailnet that reaches it, can read it.
+- **Turning it on or off, and forgetting the key, need the button,** as every change does. No other change is taken while it listens.
+- **The page never shows the key.**
 - **From afar** it needs something in the home that shares its network over Tailscale. The board has no Tailscale of its own.
 
 ## It never sends
 
 | | |
 | :--- | :--- |
-| Transmitter | `RADIO_TX_ALLOWED=0`: the driver then has no way to turn it on (`src/cc110l.c`) **[D]**. The board's start code refuses any other build (`boards/esp32s3/devices/radio/start.c`) **[D]** |
-| No answers | Frames go to the listener in place of the link layer, which is what answers, pairs and wakes devices |
-| Channel | A build setting, 26 by default. Such a build also needs `RADIO_ALLOW_CH26=1`, `RADIO_PSA=0` and `RADIO_FP_COALESCE=0`, or it is refused (`src/txgate.h`, `src/psa.h`, `src/csl.h`) **[D]** |
-| Before a real board | The `fw-reviewer` verdict that every channel-26 image needs (`README.md`, "P7.1 closed") |
+| No code that answers | What answers, pairs and wakes devices is the radio's task (`src/radio.c`). In its place runs a small receiver (`listener/listen_radio.c`), which calls nothing that sends |
+| Transmitter | `RADIO_TX_ALLOWED=0` in every image of this board: the driver then has no way to turn it on (`src/cc110l.c`), and the start code refuses any other build (`devices/radio/start.c`) **[D]** |
+| Channel | The image stays one for the test channel, 16. Only the receiver is tuned to `BRIDGE_LISTEN_CHANNEL`, 26 by default. So even an image that may send one day refuses to on 26 (`src/txgate.h`) **[D]** |
+| A wrong bit on the wires | One can turn an allowed command into "send" (`src/radio.c`, "TX-state watch") **[D]**. The chip is looked at after every use, and at least every 0.1 s: a wrong "send" ends within 10 ms on the simulated chip (`tests/host/test_listen_radio.c`), and the board restarts. The power is set to the lowest, -30 dBm |
+| Before a real board | A `fw-reviewer` verdict, as for every image that is near a live tado network |
 
-**The one change to shared code** is where a finished frame is handed over (`frame_done()`, `src/radio_rx.c`), behind a build option that no IB01 image sets. `tools/ack-path-diff.sh` shows that the IB01's answer path stays the same.
+**No shared radio code changed for it,** so the IB01's images are not touched.
 
 ## The key
 
@@ -114,7 +116,7 @@ The board learns it by listening, and nobody sees it:
 | What the valve loses: its room, offset or schedule | **Not known.** Never do it with the thermostat or receiver that switches the boiler |
 
 - **It is kept in the board's settings storage** (NVS), so a restart does not lose it. It is not put with this firmware's own network (`src/store.h`), so that no other image on this board can take the home's network for its own.
-- **It is learned only while there is none,** so a neighbour's pairing cannot replace it. Erasing that storage over USB forgets it. **Do that before the board is given away.**
+- **It is learned only while there is none,** so a neighbour's pairing cannot replace it. "Forget the key" on the Log tab removes it from use, but old flash contents can stay. **Erase the flash over USB before the board is given away.**
 - **Only messages that open with it are logged,** so a neighbour's are not.
 - **If this does not work,** the key has to come from the bridge itself, with a debug probe. That is not part of this design.
 
@@ -123,24 +125,28 @@ The board learns it by listening, and nobody sees it:
 - **It can miss messages.** A device repeats what the bridge missed, not what the listener did. So it should stand near the bridge, and a test is repeated if the counts show a loss.
 - **A message with a missing part cannot be read,** and is only counted.
 - **Messages under a former key** cannot be read.
+- **A hidden value that is cut in two by blocks** of a longer document can show its second half, as that block has no tag before it.
+- **The page waits while the log downloads,** as the board serves one connection at a time.
 
 ## Tests
 
 - **On a computer:** made-up messages in both directions, in parts, out of order, twice, damaged, under another key, and passed on by the bridge. Random bytes as frames and as messages, with the checks for reading past the end on.
 - **What is hidden:** a known secret in every place of the table above. It is in no line, whole or in part.
+- **The receiver:** the real driver on a simulated chip. Frames of every length, a chip that starts again by itself, one that does not lock, and a wrong bit in every command it uses.
 - **The key:** a made-up pairing gives it, a wrapped one is refused and said so, and a second one does not replace it.
-- **In the emulator:** the pretend chip plays a made-up network with a pairing, and the page shows the expected lines. It sees no transmit command, and the key is still there after a restart.
+- **The page:** what is open while it listens and what is not, and the log as it grows and loses its oldest lines during a download.
+- **In the emulator:** the pretend chip plays a made-up network with a pairing, and the page shows the expected lines. It sees no transmit command. The key is still there after a restart, and once turned off the board runs as usual on channel 16.
 
 ## Steps
 
 | Step | Content | Done when |
 | :--- | :--- | :--- |
-| L1 | Decrypt, join, drop repeats, hide, write the line: `boards/esp32s3/listener/core/` | The tests on a computer pass (`tests/host/test_listen.c`). Built, and not yet part of any image |
-| L2 | Learn the key | The same. Built, but keeping it over a restart is part of L3 |
-| L3 | The program for the ESP32-S3, with Wi-Fi, the clock and the page | The emulator test passes |
+| L1 | Decrypt, join, drop repeats, hide, write the line: `boards/esp32s3/listener/core/` | Built: the tests on a computer pass (`tests/host/test_listen.c`) |
+| L2 | Learn the key | Built: the same |
+| L3 | The mode, the receiver, the Log tab, and Wi-Fi details from a phone ([`boards/esp32s3/`](../boards/esp32s3/README.md), "Wi-Fi") | Built: the emulator test passes. Wi-Fi itself is not tried |
 | L4 | Review, then a real board | The page fills beside a tado bridge. First the counts of `esp32-radio.md`, step 2, that show how well it receives |
 
-L1 to L3 need no hardware. L4 needs the board, the CC1101 and an antenna.
+L4 needs the board, the CC1101 and an antenna.
 
 ## Left out, to keep it simple
 
@@ -224,7 +230,7 @@ On the Bridge tab of the config page, once it is unlocked: Start, Stop, Clear, a
 
 | Request | Does |
 | :--- | :--- |
-| `GET /api/log` | The log as text, in small pieces |
+| `GET /api/log` | The log as text, in small pieces. The listener has this request already, without the key |
 | `POST /api/change` with `log_start` | Starts a new one, `known` or `all` for unknown values |
 | `log_stop`, `log_clear` | Stops it, empties it |
 
