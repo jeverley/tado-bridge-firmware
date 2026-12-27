@@ -105,6 +105,8 @@ One commit each:
 
 **Done, 2026-12-27, at `1e30cda` [V host].** `tools/check-all.sh 490ea22` with ESP-IDF v5.5.7 loaded: all host tests, the seven images and the emulator test pass. The ACK path differs in the image with a server and HomeKit only, as in 2. Both ESP32-S3 builds are made with no warning, and the Wi-Fi one also with a made-up network name, as without a name the compiler leaves most of Wi-Fi out. `fw-reviewer`: safe to flash on the bench bridge, on channel 16, and with `HOMEKIT=1` for the timing run.
 
+**Merged without the runs below** (fork owner, 2026-12-27), as there is no bench. They have to pass before an image from this code runs a home.
+
 **Still to do, on the bench.** Follow the rules of `test-bench.md`. Captures and logs stay outside git.
 
 | Run | Image | What to do | Good if |

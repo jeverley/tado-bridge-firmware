@@ -24,7 +24,7 @@ sudo apt install git make cmake gcc python3 openssl gcc-arm-none-eabi libnewlib-
 Then get this repo, and tanoclo next to it for the server (step 3). The commands in this guide are bash and run from this repo's folder.
 
 ```sh
-git clone --recursive https://github.com/aavdiere/tado-bridge-firmware
+git clone --recursive https://github.com/jeverley/tado-bridge-firmware
 git clone -b bridge-pairing-support https://github.com/aavdiere/tanoclo
 cd tado-bridge-firmware
 ```

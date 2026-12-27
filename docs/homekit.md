@@ -1,6 +1,6 @@
 # HomeKit
 
-Status: built up to H7a and tested on the host. **It has not run on a bridge yet.** Proposed by the fork owner (jeverley, 2026-12-21) as an optional build of this firmware, offered upstream as a draft pull request. Nothing here changes the default image.
+Status: built up to H7a and tested on the host. **It has not run on a bridge yet.** Proposed by the fork owner (jeverley, 2026-12-21) as an optional build of this firmware. It was meant to be offered to the original project as a draft pull request, which was never opened. Nothing here changes the default image.
 
 Citations follow `README.md`, "Conventions". Paths starting `HomeKitADK/` are Apple's open-source HomeKit Accessory Development Kit (`https://github.com/apple/HomeKitADK`, Apache 2.0, last commit 2021-10-23), checked out next to this repo like `freedo/` and `tanoclo/`. Tags: **[V]** measured on hardware, **[V build]** measured from a build, **[D]** documented, **[I]** our inference.
 
@@ -225,7 +225,7 @@ A local protocol can write schedules only with no server (`bridge.md`, "Schedule
 
 | Stage | Content | Exit |
 | :--- | :--- | :--- |
-| H0 | This note, the rule change, the draft pull request | Reviewed |
+| H0 | This note and the rule change | Reviewed |
 | **Step 1** | **HomeKit beside the cloud** | |
 | H1 | ADK and its PAL, `HOMEKIT=1` in `SERVER_MODE=tado`, one bridge accessory with no zones, paired without the chip | Paired from Apple Home and Home Assistant with the session up; heap low-water mark and pairing time logged. If it does not fit, step 2 comes first |
 | H2 | Capture of a stock bridge making a HomeKit change, through tanoclo's proxy | The uplink for a HomeKit change is known |

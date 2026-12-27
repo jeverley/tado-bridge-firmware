@@ -1,6 +1,6 @@
 # tado-bridge-firmware
 
-Replacement firmware for the tado Internet Bridge (IB01): STM32F411 + CC110L radio + ENC28J60 Ethernet + MX25R1635F flash. It talks to a self-hosted server ([tanoclo](https://github.com/tanoclo/tanoclo)) instead of the tado cloud.
+A bridge framework for tado's devices (`bridge/`), with protocols (a server, `matter/`, HomeKit), for more than one board. The first board is the tado Internet Bridge (IB01): STM32F411 + CC110L radio + ENC28J60 Ethernet + MX25R1635F flash, with its code in `src/`. The second is an ESP32-S3 (`boards/esp32s3/`). It began as a fork of aavdiere/tado-bridge-firmware. The fork owner has no bench, so nothing since v0.1.0 has run on hardware (`docs/README.md`, "Project decisions").
 
 ## Start here
 
