@@ -491,13 +491,13 @@ async function listen() {
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
   listened = now;
-  $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Active, receive only" : "Fault. Check the radio wiring."], ["Network key", HEARD[now.key]], ["Messages received", now.messages],
+  $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Active" : "Fault. Check the radio wiring."], ["Network key", HEARD[now.key]], ["Messages received", now.messages],
     ["Frames discarded", now.repeats + " duplicate, " + now.damaged + " corrupted, " + now.foreign + " not decryptable"],
     ["Losses", now.incomplete + " incomplete messages, " + now.lost + " dropped frames"]]));
 }
 async function setListen(on) {
   if (await ask(on ? "Monitor another tado bridge?" : "Stop monitoring?", on
-    ? "The bridge will restart in receive-only mode and record the radio messages of the other bridge and its devices. It will not control any heating or transmit. While monitoring is on, anyone on this network can read the log."
+    ? "The bridge will restart and record the radio messages of the other bridge and its devices. While monitoring is on, it does not control its own heating, and anyone on this network can read the log."
     : "The bridge will restart and resume normal operation. The log will be deleted, so save it first. The network key is kept.", [["yes", on ? "Start monitoring" : "Stop monitoring"]])) {
     statusAt = 0;
     change("listen", on ? "yes" : "no");
