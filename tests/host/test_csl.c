@@ -2790,6 +2790,75 @@ static void test_anchor_stamps(void) {
     CHECK(reports[0].anchored);
 }
 
+/* A queue keeps the low 32 bits of the time it waits for (struct neighbor):
+ * they wrap every 71.6 minutes. */
+static void test_queue_clock_wrap(void) {
+    const uint64_t wrap = UINT64_C(1) << 32;
+    /* Two seconds between the attempts, with the wrap at any point of them. */
+    for (uint64_t before = 100000u; before < 6000000u; before += 700000u) {
+        reset();
+        now_us = 3u * wrap - before;
+        struct device d;
+        add_device(&d, 0xA0, now_us + 250000u, 0);
+        d.deaf = true;
+        CHECK(csl_enqueue_data(d.eui, body, sizeof body, 1, 0, CSL_KEY_NETWORK));
+        run_until(now_us + 12000000u);
+        CHECK_EQ(n_reports, CSL_ATTEMPTS);
+        unsigned i = data_index(0);
+        for (unsigned k = 1; k < CSL_ATTEMPTS; k++) {
+            unsigned next = data_index(i + 1u);
+            CHECK(next < n_sent);
+            uint64_t gap = sent[next].start_us - sent[i].end_us;
+            CHECK(gap >= CSL_RETRY_GAP_US && gap < 2u * CSL_RETRY_GAP_US);
+            i = next;
+        }
+        CHECK_EQ(data_index(i + 1u), n_sent);
+    }
+    /* A queue left alone, held, for any time: a wait that has long passed is
+     * not taken for one still to come. Near a whole wrap it may wait once
+     * more, by no more than the longest wait. */
+    static const uint32_t after_s[] = {1, 600, 2140, 2200, 3600, 4280, 4290, 4297, 4310, 8580, 90000};
+    for (unsigned k = 0; k < sizeof after_s / sizeof after_s[0]; k++) {
+        reset();
+        struct device d;
+        add_device(&d, 0xA0, 250000, 0);
+        d.deaf = true;
+        CHECK(csl_enqueue_data(d.eui, body, sizeof body, 1, 0, CSL_KEY_NETWORK));
+        while (n_reports == 0 && now_us < 20000000u) {
+            run_until(now_us + 1000u);
+        }
+        CHECK_EQ(n_reports, 1);
+        csl_hold(true);
+        now_us += (uint64_t)after_s[k] * 1000000u;
+        d.deaf         = false;
+        uint64_t start = now_us;
+        unsigned first = n_sent;
+        csl_hold(false);
+        run_until(now_us + CSL_AIRTIME_RECHECK_US + 3000000u);
+        CHECK_EQ(n_reports, 2);
+        CHECK_EQ(reports[1].outcome, CSL_DELIVERED);
+        bool near = after_s[k] % 4295u < 5u || after_s[k] % 4295u > 4284u;
+        CHECK(n_sent > first
+              && sent[first].start_us - start < (near ? CSL_AIRTIME_RECHECK_US : CSL_RETRY_GAP_US));
+    }
+    /* A freed queue leaves no wait to the next device that takes it. */
+    reset();
+    struct device d, e;
+    add_device(&d, 0xA0, 250000, 0);
+    add_device(&e, 0xB0, 400000, 0);
+    d.deaf = true;
+    CHECK(csl_enqueue_data(d.eui, body, sizeof body, 1, 0, CSL_KEY_NETWORK));
+    while (n_reports == 0 && now_us < 20000000u) {
+        run_until(now_us + 1000u);
+    }
+    csl_flush();
+    unsigned first = n_sent;
+    uint64_t start = now_us;
+    CHECK(csl_enqueue_data(e.eui, body, sizeof body, 2, 0, CSL_KEY_NETWORK));
+    run_until(now_us + 1000000u);
+    CHECK(n_sent > first && sent[first].start_us - start < 100000u);
+}
+
 static void test_anchor_index(void) {
     /* X anchored, then 63 newer anchors fill the table. */
     reset();
@@ -4411,6 +4480,7 @@ int main(void) {
     test_seq_unconfirmed();
     test_seq_many_devices();
     test_anchor_stamps();
+    test_queue_clock_wrap();
     test_anchor_index();
     test_airtime_cost_bound();
     test_airtime_admission();
