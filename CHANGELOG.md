@@ -22,6 +22,7 @@ Nothing in this section has run on a real bridge or board.
 - The stored settings can hold a longer value. An earlier image refuses all of them, HomeKit's pairings included, once the rooms set up with no server take more than 512 bytes. It also refuses the zone controllers' settings if one has no highest water temperature.
 - The relay keeps a checksum of each device's last message in place of a copy, which saves 6 KB of RAM.
 - The bridge asks its device list which devices are the home's, in place of two tables beside it, which saves about 4.3 KB of RAM. A device that a full list of 64 has no place for is sent nothing, not even the server's answers to it.
+- When no receive buffer is free, a network packet waits in the Ethernet chip and is no longer dropped at once.
 - The server record is read into temporary memory at the start and freed once it is used.
 
 ### Fixed
