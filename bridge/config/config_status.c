@@ -63,17 +63,22 @@ size_t config_listener_text(char *out) {
     };
     struct bridge_listener_status s;
     bridge_listener_get()->status_get(&s);
-    const int n = snprintf(out,
-                           PAGE_PIECE_MAX,
-                           "{\"key\":\"%s\",\"receiving\":%s,\"messages\":%lu,\"repeats\":%lu,"
-                           "\"damaged\":%lu,\"foreign\":%lu,\"incomplete\":%lu,\"lost\":%lu}\n",
-                           KEYS[s.key],
-                           s.is_receiving ? "true" : "false",
-                           (unsigned long)s.messages,
-                           (unsigned long)s.repeats,
-                           (unsigned long)s.damaged,
-                           (unsigned long)s.foreign,
-                           (unsigned long)s.incomplete,
-                           (unsigned long)s.lost);
+    int n = snprintf(out,
+                     PAGE_PIECE_MAX,
+                     "{\"key\":\"%s\",\"receiving\":%s,\"messages\":%lu,\"repeats\":%lu,"
+                     "\"damaged\":%lu,\"foreign\":%lu,\"incomplete\":%lu,\"lost\":%lu",
+                     KEYS[s.key],
+                     s.is_receiving ? "true" : "false",
+                     (unsigned long)s.messages,
+                     (unsigned long)s.repeats,
+                     (unsigned long)s.damaged,
+                     (unsigned long)s.foreign,
+                     (unsigned long)s.incomplete,
+                     (unsigned long)s.lost);
+    if (s.has_heard) {
+        n += snprintf(
+            out + n, PAGE_PIECE_MAX - (size_t)n, ",\"heard_s\":%lu", (unsigned long)s.heard_s);
+    }
+    n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "}\n");
     return (size_t)n;
 }

@@ -491,7 +491,8 @@ async function listen() {
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
   listened = now;
-  $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Active" : "Fault. Check the radio wiring."], ["Network key", HEARD[now.key]], ["Messages received", now.messages],
+  $("heard").replaceChildren(...(now.receiving ? [] : [soft("Radio fault. Check the radio module and its wiring.", "needs")]),
+    ...rows([["Last frame received", now.heard_s === undefined ? "None" : now.heard_s < 120 ? now.heard_s + " s ago" : ago(now.heard_s)], ["Network key", HEARD[now.key]], ["Messages received", now.messages],
     ["Frames discarded", now.repeats + " duplicate, " + now.damaged + " corrupted, " + now.foreign + " not decryptable"],
     ["Losses", now.incomplete + " incomplete messages, " + now.lost + " dropped frames"]]));
 }

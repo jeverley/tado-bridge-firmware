@@ -84,7 +84,7 @@ One line for each message, as the page shows and saves it (made-up values):
 
 **Turn it on:** unlock the page, then Bridge, "Radio monitoring", "Start monitoring". The board restarts as a listener. The Log tab turns it off again.
 
-While it listens the page has two tabs, Log and Bridge. Log shows the state, the last 300 messages and a button that saves the whole log as text (`tado-log.txt`).
+While it listens the page has two tabs, Log and Bridge. Log shows the state, when the last undamaged frame of any network came, the last 300 messages and a button that saves the whole log as text (`tado-log.txt`). That time shows whether it hears anything, also before the key is known. The radio itself shows only if it does not work.
 
 The state is: listening or not, the key (none, wrapped, found, or found and in use), and counts of messages, repeats, damaged frames, frames that the key does not open, messages with a missing part, and frames lost because the board was too slow.
 

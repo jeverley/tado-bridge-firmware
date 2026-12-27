@@ -25,6 +25,8 @@ struct bridge_listener_status {
     uint32_t                 messages;     /* written down */
     uint32_t                 repeats, damaged, foreign, incomplete;
     uint32_t                 lost; /* the board was too slow */
+    bool                     has_heard;
+    uint32_t                 heard_s; /* since the last whole frame of any network, if one was */
 };
 
 struct bridge_listener {

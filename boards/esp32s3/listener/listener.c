@@ -13,6 +13,7 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_system.h"
+#include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "nvs.h"
 #include "sdkconfig.h"
@@ -32,6 +33,7 @@
 static bool                on;
 static struct log_ring     ring;
 static struct listen_frame frame;
+static int64_t             heard_us; /* the last whole frame, 0 for none */
 
 static bool     restarts;
 static uint32_t restart_from_ms, clock_ms;
@@ -129,6 +131,8 @@ static void status_get(struct bridge_listener_status *out) {
         .foreign      = n->no_key + n->wrong_key,
         .incomplete   = n->incomplete,
         .lost         = listen_radio_lost_get(),
+        .has_heard    = heard_us != 0,
+        .heard_s      = (uint32_t)((esp_timer_get_time() - heard_us) / 1000000),
     };
 }
 
@@ -232,6 +236,7 @@ void listener_poll(uint32_t now_ms) {
     for (unsigned i = 0; i < FRAMES && listen_radio_take(&frame); i++) {
         char when[40];
         when_text(when, frame.at_ms);
+        heard_us = frame.crc_ok ? esp_timer_get_time() : heard_us;
         listen_frame(frame.b, frame.len, frame.crc_ok, when, frame.at_ms);
     }
     if (listen_secret_take(&s)) {

@@ -211,7 +211,7 @@ for log in listen_1.log listen_2.log; do
 done
 want listen_3.log "radio: RX on channel 16"
 grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
-want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0}'
+want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0,"heard_s":'
 want listen_status.txt '"listening":true'
 want listen_log.txt "X-Log-At: "
 # As the page puts it together: three messages, the last one in parts.

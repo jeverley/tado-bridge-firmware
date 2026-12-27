@@ -219,10 +219,12 @@ static enum bridge_rc listener_set(bool on) {
 static enum bridge_rc listener_forget(void) {
     return made_is("forget");
 }
+static bool has_heard;
 static void listener_status(struct bridge_listener_status *s) {
     memset(s, 0xFF, sizeof *s); /* the longest numbers */
     s->key          = BRIDGE_LISTENER_KEY_WRAPPED;
     s->is_receiving = false;
+    s->has_heard    = has_heard;
 }
 static void listener_range(bool all, uint64_t *from, uint64_t *to) {
     *from = all ? log_begin : log_end - 1000u;
@@ -979,6 +981,10 @@ static void test_listener(void) {
     }
     ask(OPEN[0], HOST, "none");
     CHECK(has("200 OK") && has("{\"key\":\"wrapped\",\"receiving\":false,\"messages\":4294967295,") && has("\"lost\":4294967295}\n"));
+    has_heard = true;
+    ask(OPEN[0], HOST, "none");
+    CHECK(has("\"lost\":4294967295,\"heard_s\":4294967295}\n"));
+    has_heard = false;
     ask(OPEN[1], HOST, "none");
     CHECK(has("200 OK") && has("text/plain") && has("nosniff"));
     CHECK(has("X-Log-At: 1099511646776\r\n"));

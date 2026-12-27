@@ -104,7 +104,7 @@ static enum bridge_rc listener_forget(void) {
 }
 static void listener_status(struct bridge_listener_status *s) {
     *s = (struct bridge_listener_status){.key = heard_lines > 3u ? BRIDGE_LISTENER_KEY_IN_USE : BRIDGE_LISTENER_KEY_NONE,
-                                         .is_receiving = true, .messages = heard_lines, .repeats = 7};
+                                         .is_receiving = true, .has_heard = true, .heard_s = 3, .messages = heard_lines, .repeats = 7};
 }
 static void listener_range(bool all, uint64_t *from, uint64_t *to) {
     *from = all || heard_n < 8000u ? 0 : heard_n - 8000u;
