@@ -358,7 +358,7 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_matter_random $(OUT)/test_matter_attacks $(OUT)/test_matter_week $(OUT)/test_matter_group $(OUT)/test_matter_event $(OUT)/test_coord_update
+PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6 $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_matter_random $(OUT)/test_matter_attacks $(OUT)/test_matter_week $(OUT)/test_matter_group $(OUT)/test_matter_event $(OUT)/test_coord_update
 # make run, and side by side make -j4 run: each test is a target of its own, run-<test>,
 # such as run-test_store. All of them run even if one fails. The slow ones come first,
 # so that none is left alone at the end.
@@ -564,6 +564,15 @@ $(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
 	    $(FW)/config/config_html.S $(FW)/config/config_lock.c $(FW)/config/config_page.c $(WEB_LWIP) -o $@
+
+# Frames from the Ethernet chip to lwIP (src/net_rx.c), with 4 and with 6 receive
+# buffers. NET_RX=-DNET_RX_WAIT_PASSES=0 builds it as it was before frames waited,
+# for "test_net_rx_6 compare" (docs/design.md "When no receive buffer is free"); its checks fail then.
+$(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6: $(OUT)/test_net_rx_%: test_net_rx.c test.h net_rx/lwipopts.h $(SRC)/net_rx.c $(SRC)/net_rx.h $(SRC)/enc28j60.h $(SRC)/lwipopts.h | $(OUT)
+	$(BUILD) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
+	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 -DBUFFERS=$* \
+	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=0 $(NET_RX) \
+	    -I. -Inet_rx -I$(SRC) -I$(LWIP)/include $< $(SRC)/net_rx.c $(WEB_LWIP) -o $@
 
 # The update with no server (src/update_direct/coord_update.h): with the
 # firmware's signature check, and the update logic, bootloader and flash

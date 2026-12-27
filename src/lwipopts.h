@@ -87,7 +87,8 @@ uint32_t rng_u32(void);
  * segments, DHCP and DNS messages, ARP-queued copies); the pool holds
  * received frames, one full frame per buffer. Frames are processed one at a
  * time in the net task and TCP_QUEUE_OOSEQ is off, so few pool buffers are
- * in use at once; the ENC28J60's own 6.5 KB receive ring absorbs bursts. */
+ * in use at once; the ENC28J60's own 6.5 KB receive ring absorbs bursts, and
+ * holds what comes while none is free (src/net_rx.h). */
 #define MEM_ALIGNMENT 4
 /* HomeKit's responses are copied in as well (src/homekit/hk_tcp.c,
  * TCP_WRITE_FLAG_COPY): up to one send buffer per connection. */

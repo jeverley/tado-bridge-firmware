@@ -23,6 +23,7 @@
 #include "link.h"
 #include "log.h"
 #include "minute_slots.h"
+#include "net_rx.h"
 #include "rng.h"
 #include "server/server_cfg.h"
 #include "server/session.h"
@@ -64,7 +65,6 @@
 #define ROUTER_BLINK_MS 250u /* router LED with link but no address: 2 Hz blink */
 #define RETRY_PERIOD_MS 10000u
 #define STATS_PERIOD_MS 60000u
-#define RX_PER_PASS     16u
 
 #define PHSTAT2_LSTAT   0x0400u /* enc28j60.txt:1296-1298 */
 #define PHSTAT2_DPXSTAT 0x0200u /* :1299-1301 */
@@ -83,12 +83,8 @@ static uint8_t       mac_addr[6];
 static bool          mac_from_identity;
 _Static_assert(sizeof mac_addr == ETH_HWADDR_LEN, "Ethernet address");
 
-/* One full frame fits in the first pbuf of a pool chain, so the receive
- * path's header check can read it from p->payload. */
-_Static_assert(PBUF_POOL_BUFSIZE >= ETH_PAD_SIZE + ENC_TX_MAX, "a frame fits one pool buffer");
-
 struct counters {
-    uint32_t rx_ok, rx_bad, rx_crc, rx_runt, rx_own, rx_overflow, rx_nomem;
+    uint32_t rx_ok, rx_bad, rx_crc, rx_runt, rx_own, rx_overflow, rx_nomem, rx_waits;
     uint32_t tx_ok, tx_err, tx_retry, tx_busy, tx_drop, link_irq, reinit, storm;
 };
 static struct counters minute, total;
@@ -292,67 +288,17 @@ static err_t eth_netif_init(struct netif *nif) {
     return ERR_OK;
 }
 
-/* Reads up to RX_PER_PASS frames, each into a pbuf chain, and hands the good
- * ones to lwIP. Returns false if the receive buffer is inconsistent (the chip
- * must be re-initialised). */
-static bool rx_frames(unsigned *count) {
-    unsigned n = 0;
-    while (n < RX_PER_PASS) {
-        uint32_t rsv = 0;
-        uint16_t len = enc28j60_rx_begin(&rsv);
-        if (len == 0u) {
-            break;
-        }
-        if (len == ENC_RX_CORRUPT) {
-            *count = n;
-            return false;
-        }
-        n++;
-
-        if (!(rsv & ENC_RSV_RX_OK)) {
-            enc28j60_rx_end();
-            COUNT(rx_bad, 1u);
-            if (rsv & ENC_RSV_CRC) {
-                COUNT(rx_crc, 1u);
-            }
-            continue;
-        }
-        if (len + 4u < ENC_RX_MIN) {
-            enc28j60_rx_end();
-            COUNT(rx_bad, 1u); /* runt (enc28j60.txt:1720-1725) */
-            COUNT(rx_runt, 1u);
-            continue;
-        }
-        struct pbuf *p = pbuf_alloc(PBUF_RAW, (u16_t)(len + ETH_PAD_SIZE), PBUF_POOL);
-        if (p == NULL) {
-            enc28j60_rx_end(); /* dropped: every pool buffer is in use */
-            COUNT(rx_nomem, 1u);
-            continue;
-        }
-        for (struct pbuf *q = p; q != NULL; q = q->next) {
-            uint8_t *d = q->payload;
-            size_t   m = q->len;
-            if (q == p) {
-                d += ETH_PAD_SIZE;
-                m -= ETH_PAD_SIZE;
-            }
-            enc28j60_rx_read(d, m);
-        }
-        enc28j60_rx_end();
-
-        const uint8_t *frame = (const uint8_t *)p->payload + ETH_PAD_SIZE;
-        if (memcmp(frame + 6, mac_addr, 6) == 0) {
-            pbuf_free(p);
-            COUNT(rx_own, 1u); /* our own frame looped back: HDLDIS not working */
-            continue;
-        }
-        COUNT(rx_ok, 1u);
-        if (eth.input(p, &eth) != ERR_OK) {
-            pbuf_free(p);
-        }
-    }
-    *count = n;
-    return true;
+/* Hands the chip's frames to lwIP and counts them (net_rx.h). */
+static bool rx_frames(struct net_rx *r) {
+    bool ok = net_rx(&eth, mac_addr, r);
+    COUNT(rx_ok, r->ok);
+    COUNT(rx_bad, r->bad);
+    COUNT(rx_crc, r->crc);
+    COUNT(rx_runt, r->runt);
+    COUNT(rx_own, r->own);
+    COUNT(rx_nomem, r->dropped);
+    COUNT(rx_waits, r->waits ? 1u : 0u);
+    return ok;
 }
 
 /* --- Address and server name ----------------------------------------------- */
@@ -457,7 +403,7 @@ static void minute_begin(TickType_t now) {
 static void minute_step(unsigned step) {
     if (step == 0) {
         LOG("eth: 60 s: rx ok %lu, bad %lu (crc %lu, runt %lu), own %lu, overflow %lu, no pbuf "
-            "%lu; "
+            "%lu (waited %lu); "
             "tx ok %lu, err %lu, late-col retry %lu, busy %lu, drop %lu",
             (unsigned long)snap.rx_ok,
             (unsigned long)snap.rx_bad,
@@ -466,6 +412,7 @@ static void minute_step(unsigned step) {
             (unsigned long)snap.rx_own,
             (unsigned long)snap.rx_overflow,
             (unsigned long)snap.rx_nomem,
+            (unsigned long)snap.rx_waits,
             (unsigned long)snap.tx_ok,
             (unsigned long)snap.tx_err,
             (unsigned long)snap.tx_retry,
@@ -630,17 +577,18 @@ void net_task_run(void) {
                 (unsigned)ev.tx_status);
         }
 
-        unsigned n = 0;
-        if (ev.pending && !rx_frames(&n)) {
+        struct net_rx rx = {0};
+        if (ev.pending && !rx_frames(&rx)) {
             reinit();
             continue;
         }
-        more = (n == RX_PER_PASS);
+        more = (rx.taken == NET_RX_PER_PASS);
         enc28j60_rearm();
 
         sys_check_timeouts();
         address_check();
         session_poll(link_up && have_addr && dns_state == DNS_DONE, &server_ip, &session_busy);
+        session_busy |= rx.waits; /* it has read, so there may be a buffer now */
 #if BRIDGE_MODEL
         /* Whoever keeps sending keeps this task awake, and housekeeping below
          * it from the watchdog. */
