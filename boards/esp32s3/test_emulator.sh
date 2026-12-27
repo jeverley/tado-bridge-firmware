@@ -133,7 +133,7 @@ done
     until_line listen_1.log 'network: all is heard'
     get /api/listener listen_state.txt $listen_page_port
     get /api/log listen_lines.txt $listen_page_port
-    get /log.txt listen_log.txt $listen_page_port
+    get /api/log/0 listen_log.txt $listen_page_port
     get /api/status listen_status.txt $listen_page_port
     stop
     run listen listen_2.log 'restarts, as it was turned off'
@@ -213,12 +213,17 @@ want listen_3.log "radio: RX on channel 16"
 grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
 want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0}'
 want listen_status.txt '"listening":true'
-want listen_log.txt "attachment"
+want listen_log.txt "X-Log-At: "
+# As the page puts it together: three messages, the last one in parts.
 for f in listen_log.txt listen_lines.txt; do
-    want $f "bridge > device-3f21  CON POST d/pair"
-    want $f "valve-3f21 > bridge  CON PUT d/*/sen  mid=0002 tok=0a  012d=0869 025e[4]"
-    want $f "bridge > valve-3f21  ACK 2.05  mid=0002 tok=0a  5000=0000"
-    [ "$(sed '1,/^\r$/d' "$out/$f" | wc -l)" = 3 ] || { echo "test_emulator: $f has not 3 lines"; fail=1; }
+    sed '1,/^\r$/d' "$out/$f" > "$out/$f.lines"
+    node "$here/../../tests/host/test_log_join.js" "$out/$f.lines" > "$out/$f.joined"
+    want $f.joined "bridge > device-3f21  CON POST d/pair"
+    want $f.joined "valve-3f21 > bridge  CON PUT d/VA1234567890/sen  mid=0002 tok=0a  012d=0869 025e[4]"
+    want $f.joined "bridge > valve-3f21  ACK 2.05  mid=0002 tok=0a  5000=0000"
+    want $f " part 1 "
+    [ "$(wc -l < "$out/$f.joined")" = 3 ] || { echo "test_emulator: $f has not 3 messages"; fail=1; }
+    grep -q "missing\|ends inside" "$out/$f.joined" && { echo "test_emulator: a part of $f is missing"; fail=1; }
 done
 # The made-up network's key and a secret value: in no log and on no page, as text or in hex.
 if grep -liE "somebody|736f6d65626f6479|SECR|53454352" "$out"/listen_[123].log "$out"/listen_*.txt; then

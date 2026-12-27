@@ -119,7 +119,12 @@ static size_t listener_read(uint64_t *at, char *text, size_t cap) {
 static void listener_poll(void) {
     if (listening && ms() - heard_ms > 1000u && heard_n < sizeof heard_log - 200u) {
         heard_ms = ms();
-        heard_n += (uint64_t)sprintf(heard_log + heard_n, "2026-12-27 14:02:11.40  valve-3f21 > bridge  CON PUT d/*/sen  mid=%04x tok=07  0162=0b3a 0135=0200\n", ++heard_lines);
+        heard_n += (uint64_t)sprintf(heard_log + heard_n, "2026-12-27 14:02:11.40  valve-3f21 > bridge  CON PUT d/VA0123456789/sen  mid=%04x tok=07  0162=0b3a 0135=0200\n", ++heard_lines);
+        if (heard_lines % 3u == 0) { /* its answer in parts, the last of them a second later */
+            heard_n += (uint64_t)sprintf(heard_log + heard_n, "2026-12-27 14:02:11.50  part %u 96/160|bridge > valve-3f21  ACK 2.05  mid=%04x  5000=4142\n", heard_lines, heard_lines);
+        } else if (heard_lines % 3u == 1u && heard_lines > 1u) {
+            heard_n += (uint64_t)sprintf(heard_log + heard_n, "2026-12-27 14:02:11.60  part %u 160/160|4344 5001=01\n", heard_lines - 1u);
+        }
     }
 }
 static const struct bridge_listener listener = {listener_is_on, listener_set, listener_forget, listener_status, listener_range, listener_read};

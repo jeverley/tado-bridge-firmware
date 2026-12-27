@@ -19,14 +19,13 @@ static const uint8_t valve[8]  = {0x21, 0x3F, 0x02, 0x00, 0x00, 0xC5, 0x1B, 0x00
 static const uint8_t relay_[8] = {0xC4, 0x90, 0x03, 0x00, 0x00, 0xC5, 0x1B, 0x00};
 
 static struct ccm_key net, other, pairing;
-static void          *memory;
 static char           lines[64][6100];
 static unsigned       n_lines;
 static uint32_t       now, counter;
 
 void listen_line(const char *line, size_t len) {
     CHECK(strlen(line) == len);
-    CHECK(len < 6000u);
+    CHECK(len < 1000u);
     for (size_t i = 0; i < len; i++) {
         CHECK(line[i] >= ' ' && line[i] < 0x7F && !strchr("<\"'", line[i]));
     }
@@ -43,8 +42,7 @@ static void start(bool with_key) {
     ccm_set_key(&net, home_key);
     ccm_set_key(&other, other_key);
     ccm_set_key(&pairing, pair_static_key);
-    memory = memory ? memory : malloc(listen_memory_size());
-    listen_init(memory, with_key ? &k : NULL);
+    listen_init(with_key ? &k : NULL);
     n_lines = 0;
     now     = 1000;
 }
@@ -146,7 +144,7 @@ static void test_lines(void) {
     coap_option(&m.w, COAP_OPT_SESSION, "ABCDEFGH", 8);
     coap_payload(&m.w, "\x01\x62\x02\x0B\x3A\x01\x35\x02\x02\x00", 10);
     send_msg(&net, bridge, valve);
-    only_line("T  valve-3f21 > bridge  CON PUT d/*/sen  mid=1a2b tok=07 o2048[8]  0162=0b3a 0135=0200");
+    only_line("T  valve-3f21 > bridge  CON PUT d/VA0123456789/sen  mid=1a2b tok=07 o2048[8]  0162=0b3a 0135=0200");
     CHECK_EQ(listen_key_state(), LISTEN_KEY_IN_USE);
 
     begin(COAP_ACK, COAP_CHANGED, 0x1A2B, NULL);
@@ -158,7 +156,7 @@ static void test_lines(void) {
     coap_option(&m.w, 15, "id=1", 4);
     coap_option(&m.w, 15, "RU9876543210", 12);
     send_msg(&net, bridge, valve);
-    only_line("T  thermostat-3f21 > bridge  CON GET h/*/z/1/act?id=1&*  mid=0001 tok=07");
+    only_line("T  thermostat-3f21 > bridge  CON GET h/424242/z/1/act?id=1&RU9876543210  mid=0001 tok=07");
     begin(COAP_CON, COAP_GET, 2, NULL);
     coap_option(&m.w, 6, "\x00", 1);
     coap_option(&m.w, 11, "z", 1);
@@ -168,7 +166,7 @@ static void test_lines(void) {
     begin(COAP_NON, COAP_POST, 3, "d/XY0123456789/<b>\"&'\n");
     coap_payload(&m.w, "\x99\x99", 2);
     send_msg(&net, bridge, relay_);
-    only_line("T  XY-90c4 > bridge  NON POST d/*/%3cb%3e%22%26%27%0a  mid=0003 tok=07  raw=9999");
+    only_line("T  XY-90c4 > bridge  NON POST d/XY0123456789/%3cb%3e%22%26%27%0a  mid=0003 tok=07  raw=9999");
     /* Not CoAP. */
     size_t n = lowpan_build_udp_ll(m.dg, sizeof m.dg, valve, bridge, 7, 9, (const uint8_t *)"\x01\x02\x03", 3);
     send_dg(&net, bridge, valve, m.dg, n, -1);
@@ -199,6 +197,36 @@ static void test_passed_on(void) {
     only_line("T  device-3f21 > device-90c4 (by the bridge)  NON 2.05  mid=0c11 tok=07  4060=23");
 }
 
+/* Puts the lines of parts together as the page does. False if the n-th message is not whole. */
+static char joined[6000];
+static bool join(unsigned nth) {
+    unsigned id = 0, had = 0, got = 0, all = 1;
+    joined[0] = '\0';
+    for (unsigned i = 0; i < n_lines && i < 64u; i++) {
+        unsigned    a, b, c;
+        const char *text = strchr(lines[i], '|');
+        if (sscanf(lines[i], "T  part %u %u/%u|", &a, &b, &c) != 3 || text == NULL) {
+            continue;
+        }
+        if (strstr(text, " > ") && had++ == nth) {
+            id = a;
+        } else if (had <= nth || a != id) {
+            continue;
+        }
+        strcat(joined, text + 1);
+        CHECK(b > got && b <= c);
+        got = b, all = c;
+    }
+    return got == all;
+}
+/* `n` bytes in a message of parts; skip: one that is lost. */
+static void send_long(uint16_t mid, const uint8_t *p, size_t n, int skip) {
+    begin(COAP_ACK, COAP_CONTENT, mid, NULL);
+    coap_payload(&m.w, p, n);
+    n = dgram(valve, bridge);
+    send_dg(&net, valve, bridge, m.dg, n, skip);
+}
+
 static void test_parts(void) {
     static uint8_t body[1000];
     start(true);
@@ -206,31 +234,32 @@ static void test_parts(void) {
         body[i] = 0x50, body[i + 1] = (uint8_t)i, body[i + 2] = 97;
         memset(body + i + 3, 0x42, 97);
     }
-    begin(COAP_ACK, COAP_CONTENT, 5, NULL);
-    coap_payload(&m.w, body, sizeof body);
-    size_t n = dgram(valve, bridge);
-    send_dg(&net, valve, bridge, m.dg, n, -1);
-    CHECK_EQ(n_lines, 1);
-    CHECK(has(" 5000=4242") && has(" 5084=4242"));
-    CHECK_EQ(strlen(lines[0]) > 2000u, 1);
-    /* Again as a whole, with a new tag: a repeat. */
-    send_dg(&net, valve, bridge, m.dg, n, -1);
-    CHECK_EQ(n_lines, 1);
-    CHECK_EQ(listen_counts()->repeats, 1);
-    CHECK_EQ(listen_counts()->incomplete, 0);
-
-    /* Two at once from one sender, their frames in turn and backwards, to more devices
-     * than the joining code has room for. */
+    static char want[6000];
+    size_t      w = (size_t)sprintf(want, "bridge > valve-3f21  ACK 2.05  mid=0005 tok=07 ");
+    for (unsigned i = 0; i < sizeof body; i += 100u) {
+        w += (size_t)sprintf(want + w, " 50%02x=", i & 255u);
+        for (unsigned k = 0; k < 97u; k++) {
+            w += (size_t)sprintf(want + w, "42");
+        }
+    }
+    begin(COAP_CON, COAP_PUT, 1, "VA0123456789"); /* so that it has a name */
+    send_msg(&net, bridge, valve);
     n_lines = 0;
-    static uint8_t f[6][20][127];
-    size_t         fl[6][20], k = 0;
-    for (unsigned d = 0; d < 6u; d++) {
+    send_long(5, body, sizeof body, -1);
+    CHECK(n_lines > 8u && join(0) && strcmp(joined, want) == 0);
+    CHECK_EQ(listen_counts()->messages, 2);
+
+    /* To more devices at once, their frames in turn, and each twice. */
+    n_lines = 0;
+    static uint8_t f[4][20][127];
+    size_t         fl[4][20], k = 0;
+    for (unsigned d = 0; d < 4u; d++) {
         uint8_t to[8];
         memcpy(to, valve, 8);
         to[2] = (uint8_t)(0x40u + d);
         begin(COAP_ACK, COAP_CONTENT, (uint16_t)(0x100u + d), NULL);
         coap_payload(&m.w, body, sizeof body);
-        n = dgram(to, bridge);
+        size_t n = dgram(to, bridge);
         part_tag++;
         uint8_t b[LOWPAN_FRAME_MAX];
         size_t  bl;
@@ -238,37 +267,98 @@ static void test_parts(void) {
             fl[d][k] = data(f[d][k], &net, to, bridge, b, bl);
         }
     }
-    for (size_t i = k; i-- > 0;) {
-        for (unsigned d = 0; d < 6u; d++) {
+    for (size_t i = 0; i < k; i++) {
+        for (unsigned d = 0; d < 4u; d++) {
             frame(f[d][i], fl[d][i], true);
-            frame(f[d][i], fl[d][i], true); /* and each twice */
+            frame(f[d][i], fl[d][i], true);
         }
     }
-    CHECK_EQ(n_lines, 6);
+    CHECK_EQ(n_lines, 4u * k);
+    for (unsigned d = 0; d < 4u; d++) {
+        CHECK(join(d) && strcmp(strchr(joined, '=') + 5, strchr(want, '=') + 5) == 0);
+    }
     CHECK_EQ(listen_counts()->incomplete, 0);
 
-    /* One part lost: counted once its time is over, and none is written. */
-    n_lines = 0;
-    begin(COAP_ACK, COAP_CONTENT, 7, NULL);
-    coap_payload(&m.w, body, sizeof body);
-    n = dgram(valve, bridge);
-    send_dg(&net, valve, bridge, m.dg, n, 2);
-    CHECK_EQ(n_lines, 0);
-    now += 61000;
-    begin(COAP_ACK, COAP_CONTENT, 8, NULL);
-    coap_payload(&m.w, body, sizeof body);
-    n = dgram(valve, bridge);
-    send_dg(&net, valve, bridge, m.dg, n, -1);
-    CHECK_EQ(n_lines, 1);
-    CHECK_EQ(listen_counts()->incomplete, 1);
-    /* Four more with a part lost, where three have room. */
-    for (unsigned i = 0; i < 4u; i++) {
-        begin(COAP_ACK, COAP_CONTENT, (uint16_t)(20u + i), NULL);
-        coap_payload(&m.w, body, sizeof body);
-        n = dgram(valve, bridge);
-        send_dg(&net, valve, bridge, m.dg, n, 3);
+    /* A part lost, at any place: what follows it is not written, and it counts once. */
+    for (int skip = 0; skip < 11; skip++) {
+        start(true);
+        send_long(7, body, sizeof body, skip);
+        CHECK_EQ(n_lines, (unsigned)skip);
+        now += 61000;
+        n_lines = 0;
+        send_long(8, body, sizeof body, -1);
+        CHECK(join(0));
+        CHECK_EQ(listen_counts()->incomplete, 1);
     }
-    CHECK_EQ(listen_counts()->incomplete, 2);
+    /* More at once than there is room for. */
+    start(true);
+    for (unsigned i = 0; i < 20u; i++) {
+        send_long((uint16_t)(20u + i), body, sizeof body, (int)k - 1); /* the last part */
+    }
+    CHECK_EQ(listen_counts()->incomplete, 4);
+    /* A block of a longer document but its first is shown as it is. */
+    n_lines = 0;
+    begin(COAP_ACK, COAP_CONTENT, 9, NULL);
+    coap_option(&m.w, 23, "\x1D", 1);
+    coap_payload(&m.w, body, 200);
+    size_t n = dgram(valve, bridge);
+    send_dg(&net, valve, bridge, m.dg, n, -1);
+    CHECK(join(0) && strstr(joined, " o23=1d  raw=50006142") && strlen(strstr(joined, "raw=")) == 404u);
+    /* One that is no list to its end says so. */
+    n_lines = 0;
+    send_long(10, body, 250, -1);
+    CHECK(join(0) && strstr(joined, "4242 (ends inside a tag)"));
+}
+
+/* What is hidden stays so wherever the parts divide it. */
+static void test_hidden_parts(void) {
+    static const uint8_t secret[24] = {0xD1, 0xE2, 0xF3, 0xA4, 0xB5, 0xC6, 0xD7, 0xE8, 0xD9, 0xEA, 0xFB, 0xAC,
+                                       0xBD, 0xCE, 0xDF, 0xE0, 0x91, 0xA2, 0xB3, 0xC4, 0xD5, 0xE6, 0xF7, 0x88};
+    uint8_t              b[600];
+    for (unsigned shift = 0; shift < 130u; shift++) {
+        size_t n = 0;
+        start(true);
+        memset(b, 0x42, sizeof b);
+        n = 3u + shift;
+        b[0] = 0x50, b[1] = 0, b[2] = (uint8_t)shift;
+        CHECK(tlv_put(b, sizeof b, &n, 0x0261, secret, 24));
+        CHECK(tlv_put(b, sizeof b, &n, 0x7070, "VA0123456789", 12));
+        uint8_t v[40];
+        memset(v, 0x43, sizeof v);
+        memcpy(v + 11, home_key, 16);
+        CHECK(tlv_put(b, sizeof b, &n, 0x7071, v, 40));
+        CHECK(tlv_put(b, sizeof b, &n, 0x025E, secret + 8, 8));
+        CHECK(tlv_put(b, sizeof b, &n, 0x7072, home_key, 16));
+        CHECK(tlv_put(b, sizeof b, &n, 0x7073, "\x01\x02", 2));
+        send_long((uint16_t)shift, b, n, -1);
+        CHECK(n_lines > 1u && join(0));
+        CHECK(strstr(joined, " 0261[24] 7070=VA0123456789 7071=") && strstr(joined, " 025e[8] 7072[16] 7073=0102"));
+        hidden(secret, 24);
+        for (unsigned i = 0; i < 64u; i++) { /* the joined text as a line, for the same check */
+            lines[i][0] = '\0';
+        }
+        snprintf(lines[0], sizeof lines[0], "%s", joined);
+        hidden(secret, 24);
+        for (unsigned i = 0; i + 8u <= 16u; i++) { /* less than half of the key is no use */
+            char hex[17];
+            for (unsigned k = 0; k < 8u; k++) {
+                sprintf(hex + 2u * k, "%02x", home_key[i + k]);
+            }
+            CHECK(!has(hex));
+        }
+        /* A sign-in and its answer, both in parts. */
+        n_lines = 0;
+        begin(COAP_CON, COAP_POST, 0x700, "auth/token");
+        memcpy(b + shift, secret, 24);
+        coap_payload(&m.w, b, 200);
+        send_msg(&net, bridge, valve);
+        CHECK(join(0) && has(" auth/token  mid=0700 tok=07  hidden[200]"));
+        hidden(secret, 24);
+        n_lines = 0;
+        send_long(0x701, b, 200, -1);
+        CHECK(join(0) && has(" hidden[200]"));
+        hidden(secret, 24);
+    }
 }
 
 static void test_counts(void) {
@@ -282,7 +372,7 @@ static void test_counts(void) {
     frame(f, len, true);
     CHECK_EQ(n_lines, 1);
     CHECK_EQ(listen_counts()->repeats, 1);
-    now += 61000; /* the same after a minute is news */
+    now += 61000; /* the same after a while is news */
     frame(f, len, true);
     CHECK_EQ(n_lines, 2);
     len = data(f, &other, bridge, valve, m.dg, n);
@@ -301,16 +391,16 @@ static void test_counts(void) {
     CHECK_EQ(listen_counts()->no_key, 1);
     CHECK_EQ(n_lines, 0);
 
-    /* A line that is too long is cut, not overrun. */
+    /* The longest line that a frame can give is not cut. */
     start(true);
-    coap_begin(&m.w, m.coap, sizeof m.coap, COAP_NON, COAP_GET, 1, (const uint8_t *)"", 0);
-    for (unsigned i = 0; i < 1100u; i++) {
-        coap_option(&m.w, 100, "", 0);
+    begin(COAP_NON, COAP_GET, 1, "auth");
+    coap_option(&m.w, 65000, "", 0);
+    for (unsigned i = 0; i < 60u; i++) {
+        coap_option(&m.w, 65000, "", 0);
     }
     send_msg(&net, bridge, valve);
-    CHECK_EQ(listen_counts()->cut, 1);
     CHECK_EQ(n_lines, 1);
-    CHECK(strcmp(lines[0] + strlen(lines[0]) - 4u, " cut") == 0);
+    CHECK_EQ(listen_counts()->cut, 0);
 }
 
 /* --- Secrets ---------------------------------------------------------------- */
@@ -473,7 +563,7 @@ static void test_key(void) {
     /* Saved without the bridge's address: its advertisements tell it. */
     memset(&k, 0, sizeof k);
     memcpy(k.key, home_key, 16);
-    listen_init(memory, &k);
+    listen_init(&k);
     static const uint8_t ip[4];
     n   = lowpan_build_ra(m.dg, sizeof m.dg, bridge, ip, ip);
     n   = mac_build_broadcast(&other, f, sizeof f, false, 1, relay_, 1, m.dg, n);
@@ -511,6 +601,8 @@ static void test_ring(void) {
     CHECK_EQ(log_ring_read(&r, &at, out, 10), 10);
     CHECK_EQ(log_ring_read(&r, &at, out + 10, 54), 22);
     CHECK_MEM(out, "abcdefghijabcdefghijabcdefghija\n", 32);
+    CHECK_EQ(log_ring_line(&r, 0), r.begin);
+    CHECK_EQ(log_ring_line(&r, r.begin + 1u), r.end);
     /* Many of any length: always whole lines. */
     for (unsigned i = 0; i < 5000u; i++) {
         memset(out, 'a' + (int)(i % 26u), sizeof out);
@@ -589,10 +681,10 @@ int main(void) {
     test_parts();
     test_counts();
     test_hidden();
+    test_hidden_parts();
     test_key();
     test_ring();
     test_random();
-    free(memory);
     return TEST_REPORT("test_listen");
 }
 #endif

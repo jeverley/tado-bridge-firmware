@@ -21,6 +21,9 @@ void log_ring_add(struct log_ring *r, const char *line, size_t len);
 /* Where the last n lines begin. */
 uint64_t log_ring_last(const struct log_ring *r, unsigned n);
 
+/* Where the first line at or after a place begins. */
+uint64_t log_ring_line(const struct log_ring *r, uint64_t at);
+
 /* Up to cap bytes from *at, which moves on; 0 at the end. If they are gone already it
  * goes on with the oldest line. */
 size_t log_ring_read(const struct log_ring *r, uint64_t *at, char *out, size_t cap);

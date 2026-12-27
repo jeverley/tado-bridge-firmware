@@ -61,7 +61,7 @@ a{color:var(--main)}
 <nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="log" hidden>Log</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
-<section id="log" hidden><h2>What is heard</h2><div id="heard"></div><p><a href="/log.txt" download>Download the whole log</a></p><p class="soft">It can hold private details of the home, so do not post it.</p><pre id="lines" tabindex="0"></pre></section>
+<section id="log" hidden><h2>What is heard</h2><div id="heard"></div><label><input type="checkbox" id="redact" checked> Leave out serials and the home's number</label><p><button id="save">Save the log</button></p><p class="soft">Each serial then becomes a label such as VA-1. Keys and sign-ins are never in the log. It can still show when someone is at home, so look through it before you post it.</p><pre id="lines" tabindex="0"></pre></section>
 </main>
 <dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
@@ -118,11 +118,11 @@ let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", 
 
 /* One at a time, as the bridge answers one at a time. What only reads is asked for again. */
 let last = Promise.resolve();
-function call(method, path, body, asText) {
+function call(method, path, body, as) {
   const once = async () => {
-    const r = await fetch("/api/" + path, {method, body, headers: {"X-Config-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(20000)});
+    const r = await fetch("/api/" + path, {method, body, headers: {"X-Config-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(as ? 300000 : 20000)});
     const t = await r.text();
-    return asText ? r.ok ? t : "" : JSON.parse(t || "{}");
+    return as ? as(r, t) : JSON.parse(t || "{}");
   };
   const now = last.then(once).catch(e => {
     if (method !== "GET") throw e;
@@ -390,7 +390,87 @@ const HEARD = {
   found: "Found, but it has not opened a message yet",
   in_use: "Found and in use"
 };
-let listened = null, listenedAt = 0;
+/* The bridge writes a line for each part of a message, "time  part 7 96/300|text": here they become
+   one again. What is sent again whole within a minute is left out. tests/host/test_log_join.js */
+function joiner() {
+  const lines = [], open = new Map(), heard = new Map();
+  const ms = t => t[0] === "+" ? t.slice(1) * 1000 : Date.parse(t.replace(" ", "T") + "Z");
+  const ends = m => {
+    const at = ms(m.time), was = heard.get(m.text);
+    m.goes = Math.abs(at - was) < 60000;
+    heard.delete(m.text); /* so that the oldest is first */
+    heard.set(m.text, at);
+    if (heard.size > 500) heard.delete(heard.keys().next().value);
+    if (m.goes) lines.splice(lines.lastIndexOf(m), 1);
+  };
+  const add = line => {
+    const i = line.indexOf("  "), time = line.slice(0, i), rest = line.slice(i + 2);
+    const part = /^part (\d+) (\d+)\/(\d+)\|(.*)$/.exec(rest);
+    if (!part) {
+      const m = {time, text: rest};
+      lines.push(m);
+      return ends(m);
+    }
+    const [, id, n, all, text] = part;
+    let m = open.get(id);
+    if (/^[\w-]+ > /.test(text)) {
+      open.set(id, m = {time, text: "", misses: true});
+      lines.push(m);
+    }
+    if (!m) return; /* its beginning was before this log */
+    m.text += text;
+    if (n === all) {
+      open.delete(id);
+      m.misses = false;
+      ends(m);
+    }
+  };
+  return {
+    add: text => text.split("\n").forEach(l => l && add(l)),
+    lines: n => lines.slice(-n).map(m => m.time + "  " + m.text + (m.misses ? " (the rest is missing)" : ""))
+  };
+}
+/* All that this page has heard: before a gap, and since then without one from logFrom to logTo. */
+let listened = null, listenedAt = 0, before = [], log = joiner(), logFrom = -1, logTo = -1;
+const readLog = path => call("GET", path, undefined, (r, t) => {
+  if (!r.ok) throw Error();
+  return {at: +r.headers.get("X-Log-At"), text: t.slice(0, t.lastIndexOf("\n") + 1)};
+});
+async function hear() {
+  const {at, text} = await readLog(logTo < 0 ? "log" : "log/" + logTo);
+  if (at !== logTo) {
+    if (logTo >= 0) before.push(...log.lines(1e9), "(Some of it is missing here.)");
+    log = joiner();
+    logFrom = at;
+  }
+  log.add(text);
+  logTo = at + text.length;
+  return text !== "";
+}
+/* For a log to share. A serial keeps one label, so that it still tells which device did what. */
+function redact(text) {
+  const labels = new Map(), kinds = {};
+  const label = serial => {
+    const kind = serial.slice(0, 2);
+    if (!labels.has(serial)) labels.set(serial, kind + "-" + (kinds[kind] = (kinds[kind] || 0) + 1));
+    return labels.get(serial);
+  };
+  return text.replace(/(?<![A-Za-z0-9])[A-Z]{2}[A-Z0-9]{9,11}(?![A-Za-z0-9])/g, label)
+    .replace(/(?:4[1-9a-f]|5[0-9a]){2}(?:3\d){9,11}/g, hex => "(" + label(hex.replace(/../g, b => String.fromCharCode(parseInt(b, 16)))) + ")")
+    .replace(/(?<= \/?h\/)\d+/g, "*");
+}
+/* The bridge can have more than was heard since the page was opened, and the page more than the
+   bridge still has. */
+async function saveLog() {
+  let now = log;
+  const {at, text} = await readLog("log/0");
+  if (at < logFrom) (now = joiner()).add(text);
+  const all = [...before, ...now.lines(1e9), ""].join("\n");
+  const a = el("a", {download: "tado-log.txt", href: URL.createObjectURL(new Blob([$("redact").checked ? redact(all) : all], {type: "text/plain"}))});
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+}
+$("save").onclick = () => saveLog().catch(() => say("The bridge does not answer. Try again."));
 const listening = () => !!status && status.listening;
 function showLog() {
   const on = listening(), open = state === "unlocked";
@@ -403,20 +483,20 @@ async function listen() {
   const now = await call("GET", "listener"), pre = $("lines");
   listenedAt = Date.now();
   if (!now.key) return;
-  if (!listened || now.messages !== listened.messages) {
-    const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
-    pre.textContent = await call("GET", "log", undefined, true) || "Nothing yet.";
+  const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  if (await hear() || !listened) {
+    pre.textContent = [...before, ...log.lines(300)].slice(-300).join("\n") || "Nothing yet.";
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
   listened = now;
   $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Listening. It sends nothing." : "Not working. Check its wires."], ["Key of the network", HEARD[now.key]], ["Messages", now.messages],
-    ["Left out", now.repeats + " repeats, " + now.damaged + " damaged, " + now.foreign + " that the key does not open"],
+    ["Left out", now.repeats + " repeated, " + now.damaged + " damaged, " + now.foreign + " that the key does not open"],
     ["Missed", now.incomplete + " with a part missing, " + now.lost + " as the bridge was too slow"]]));
 }
 async function setListen(on) {
   if (await ask(on ? "Listen to another tado bridge?" : "Stop listening?", on
     ? "The bridge restarts, then runs no home and sends nothing. It writes down what the other bridge and its devices say. Anyone on this network can read that until you stop it."
-    : "The bridge restarts and runs its own home again. The log goes, so download it first. The key is kept.", [["yes", on ? "Listen" : "Stop"]])) {
+    : "The bridge restarts and runs its own home again. The log goes, so save it first. The key is kept.", [["yes", on ? "Listen" : "Stop"]])) {
     statusAt = 0;
     change("listen", on ? "yes" : "no");
   }
@@ -734,7 +814,6 @@ async function news() {
   if (state === "lost" && !key) state = "locked";
   if (state !== "unlocked") door(state);
   showLog();
-  if (listening() && !$("log").hidden && Date.now() - listenedAt > 4000) await listen();
 }
 async function pass() {
   try {
@@ -747,6 +826,7 @@ async function pass() {
       }
     }
     if (Date.now() - statusAt > (listening() ? 4000 : 9000)) await news();
+    if (listening() && Date.now() - listenedAt > 1900) await listen(); /* on any tab, to miss nothing */
     if (key && !busy && now === "unlocked") await look();
   } catch (e) {
     statusAt = 0;
@@ -760,7 +840,7 @@ let next;
 function again() {
   clearTimeout(next);
   const soon = home && home.apps && home.apps.open_s || tab === "schedules" && plan && plan.schedules.some(s => s.schedule === "busy");
-  next = setTimeout(pass, state !== "unlocked" ? 1000 : soon ? 2000 : listening() ? 5000 : 10000);
+  next = setTimeout(pass, state !== "unlocked" ? 1000 : soon ? 2000 : listening() ? 2000 : 10000);
 }
 
 $("ask").onclick = async () => {

@@ -23,7 +23,7 @@ enum asks {
     ASKS_STATUS,   /* what anyone may read */
     ASKS_LISTENER, /* these three as well, while it listens, but by an address */
     ASKS_LOG,
-    ASKS_LOG_ALL,
+    ASKS_LOG_FROM,
     ASKS_UNLOCK,
     ASKS_LOCK_STATE,
     ASKS_LOCK,
@@ -59,7 +59,16 @@ static bool room_read(const char *s, uint8_t *room) {
     return digits != 0 && *s == ' ' && v <= BRIDGE_ZONE_NUMBER_MAX;
 }
 
-static uint8_t asks_for(const char *line, uint8_t *room) {
+/* A place in the listener's log. */
+static bool place_read(const char *s, uint64_t *place) {
+    unsigned digits = 0;
+    for (*place = 0; *s >= '0' && *s <= '9' && digits < 18u; s++, digits++) {
+        *place = *place * 10u + (unsigned)(*s - '0');
+    }
+    return digits != 0 && *s == ' ';
+}
+
+static uint8_t asks_for(const char *line, uint8_t *room, uint64_t *place) {
     static const struct {
         const char *start;
         uint8_t     asks;
@@ -68,7 +77,6 @@ static uint8_t asks_for(const char *line, uint8_t *room) {
         {"GET /api/status ", ASKS_STATUS},
         {"GET /api/listener ", ASKS_LISTENER},
         {"GET /api/log ", ASKS_LOG},
-        {"GET /log.txt ", ASKS_LOG_ALL},
         {"POST /api/unlock ", ASKS_UNLOCK},
         {"GET /api/unlock ", ASKS_LOCK_STATE},
         {"POST /api/lock ", ASKS_LOCK},
@@ -81,7 +89,10 @@ static uint8_t asks_for(const char *line, uint8_t *room) {
             return ALL[i].asks;
         }
     }
-    static const char ONE[] = "GET /api/schedule/";
+    static const char ONE[] = "GET /api/schedule/", LOG[] = "GET /api/log/";
+    if (strncmp(line, LOG, sizeof LOG - 1u) == 0 && place_read(line + sizeof LOG - 1u, place)) {
+        return ASKS_LOG_FROM;
+    }
     return strncmp(line, ONE, sizeof ONE - 1u) == 0 && room_read(line + sizeof ONE - 1u, room)
                ? ASKS_SCHEDULE
                : ASKS_OTHER;
@@ -158,7 +169,7 @@ static void line_take(struct config_page_request *r) {
     const char *v;
     if (!r->started) {
         r->started = true;
-        r->asks    = asks_for(r->line, &r->room);
+        r->asks    = asks_for(r->line, &r->room, &r->log_from);
     } else if ((v = value_of(r->line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
     } else if ((v = value_of(r->line, "x-config-key")) != NULL) {
@@ -203,8 +214,12 @@ static void act_listener(struct config_page_request *r) {
     } else if (r->asks == ASKS_LISTENER) {
         r->answer = LISTENER;
     } else {
-        r->answer = LISTENER_LOG;
-        l->log_range_get(r->asks == ASKS_LOG_ALL, &r->log_from, &r->log_to);
+        r->answer           = LISTENER_LOG;
+        const uint64_t from = r->log_from;
+        l->log_range_get(r->asks == ASKS_LOG_FROM, &r->log_from, &r->log_to);
+        if (r->asks == ASKS_LOG_FROM && from > r->log_from && from <= r->log_to) {
+            r->log_from = from; /* else it is gone, or from before a restart: all that is there */
+        }
     }
 }
 
@@ -215,7 +230,7 @@ static void act(struct config_page_request *r) {
         r->answer = r->asks == ASKS_STATUS ? STATUS : NOT_FOUND;
         return;
     }
-    if (r->asks == ASKS_LISTENER || r->asks == ASKS_LOG || r->asks == ASKS_LOG_ALL) {
+    if (r->asks == ASKS_LISTENER || r->asks == ASKS_LOG || r->asks == ASKS_LOG_FROM) {
         act_listener(r);
         return;
     }
@@ -310,10 +325,11 @@ static size_t head(const struct config_page_request *r, char *out) {
                         "frame-ancestors 'none';base-uri 'none';form-action 'none'\r\nConnection: "
                         "close\r\n\r\n");
         case LISTENER_LOG:
-            return text(out,
-                        r->asks == ASKS_LOG_ALL ? LOG_TEXT "Content-Disposition: attachment; "
-                                                           "filename=\"tado-log.txt\"\r\n\r\n"
-                                                : LOG_TEXT "\r\n");
+            /* Where the text begins, for the page to go on after it. */
+            return (size_t)snprintf(out,
+                                    PAGE_PIECE_MAX,
+                                    LOG_TEXT "X-Log-At: %llu\r\n\r\n",
+                                    (unsigned long long)r->log_from);
         case STATUS:
         case LISTENER:
         case HOME:
@@ -367,7 +383,8 @@ static size_t result(const struct config_page_request *r, char *out) {
     return (size_t)(n + m) + text(out + n + m, "}\n");
 }
 
-/* The part ends where the log did when it was asked for, or it would never end. */
+/* The part ends where the log did when it was asked for, or it would never end. It ends sooner if
+ * the lines have gone meanwhile: the page then sees the gap when it goes on. */
 static size_t log_next(struct config_page_request *r, unsigned *in, char *out) {
     const uint64_t skip = (uint64_t)*in * PAGE_PIECE;
     uint64_t       at   = r->log_from + skip;
@@ -377,7 +394,9 @@ static size_t log_next(struct config_page_request *r, unsigned *in, char *out) {
     const uint64_t left = r->log_to - at;
     const size_t   n    = bridge_listener_get()->log_read(
         &at, out, left < PAGE_PIECE ? (size_t)left : (size_t)PAGE_PIECE);
-    r->log_from = at - n - skip; /* the oldest lines may have gone meanwhile */
+    if (at != r->log_from + skip + n) {
+        return 0;
+    }
     ++*in;
     return n;
 }

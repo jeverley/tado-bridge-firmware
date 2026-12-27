@@ -962,7 +962,7 @@ static const char *body(void) {
     return strstr(answer, "\r\n\r\n") + 4;
 }
 static void test_listener(void) {
-    static const char *const OPEN[] = {"GET /api/listener", "GET /api/log", "GET /log.txt"};
+    static const char *const OPEN[] = {"GET /api/listener", "GET /api/log", "GET /api/log/0"};
     log_begin = 1ull << 40, log_end = log_begin + 20000u;
     for (unsigned on = 0; on < 2u; on++) {
         has_listener = on != 0; /* none, and one that is off */
@@ -980,32 +980,53 @@ static void test_listener(void) {
     ask(OPEN[0], HOST, "none");
     CHECK(has("200 OK") && has("{\"key\":\"wrapped\",\"receiving\":false,\"messages\":4294967295,") && has("\"lost\":4294967295}\n"));
     ask(OPEN[1], HOST, "none");
-    CHECK(has("200 OK") && has("text/plain") && has("nosniff") && !has("attachment"));
+    CHECK(has("200 OK") && has("text/plain") && has("nosniff"));
+    CHECK(has("X-Log-At: 1099511646776\r\n"));
     CHECK_EQ(strlen(body()), 1000);
     CHECK_EQ(body()[0], 'a' + (int)((log_end - 1000u) % 26u));
     ask(OPEN[2], HOST, "none");
-    CHECK(has("attachment") && strlen(body()) == 20000u);
+    CHECK(has("X-Log-At: 1099511627776\r\n") && strlen(body()) == 20000u);
     for (unsigned i = 0; i < 20000u; i++) {
         CHECK(body()[i] == 'a' + (int)((log_begin + i) % 26u));
     }
-    /* While it is sent, lines come and the oldest go: it goes on with what is there, and ends. */
+    /* From a place on, at the end nothing, and all of it from one that is not there. */
+    ask("GET /api/log/1099511647000", HOST, "none");
+    CHECK(has("X-Log-At: 1099511647000\r\n") && strlen(body()) == 776u);
+    ask("GET /api/log/1099511647776", HOST, "none");
+    CHECK(has("X-Log-At: 1099511647776\r\n") && strlen(body()) == 0);
+    ask("GET /api/log/1099511647777", HOST, "none");
+    CHECK(has("X-Log-At: 1099511627776\r\n") && strlen(body()) == 20000u);
+    static const char *const BAD[] = {"GET /api/log/", "GET /api/log/x", "GET /api/log/1x", "GET /api/log/1234567890123456789", "GET /log.txt"};
+    for (unsigned i = 0; i < 5u; i++) {
+        CHECK(strcmp(ask(BAD[i], HOST, "none"), NOT_THERE) == 0);
+    }
+    /* While it is sent lines come, and it ends all the same. If those that are next go, it ends there. */
     struct config_page_request r  = {0};
     unsigned                   at = 0;
     char                       piece[PAGE_PIECE_MAX];
-    static const char          GET[] = "GET /log.txt HTTP/1.1\r\nHost: " HOST "\r\n\r\n";
+    static const char          GET[] = "GET /api/log/0 HTTP/1.1\r\nHost: " HOST "\r\n\r\n";
     const uint64_t             end   = log_end;
     uint64_t                   next  = log_begin;
     size_t                     n;
     CHECK(config_page_input(&r, (const uint8_t *)GET, sizeof GET - 1u));
     CHECK(config_page_next(&r, &at, piece) != 0);
     while ((n = config_page_next(&r, &at, piece)) != 0) {
-        next = next < log_begin ? log_begin : next;
         for (size_t i = 0; i < n; i++) {
             CHECK(piece[i] == 'a' + (int)(next++ % 26u));
         }
+        log_begin += 200u, log_end += 500u;
+    }
+    CHECK_EQ(next, end);
+    memset(&r, 0, sizeof r);
+    at   = 0;
+    next = log_begin;
+    CHECK(config_page_input(&r, (const uint8_t *)GET, sizeof GET - 1u));
+    CHECK(config_page_next(&r, &at, piece) != 0);
+    while ((n = config_page_next(&r, &at, piece)) != 0) {
+        next += n;
         log_begin += 500u, log_end += 500u;
     }
-    CHECK(next >= end && next <= end + 300u);
+    CHECK(next > log_begin - 1000u && next < log_begin);
 
     /* What it is set to needs the button. Meanwhile nothing else can be changed. */
     ask("POST /api/unlock", HOST, "none");

@@ -34,6 +34,16 @@ uint64_t log_ring_last(const struct log_ring *r, unsigned n) {
     return at;
 }
 
+uint64_t log_ring_line(const struct log_ring *r, uint64_t at) {
+    if (at <= r->begin) {
+        return r->begin;
+    }
+    while (at < r->end && r->b[(at - 1u) % r->cap] != '\n') {
+        at++;
+    }
+    return at < r->end ? at : r->end;
+}
+
 size_t log_ring_read(const struct log_ring *r, uint64_t *at, char *out, size_t cap) {
     size_t n = 0;
     if (*at < r->begin) {

@@ -11,6 +11,7 @@
 
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_random.h"
 #include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "nvs.h"
@@ -29,7 +30,6 @@
 #define RESTART_MS 1500u          /* for the answer to the page */
 
 static bool                on;
-static void               *memory;
 static struct log_ring     ring;
 static struct listen_frame frame;
 
@@ -109,7 +109,7 @@ static enum bridge_rc key_forget(void) {
         return BRIDGE_NOT_KEPT;
     }
     if (on) {
-        listen_init(memory, NULL);
+        listen_init(NULL);
     }
     return BRIDGE_OK;
 }
@@ -133,7 +133,11 @@ static void status_get(struct bridge_listener_status *out) {
 }
 
 static void log_range_get(bool all, uint64_t *from, uint64_t *to) {
-    *from = all ? ring.begin : log_ring_last(&ring, LINES);
+    /* Of a full log not the very oldest, which would go before it is sent. */
+    const uint64_t safe = ring.end - (ring.cap - ring.cap / 32u);
+    *from = !all                                                ? log_ring_last(&ring, LINES)
+            : ring.end - ring.begin > ring.cap - ring.cap / 32u ? log_ring_line(&ring, safe)
+                                                                : ring.begin;
     *to   = ring.end;
 }
 
@@ -200,12 +204,13 @@ bool listener_start(void) {
         n = LOG_SMALL;
         b = malloc(n);
     }
-    memory =
-        heap_caps_malloc_prefer(listen_memory_size(), 2, MALLOC_CAP_SPIRAM, MALLOC_CAP_DEFAULT);
-    configASSERT(b != NULL && memory != NULL);
+    configASSERT(b != NULL);
     log_ring_init(&ring, b, n);
-    const bool has_key = secret_read(&s);
-    listen_init(memory, has_key ? &s : NULL);
+    /* Places after a restart are others, so that a page that goes on reading sees it. They stay
+     * below 2^53, the most that a browser counts exactly. */
+    ring.begin = ring.end = (uint64_t)(esp_random() | 1u) << 20;
+    const bool has_key    = secret_read(&s);
+    listen_init(has_key ? &s : NULL);
     mbedtls_platform_zeroize(&s, sizeof s);
     ESP_LOGI(
         TAG, "on, with %u KB for its log and %s key", (unsigned)(n / 1024u), has_key ? "a" : "no");

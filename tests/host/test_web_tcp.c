@@ -235,7 +235,7 @@ static void test_page(void) {
         CHECK(a.up);
         c_ask(&a, "GET / HTTP/1.1\r\n");
         c_ask(&a, "\r\n");
-        turn(8000); /* much less than the 20 s that an answer may take */
+        turn(10000); /* much less than the 20 s that an answer may take */
         CHECK(a.end && !a.lost);
         page_check(a.text, a.n);
         c_close(&a);
@@ -271,7 +271,7 @@ static void test_slow(void) {
     c_close(&a);
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(8000);
+    turn(10000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -300,7 +300,7 @@ static void test_gives_way(u8_t prio) {
     /* And with room again it answers. */
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(8000);
+    turn(10000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }

@@ -75,7 +75,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `GET /api/home` | All rooms and devices with their settings and states | Yes |
 | `GET /api/schedules`, `GET /api/schedule/3` | The schedules, and one room's week ([`schedule-page.md`](schedule-page.md)) | Yes |
 | `POST /api/change` | One change from the list below | Yes |
-| `GET /api/listener`, `GET /api/log`, `GET /log.txt` | The state of the listener, the last lines of its log, and all of it as a file. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
+| `GET /api/listener`, `GET /api/log`, `GET /api/log/1234` | The state of the listener, the last lines of its log, and its lines from a place on. The header `X-Log-At` says where the text begins, which is another place if that one is gone. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
 
 | Change | With | Function |
 | :--- | :--- | :--- |

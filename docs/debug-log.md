@@ -20,9 +20,12 @@ flowchart LR
   T -.-> R
   D -.-> R
   subgraph E["ESP32-S3, listens only"]
-    R["Receive"] --> K["Decrypt,<br/>join parts,<br/>drop repeats"] --> H["Hide keys"] --> L["Log in memory"] --> P["Web page"]
+    R["Receive"] --> K["Decrypt"] --> H["Hide keys<br/>and sign-ins"] --> L["Log in memory"]
   end
-  P -->|"home network, Tailscale"| O["Owner"]
+  subgraph B["Browser, the Log tab"]
+    J["Join parts,<br/>drop repeats"] --> F["Show, and save<br/>without serials if wanted"]
+  end
+  L -->|"home network, Tailscale"| J
 ```
 
 ## What it settles
@@ -41,10 +44,10 @@ The live home has a wireless receiver and a sensor beside the hot water, and non
 
 ## The log
 
-One line for each message (made-up values):
+One line for each message, as the page shows and saves it (made-up values):
 
 ```
-2026-12-27 14:02:11.40  valve-3f21 > bridge     CON PUT d/*/sen  mid=1a2b tok=07  0162=0b3a 0135=0200
+2026-12-27 14:02:11.40  valve-3f21 > bridge     CON PUT d/VA0123456789/sen  mid=1a2b tok=07  0162=0b3a 0135=0200
 2026-12-27 14:02:11.52  bridge > valve-3f21     ACK 2.04  mid=1a2b tok=07
 2026-12-27 14:02:15.80  valve-3f21 > receiver-90c4 (by the bridge)  NON 2.05  mid=0c11 tok=5e o6=02  4060=23
 ```
@@ -54,13 +57,14 @@ One line for each message (made-up values):
 | Time | UTC, or the time since the start until the clock is known |
 | Who | By the address inside the message. "By the bridge" if it was passed on, so such a message has two lines, one for each way |
 | Name | The kind, by the letters of its serial once one was heard, else `device`, and four digits of its radio address. So it stays the same over a restart |
-| Type, code, path | As sent. A serial in a path is `*` |
+| Type, code, path | As sent. |
 | `mid`, `tok` | Which answer belongs to which request. Later news of a subscription has only the token in common |
 | `o6=` and the like | Every other option, by its number |
-| `0162=` and the like | Each tag with its raw value. A payload that is not a list of tags, or is one part of several, is shown whole |
+| `0162=` and the like | Each tag with its raw value, or the serial if it is one. A payload that is not a list of tags, or is a later block of a longer document, is shown whole as `raw=` |
 
-- **Parts of a message are joined first.** The code for it has room for three at once and goes by the sender alone (`src/lowpan.h`) **[D]**. The listener has one for each receiver.
-- **Repeats are dropped and counted:** the same message on the same way within a minute.
+- **The browser joins the parts of a message** (fork owner, 2026-12-27), so the bridge needs no memory for it. The bridge writes a line for each part, `part 7 96/300|text`: the message's number, how much of it that makes, and the text to put together. A message with a missing part ends there, as nobody can tell what the bytes after it are.
+- **The browser drops what is sent again whole** within a minute. A frame that the radio repeats never gets into the log.
+- **The page goes on from where it was,** every 2 seconds, and keeps all that it has heard. So it can have more than the bridge, and says where something is missing. It also takes what the bridge has from before the page was opened.
 - **Messages with nothing for us,** such as wake-up signals and advertisements, are only counted.
 - **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A board with 2 MB of PSRAM keeps 1 MB or less. A restart empties it, so download it before you leave a test.
 
@@ -72,13 +76,15 @@ One line for each message (made-up values):
 | All that is sent for a sign-in or a pairing: paths with `auth` or `pair`, the answers to the last 16 of them, and every message under the pairing key | Type, code, the known words of the path, and lengths |
 | The network key, wherever it appears | The whole payload is left out |
 
-**All other values show, known or not,** as unknown ones are the point. One may hold a serial, the home's number or something private. **So the log is not for posting and never goes in this repository.** Only findings do, without addresses or serials.
+**All else shows, known or not,** as unknown values are the point. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
+
+**To share a log:** serials show on the page, as they tell which device did what (fork owner, 2026-12-27). "Leave out serials and the home's number" is ticked when it is saved. Each serial is then a label that stays the same within the file, such as `VA-1`, and the home's number in a path is `*`. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
 
 ## On the config page
 
 **Turn it on:** unlock the page, then Bridge, "Listen to another tado bridge". The board restarts as a listener. The Log tab turns it off again.
 
-While it listens the page has two tabs, Log and Bridge. Log shows the state, the last 200 lines and a link to the whole log as text (`tado-log.txt`).
+While it listens the page has two tabs, Log and Bridge. Log shows the state, the last 300 messages and a button that saves the whole log as text (`tado-log.txt`).
 
 The state is: listening or not, the key (none, wrapped, found, or found and in use), and counts of messages, repeats, damaged frames, frames that the key does not open, messages with a missing part, and frames lost because the board was too slow.
 
@@ -125,13 +131,15 @@ The board learns it by listening, and nobody sees it:
 - **It can miss messages.** A device repeats what the bridge missed, not what the listener did. So it should stand near the bridge, and a test is repeated if the counts show a loss.
 - **A message with a missing part cannot be read,** and is only counted.
 - **Messages under a former key** cannot be read.
+- **A page that is closed or asleep hears nothing,** but the bridge goes on, and its log is there when the page is back.
 - **A hidden value that is cut in two by blocks** of a longer document can show its second half, as that block has no tag before it.
-- **The page waits while the log downloads,** as the board serves one connection at a time.
+- **The page waits while the whole log is fetched,** as the board serves one connection at a time.
 
 ## Tests
 
 - **On a computer:** made-up messages in both directions, in parts, out of order, twice, damaged, under another key, and passed on by the bridge. Random bytes as frames and as messages, with the checks for reading past the end on.
-- **What is hidden:** a known secret in every place of the table above. It is in no line, whole or in part.
+- **What the page makes of it:** parts of several messages at once, missing parts, repeats and labels (`tests/host/test_log_join.js`).
+- **What is hidden:** a known secret in every place of the table above, and divided between two parts at every byte. It is in no line, whole or in part.
 - **The receiver:** the real driver on a simulated chip. Frames of every length, a chip that starts again by itself, one that does not lock, and a wrong bit in every command it uses.
 - **The key:** a made-up pairing gives it, a wrapped one is refused and said so, and a second one does not replace it.
 - **The page:** what is open while it listens and what is not, and the log as it grows and loses its oldest lines during a download.
@@ -141,7 +149,7 @@ The board learns it by listening, and nobody sees it:
 
 | Step | Content | Done when |
 | :--- | :--- | :--- |
-| L1 | Decrypt, join, drop repeats, hide, write the line: `boards/esp32s3/listener/core/` | Built: the tests on a computer pass (`tests/host/test_listen.c`) |
+| L1 | Decrypt, hide, write the line: `boards/esp32s3/listener/core/` | Built: the tests on a computer pass (`tests/host/test_listen.c`) |
 | L2 | Learn the key | Built: the same |
 | L3 | The mode, the receiver, the Log tab, and Wi-Fi details from a phone ([`boards/esp32s3/`](../boards/esp32s3/README.md), "Wi-Fi") | Built: the emulator test passes. Wi-Fi itself is not tried |
 | L4 | Review, then a real board | The page fills beside a tado bridge. First the counts of `esp32-radio.md`, step 2, that show how well it receives |
