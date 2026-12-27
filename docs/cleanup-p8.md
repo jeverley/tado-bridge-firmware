@@ -8,7 +8,7 @@ Every finding below is our own reading of the code, so every claim is **[I]** un
 
 - **Surveyed at:** `6462644` (main), 2026-11-20. `src/airtime.h` carries an uncommitted local bench edit (the airtime budget lifted for tests); it is out of scope and must not be touched or committed by any P8 step.
 - **Read in full:** `src/` main, app, board, hooks, syscalls, faults, log, rtt, timebase, watchdog, msgq, image_desc, identity, handoff, airtime, button, pair_led, clock, entropy, pa3_adc, rng, spi1, lwip_port, store_port, arch/cc.h, FreeRTOSConfig.h, lwipopts.h, tado_mbedtls_config.h, flash_layout.h, fwimg, fwupd, fwupd_task, mx25r, store, network, txgate, ccm, cc110l, radio.h; `tests/host/Makefile`.
-- **Read in part:** `src/radio.c` (header, register table and frequency checks, the structure of every section), `src/net.c` (LEDs, fault code, MAC choice, bring-up), `src/session.c` (LEDs, identity fault code).
+- **Read in part:** `src/radio.c` (header, register table and frequency checks, the structure of every section), `src/net.c` (LEDs, fault code, MAC choice, bring-up), `src/server/session.c` (LEDs, identity fault code).
 - **Skimmed** (file header, function list and lengths, and the automated checks below): mac, link, lowpan, csl, pair, relay, coap, session, ws, tls, enc28j60, net, `src/boot/*`, every host test, `tools/`, `cmake/`, `Makefile`. Each of these gets a detailed read at the start of its #33 commit; findings then go into this file.
 - **Automated checks over all of `src/`:** functions named in comments as `name()` that exist nowhere; constants named in comments that are defined nowhere; stale stage references (P2, P4, "provisional"); duplicated helpers (byte order, hex, wipe); functions over 70 lines.
 

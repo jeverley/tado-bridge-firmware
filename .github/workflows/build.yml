@@ -90,7 +90,7 @@ jobs:
           fi
           major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]}
           # fw/state shows FW_VERSION as (256 + major).minor: major << 6 | minor
-          # (src/report.h report_fw_version). The patch level is not part of
+          # (src/server/report.h report_fw_version). The patch level is not part of
           # it: v0.1.0 is 1. The word saturates above 16383.
           if (( minor > 63 || major > 255 )); then
             echo "version $tag does not fit FW_VERSION" >&2; exit 1

@@ -10,3 +10,6 @@
 [submodule "vendor/mbedtls"]
 	path = vendor/mbedtls
 	url = https://github.com/Mbed-TLS/mbedtls.git
+[submodule "vendor/HomeKitADK"]
+	path = vendor/HomeKitADK
+	url = https://github.com/apple/HomeKitADK

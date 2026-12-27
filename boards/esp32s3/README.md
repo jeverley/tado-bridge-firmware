@@ -1,0 +1,61 @@
+# The bridge on an ESP32-S3
+
+A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only in Espressif's emulator. A CC1101 radio is built in on request and **only listens**, so no tado device can use it yet. Nothing here has run on a real board.
+
+| Part | State |
+| :--- | :--- |
+| Zones, devices, schedules | The same files as on the IB01, unchanged |
+| Storage | Works: a partition of its own, 272 KB, not encrypted (`partitions.csv`) |
+| Log, random numbers, locks, memory, restart | Written. Random numbers and locks are not proven by an emulator |
+| Radio | Off unless chosen, see "With a CC1101". The radio code is the IB01's own from `src/`, with this board's pins, clock and storage under it (`devices/radio/`). It receives in the emulator, on a pretend chip. The plan: [`docs/esp32-radio.md`](../../docs/esp32-radio.md) |
+| Pairing | Refused, as it would have to send |
+| Network | Wi-Fi by default (`main/network_wifi.c`). It is only built so far, as the emulator has no Wi-Fi: there an Ethernet of its own takes the place (`main/network_emulator.c`) |
+| The time | Works: from the time server the router names, or a public one. The IB01's own checks of each answer (`src/board/coord_sntp.c`) |
+| Config page | Works: `http://<address>/`, as on the IB01. The log has the address |
+| Updates | Refused. The partitions have room for two images |
+| Bridge identity and network | Read from the partition `radio`, if they are there. Nothing puts them there yet, except in the emulator |
+| Server | None: the framework runs the home itself |
+
+`main/` and `devices/` provide `bridge/include/board_interface.h`, and one task calls all of the framework (`main/main.c`). `BRIDGE_SEND` is 0, as on the IB01.
+
+The network keeps to the first core, and the second is for the radio. What Wi-Fi does to the timing of the answers to devices has to be measured.
+
+Without a network the bridge goes on running its devices, and it keeps the time once it has it.
+
+## Build
+
+Needs [ESP-IDF](https://github.com/espressif/esp-idf) v5.5.7 for the target `esp32s3`, with its environment loaded. Version 6 has another mbedTLS than this repository's code is written for.
+
+```sh
+cd boards/esp32s3
+idf.py set-target esp32s3
+idf.py menuconfig   # "Bridge": the Wi-Fi name and password
+idf.py build
+```
+
+The password is then in `sdkconfig`, which git ignores, and in the image in `build/`. Share neither. Setting it from a phone is still to come. Without a name the bridge runs with no network.
+
+### With a CC1101
+
+The parts and the wiring are in [`docs/esp32-radio.md`](../../docs/esp32-radio.md#parts-and-wiring). The board needs PSRAM. Leave out the last file for a board with "R2" in its name, keep it for "R8".
+
+```sh
+idf.py -B build/cc1101 -DSDKCONFIG=build/cc1101.sdkconfig \
+    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.cc1101;sdkconfig.octal_psram" build
+```
+
+It listens on the test channel, 16, where a home's tado devices are not. The channel to listen on is part of the next step.
+
+## Test in the emulator
+
+Needs ESP-IDF's `qemu-xtensa` tool as well (`python $IDF_PATH/tools/idf_tools.py install qemu-xtensa`). It takes about 20 seconds once built, as the time in which the board only waits is skipped, and uses the ports 12180, 12181 and 12123 of the computer.
+
+```sh
+./test_emulator.sh
+```
+
+1. `framework_test/` runs the framework's own test, `tests/host/test_bridge.c`, on the ESP32-S3's processor, with a server and without.
+2. The board runs with a made-up valve in place of the radio (`devices/pretend_devices.c`). It asks for the time, reports its zone and temperature, and gets a schedule. The time comes from `emulator_time.py`, which sends wrong answers before the right one, and the config page is fetched, also after a client that says nothing. Then the board starts again on the same flash, and the value, the zone and the schedule must still be there.
+3. The radio code runs on the chip of the host tests (`devices/radio/pretend_chip.c`), with an identity and a network made up for it. Frames arrive: two good ones, one of them twice, one spoilt, one for another bridge, one with a wrong key, and ten that wake a device. Each must be counted as what it is, the framework must know the valve, and nothing may be sent.
+
+What an emulator cannot show: Wi-Fi, the radio's timing, flash that wears or loses power, and real random numbers.

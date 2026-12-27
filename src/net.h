@@ -9,4 +9,10 @@
  * random numbers fail, and the watchdog check-in. Never returns. */
 void net_task_run(void);
 
+#if HOMEKIT
+/* Any task: wake the net task for HomeKit work queued from outside it
+ * (src/homekit/hk_runloop.h). Does nothing before the net task runs. */
+void net_wake(void);
+#endif
+
 #endif

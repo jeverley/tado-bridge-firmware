@@ -3,10 +3,12 @@
 #include "fwupd_task.h"
 
 #include "fwimg.h"
+#include "heap_borrow.h"
 #include "image_desc.h"
 #include "log.h"
 #include "radio.h"
-#include "session.h"
+#include "server/session.h"
+#include "server_mode.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -24,8 +26,8 @@
  * slot_valid 112 (header copy, hash) + slot_hash 56 + mbedtls_sha256_update
  * and the block function about 400, or LOG() about 1 KB with newlib's
  * formatter (as in every task here, src/app.c). Measured on the bench by
- * the "alive:" line. Static, so the FreeRTOS heap margin at the TLS
- * handshake (docs/design.md "RAM measured") stays as it was. */
+ * the "alive:" line. Static, so it takes nothing from the FreeRTOS heap;
+ * an update borrows its read buffer there (src/heap_borrow.h). */
 #define STACK_WORDS 512
 #define TICK_MS     1000u
 /* The net task's wake-up after a block (any bit: src/net.c only wakes). */
@@ -52,8 +54,16 @@ static struct {
 static enum fwupd_rc res;
 static char          res_why[96];
 static volatile bool abort_req, restart_req;
+static volatile bool blk_cancelled; /* its sender left after it was submitted */
 
-#define BARRIER() __asm__ volatile("dmb" ::: "memory")
+/* What session_ready() stands for (src/server/session.h). */
+#if SERVER_MODE_NONE
+#define HEALTHY "the network up, upload.py signed in"
+#else
+#define HEALTHY "the server session ready"
+#endif
+
+#define BARRIER() __atomic_thread_fence(__ATOMIC_SEQ_CST) /* dmb */
 
 static uint32_t ms(void) {
     return (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
@@ -70,6 +80,14 @@ void fwupd_port_lock(void) {
 
 void fwupd_port_unlock(void) {
     taskEXIT_CRITICAL();
+}
+
+void *fwupd_port_borrow(size_t n) {
+    return heap_borrow(n);
+}
+
+void fwupd_port_give_back(void *p) {
+    heap_give_back(p);
 }
 
 /* fwimg_slot_verify() is the bootloader's; the application checks slots
@@ -93,6 +111,7 @@ bool fwupd_task_submit(uint32_t num, bool more, const uint8_t *data, size_t len,
     req.more       = more;
     req.len        = len;
     req.session_ok = session_ok;
+    blk_cancelled  = false;
     BARRIER();
     stage = SUBMITTED;
     xTaskNotifyGive(self);
@@ -115,7 +134,8 @@ bool fwupd_task_result(enum fwupd_rc *rc, char *why, size_t cap) {
 }
 
 void fwupd_task_abort(void) {
-    abort_req = true;
+    blk_cancelled = true;
+    abort_req     = true;
     if (self) {
         xTaskNotifyGive(self);
     }
@@ -139,6 +159,17 @@ static const char *const rc_name[] = {
     [FWUPD_FAILED]     = "5.00",
 };
 
+static void finish_block(enum fwupd_rc rc, const char *why) {
+    res = rc;
+    strncpy(res_why, why, sizeof res_why - 1u);
+    res_why[sizeof res_why - 1u] = '\0';
+    BARRIER();
+    stage = RESULT;
+    if (net) {
+        (void)xTaskNotify(net, NET_WAKE, eSetBits);
+    }
+}
+
 static void block(void) {
     BARRIER();
     uint32_t          t0 = ms();
@@ -155,14 +186,7 @@ static void block(void) {
             fwupd_why(),
             (unsigned long)(ms() - t0));
     }
-    res = rc;
-    strncpy(res_why, fwupd_why(), sizeof res_why - 1u);
-    res_why[sizeof res_why - 1u] = '\0';
-    BARRIER();
-    stage = RESULT;
-    if (net) {
-        (void)xTaskNotify(net, NET_WAKE, eSetBits);
-    }
+    finish_block(rc, fwupd_why());
 }
 
 /* The restart: an update was written (PENDING), or the candidate under
@@ -190,7 +214,7 @@ static void restart(void) {
     scb_reset_system(); /* SYSRESETREQ, rm0383.txt:4551-4559; does not return */
 }
 
-/* The slot headers for the fw/state report (#59, src/report.h), read
+/* The slot headers for the fw/state report (#59, src/server/report.h), read
  * again when they may have changed; one line when they were. */
 static void log_slots(void) {
     if (!fwupd_slots_refresh()) {
@@ -232,7 +256,7 @@ static void task(void *arg) {
     log_slots();
     for (;;) {
         if (restart_req) {
-            LOG("update: restart asked for (server's d/reboot)");
+            LOG("update: restart asked for");
             restart(); /* does not return */
         }
         if (abort_req) {
@@ -240,12 +264,21 @@ static void task(void *arg) {
             fwupd_info(&in);
             fwupd_abort();
             if (in.active) {
-                LOG("update: transfer dropped at block %lu: the server session ended",
+                LOG("update: transfer dropped at block %lu: its connection ended",
                     (unsigned long)in.next);
             }
         }
         if (stage == SUBMITTED) {
-            block();
+            BARRIER();
+            if (abort_req) {
+                continue; /* came before the block, which may be another sender's */
+            }
+            if (blk_cancelled) {
+                /* Block 0 would start a transfer that nobody goes on with. */
+                finish_block(FWUPD_REFUSED, "cancelled before it was stored");
+            } else {
+                block();
+            }
             continue;
         }
         t = ms();
@@ -254,7 +287,7 @@ static void task(void *arg) {
             enum fwupd_event e = fwupd_tick(t, session_ready() && radio_up());
             if (e == FWUPD_EV_CONFIRMED) {
                 LOG("update: running image %s... confirmed (boot state CONFIRMED) after %u s "
-                    "with the server session ready and the radio up",
+                    "with " HEALTHY " and the radio up",
                     run,
                     FWUPD_CONFIRM_MS / 1000u);
             } else if (e != FWUPD_EV_NONE) {

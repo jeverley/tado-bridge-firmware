@@ -12,7 +12,7 @@ Status tags: **[V]** measured on real hardware by a repo author (nothing here ha
 | Radio | TI CC110L, 868 MHz, 26 MHz crystal | SPI | [V] | `wiki/CC110-Register-Configuration.md:38` |
 | Storage | Macronix MX25R1635F, 2 MB NOR, marked `R16L 244BA` | SPI, shared with the radio | [V] | `wiki/Inside-the-Internet-Bridge.md:15`, `wiki/CC110-Register-Configuration.md:13` |
 | Ethernet | ENC28J60-I/ML, 10BASE-T MAC and PHY, 25 MHz crystal | SPI | [D] | `wiki/Inside-the-Internet-Bridge.md:13` |
-| HomeKit | MFI337S3959 | I2C | Out of scope | `wiki/Inside-the-Internet-Bridge.md:14` |
+| HomeKit | MFI337S3959 | I2C | Read and sign only, `HOMEKIT=1` images (`homekit.md`) | `wiki/Inside-the-Internet-Bridge.md:14` |
 | Other | LEDs, pair and reset switches, Arm SWD, USB micro (power only; data lines end at the ESD array, see below) | GPIO | [D], USB [V] | `Tado_Hardware_Teardown/img/Internet_bridge/Tado Internet Bridge - Block Diagram.png` |
 
 ## Pin map so far
@@ -74,7 +74,7 @@ The earlier guess of PA8 for the cloud LED was wrong; PA8 is not accounted for.
 | 1 | `fw_panic`: failed assert, heap exhausted, stack overflow, `dhcp_start` failed, `vTaskStartScheduler` returned, `rng_bytes` without random numbers | `src/log.c` | Interrupts off, no scheduler: busy-wait on the TIM2 1 MHz counter. The IWDG is kicked for 4 flash cycles (up to 10 s) so the code can be read, then no longer: the IWDG resets the board 2-5.6 s later (reset cause `IWDG` in the next boot log) |
 | 2 | CPU fault: HardFault, MemManage, BusFault, UsageFault | `src/log.c`, `src/faults.c` | As for 1 |
 | 3 | Entropy fail-closed: no seeded CTR_DRBG, PA3 start-up or health test failed (#14); the network stays off | `src/net.c` | Task level: the scheduler runs, the net task keeps checking in and retries every 10 s; the LED returns to steady on when the retry passes |
-| 4 | No identity: no valid identity record in external flash, or the flash not usable at boot (#21); no radio link, no server session | `src/session.c` (`identity_led()`) | Task level, without blocking: the net task keeps running and checking in; stays until a reboot finds a valid record (`design.md`, "Implementation: identity record (#21)") **[I]**, not yet seen on the bench |
+| 4 | No identity: no valid identity record in external flash, or the flash not usable at boot (#21); no radio link, no server session | `src/server/session.c` (`identity_led()`) | Task level, without blocking: the net task keeps running and checking in; stays until a reboot finds a valid record (`design.md`, "Implementation: identity record (#21)") **[I]**, not yet seen on the bench |
 | 5 | Bootloader: no valid application in internal flash and none to install from the update slots (#24) | `src/boot/bl_hw.c` (`bl_halt()`) | Bootloader, no RTOS: SysTick timing, the IWDG kicked forever, so it stays until a power cycle or SWD; recovery: `design.md`, "Recovery over SWD (#24)" **[I]**, not yet seen on the bench |
 | 6 | Bootloader: a write outside its limits was refused (a bug) | `src/boot/bl_hw.c` (`bl_fatal()`) | As 5; nothing was written **[I]** |
 
@@ -84,7 +84,7 @@ Why a bounded kick **[I]**: the old panic path spun without kicking, so the boar
 
 **Pin map complete.** Every pin the firmware needs is known.
 
-**HomeKit coprocessor (MFI337S3959): leave untouched.** Owner question, 2026-11-11: does it need a backup? The stock firmware's HomeKit data (pairings, setup code, accessory identity) can only live in the bridge's flash, which the P0 backup covers **[I]**. The coprocessor holds a factory certificate and a private key that cannot be read out by design; the board cannot write either **[I]** (from general knowledge of Apple MFi authentication chips, not checked against a datasheet). So it needs no backup, and the firmware must simply never drive its I2C bus (probably PB6/PB7, from the external pull-ups seen there; not verified). A restore of the backup then brings back the stock firmware with HomeKit intact. Reading the coprocessor's certificate is possible later if HomeKit is ever wanted, as a separate task.
+**HomeKit coprocessor (MFI337S3959): leave untouched.** Owner question, 2026-11-11: does it need a backup? The stock firmware's HomeKit data (pairings, setup code, accessory identity) can only live in the bridge's flash, which the P0 backup covers **[I]**. The coprocessor holds a factory certificate and a private key that cannot be read out by design; the board cannot write either **[I]** (from general knowledge of Apple MFi authentication chips, not checked against a datasheet). So it needs no backup, and the firmware must simply never drive its I2C bus (probably PB6/PB7, from the external pull-ups seen there; not verified). A restore of the backup then brings back the stock firmware with HomeKit intact. Reading the coprocessor's certificate is possible later if HomeKit is ever wanted, as a separate task. **Since 2026-12-21** (fork owner) a `HOMEKIT=1` image may read the chip and have it sign, and nothing more; the default image still never drives the bus (`homekit.md`, "MFi coprocessor").
 
 ## Clock tree (#7) [I]
 

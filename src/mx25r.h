@@ -63,16 +63,23 @@ const struct mx25r_stats *mx25r_stats(void);
  * one the store (src/store.c) runs in, is the records area. The update's
  * flash work (src/fwupd.h, run by the radio task) selects the slots or the
  * boot state for one operation and then the records again; the config
- * ETag write (#59, src/etag.c) selects the ETag area for one write, and
+ * ETag write (#59, src/server/etag.c) selects the ETag area for one write, and
  * the device list's write or erase (#61, src/devlist.c) the device list
- * area for one of them, and then the records again. The identity sectors
- * and everything above the device list record are in no area. */
+ * area for one of them, and then the records again. The factory
+ * reset selects the protocol area to clear it. The identity and server
+ * records are in no area. */
 enum mx25r_area {
-    MX25R_AREA_RECORDS, /* FLASH_RECORDS_BEGIN..END: network record, counter log */
-    MX25R_AREA_BOOT,    /* FLASH_BOOT_BEGIN..END: the boot state record */
-    MX25R_AREA_SLOTS,   /* FLASH_SLOTS_BEGIN..END: candidate and previous image */
-    MX25R_AREA_ETAG,    /* FLASH_ETAG_BEGIN..END: the config ETag record (#59) */
-    MX25R_AREA_DEVLIST, /* FLASH_DEVLIST_BEGIN..END: the device list record (#61) */
+    MX25R_AREA_RECORDS,   /* FLASH_RECORDS_BEGIN..END: network record, counter log */
+    MX25R_AREA_BOOT,      /* FLASH_BOOT_BEGIN..END: the boot state record */
+    MX25R_AREA_SLOTS,     /* FLASH_SLOTS_BEGIN..END: candidate and previous image */
+    MX25R_AREA_ETAG,      /* FLASH_ETAG_BEGIN..END: the config ETag record (#59) */
+    MX25R_AREA_DEVLIST,   /* FLASH_DEVLIST_BEGIN..END: the device list record (#61) */
+    MX25R_AREA_LOCAL,     /* FLASH_LOCAL_BEGIN..END: the bridge framework's record
+                               (BRIDGE_MODEL=1 only) */
+    MX25R_AREA_SCHEDULES, /* FLASH_SCHEDULES_BEGIN..END: the zones' schedules (SERVER_MODE=none
+                             only) */
+    MX25R_AREA_PROTOCOL,  /* FLASH_PROTOCOL_BEGIN..END: what a local protocol keeps.
+                             Every image, for the factory reset */
 };
 /* Select the area later erases and programs must lie in; returns the one
  * selected before. Radio task only. */

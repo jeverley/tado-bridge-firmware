@@ -37,7 +37,8 @@ _Static_assert(FLASH_CS_PIN_NO != 6u && FLASH_CS_PIN_NO != 7u && POWER_LED_PIN_N
                    && POWER_LED_PIN_NO != 7u,
                "never touch PB6/PB7 (HomeKit I2C)");
 
-/* GPIOB pins this firmware configures; PB6/PB7 (HomeKit I2C) never. */
+/* GPIOB pins this file configures; PB6/PB7 (HomeKit I2C) never: only
+ * src/homekit/hk_mfi_i2c.c drives them, in HOMEKIT=1 images. */
 #define GPIOB_USED                                                                          \
     (BOARD_FLASH_CS_PIN | BOARD_ENC_CS_PIN | BOARD_SPI2_SCK_PIN | BOARD_SPI2_MISO_PIN       \
      | BOARD_SPI2_MOSI_PIN | BOARD_ENC_INT_PIN | BOARD_LED_ROUTER_PIN | BOARD_LED_POWER_PIN \

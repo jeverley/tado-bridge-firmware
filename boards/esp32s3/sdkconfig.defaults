@@ -1,0 +1,16 @@
+CONFIG_IDF_TARGET="esp32s3"
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM=y
+# 1 ms a tick, as on the IB01.
+CONFIG_FREERTOS_HZ=1000
+# A task that hangs restarts the board.
+CONFIG_ESP_TASK_WDT_PANIC=y
+CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+CONFIG_COMPILER_STACK_CHECK_MODE_NORM=y
+# The framework runs in the main task.
+CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
+# The network stays on the first core: the second is the radio's.
+CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
+CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0=y
+# The router may name a time server.
+CONFIG_LWIP_DHCP_GET_NTP_SRV=y

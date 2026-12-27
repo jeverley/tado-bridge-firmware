@@ -1,14 +1,14 @@
 /* The store's flash port (#37): src/store.h on the MX25R1635F driver. The
  * address-range guard sits in src/mx25r.c, below this file. Also the
  * update's choice of the driver's writable area (#24, src/fwupd.h), the
- * config ETag write's (#59, src/etag.h) and the device list's (#61,
+ * config ETag write's (#59, src/server/etag.h) and the device list's (#61,
  * src/devlist.h). */
 #include "store.h"
 
 #include "devlist.h"
-#include "etag.h"
 #include "fwupd.h"
 #include "mx25r.h"
+#include "server/etag.h"
 
 _Static_assert(STORE_XFER_MAX == MX25R_XFER_MAX, "store chunks are driver transactions");
 _Static_assert((int)FWUPD_AREA_DEFAULT == (int)MX25R_AREA_RECORDS

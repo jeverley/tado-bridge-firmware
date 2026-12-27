@@ -12,6 +12,7 @@
 #include "store.h"
 
 #include "flash_layout.h"
+#include "flash_sum.h"
 
 #include "test.h"
 
@@ -36,6 +37,8 @@ static struct {
      * radio between its status polls) may call devlist_heard(): the next
      * program first hears this address. */
     const uint8_t *heard_in_write;
+    bool           paired_in_write;  /* ... as a pairing */
+    const uint8_t *removed_in_write; /* ... devlist_remove() of this iid */
 } fm;
 
 static uint32_t rnd(void) {
@@ -66,10 +69,22 @@ static bool cut_now(void) {
     return false;
 }
 
+/* The reads of the slot at rd.at that fail: rd.fail of them after rd.from. */
+static struct {
+    uint32_t at;
+    unsigned from, fail, n;
+} rd;
+
 bool store_port_read(uint32_t addr, uint8_t *dst, size_t n) {
     CHECK(addr < FLASH_SIZE && n <= FLASH_SIZE - addr);
     if (fm.dead) {
         return false;
+    }
+    if (addr >= rd.at && addr - rd.at < FLASH_SECTOR) {
+        unsigned k = rd.n++;
+        if (k >= rd.from && k - rd.from < rd.fail) {
+            return false;
+        }
     }
     memcpy(dst, mem + addr, n);
     return true;
@@ -86,7 +101,13 @@ bool store_port_program(uint32_t addr, const uint8_t *src, size_t n) {
     if (fm.heard_in_write) {
         const uint8_t *a  = fm.heard_in_write;
         fm.heard_in_write = NULL;
-        devlist_heard(a, false);
+        devlist_heard(a, fm.paired_in_write);
+        fm.paired_in_write = false;
+    }
+    if (fm.removed_in_write) {
+        const uint8_t *a    = fm.removed_in_write;
+        fm.removed_in_write = NULL;
+        CHECK(devlist_remove(a));
     }
     for (size_t i = 0; i < n; i++) {
         CHECK_EQ(mem[addr + i], 0xFF); /* never programmed twice without an erase */
@@ -179,14 +200,8 @@ static void flash_fresh(void) {
     fm.area = false;
 }
 
-static uint32_t outside_sum(void) {
-    uint32_t h = 2166136261u;
-    for (uint32_t a = 0; a < FLASH_SIZE; a++) {
-        if (a < FLASH_DEVLIST_BEGIN || a >= FLASH_DEVLIST_END) {
-            h = (h ^ mem[a]) * 16777619u;
-        }
-    }
-    return h;
+static uint64_t outside_sum(void) {
+    return flash_sum_without(mem, FLASH_DEVLIST_BEGIN, FLASH_DEVLIST_END);
 }
 
 /* --- Helpers ------------------------------------------------------------------ */
@@ -215,7 +230,7 @@ static bool same(const struct store_devlist *a, const struct store_devlist *b) {
     return memcmp(a, b, sizeof *a) == 0;
 }
 
-static const struct store_devlist NONE = {{0}, 0, {0}, {{0}}};
+static const struct store_devlist NONE = {{0}, 0, {0}, {{0}}, {0}, {{0}}};
 
 /* store_devlist_save() as src/devlist.c runs it: in its area. */
 static bool save(const struct store_devlist *l, bool *wrote, uint32_t *seq) {
@@ -240,7 +255,7 @@ static uint32_t le32(const uint8_t *p) {
     return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
 }
 
-#define TOTAL (STORE_REC_HDR + STORE_DEVLIST_LEN + 4u) /* 540 */
+#define TOTAL (STORE_REC_HDR + STORE_DEVLIST_LEN + 4u) /* 1116 */
 
 /* --- store.c ------------------------------------------------------------------ */
 /* The bytes of a record, as docs/design.md describes them. */
@@ -248,7 +263,8 @@ static void test_format(void) {
     fm.rnd = 1;
     flash_fresh();
     reboot();
-    uint32_t             sum = outside_sum(), seq = 0;
+    uint64_t             sum = outside_sum();
+    uint32_t             seq = 0;
     bool                 wrote;
     struct store_devlist l = mk(1, 3, 9);
     CHECK(save(&l, &wrote, &seq));
@@ -257,17 +273,17 @@ static void test_format(void) {
     const uint8_t *r = mem + FLASH_DEVLIST_A;
     CHECK_EQ(le32(r), 0x314C5644u);
     CHECK_MEM(r, "DVL1", 4);
-    CHECK_EQ(r[4] | r[5] << 8, 1);   /* version */
-    CHECK_EQ(r[6] | r[7] << 8, 524); /* payload length */
-    CHECK_EQ(le32(r + 8), 1);        /* seq */
+    CHECK_EQ(r[4] | r[5] << 8, 3);    /* version */
+    CHECK_EQ(r[6] | r[7] << 8, 1100); /* payload length */
+    CHECK_EQ(le32(r + 8), 1);         /* seq */
     CHECK_MEM(r + 12, l.net_id, 8);
     CHECK_EQ(r[20], 3); /* devices */
     CHECK(r[21] == 0 && r[22] == 0 && r[23] == 0);
     CHECK_MEM(r + 24, l.iid, 3u * 8u);
-    for (unsigned i = 24u + 3u * 8u; i < 12u + 524u; i++) {
-        CHECK_EQ(r[i], 0); /* zero after the devices */
+    for (unsigned i = 24u + 3u * 8u; i < 12u + 1100u; i++) {
+        CHECK_EQ(r[i], 0); /* zero after the devices, no device removed, no serial */
     }
-    CHECK_EQ(le32(r + 536), store_crc32(r, 536));
+    CHECK_EQ(le32(r + 1112), store_crc32(r, 1112));
     for (unsigned i = TOTAL; i < FLASH_SECTOR; i++) {
         CHECK_EQ(r[i], 0xFF);
     }
@@ -306,6 +322,24 @@ static void test_valid(void) {
     CHECK(!store_devlist_valid(&l));
     l           = mk(2, 5, 1);
     l.iid[2][2] = 0xC4; /* not a tado device's */
+    CHECK(!store_devlist_valid(&l));
+    /* Removal ranks: 1..R once each; the generation bit is free; nothing
+     * after the count. */
+    l          = mk(2, 5, 1);
+    l.flags[0] = STORE_DEVLIST_GEN;
+    l.flags[2] = 2;
+    l.flags[4] = (uint8_t)(1u | STORE_DEVLIST_GEN);
+    CHECK(store_devlist_valid(&l));
+    l.flags[1] = 2; /* twice */
+    CHECK(!store_devlist_valid(&l));
+    l.flags[1] = 4; /* a gap: 1, 2, 4 */
+    CHECK(!store_devlist_valid(&l));
+    l.flags[1] = 3;
+    CHECK(store_devlist_valid(&l));
+    l.flags[5] = STORE_DEVLIST_GEN; /* after the count */
+    CHECK(!store_devlist_valid(&l));
+    l          = mk(2, 5, 1);
+    l.flags[3] = 6; /* above the count */
     CHECK(!store_devlist_valid(&l));
     static const uint8_t tado[8] = {0x02, 0x1B, 0xC5, 0, 0, 0, 0, 0};
     static const uint8_t ul[8]   = {0x00, 0x1B, 0xC5, 0, 1, 2, 3, 4}; /* U/L bit not flipped */
@@ -351,7 +385,8 @@ static void test_save_wear(void) {
     fm.rnd = 2;
     flash_fresh();
     reboot();
-    uint32_t             seq = 0, sum = outside_sum();
+    uint32_t             seq = 0;
+    uint64_t             sum = outside_sum();
     bool                 wrote = true, found;
     unsigned             ops = fm.programs + fm.erases, e0 = fm.erases;
     struct store_devlist e1 = mk(1, 0, 0), a = mk(1, 2, 3), b = mk(1, 3, 3), got;
@@ -436,11 +471,11 @@ static void test_load_rules(void) {
     CHECK(found && same(&got, &a));
 
     /* Highest seq wins, slot A on equal seq. */
-    plant(FLASH_DEVLIST_A, 1, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
-    plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
+    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
     got = boot_load(&found, &seq);
     CHECK(found && seq == 10 && same(&got, &b));
-    plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN, 9);
+    plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 9);
     got = boot_load(&found, &seq);
     CHECK(found && seq == 9 && same(&got, &a));
     /* A save next to two equal seqs goes to slot B, above both. */
@@ -452,17 +487,76 @@ static void test_load_rules(void) {
 
     /* Another version or length under the same magic is not this record:
      * the other slot's is used. */
-    plant(FLASH_DEVLIST_A, 1, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
-    plant(FLASH_DEVLIST_B, 2, (const uint8_t *)&b, STORE_DEVLIST_LEN, 20);
+    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(FLASH_DEVLIST_B, 4, (const uint8_t *)&b, STORE_DEVLIST_LEN, 20);
     got = boot_load(&found, &seq);
     CHECK(found && seq == 9 && same(&got, &a));
-    plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN - 8u, 20);
+    plant(FLASH_DEVLIST_B, 2, (const uint8_t *)&b, STORE_DEVLIST_LEN - 8u, 20);
+    got = boot_load(&found, &seq);
+    CHECK(found && seq == 9 && same(&got, &a));
+    plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN, 20); /* v3's length */
+    got = boot_load(&found, &seq);
+    CHECK(found && seq == 9 && same(&got, &a));
+    plant(FLASH_DEVLIST_B, 2, (const uint8_t *)&b, STORE_DEVLIST_LEN, 20); /* v3's length */
     got = boot_load(&found, &seq);
     CHECK(found && seq == 9 && same(&got, &a));
 
+    /* A record of version 1 (no flags; 524 bytes) loads, with no device
+     * removed; it stays until the list changes (no write for the update
+     * alone). */
+    struct store_devlist v1 = mk(1, 8, 3);
+    plant(FLASH_DEVLIST_A, 1, (const uint8_t *)&v1, STORE_DEVLIST_V1_LEN, 30);
+    memset(mem + FLASH_DEVLIST_B, 0xFF, FLASH_SECTOR);
+    got = boot_load(&found, &seq);
+    CHECK(found && seq == 30 && same(&got, &v1));
+    CHECK(save(&v1, &wrote, &seq) && !wrote);
+    /* ... and is not the same list as one with a device removed. */
+    plant(FLASH_DEVLIST_A, 1, (const uint8_t *)&v1, STORE_DEVLIST_V1_LEN, 30);
+    memset(mem + FLASH_DEVLIST_B, 0xFF, FLASH_SECTOR);
+    p          = v1;
+    p.flags[2] = 1;
+    CHECK(save(&p, &wrote, &seq) && wrote && seq == 31);
+    CHECK_EQ(mem[FLASH_DEVLIST_B + 4], 3);
+    got = boot_load(&found, &seq);
+    CHECK(found && same(&got, &p));
+    /* A record of version 2 (no serials; 588 bytes) loads, with every
+     * serial 0, removals kept; it stays until the list changes ... */
+    struct store_devlist v2 = mk(1, 6, 4);
+    v2.flags[1]             = 1;
+    v2.flags[3]             = STORE_DEVLIST_GEN;
+    plant(FLASH_DEVLIST_A, 2, (const uint8_t *)&v2, STORE_DEVLIST_V2_LEN, 40);
+    memset(mem + FLASH_DEVLIST_B, 0xFF, FLASH_SECTOR);
+    got = boot_load(&found, &seq);
+    CHECK(found && seq == 40 && same(&got, &v2));
+    CHECK(save(&v2, &wrote, &seq) && !wrote);
+    /* ... and is not the same list as one with a serial: written as
+     * version 3, which loads with it. */
+    p              = v2;
+    p.serial[4][0] = 0x51;
+    p.serial[4][7] = 0x0F;
+    CHECK(save(&p, &wrote, &seq) && wrote && seq == 41);
+    CHECK_EQ(mem[FLASH_DEVLIST_B + 4], 3);
+    CHECK_MEM(mem + FLASH_DEVLIST_B + 12u + STORE_DEVLIST_V2_LEN + 4u * 8u, p.serial[4], 8);
+    got = boot_load(&found, &seq);
+    CHECK(found && seq == 41 && same(&got, &p));
+    CHECK(save(&p, &wrote, &seq) && !wrote);
+    /* Version 2 with version 1's length: not this record. */
+    plant(FLASH_DEVLIST_A, 2, (const uint8_t *)&v2, STORE_DEVLIST_V1_LEN, 50);
+    memset(mem + FLASH_DEVLIST_B, 0xFF, FLASH_SECTOR);
+    got = boot_load(&found, &seq);
+    CHECK(!found);
+
+    /* Version 1 with version 2's length, or 2 with 1's: not this record. */
+    plant(FLASH_DEVLIST_A, 1, (const uint8_t *)&v1, STORE_DEVLIST_LEN, 30);
+    plant(FLASH_DEVLIST_B, 2, (const uint8_t *)&v1, STORE_DEVLIST_V1_LEN, 31);
+    got = boot_load(&found, &seq);
+    CHECK(!found);
+    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    memset(mem + FLASH_DEVLIST_B, 0xFF, FLASH_SECTOR);
+
     /* A newest record with a good CRC but a payload refused: no list; the
      * older is not used in its place. */
-    for (unsigned k = 0; k < 6; k++) {
+    for (unsigned k = 0; k < 9; k++) {
         p = b;
         if (k == 0) {
             p.n = STORE_DEVLIST_MAX + 1u;
@@ -474,18 +568,24 @@ static void test_load_rules(void) {
             memcpy(p.iid[5], p.iid[0], 8); /* twice */
         } else if (k == 4) {
             p.iid[1][1] = 0x1A; /* not tado's */
+        } else if (k == 5) {
+            p.flags[0] = p.flags[1] = 1; /* rank 1 twice */
+        } else if (k == 6) {
+            p.flags[p.n] = STORE_DEVLIST_GEN; /* a flag after the devices */
+        } else if (k == 7) {
+            p.serial[p.n][3] = 1; /* a serial after the devices */
         } else {
             p.n--; /* the last device after the count */
         }
-        plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&p, STORE_DEVLIST_LEN, 20);
+        plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&p, STORE_DEVLIST_LEN, 20);
         got = boot_load(&found, &seq);
         CHECK(!found);
     }
 
     /* One flipped bit anywhere in the newest record: the older one. */
-    plant(FLASH_DEVLIST_A, 1, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(FLASH_DEVLIST_A, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
     for (unsigned bit = 0; bit < TOTAL * 8u; bit++) {
-        plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
+        plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
         mem[FLASH_DEVLIST_B + bit / 8u] ^= (uint8_t)(1u << (bit % 8u));
         got = boot_load(&found, &seq);
         CHECK(found && seq == 9 && same(&got, &a));
@@ -493,18 +593,79 @@ static void test_load_rules(void) {
     /* ... and in a single record: none. */
     memset(mem + FLASH_DEVLIST_A, 0xFF, FLASH_SECTOR);
     for (unsigned byte = 0; byte < TOTAL; byte++) {
-        plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
+        plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
         mem[FLASH_DEVLIST_B + byte] ^= 0x10u;
         got = boot_load(&found, &seq);
         CHECK(!found);
     }
     /* A flipped bit in the newest makes a save of the same list write it
      * again (a boot would not load it). */
-    plant(FLASH_DEVLIST_B, 1, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
+    plant(FLASH_DEVLIST_B, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
     mem[FLASH_DEVLIST_B + 100] ^= 0x01u;
     CHECK(save(&b, &wrote, &seq) && wrote);
     got = boot_load(&found, &seq);
     CHECK(found && same(&got, &b));
+}
+
+/* Reads that fail at a boot. */
+static void reads_fail(uint32_t old, uint32_t newest) {
+    fm.rnd = 4;
+    flash_fresh();
+    reboot();
+    struct store_devlist a = mk(1, 5, 7), b = mk(1, 6, 7), got;
+    uint32_t             seq;
+    bool                 found, wrote;
+    plant(old, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    plant(newest, 3, (const uint8_t *)&b, STORE_DEVLIST_LEN, 10);
+    memset(&rd, 0, sizeof rd);
+    rd.at = newest;
+    got   = boot_load(&found, &seq);
+    CHECK(found && seq == 10 && rd.n > 4u && rd.n % 2u == 0);
+    const unsigned reads = rd.n; /* the newest is read twice */
+
+    /* Any one of the older one's: the newest all the same. */
+    rd.at = old;
+    for (unsigned k = 0; k < reads; k++) {
+        rd.from = k;
+        rd.fail = 1;
+        rd.n    = 0;
+        got     = boot_load(&found, &seq);
+        CHECK(found && seq == 10 && same(&got, &b));
+    }
+    rd.at = newest;
+
+    /* Any one of them: the newest all the same, and also when it is alone. */
+    for (unsigned alone = 0; alone < 2u; alone++) {
+        for (unsigned k = 0; k < reads; k++) {
+            rd.from = k;
+            rd.fail = 1;
+            rd.n    = 0;
+            got     = boot_load(&found, &seq);
+            CHECK(found && seq == 10 && same(&got, &b));
+        }
+        memset(mem + old, 0xFF, FLASH_SECTOR);
+    }
+    /* All from any one on: the older one, or none if there is no other. The
+     * next save goes above the newest once that can be read again. */
+    plant(old, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    rd.fail = 1000000u;
+    for (unsigned k = 0; k < reads; k++) {
+        rd.from = k;
+        rd.n    = 0;
+        got     = boot_load(&found, &seq);
+        CHECK(found && seq == 9 && same(&got, &a));
+    }
+    memset(mem + old, 0xFF, FLASH_SECTOR);
+    rd.from = rd.n = 0;
+    got            = boot_load(&found, &seq);
+    CHECK(!found);
+    memset(&rd, 0, sizeof rd);
+    plant(old, 3, (const uint8_t *)&a, STORE_DEVLIST_LEN, 9);
+    CHECK(save(&a, &wrote, &seq) && wrote && seq == 11);
+}
+static void test_reads_fail(void) {
+    reads_fail(FLASH_DEVLIST_A, FLASH_DEVLIST_B);
+    reads_fail(FLASH_DEVLIST_B, FLASH_DEVLIST_A);
 }
 
 /* Steps (programs + erases) of one uncut save. */
@@ -527,7 +688,8 @@ static void test_cuts(void) {
                 fm.rnd = seed * 7919u + k * 31u + history + 1u;
                 flash_fresh();
                 reboot();
-                uint32_t             sum = outside_sum(), seq = 0, old_seq = 0;
+                uint64_t             sum = outside_sum();
+                uint32_t             seq = 0, old_seq = 0;
                 struct store_devlist old = NONE;
                 struct store_devlist neu = mk(1, (seed & 1u) ? STORE_DEVLIST_MAX : 1u, 40);
                 bool                 wrote;
@@ -569,10 +731,10 @@ static void test_cuts(void) {
     reboot();
     struct store_devlist l = mk(1, STORE_DEVLIST_MAX, 1);
     unsigned             n = steps_of_save(&l);
-    /* One erase and ten programs: the 536 bytes after the magic in chunks
-     * of at most 64 that never cross a page (four in the first page, four
-     * in the second, one in the third), then the magic. */
-    CHECK_EQ(n, 11);
+    /* One erase and nineteen programs: the 1112 bytes after the magic in
+     * chunks of at most 64 that never cross a page (four in each of the
+     * first four pages, two in the fifth), then the magic. */
+    CHECK_EQ(n, 20);
     CHECK_EQ(cases, 3u * 8u * n);
 }
 
@@ -611,7 +773,8 @@ static void test_erase(void) {
     fm.rnd = 9;
     flash_fresh();
     reboot();
-    uint32_t             sum = outside_sum(), seq = 0;
+    uint64_t             sum = outside_sum();
+    uint32_t             seq = 0;
     bool                 wrote, found;
     struct store_devlist a = mk(1, 3, 1), b = mk(1, 4, 1), got;
     CHECK(save(&a, &wrote, &seq) && save(&b, &wrote, &seq));
@@ -734,7 +897,8 @@ static void test_module(void) {
     fm.rnd = 11;
     flash_fresh();
     reboot();
-    uint32_t                 sum = outside_sum(), seq = 0, t = 5000u;
+    uint64_t                 sum = outside_sum();
+    uint32_t                 seq = 0, t = 5000u;
     unsigned                 n = 0;
     bool                     found;
     struct devlist_boot_info info;
@@ -749,9 +913,11 @@ static void test_module(void) {
     /* No record: an empty list for the network; nothing due. */
     boot(true, t, &info);
     CHECK(info.flash && !info.found && info.n == 0);
+    CHECK(!devlist_is_bound());
     CHECK_EQ(devlist_bind(ida), DEVLIST_BIND_NONE);
     CHECK_EQ(devlist_bind(ida), DEVLIST_BIND_SAME);
     devlist_publish();
+    CHECK(devlist_is_bound());
     memset(&want, 0, sizeof want);
     check_net_view(&want);
     CHECK(!devlist_due(t + DEVLIST_GAP_MS, false));
@@ -766,7 +932,7 @@ static void test_module(void) {
     unsigned ops = fm.programs + fm.erases;
     CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
     CHECK(n == 1 && seq == 1);
-    CHECK_EQ(fm.programs + fm.erases - ops, 11);
+    CHECK_EQ(fm.programs + fm.erases - ops, 20);
     CHECK(!fm.area);
     CHECK(!devlist_due(t + DEVLIST_GAP_MS, false));
     got = boot_load(&found, &seq);
@@ -1050,7 +1216,7 @@ static void test_module_writes(void) {
     CHECK_EQ(devlist_count(), 6);
 
     /* The factory reset: both slots blank, nothing added or due after. */
-    uint32_t sum = outside_sum();
+    uint64_t sum = outside_sum();
     CHECK(devlist_erase());
     CHECK(!fm.area);
     for (unsigned i = 0; i < 2u * FLASH_SECTOR; i++) {
@@ -1155,6 +1321,417 @@ static void test_module_take(void) {
     CHECK_EQ(n, 2);
 }
 
+static void slot_of(unsigned i, struct devlist_slot *s) {
+    memset(s, 0xAA, sizeof *s);
+    CHECK(devlist_slot(i, s));
+}
+
+/* The radio task's view of the device at a: in slot want, or -1 for none. */
+static void radio_sees(const uint8_t a[16], int want) {
+    CHECK_EQ(devlist_has(a), want >= 0);
+    CHECK_EQ(devlist_slot_of(a), want);
+    if (want >= 0) {
+        struct devlist_slot s;
+        uint8_t             iid[8];
+        slot_of((unsigned)want, &s);
+        devlist_iid((unsigned)want, iid);
+        CHECK_MEM(iid, a + 8, 8);
+        CHECK_EQ(devlist_gen((unsigned)want), s.gen);
+    }
+}
+
+/* Removal (the owner, or the tado app, fork owner 2026-12-21): a removed device keeps
+ * its slot and gets it back by pairing again; its slot goes to another
+ * device only when the list is full, the one removed longest ago first,
+ * under the slot's other generation. */
+static void test_module_remove(void) {
+    fm.rnd = 15;
+    flash_fresh();
+    struct devlist_boot_info info;
+    struct devlist_state     st;
+    struct devlist_slot      sl;
+    uint8_t                  id[8], a[16], b[16];
+    uint32_t                 t = 100u, seq;
+    unsigned                 n;
+    bool                     found;
+    devlist_net_id(0xABCD, 16, KEY_A, id);
+    boot(true, t, &info);
+    ip(a, 8, 0);
+    CHECK(!devlist_remove(a + 8)); /* not bound */
+    CHECK_EQ(devlist_bind(id), DEVLIST_BIND_NONE);
+    devlist_publish();
+    for (unsigned i = 0; i < 4; i++) {
+        ip(a, 8, i);
+        devlist_heard(a, true);
+    }
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    slot_of(1, &sl);
+    CHECK(!sl.removed && !sl.gen);
+    ip(a, 8, 1);
+    CHECK_MEM(sl.iid, a + 8, 8);
+
+    /* Removed: kept in its slot, written at once. */
+    CHECK(devlist_remove(a + 8));
+    CHECK(!devlist_remove(a + 8)); /* already */
+    ip(b, 8, 50);
+    CHECK(!devlist_remove(b + 8)); /* not listed */
+    slot_of(1, &sl);
+    CHECK(sl.removed && !sl.gen);
+    CHECK_MEM(sl.iid, a + 8, 8);
+    CHECK_EQ(devlist_count(), 4);
+    CHECK(devlist_due(t + 1u, false));
+    CHECK_EQ(devlist_run(t + 1u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    struct store_devlist got = boot_load(&found, &seq);
+    CHECK(found && got.n == 4 && got.flags[1] == 1u && got.flags[0] == 0u);
+    /* Its uplinks do not bring it back, nor write anything. */
+    devlist_heard(a, false);
+    slot_of(1, &sl);
+    CHECK(sl.removed);
+    CHECK(!devlist_due(t + 2u + DEVLIST_GAP_MS, false));
+    /* A boot keeps it removed. */
+    boot(true, t, &info);
+    CHECK_EQ(devlist_bind(id), DEVLIST_BIND_LOADED);
+    devlist_publish();
+    slot_of(1, &sl);
+    CHECK(sl.removed);
+    /* Pairing again: the same slot, the same generation, written at once. */
+    devlist_heard(a, true);
+    slot_of(1, &sl);
+    CHECK(!sl.removed && !sl.gen);
+    CHECK_EQ(devlist_count(), 4);
+    CHECK(devlist_due(t + 1u, true));
+    CHECK_EQ(devlist_run(t + 1u, true, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.n == 4 && got.flags[1] == 0u);
+
+    /* While the list is not full a new device takes a new slot, even with
+     * one removed. */
+    ip(a, 8, 2);
+    CHECK(devlist_remove(a + 8)); /* rank 1 */
+    ip(a, 8, 0);
+    CHECK(devlist_remove(a + 8)); /* rank 2 */
+    ip(b, 8, 4);
+    devlist_heard(b, true);
+    CHECK_EQ(devlist_count(), 5);
+    t += 10u;
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    for (unsigned i = 5; i < STORE_DEVLIST_MAX; i++) {
+        ip(b, 8, i);
+        devlist_heard(b, false);
+    }
+    CHECK_EQ(devlist_count(), 64);
+    t += DEVLIST_GAP_MS;
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+
+    /* Full, two removed: room for a joiner; it takes the slot removed
+     * longest ago (2), under generation 1; the other's rank closes up. */
+    ip(b, 8, 100);
+    CHECK(devlist_room(b));
+    /* A device that is only heard takes none of them. */
+    devlist_heard(b, false);
+    slot_of(2, &sl);
+    CHECK(sl.removed && !sl.gen);
+    radio_sees(b, -1);
+    ip(a, 8, 2);
+    radio_sees(a, 2); /* removed, and in the list all the same */
+    devlist_state(&st);
+    CHECK_EQ(st.refused, 1);
+    CHECK(devlist_take(b));
+    CHECK_EQ(devlist_count(), 64);
+    slot_of(2, &sl);
+    CHECK(!sl.removed && sl.gen);
+    CHECK_MEM(sl.iid, b + 8, 8);
+    radio_sees(b, 2);
+    radio_sees(a, -1);
+    /* Only its link-local address is the device's. */
+    memcpy(a, b, 16);
+    a[1] = 0x81;
+    radio_sees(a, -1);
+    slot_of(0, &sl);
+    CHECK(sl.removed && !sl.gen);
+    /* Not paired yet: no write at once; its pairing makes it due. */
+    CHECK(!devlist_due(t + 1u, false));
+    devlist_heard(b, true);
+    CHECK(devlist_due(t + 1u, false));
+    CHECK_EQ(devlist_run(t + 1u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.n == 64 && got.flags[2] == STORE_DEVLIST_GEN && got.flags[0] == 1u);
+    CHECK_MEM(got.iid[2], b + 8, 8);
+    /* The device that held slot 2 is gone from the list: pairing again,
+     * it takes the last removed slot (0), under generation 1. */
+    ip(a, 8, 2);
+    devlist_heard(a, true);
+    slot_of(0, &sl);
+    CHECK(!sl.removed && sl.gen);
+    CHECK_MEM(sl.iid, a + 8, 8);
+    /* Full, none removed: refused as before. */
+    ip(b, 8, 101);
+    CHECK(!devlist_room(b));
+    devlist_heard(b, true);
+    devlist_state(&st);
+    CHECK(st.n == 64 && st.refused == 2);
+    /* A slot reused twice is back at generation 0. */
+    ip(a, 8, 10);
+    CHECK(devlist_remove(a + 8));
+    ip(a, 8, 2);
+    CHECK(devlist_remove(a + 8));
+    ip(b, 8, 102);
+    devlist_heard(b, true); /* slot 10 */
+    ip(b, 8, 103);
+    devlist_heard(b, true); /* slot 0 again */
+    slot_of(0, &sl);
+    CHECK(!sl.removed && !sl.gen);
+    CHECK_MEM(sl.iid, b + 8, 8);
+    slot_of(10, &sl);
+    CHECK(!sl.removed && sl.gen);
+    t += 2u;
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && store_devlist_valid(&got));
+    CHECK(got.flags[0] == 0u && got.flags[10] == STORE_DEVLIST_GEN);
+
+    /* A removal during a write (a frame handled inside flash work): the
+     * record holds the list as it was when the write began, the removal
+     * is written next. */
+    ip(a, 8, 20);
+    ip(b, 8, 21);
+    CHECK(devlist_remove(a + 8));
+    fm.heard_in_write = NULL;
+    t += 2u;
+    CHECK(devlist_due(t, false));
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    CHECK(devlist_remove(b + 8));
+    got = boot_load(&found, &seq);
+    CHECK(found && got.flags[20] == 1u && got.flags[21] == 0u);
+    CHECK(devlist_due(t + 1u, false));
+    CHECK_EQ(devlist_run(t + 1u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.flags[21] == 2u);
+}
+
+/* Entries do not change in place during a write (a frame handled inside
+ * flash work): a removal, and a removed device pairing again, wait for
+ * the write's end; a slot is not reused during it. */
+static void test_module_in_write(void) {
+    fm.rnd = 16;
+    flash_fresh();
+    struct devlist_boot_info info;
+    struct devlist_state     st;
+    struct devlist_slot      sl;
+    uint8_t                  id[8], a[16], b[16], c[16];
+    uint32_t                 t = 100u, seq;
+    unsigned                 n;
+    bool                     found;
+    devlist_net_id(0xABCD, 16, KEY_B, id);
+    boot(true, t, &info);
+    CHECK_EQ(devlist_bind(id), DEVLIST_BIND_NONE);
+    devlist_publish();
+    for (unsigned i = 0; i < STORE_DEVLIST_MAX; i++) {
+        ip(a, 9, i);
+        devlist_heard(a, false);
+    }
+    t += DEVLIST_GAP_MS;
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+
+    /* A removal's write; a joiner heard inside it is refused, the slot
+     * stays removed; its next beacon after the write gets the slot. */
+    ip(a, 9, 7);
+    CHECK(devlist_remove(a + 8));
+    ip(b, 9, 200);
+    fm.heard_in_write  = b;
+    fm.paired_in_write = true;
+    CHECK_EQ(devlist_run(t + 1u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    CHECK(fm.heard_in_write == NULL);
+    devlist_state(&st);
+    CHECK_EQ(st.refused, 1);
+    slot_of(7, &sl);
+    CHECK(sl.removed && !sl.gen);
+    struct store_devlist got = boot_load(&found, &seq);
+    CHECK(found && store_devlist_valid(&got) && got.flags[7] == 1u);
+    CHECK(devlist_room(b));
+    CHECK(devlist_take(b));
+    devlist_heard(b, true);
+    slot_of(7, &sl);
+    CHECK(!sl.removed && sl.gen);
+    CHECK_MEM(sl.iid, b + 8, 8);
+    CHECK(devlist_due(t + 2u, false));
+    CHECK_EQ(devlist_run(t + 2u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.flags[7] == STORE_DEVLIST_GEN);
+    CHECK_MEM(got.iid[7], b + 8, 8);
+
+    /* A removal inside a write: not in that record, applied at its end,
+     * written next, at once. */
+    ip(a, 9, 3);
+    ip(c, 9, 4);
+    CHECK(devlist_remove(a + 8));
+    fm.removed_in_write = c + 8;
+    CHECK_EQ(devlist_run(t + 3u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    CHECK(fm.removed_in_write == NULL);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.flags[3] == 1u && got.flags[4] == 0u);
+    slot_of(4, &sl);
+    CHECK(sl.removed);
+    CHECK(!devlist_remove(c + 8)); /* already */
+    CHECK(devlist_due(t + 4u, false));
+    CHECK_EQ(devlist_run(t + 4u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.flags[3] == 1u && got.flags[4] == 2u);
+
+    /* A removed device pairing again inside a write: back at its end. */
+    ip(b, 9, 5);
+    CHECK(devlist_remove(b + 8)); /* the write's own change */
+    fm.heard_in_write  = a;       /* slot 3, removed */
+    fm.paired_in_write = true;
+    CHECK_EQ(devlist_run(t + 5u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && got.flags[3] == 1u && got.flags[4] == 2u && got.flags[5] == 3u);
+    slot_of(3, &sl);
+    CHECK(!sl.removed && !sl.gen);
+    CHECK(devlist_due(t + 6u, false));
+    CHECK_EQ(devlist_run(t + 6u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && store_devlist_valid(&got));
+    CHECK(got.flags[3] == 0u && got.flags[4] == 1u && got.flags[5] == 2u);
+
+    /* A removal and a pairing again of the same device inside one write:
+     * the last one counts. */
+    ip(b, 9, 6);
+    CHECK(devlist_remove(b + 8));
+    fm.removed_in_write = a + 8; /* slot 3 */
+    fm.heard_in_write   = a;
+    fm.paired_in_write  = true;
+    CHECK_EQ(devlist_run(t + 7u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    slot_of(3, &sl);
+    CHECK(sl.removed); /* heard first in the model, then removed */
+    CHECK(devlist_due(t + 8u, false));
+    CHECK_EQ(devlist_run(t + 8u, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && store_devlist_valid(&got) && got.flags[3] != 0u);
+
+    /* A failed write leaves its slots due. */
+    ip(b, 9, 8);
+    CHECK(devlist_remove(b + 8));
+    fm.prog_fail = FAIL_PARTIAL;
+    t += 9u;
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_FAILED);
+    fm.prog_fail = FAIL_NONE;
+    CHECK(!devlist_due(t + 1u, false));
+    CHECK(devlist_due(t + DEVLIST_GAP_MS, false));
+    CHECK_EQ(devlist_run(t + DEVLIST_GAP_MS, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    got = boot_load(&found, &seq);
+    CHECK(found && store_devlist_valid(&got) && got.flags[8] != 0u);
+}
+
+/* tado's serials (version 3): the net task hands one over, the radio task
+ * keeps it with its entry, writes it within DEVLIST_GAP_MS, and a boot
+ * loads it; one meant for a slot since given to another device is
+ * dropped, and a reused slot starts with none. */
+static void test_module_serials(void) {
+    fm.rnd = 21;
+    flash_fresh();
+    struct devlist_boot_info info;
+    struct devlist_slot      sl;
+    uint8_t                  id[8], a[16], b[16], sn[8] = {0x51, 1, 2, 3, 4, 5, 6, 0x0F};
+    uint8_t                  sn2[8] = {0x52, 9, 9, 9, 9, 9, 9, 0x01};
+    uint32_t                 t      = 100u, seq;
+    unsigned                 n;
+    bool                     found;
+    devlist_net_id(0xABCD, 16, KEY_A, id);
+    boot(true, t, &info);
+    CHECK_EQ(devlist_bind(id), DEVLIST_BIND_NONE);
+    devlist_publish();
+    ip(a, 5, 0);
+    devlist_heard(a, true);
+    CHECK_EQ(devlist_run(t, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    slot_of(0, &sl);
+    CHECK(sl.serial[0] == 0 && sl.serial[7] == 0); /* none yet */
+
+    /* Handed over: kept at the next poll, not before. */
+    CHECK(devlist_serial(0, a + 8, sn));
+    slot_of(0, &sl);
+    CHECK_EQ(sl.serial[0], 0);
+    devlist_poll();
+    slot_of(0, &sl);
+    CHECK_MEM(sl.serial, sn, 8);
+    /* Written as a device first heard by an uplink: not at once. */
+    CHECK(!devlist_due(t + 1u, false));
+    CHECK(devlist_due(t + DEVLIST_GAP_MS, false));
+    CHECK_EQ(devlist_run(t + DEVLIST_GAP_MS, false, &n, &seq), DEVLIST_RUN_WRITTEN);
+    struct store_devlist got = boot_load(&found, &seq);
+    CHECK(found && got.n == 1);
+    CHECK_MEM(got.serial[0], sn, 8);
+    /* The same again changes nothing. */
+    CHECK(devlist_serial(0, a + 8, sn));
+    devlist_poll();
+    CHECK(!devlist_due(t + 3u * DEVLIST_GAP_MS, false));
+
+    /* For the wrong device or a slot not listed: dropped. */
+    ip(b, 5, 1);
+    CHECK(devlist_serial(0, b + 8, sn2));
+    CHECK(devlist_serial(1, b + 8, sn2));
+    CHECK(!devlist_serial(STORE_DEVLIST_MAX, b + 8, sn2));
+    devlist_poll();
+    slot_of(0, &sl);
+    CHECK_MEM(sl.serial, sn, 8);
+    CHECK(!devlist_due(t + 3u * DEVLIST_GAP_MS, false));
+
+    /* A full handover refuses more until the radio task polls. */
+    for (unsigned i = 0; i < DEVLIST_NOTES; i++) {
+        CHECK(devlist_serial(0, a + 8, i + 1u == DEVLIST_NOTES ? sn2 : sn));
+    }
+    CHECK(!devlist_serial(0, a + 8, sn));
+    devlist_poll();
+    slot_of(0, &sl);
+    CHECK_MEM(sl.serial, sn2, 8); /* the last one handed over */
+    CHECK(devlist_serial(0, a + 8, sn));
+    devlist_poll();
+
+    /* A boot loads it, before the device is heard again. */
+    CHECK_EQ(devlist_run(t + 4u * DEVLIST_GAP_MS, false, &n, &seq), DEVLIST_RUN_SAME);
+    boot(true, t, &info);
+    CHECK(info.found && info.n == 1);
+    CHECK_EQ(devlist_bind(id), DEVLIST_BIND_LOADED);
+    devlist_publish();
+    slot_of(0, &sl);
+    CHECK_MEM(sl.serial, sn, 8);
+
+    /* The owner's removal goes the same way, in turn with the serials. */
+    ip(b, 5, 7);
+    CHECK(devlist_serial(0, a + 8, sn2));
+    CHECK(devlist_remove_ask(b + 8)); /* not listed: nothing */
+    CHECK(devlist_remove_ask(a + 8));
+    CHECK(devlist_serial(0, a + 8, sn));
+    CHECK(!devlist_remove_ask(a + 8)); /* full */
+    slot_of(0, &sl);
+    CHECK(!sl.removed);
+    devlist_poll();
+    slot_of(0, &sl);
+    CHECK(sl.removed && devlist_count() == 1);
+    CHECK_MEM(sl.serial, sn, 8);
+    CHECK(devlist_due(t + 1u, false)); /* written at once */
+    devlist_heard(a, true);
+    slot_of(0, &sl);
+    CHECK(!sl.removed);
+
+    /* A slot reused for another device starts with no serial. */
+    for (unsigned i = 1; i < STORE_DEVLIST_MAX; i++) {
+        ip(b, 6, i);
+        devlist_heard(b, false);
+    }
+    CHECK(devlist_remove(a + 8));
+    ip(b, 6, 99);
+    devlist_heard(b, true);
+    slot_of(0, &sl);
+    CHECK_MEM(sl.iid, b + 8, 8);
+    CHECK(sl.serial[0] == 0 && sl.serial[7] == 0);
+    /* ... and the old device's serial, handed over late, is dropped. */
+    CHECK(devlist_serial(0, a + 8, sn));
+    devlist_poll();
+    slot_of(0, &sl);
+    CHECK_EQ(sl.serial[0], 0);
+}
+
 int main(void) {
     test_module_before_boot();
     test_net_id();
@@ -1162,6 +1739,7 @@ int main(void) {
     test_format();
     test_save_wear();
     test_load_rules();
+    test_reads_fail();
     test_cuts();
     test_failing();
     test_erase();
@@ -1170,5 +1748,8 @@ int main(void) {
     test_module_several_paired();
     test_module_take();
     test_module_writes();
+    test_module_remove();
+    test_module_in_write();
+    test_module_serials();
     return TEST_REPORT(TEST_NAME);
 }

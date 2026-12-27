@@ -107,6 +107,8 @@ bool fwupd_op_run(struct fwupd_op *op) {
             break;
         case FWUPD_OP_BOOT_LOAD:
             op->found = fwimg_boot_load(&op->boot);
+            op->blank = !op->found && read_back(FLASH_BOOT_A, NULL, FLASH_SECTOR)
+                        && read_back(FLASH_BOOT_B, NULL, FLASH_SECTOR);
             ok        = true;
             break;
         case FWUPD_OP_BOOT_WRITE:
@@ -128,6 +130,7 @@ static struct {
     struct fwimg_boot boot;
     bool              boot_read; /* the boot state was read since the boot */
     bool              testing;
+    bool              boot_blank; /* there never was a boot state */
     uint32_t          boot_ms, last_tick_ms, healthy_ms, confirm_at, boot_retry_at;
     bool              confirm_wait; /* a CONFIRMED write failed: wait until confirm_at */
     /* The transfer. */
@@ -140,7 +143,11 @@ static struct {
     struct fwupd_slot slot[2];
 } u;
 
-static uint8_t                rbuf[FWUPD_READ_MAX];
+/* FWUPD_READ_MAX bytes from block 0 of a transfer to its end, else NULL.
+ * Held throughout, so that the last block cannot fail for want of it. An
+ * operation is over when op() returns (src/handoff.h), so nothing writes
+ * here after it is given back. */
+static uint8_t               *rbuf;
 static mbedtls_sha256_context sha;
 
 /* The status fields fwupd_info() copies change only between these. */
@@ -185,6 +192,13 @@ static bool program(uint32_t addr, const uint8_t *src, uint32_t n) {
 static bool boot_write(const struct fwimg_boot *b) {
     struct fwupd_op o = {.kind = FWUPD_OP_BOOT_WRITE, .boot = *b};
     return op(&o);
+}
+
+static void rbuf_free(void) {
+    if (rbuf != NULL) {
+        fwupd_port_give_back(rbuf);
+        rbuf = NULL;
+    }
 }
 
 static void set_why(const char *why) {
@@ -263,6 +277,7 @@ static bool save_running(bool *saved) {
 
 void fwupd_abort(void) {
     LOCKED(u.active = false);
+    rbuf_free();
 }
 
 /* The boot state as an operation just read it (o->ok): in TESTING with the
@@ -273,7 +288,7 @@ void fwupd_abort(void) {
 static void boot_learn(const struct fwupd_op *o) {
     struct fwimg_boot b = o->found ? o->boot : (struct fwimg_boot){0};
     bool testing = b.state == FWIMG_BOOT_TESTING && memcmp(b.cand_id, u.run_sha, FWIMG_ID_LEN) == 0;
-    LOCKED(u.boot = b; u.testing = testing; u.boot_read = true);
+    LOCKED(u.boot = b; u.testing = testing; u.boot_blank = o->blank; u.boot_read = true);
 }
 
 /* Read the boot state; false if the operation failed (flash not ready, or
@@ -289,6 +304,7 @@ static bool boot_read(void) {
 
 void fwupd_init(const uint8_t *image, uint32_t size, uint32_t fw_version, uint32_t now_ms) {
     memset(&u, 0, sizeof u);
+    rbuf_free();
     u.img          = image;
     u.img_size     = size;
     u.img_fw       = fw_version;
@@ -316,7 +332,7 @@ void fwupd_init(const uint8_t *image, uint32_t size, uint32_t fw_version, uint32
 static enum fwupd_rc fail(enum fwupd_rc rc, const char *why) {
     set_why(why);
     if (rc == FWUPD_FAILED) {
-        LOCKED(u.active = false);
+        fwupd_abort();
     }
     return rc;
 }
@@ -324,7 +340,7 @@ static enum fwupd_rc fail(enum fwupd_rc rc, const char *why) {
 static enum fwupd_rc
 start(const uint8_t *data, size_t len, bool more, bool session_ok, uint32_t now_ms) {
     struct fwimg_hdr h;
-    LOCKED(u.active = false); /* block 0 ends any transfer under way, whatever follows */
+    fwupd_abort(); /* block 0 ends any transfer under way, whatever follows */
     if (len != FWUPD_BLOCK || !more) {
         return fail(FWUPD_BAD, "block 0 must be 1024 bytes, more to follow");
     }
@@ -358,6 +374,10 @@ start(const uint8_t *data, size_t len, bool more, bool session_ok, uint32_t now_
     }
     if (memcmp(h.sha256, u.run_sha, FWIMG_ID_LEN) == 0) {
         return fail(FWUPD_REFUSED, "this image is the one running");
+    }
+    rbuf = fwupd_port_borrow(FWUPD_READ_MAX);
+    if (rbuf == NULL) {
+        return fail(FWUPD_REFUSED, "not enough free memory now: try again in a minute");
     }
     u.slots_stale = true; /* both slots may be written from here on */
     bool saved    = false;
@@ -418,11 +438,13 @@ static enum fwupd_rc finish(uint32_t now_ms) {
             return fail(FWUPD_FAILED, "boot state PENDING not written");
         }
         LOCKED(u.active = false; u.done = true; u.done_ms = now_ms);
+        rbuf_free();
         set_why("image verified, previous image saved, PENDING written (found on a reload after "
                 "its read-back failed): restarting");
         return FWUPD_DONE;
     }
     LOCKED(u.active = false; u.done = true; u.done_ms = now_ms; u.boot = b);
+    rbuf_free();
     set_why("image verified, previous image saved, PENDING written: restarting");
     return FWUPD_DONE;
 }
@@ -460,7 +482,7 @@ enum fwupd_rc fwupd_block(
     if (num == 1u) {
         uint32_t s = 0;
         if (!fwimg_app_check(data, &s) || s != u.hdr.size) {
-            LOCKED(u.active = false);
+            fwupd_abort();
             return fail(FWUPD_BAD, "not an application for 0x08010000 of the header's size");
         }
     }
@@ -495,7 +517,7 @@ enum fwupd_event fwupd_tick(uint32_t now_ms, bool healthy) {
         return now_ms - u.done_ms >= FWUPD_RESTART_MS ? FWUPD_EV_RESTART : FWUPD_EV_NONE;
     }
     if (u.active && now_ms - u.last_ms >= FWUPD_IDLE_MS) {
-        LOCKED(u.active = false);
+        fwupd_abort();
         set_why("transfer dropped: no block for 120 s");
         return FWUPD_EV_DROPPED;
     }
@@ -574,6 +596,24 @@ bool fwupd_slots_refresh(void) {
 }
 
 /* --- Status ------------------------------------------------------------------- */
+/* No state in which the bootloader may still install the image before this one, as it does after a
+ * failed write of its own too: it starts an image that it did not get to call TESTING. A state that
+ * cannot be read could be one of those; with no update ever, both sectors are blank. */
+static bool settled(void) {
+    switch (u.boot.state) {
+        case FWIMG_BOOT_CONFIRMED:
+        case FWIMG_BOOT_ROLLED_BACK:
+        case FWIMG_BOOT_REJECTED:
+        case FWIMG_BOOT_NO_ROLLBACK:
+        case FWIMG_BOOT_EXTERNAL:
+            return u.boot_read;
+        case FWIMG_BOOT_NONE:
+            return u.boot_read && u.boot_blank;
+        default:
+            return false;
+    }
+}
+
 void fwupd_info(struct fwupd_info *out) {
     fwupd_port_lock();
     memcpy(out->run_id, u.run_sha, FWIMG_ID_LEN);
@@ -583,6 +623,7 @@ void fwupd_info(struct fwupd_info *out) {
     out->boot       = u.boot;
     out->boot_read  = u.boot_read;
     out->testing    = u.testing;
+    out->settled    = settled();
     out->active     = u.active;
     out->done       = u.done;
     out->next       = u.next;

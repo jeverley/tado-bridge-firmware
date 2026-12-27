@@ -1,5 +1,5 @@
 # Build id (#59): the first 7 hex digits of the commit the image is built
-# from, for the fw/state report's TLV 0x0210 (src/report.h), as the stock
+# from, for the fw/state report's TLV 0x0210 (src/server/report.h), as the stock
 # firmware sends the first 7 characters of its git hash. Run at every build
 # (cmake/CMakeLists.txt, target build_id) in script mode:
 #   cmake -DREPO_ROOT=<repo> -DOUT=<header> -P build_id.cmake

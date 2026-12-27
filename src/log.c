@@ -17,6 +17,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 
 static SemaphoreHandle_t lock;
 static volatile int      panicking;
@@ -44,6 +45,18 @@ void log_printf(const char *fmt, ...) {
     if (n > 0) {
         rtt_write(line, n);
     }
+    if (use_lock) {
+        xSemaphoreGive(lock);
+    }
+}
+
+void log_line(const char *line) {
+    bool use_lock = lock && !panicking && xTaskGetSchedulerState() == taskSCHEDULER_RUNNING;
+    if (use_lock) {
+        xSemaphoreTake(lock, portMAX_DELAY);
+    }
+    rtt_write(line, strlen(line));
+    rtt_write("\r\n", 2);
     if (use_lock) {
         xSemaphoreGive(lock);
     }

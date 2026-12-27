@@ -1,11 +1,20 @@
 /* Net task (#12, #13, #15): ENC28J60 bring-up and service, lwIP (IPv4, DHCP,
  * DNS, ICMP echo), link and address on the router LED, the server session
- * (TLS, WebSocket, auth: src/session.c), per-minute counters,
+ * (TLS, WebSocket, auth: src/server/session.c), per-minute counters,
  * watchdog check-in, and the entropy fault code on the power LED.
  * Design: docs/design.md "Tasks" (the net task owns SPI2 and runs lwIP);
  * driver: src/enc28j60.c; lwIP options: src/lwipopts.h (NO_SYS: this task is
  * the only lwIP context). */
 #include "net.h"
+
+#if BRIDGE_MODEL
+#include "bridge_network.h"
+#include "devlist.h"
+#include "local_protocol.h"
+#endif
+#if STATUS_PAGE || SERVER_MODE_NONE
+#include "web/web_tcp.h"
+#endif
 
 #include "board.h"
 #include "enc28j60.h"
@@ -15,13 +24,17 @@
 #include "log.h"
 #include "minute_slots.h"
 #include "rng.h"
-#include "server_cfg.h"
-#include "session.h"
+#include "server/server_cfg.h"
+#include "server/session.h"
+#include "server_mode.h"
 #include "watchdog.h"
 
 #include "lwip/dhcp.h"
 #include "lwip/dns.h"
 #include "lwip/etharp.h"
+#if MATTER
+#include "lwip/ethip6.h"
+#endif
 #include "lwip/init.h"
 #include "lwip/ip4_addr.h"
 #include "lwip/netif.h"
@@ -37,14 +50,15 @@
 #include <stdio.h>
 #include <string.h>
 
-/* The server's host name or address comes from src/server_cfg.h (#93): the
+/* The server's host name or address comes from src/server/server_cfg.h (#93): the
  * server record in flash, or the build value NET_SERVER_HOST without one.
- * An address literal resolves without a query. src/session.c connects to
+ * An address literal resolves without a query. src/server/session.c connects to
  * it. */
 #define NET_HOSTNAME "tado-bridge" /* DHCP option 12 */
 
 #define NOTE_INT   (1u << 0)
 #define NOTE_STORM (1u << 1)
+#define NOTE_LOCAL (1u << 2) /* the local protocol's work queued from another task (net_wake) */
 
 #define POLL_MS         50u  /* service pass at least this often, also without INT */
 #define ROUTER_BLINK_MS 250u /* router LED with link but no address: 2 Hz blink */
@@ -94,7 +108,10 @@ static TickType_t   next_blink;
 /* Server name lookup, once per lease; retried every RETRY_PERIOD_MS. */
 static enum { DNS_IDLE, DNS_PENDING, DNS_DONE } dns_state;
 static ip_addr_t  server_ip;
-static TickType_t dns_t0, dns_retry_at;
+static TickType_t dns_retry_at;
+#if !SERVER_MODE_NONE
+static TickType_t dns_t0;
+#endif
 
 /* Router LED: off without link, blinking with link but
  * no address, on with a DHCP lease (prototype-plan.md P3: "the router LED
@@ -259,8 +276,16 @@ static err_t eth_netif_init(struct netif *nif) {
     nif->name[1]    = 'n';
     nif->hwaddr_len = ETH_HWADDR_LEN;
     memcpy(nif->hwaddr, mac_addr, ETH_HWADDR_LEN);
-    nif->mtu        = ENC_TX_MAX - ENC_ETH_HDR_LEN; /* 1500 */
-    nif->flags      = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+    nif->mtu   = ENC_TX_MAX - ENC_ETH_HDR_LEN; /* 1500 */
+    nif->flags = NETIF_FLAG_BROADCAST | NETIF_FLAG_ETHARP | NETIF_FLAG_ETHERNET;
+#if HOMEKIT
+    nif->flags |= NETIF_FLAG_IGMP; /* mDNS joins 224.0.0.251 (src/homekit/hk_sd.c) */
+#endif
+#if MATTER
+    nif->flags |= NETIF_FLAG_MLD6;
+    netif_set_ip6_autoconfig_enabled(nif, 1); /* an address on each network a router announces */
+    nif->output_ip6 = ethip6_output;
+#endif
     nif->output     = etharp_output;
     nif->linkoutput = eth_output;
     netif_set_hostname(nif, NET_HOSTNAME);
@@ -331,6 +356,7 @@ static bool rx_frames(unsigned *count) {
 }
 
 /* --- Address and server name ----------------------------------------------- */
+#if !SERVER_MODE_NONE
 static void dns_found(const char *name, const ip_addr_t *addr, void *arg) {
     (void)arg;
     uint32_t ms = (uint32_t)(xTaskGetTickCount() - dns_t0);
@@ -365,6 +391,7 @@ static void dns_start(void) {
         dns_retry_at = dns_t0 + pdMS_TO_TICKS(RETRY_PERIOD_MS);
     }
 }
+#endif
 
 static void log_address(void) {
     const struct dhcp *d = netif_dhcp_data(&eth);
@@ -391,16 +418,22 @@ static void address_check(void) {
         leds();
         if (have_addr) {
             log_address();
-            dns_state    = DNS_IDLE;
+#if BRIDGE_MODEL
+            local_protocol_address_changed();
+#endif
+            /* With no server there is no name to look up. */
+            dns_state    = SERVER_MODE_NONE ? DNS_DONE : DNS_IDLE;
             dns_retry_at = xTaskGetTickCount();
         } else {
             LOG("ip: address lost (DHCP state %u)",
                 (unsigned)(netif_dhcp_data(&eth) ? netif_dhcp_data(&eth)->state : 0u));
         }
     }
+#if !SERVER_MODE_NONE
     if (have_addr && dns_state == DNS_IDLE && (int32_t)(xTaskGetTickCount() - dns_retry_at) >= 0) {
         dns_start();
     }
+#endif
 }
 
 /* --- Counters -------------------------------------------------------------- */
@@ -457,15 +490,53 @@ static void minute_step(unsigned step) {
         if (dns_state == DNS_DONE) {
             ipaddr_ntoa_r(&server_ip, srv, sizeof srv);
         }
+#if SERVER_MODE_NONE
+        (void)srv;
+        LOG("ip: 60 s: address %s", ip);
+#else
         LOG("ip: 60 s: address %s, server %s is %s", ip, server_cfg_host(), srv);
+#endif
     } else {
         session_log_minute();
+#if BRIDGE_MODEL
+        bridge_minute_log();
+#endif
     }
 }
 
+#if HOMEKIT
+static TaskHandle_t net_handle;
+
+void net_wake(void) {
+    if (net_handle) {
+        (void)xTaskNotify(net_handle, NOTE_LOCAL, eSetBits);
+    }
+}
+#endif
+
+#if BRIDGE_MODEL
+/* The devices' zone pushes to the bridge, then all that the framework does
+ * by itself (bridge/include/bridge_network.h). */
+static void bridge_pass(void) {
+    uint8_t  b[LINK_PUSH_MAX];
+    size_t   n;
+    uint32_t now = (uint32_t)xTaskGetTickCount() * portTICK_PERIOD_MS;
+    while ((n = link_push_peek(b, sizeof b)) != 0) {
+        bridge_push_receive(b, b + LINK_PUSH_HDR, n - LINK_PUSH_HDR, now);
+        link_push_pop();
+    }
+    if (devlist_ready()) {
+        bridge_poll(now);
+    }
+}
+#endif
+
 void net_task_run(void) {
     TaskHandle_t self = xTaskGetCurrentTaskHandle();
-    next_blink        = xTaskGetTickCount();
+#if HOMEKIT
+    net_handle = self;
+#endif
+    next_blink = xTaskGetTickCount();
     enc28j60_setup(self, NOTE_INT, NOTE_STORM);
     LOG("eth: SPI2 SCK %lu Hz, mode 0", (unsigned long)enc28j60_sck_hz());
 
@@ -479,14 +550,27 @@ void net_task_run(void) {
     board_led(LED_POWER, true); /* back to steady on */
 
     mac_choose(); /* before netif_add() copies it and enc28j60_init() writes it */
+#if BRIDGE_MODEL
+    /* After the identity and before the network: a protocol's work on the
+     * first start then has the heap to itself. */
+    local_protocol_boot();
+    bridge_boot();
+#endif
     lwip_init();
     netif_add(&eth, IP4_ADDR_ANY4, IP4_ADDR_ANY4, IP4_ADDR_ANY4, NULL, eth_netif_init, netif_input);
     netif_set_default(&eth);
     netif_set_up(&eth);
+#if MATTER
+    netif_create_ip6_linklocal_address(&eth, 1);
+#endif
     if (dhcp_start(&eth) != ERR_OK) { /* waits for link up */
         fw_panic("dhcp_start", __FILE__, __LINE__);
     }
+#if SERVER_MODE_NONE
+    LOG("ip: lwIP %s, DHCP as %s, no server", LWIP_VERSION_STRING, NET_HOSTNAME);
+#else
     LOG("ip: lwIP %s, DHCP as %s, server %s", LWIP_VERSION_STRING, NET_HOSTNAME, server_cfg_host());
+#endif
 
     bring_up();
 
@@ -502,6 +586,13 @@ void net_task_run(void) {
          * take hundreds of ms each, and the lower-priority housekeeping task,
          * which kicks the watchdog, must get the CPU in between. */
         TickType_t wait = more ? 0 : (session_busy ? 1 : pdMS_TO_TICKS(POLL_MS));
+#if BRIDGE_MODEL
+        /* The local protocol's next timer, if sooner. */
+        uint32_t bridge_wait = local_protocol_next_ms();
+        if (bridge_wait < wait) {
+            wait = (TickType_t)bridge_wait;
+        }
+#endif
         (void)xTaskNotifyWait(0, UINT32_MAX, &bits, wait);
         watchdog_checkin(WDG_NET);
         leds();
@@ -550,6 +641,18 @@ void net_task_run(void) {
         sys_check_timeouts();
         address_check();
         session_poll(link_up && have_addr && dns_state == DNS_DONE, &server_ip, &session_busy);
+#if BRIDGE_MODEL
+        /* Whoever keeps sending keeps this task awake, and housekeeping below
+         * it from the watchdog. */
+        watchdog_make_room(WDG_NET, 1000);
+        /* After lwIP's input and timers: their events are recorded, and
+         * the local protocol takes them now. */
+        more |= local_protocol_poll(&eth, link_up && have_addr);
+        bridge_pass();
+#endif
+#if STATUS_PAGE || SERVER_MODE_NONE
+        web_poll(xTaskGetTickCount());
+#endif
 
         TickType_t now = xTaskGetTickCount();
         if ((int32_t)(now - next_stats) >= 0) {

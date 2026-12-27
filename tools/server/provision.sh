@@ -12,7 +12,7 @@
 #
 #   --host: the name or address the bridge resolves and connects to; the
 #   server certificate must carry it in its subjectAltName (DNS or IP), as
-#   the firmware checks (src/tls.c). At most 63 characters.
+#   the firmware checks (src/server/tls.c). At most 63 characters.
 #   --port: tanoclo's WebSocket TLS port, default 988
 #   (tanoclo/ws-server/lib/config.js:47).
 #   --ca: the certificate that signed tanoclo's server certificate (or a
@@ -248,7 +248,7 @@ if [[ $MODE == write && $FETCH == 1 ]]; then
     say "  SHA-256:  $(openssl x509 -inform DER -in "$DER" -noout -fingerprint -sha256 | sed 's/^.*=//')"
     say "  valid to: $(openssl x509 -inform DER -in "$DER" -noout -enddate | sed 's/^notAfter=//')"
     say "  key:      $(keyinfo "$DER"), $(stat -c %s "$DER") bytes DER"
-    # The checks the bridge makes in its handshake (src/tls.c, mbedTLS).
+    # The checks the bridge makes in its handshake (src/server/tls.c, mbedTLS).
     [[ "$(keyinfo "$LEAF")" == "EC P-256" ]] \
         || die "the server's key is $(keyinfo "$LEAF"), not EC P-256: the bridge cannot use it" \
             "Make the server certificate as docs/install.md step 3 does."

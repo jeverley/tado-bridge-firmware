@@ -46,6 +46,12 @@ void watchdog_checkin(enum wdg_task who);
  * watchdog_kick_if_alive) and the panic flasher in log.c. */
 void watchdog_kick(void);
 
+/* For a task above housekeeping that is about to compute, or has had no
+ * reason to sleep: returns once the last reload is at most age_ms old,
+ * sleeping until then so that housekeeping runs. Checks who in meanwhile.
+ * It waits as long as it takes: with no reload the watchdog ends the wait. */
+void watchdog_make_room(enum wdg_task who, uint32_t age_ms);
+
 /* Housekeeping only: kick the IWDG if every task in WDG_ALL checked in since
  * the last call, then clear the flags. Returns the missing bits (0 = kicked). */
 uint32_t watchdog_kick_if_alive(void);

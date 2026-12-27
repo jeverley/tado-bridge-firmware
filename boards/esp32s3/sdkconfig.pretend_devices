@@ -1,0 +1,2 @@
+# After sdkconfig.emulator: devices that only exist in the program.
+CONFIG_BRIDGE_DEVICES_PRETEND=y

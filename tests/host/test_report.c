@@ -1,4 +1,4 @@
-/* Host tests for src/report.c: the bridge's own reports PUT neighbors,
+/* Host tests for src/server/report.c: the bridge's own reports PUT neighbors,
  * act and err (#59, owner decision 4), as the stock bridge sends them
  * (P8.2 capture A sections 2, 3, 8; capture B, B1). The request bytes come
  * from tanoclo's own codec (ws-server/lib/coap.js buildRequest with
@@ -8,12 +8,40 @@
  * fe80::21b:c500:102:304; tanoclo's lib/tlv.js decode() reads them back as
  * 0x01d0 / 0x01d1, 0x01fc = 01 and 0x01a3 = 00200002. The answers are
  * buildAckWithOptions() with Block1 echoed, as sendCoAPAck() sends them. */
-#include "report.h"
+#include "server/report.h"
 
+#include "board/image_report.h"
+#include "bridge_manage.h"
 #include "fwupd.h"
 #include "test.h"
 
 #include <stdint.h>
+
+/* The board's device list: every device heard is listed first, 64 at most. */
+#include "board_interface.h"
+static uint8_t  dev_list[64][8];
+static unsigned dev_n;
+bool board_device_get(unsigned slot, struct board_device *out) {
+    if (slot >= dev_n) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->iid, dev_list[slot], 8);
+    return true;
+}
+static void list_add(const uint8_t ip[16]) {
+    for (unsigned i = 0; i < dev_n; i++) {
+        if (memcmp(dev_list[i], ip + 8, 8) == 0) {
+            return;
+        }
+    }
+    if (dev_n < 64u) {
+        memcpy(dev_list[dev_n++], ip + 8, 8);
+    }
+}
+#define report_heard(r, ip, t) (list_add(ip), report_heard(r, ip, t))
+#define members_init(m) (dev_n = 0, members_init(m))
+
 
 static const uint8_t tok[4]     = {0xa1, 0xb2, 0xc3, 0xd4};
 static const uint8_t session[8] = {1, 2, 3, 4, 5, 6, 7, 8};
@@ -99,8 +127,10 @@ static void test_bytes(void) {
     CHECK_MEM(b, req_err, sizeof req_err);
 
     /* The neighbors payload from the table. */
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     report_heard(&r, dev, 0);
     uint8_t  p[REPORT_NBR_PAYLOAD_MAX];
     unsigned k;
@@ -174,7 +204,7 @@ static void test_bytes(void) {
         a[15] = (uint8_t)(0x40u + i);
         report_heard(&r, a, 1);
     }
-    CHECK_EQ(r.nbr_n, REPORT_NBR_MAX);
+    CHECK_EQ(members_neighbours(&mem), REPORT_NBR_MAX);
     CHECK_EQ(report_neighbors_payload(&r, own, p, &k), REPORT_NBR_PAYLOAD_MAX);
     CHECK_EQ(k, REPORT_NBR_MAX);
 }
@@ -308,10 +338,12 @@ static void run(struct report *r, uint32_t *now, uint32_t until, struct tally *t
 }
 
 static void test_login_run(void) {
-    struct report r;
+    struct report  r;
+    struct members mem;
     struct tally  t   = {0};
     uint32_t      now = 500;
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     /* Nothing before the login. */
     run(&r, &now, 1000, &t);
     CHECK_EQ(t.nbrs + t.act + t.err, 0);
@@ -364,7 +396,7 @@ static void test_login_run(void) {
     /* Not heard for an hour: gone, a run without it, and err 2 three
      * minutes later. */
     run(&r, &now, heard + REPORT_NBR_EXPIRE_MS + 20000u, &t);
-    CHECK_EQ(r.nbr_n, 0);
+    CHECK_EQ(members_neighbours(&mem), 0);
     CHECK_EQ(t.last_nbrs.plen, 19);
     CHECK_EQ(err_value(&t.last_err), 0);
     run(&r, &now, heard + REPORT_NBR_EXPIRE_MS + REPORT_ERR_GRACE_MS + 1000u, &t);
@@ -372,10 +404,12 @@ static void test_login_run(void) {
 }
 
 static void test_act_and_reconnect(void) {
-    struct report r;
+    struct report  r;
+    struct members mem;
     struct tally  t   = {0};
     uint32_t      now = 0;
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     report_heard(&r, dev, 0);
     report_session(&r, true, now);
     run(&r, &now, 200000u, &t);
@@ -415,8 +449,10 @@ static void test_act_and_reconnect(void) {
 
 /* Three or more neighbours: more than one 64-byte block. */
 static void test_blocks(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     for (unsigned i = 0; i < 3u; i++) {
         uint8_t a[16];
         memcpy(a, dev, 16);
@@ -463,15 +499,17 @@ static void test_blocks(void) {
  * together are the payload, as tanoclo reassembles them by address and
  * token (ws-server/lib/message-router/index.js:576-631). */
 static void test_blocks_64(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
         uint8_t a[16];
         memcpy(a, dev, 16);
         a[15] = (uint8_t)i;
         report_heard(&r, a, 0);
     }
-    CHECK_EQ(r.nbr_n, 64);
+    CHECK_EQ(members_neighbours(&mem), 64);
     uint8_t  want[REPORT_NBR_PAYLOAD_MAX], got[REPORT_NBR_PAYLOAD_MAX];
     unsigned k;
     size_t   wl = report_neighbors_payload(&r, own, want, &k), gl = 0;
@@ -516,8 +554,10 @@ static void test_blocks_64(void) {
 }
 
 static void test_retransmit(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     report_heard(&r, dev, 0);
     report_session(&r, true, 0);
     struct report_out o;
@@ -591,8 +631,10 @@ static void test_retransmit(void) {
 
 /* A full table: the device heard longest ago makes room. */
 static void test_full(void) {
-    struct report r;
-    report_init(&r, 0);
+    struct report  r;
+    struct members mem;
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     uint8_t a[16];
     memcpy(a, dev, 16);
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
@@ -603,14 +645,16 @@ static void test_full(void) {
     report_heard(&r, a, 5000); /* the first, heard again */
     a[15] = 0x99;
     report_heard(&r, a, 6000);
-    CHECK_EQ(r.nbr_n, REPORT_NBR_MAX);
+    CHECK_EQ(members_neighbours(&mem), REPORT_NBR_MAX);
     bool has1 = false, has99 = false, has0 = false;
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        has0 |= r.nbr[i].ipv6[15] == 0u;
-        has1 |= r.nbr[i].ipv6[15] == 1u;
-        has99 |= r.nbr[i].ipv6[15] == 0x99u;
+        uint8_t iid[8];
+        CHECK(members_neighbour_get(&mem, i, iid));
+        has0 |= iid[7] == 0u;
+        has1 |= iid[7] == 1u;
+        has99 |= iid[7] == 0x99u;
     }
-    CHECK(has0 && has99 && !has1);
+    CHECK(has0 && has1 && !has99); /* a full list takes no 65th */
 }
 
 /* --- fw/state and sen (#59, owner decisions 2026-12-09) ------------------------- */
@@ -691,6 +735,13 @@ static void test_fw_bytes(void) {
     CHECK_EQ(report_fw_version(0xffffffffu), 0x7fff);
 }
 
+/* From the update task's status to what is sent. */
+static void image_from(struct report_fw *f, const struct fwupd_info *in, uint8_t reset) {
+    struct bridge_info im;
+    image_report_from(&im, in, "abc1234", reset);
+    report_fw_from(f, &im);
+}
+
 /* The status bits from the update task's status. */
 static void test_fw_from(void) {
     static const uint8_t ida[16] = {0xa1}, idb[16] = {0xb2}, idc[16] = {0xc3};
@@ -700,14 +751,14 @@ static void test_fw_from(void) {
     memcpy(in.run_id, ida, 16);
     in.run_fw = 3;
     /* Not known until both the boot state and the slots are read. */
-    report_fw_from(&f, &in, "abc1234", 4);
+    image_from(&f, &in, 4);
     CHECK(!f.known);
     in.boot_read = true;
-    report_fw_from(&f, &in, "abc1234", 4);
+    image_from(&f, &in, 4);
     CHECK(!f.known);
     in.slots_read = true;
     /* Flashed over SWD: no boot state, both slots empty. */
-    report_fw_from(&f, &in, "abc1234", 4);
+    image_from(&f, &in, 4);
     CHECK(f.known);
     CHECK_EQ(f.run_ver, 0x4003);
     CHECK_EQ(f.run_st, 14);
@@ -724,7 +775,7 @@ static void test_fw_from(void) {
     memcpy(in.slot[FWUPD_SLOT_CAND].id, ida, 16);
     in.slot[FWUPD_SLOT_PREV] = (struct fwupd_slot){.valid = true, .fw_version = 2};
     memcpy(in.slot[FWUPD_SLOT_PREV].id, idb, 16);
-    report_fw_from(&f, &in, "abc1234", 2);
+    image_from(&f, &in, 2);
     CHECK_EQ(f.run_st, 6);
     CHECK_EQ(f.cand_ver, 0x4003);
     CHECK_EQ(f.cand_st, 2);
@@ -734,7 +785,7 @@ static void test_fw_from(void) {
     /* Confirmed: 14, 10, 10. */
     in.testing    = false;
     in.boot.state = FWIMG_BOOT_CONFIRMED;
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_from(&f, &in, 0);
     CHECK(f.run_st == 14 && f.cand_st == 10 && f.prev_st == 10);
     /* C written (PENDING): candidate C pending, not confirmed (3); the
      * previous slot holds A, the running image (10). */
@@ -743,15 +794,15 @@ static void test_fw_from(void) {
     memcpy(in.boot.prev_id, ida, 16);
     memcpy(in.slot[FWUPD_SLOT_CAND].id, idc, 16);
     memcpy(in.slot[FWUPD_SLOT_PREV].id, ida, 16);
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_from(&f, &in, 0);
     CHECK(f.run_st == 14 && f.cand_st == 3 && f.prev_st == 10);
     /* Rolled back to A: the failed C is an image only. */
     in.boot.state = FWIMG_BOOT_ROLLED_BACK;
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_from(&f, &in, 0);
     CHECK(f.run_st == 14 && f.cand_st == 2 && f.prev_st == 10);
     /* A slot without a valid header: 0 and 0. */
     in.slot[FWUPD_SLOT_CAND].valid = false;
-    report_fw_from(&f, &in, "abc1234", 0);
+    image_from(&f, &in, 0);
     CHECK(f.cand_ver == 0 && f.cand_st == 0);
 }
 
@@ -763,10 +814,12 @@ static bool fw_first_of(const struct sent *s) {
 
 static void test_fw_timing(void) {
     struct report    r;
+    struct members   mem;
     struct tally     t   = {0};
     uint32_t         now = 1000;
     struct report_fw f   = fw_example();
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     /* Not known: none, the rest as before. */
     struct report_fw unknown = f;
     unknown.known            = false;
@@ -799,7 +852,8 @@ static void test_fw_timing(void) {
     CHECK_EQ(t.fw, 2);
 
     /* A new boot, the login burst in stock's order. */
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     now = 1000;
     report_fw(&r, &f);
@@ -814,7 +868,8 @@ static void test_fw_timing(void) {
 
     /* Refused (4.04): not acknowledged, so the next session start sends it
      * again, still with 0x014c; a field change before that sends it too. */
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     struct report_out o;
     report_fw(&r, &f);
     report_session(&r, true, 0);
@@ -866,9 +921,11 @@ static void test_fw_timing(void) {
 }
 
 static void test_sen(void) {
-    struct report r;
+    struct report  r;
+    struct members mem;
     struct tally  t = {0};
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     /* No session for 47 s: sen at the login, then (900 + 47 mod 300) s
      * later, then (900 + 994 mod 300) s = 994 + 994 s later. */
     uint32_t now = 47000;
@@ -902,7 +959,8 @@ static void test_sen(void) {
     run(&r, &now, now + 1000u, &t);
     CHECK_EQ(t.sen, before + 1u);
     /* Cut off by the session's end: sent in the next one. */
-    report_init(&r, 0);
+    members_init(&mem);
+    report_init(&r, &mem, 0);
     struct report_out o;
     report_session(&r, true, 0);
     CHECK_EQ(report_poll(&r, &ctx, 0, &o), REPORT_SEND);

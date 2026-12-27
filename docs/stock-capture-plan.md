@@ -8,7 +8,7 @@ Owner request, 2026-12-07: put the bench bridge back on its original stock firmw
 
 Our firmware matches tanoclo, not the stock bridge (`prototype-plan.md:318`). These gaps remain, and only a stock bridge can answer them:
 
-1. **Bridge commands without an answer.** `GET d/rfkey`, `POST d/reboot`, `PUT d/identify` and `GET d/info` only give a "not handled yet" log line (`src/session.c:860-869`); the stock replies are unknown (`server-api.md:58,60`; `open-questions.md` row 13).
+1. **Bridge commands without an answer.** `GET d/rfkey`, `POST d/reboot`, `PUT d/identify` and `GET d/info` only give a "not handled yet" log line (`src/server/session.c:860-869`); the stock replies are unknown (`server-api.md:58,60`; `open-questions.md` row 13).
 2. **Fields we guess.** The uplink `field_a/b/c` (`server-api.md:26-29`, row 10), the credential and `0x0261` in `auth/key` (row 11), options 2048 and 7 (row 12), the exact `found` URI (`server-api.md:45`, row 13).
 3. **Device firmware over `d/fw/rq`** (row 23): not served by tanoclo; only observed here.
 4. **P8.1 gate (#44).** The tado cloud stayed silent to our serial-only `auth/key` (`server-api.md:152-184`). A real stock login through the proxy shows what the cloud expects.

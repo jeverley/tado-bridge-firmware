@@ -6,6 +6,28 @@ When a version is tagged, its section below becomes the release notes on GitHub.
 
 ## [Unreleased]
 
+Nothing in this section has run on a real bridge or board.
+
+### Added
+
+- The bridge's model, a build option that is off by default (`BRIDGE_MODEL=1`): the bridge keeps what its devices report and shows it on a read-only status page on port 80. `STATUS_PAGE=0` leaves the page out. See [`docs/bridge.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/bridge.md). Tested on the host only.
+- `SERVER_MODE=none`, a build without a server: the bridge answers its devices itself, keeps their zones and schedules, and takes updates over the home network signed with the owner's key. Tested on the host only.
+- HomeKit, a build option that is off by default (`HOMEKIT=1`), on top of the local framework. See [`docs/homekit.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/homekit.md). Tested on the host only.
+- Matter, a build option that is off by default (`SERVER_MODE=none MATTER=1`), with up to five apps. See [`docs/matter.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/matter.md). Tested on the host only, and not to be flashed yet.
+- A first step to an ESP32-S3, which runs the framework in an emulator. Its radio only listens. See [`boards/esp32s3/`](https://github.com/jeverley/tado-bridge-firmware/blob/main/boards/esp32s3/README.md).
+
+### Changed
+
+- The device list record is version 3, with a mark for removed devices and each device's tado serial. An earlier image does not read it: after going back to one, its list starts empty and fills again as devices are heard.
+- The stored settings can hold a longer value. An earlier image refuses all of them, HomeKit's pairings included, once the rooms set up with no server take more than 512 bytes. It also refuses the zone controllers' settings if one has no highest water temperature.
+- The relay keeps a checksum of each device's last message in place of a copy, which saves 6 KB of RAM.
+- The bridge asks its device list which devices are the home's, in place of two tables beside it, which saves about 4.3 KB of RAM. A device that a full list of 64 has no place for is sent nothing, not even the server's answers to it.
+- The server record is read into temporary memory at the start and freed once it is used.
+
+### Fixed
+
+- A server that accepts the connection but never finishes the TLS handshake no longer holds the bridge's session until a restart: after 30 s the bridge closes the connection and tries again.
+
 ## [0.1.0] - 2026-12-20
 
 First public release. Experimental: verified on one bench bridge only, on a test network of its own. Keep a way to control the heating by hand.
@@ -42,5 +64,5 @@ First public release. Experimental: verified on one bench bridge only, on a test
 - Images are not signed: an update is checked by SHA-256 and delivered over TLS to your server.
 - One bench unit was tested; other IB01 units may differ.
 
-[Unreleased]: https://github.com/aavdiere/tado-bridge-firmware/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/jeverley/tado-bridge-firmware/compare/d721fac...HEAD
 [0.1.0]: https://github.com/aavdiere/tado-bridge-firmware/releases/tag/v0.1.0

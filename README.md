@@ -2,9 +2,13 @@
 
 [![Support on Tipeee](https://img.shields.io/badge/Support%20on-Tipeee-f2545b?style=for-the-badge)](https://en.tipeee.com/achimvandierendonck/)
 
-Replacement firmware for the tado Internet Bridge (IB01). The bridge talks to a self-hosted [tanoclo](https://github.com/tanoclo/tanoclo) server instead of the tado cloud, and relays between that server and your tado devices over 868 MHz. An optional build mode talks to tado's cloud directly (see [`docs/design.md`](docs/design.md), "Server mode").
+A bridge framework for tado's radio devices, with the protocols that connect it to a smart home, made to run on more than one board. The first board is tado's own Internet Bridge (IB01), whose software it replaces. An ESP32-S3 is the second.
 
-This is heavily AI-assisted work. The code and the documentation were written largely with AI assistance, under the direction of the project owner. Behavior was checked with automated tests, and on a real bridge only where the [Status](#status) section says so.
+It began as a fork of [aavdiere/tado-bridge-firmware](https://github.com/aavdiere/tado-bridge-firmware) by Achim Vandierendonck, whose radio, pairing, storage and server code it builds on. That project replaces the IB01's software one for one, and its release v0.1.0 was tested on a real bridge.
+
+**Nothing added here since v0.1.0 has run on real hardware.** For a bridge that has to work, use the original project's [v0.1.0](https://github.com/aavdiere/tado-bridge-firmware/releases/tag/v0.1.0).
+
+This is heavily AI-assisted work. The code and the documentation were written largely with AI assistance, under the direction of the project owners. Behavior was checked with automated tests, and on a real bridge only where the [Status](#status) section says so.
 
 This project is not affiliated with tado. tado is a trademark of its owner. The name is used only to describe the hardware this firmware targets.
 
@@ -23,17 +27,31 @@ This project is not affiliated with tado. tado is a trademark of its owner. The 
 
 ## What it is
 
-The IB01 is a small box with an STM32F411 microcontroller, a CC110L 868 MHz radio, an ENC28J60 Ethernet chip and a 2 MB flash chip. This firmware replaces the stock software on it. The bridge opens a TLS and WebSocket session to the server, speaks the stock bridge protocol over it, and talks to radiator valves and thermostats over the radio (6LoWPAN on IEEE 802.15.4, 868 MHz). The server holds the schedules and the logic. The bridge relays, answers what must be answered in time, and keeps its own list of devices.
+- **The framework** ([`bridge/`](docs/bridge-framework.md)) knows the home: its rooms, devices, hot water and schedules. It can stand beside a server, or run the home by itself. It needs nothing of the board but the functions of one header.
+- **The protocols** connect it to others: tanoclo or tado's cloud ([`src/server/`](docs/server-api.md)), [Matter](docs/matter.md) and [HomeKit](docs/homekit.md).
+- **The boards** bring the radio, the storage and the network.
 
-```text
-tado devices  <-- 868 MHz, 6LoWPAN -->  IB01 (this firmware)  <-- Ethernet, TLS, WebSocket -->  tanoclo
+```mermaid
+flowchart LR
+  D["tado devices"] <-- "868 MHz" --> B["Board: radio, storage, network"]
+  B <--> F["Bridge framework"]
+  F <--> S["Server: tanoclo or tado's cloud"]
+  F <--> M["Matter"]
+  F <--> H["HomeKit"]
 ```
+
+What an image has is chosen when it is built ([`docs/build.md`](docs/build.md)). By default it has the server's connection alone. A server and HomeKit can go together. Matter is so far only for a bridge without a server.
+
+| Board | Chips | State |
+| :--- | :--- | :--- |
+| tado Internet Bridge (IB01) | STM32F411, CC110L radio, ENC28J60 Ethernet, 2 MB of flash | Has everything below. Its code is still in `src/` |
+| ESP32-S3 | With a CC1101 radio, Wi-Fi | A first step, run in an emulator only. The radio only listens, so no device can use it yet ([`boards/esp32s3/`](boards/esp32s3/README.md)) |
 
 ## Status
 
-Experimental. It is verified on one bench bridge only, on a test network of its own. Keep a way to control the heating by hand.
+Experimental. Keep a way to control the heating by hand.
 
-What works today (details and evidence: [`docs/status.md`](docs/status.md), [`docs/README.md`](docs/README.md)):
+**Tested on a real bridge, in v0.1.0.** One IB01, on a test network of its own, by the original project (details and evidence: [`docs/status.md`](docs/status.md), [`docs/README.md`](docs/README.md)). The code of most of this has changed since, and has not been tested on a bridge again:
 
 - A TLS and WebSocket session to tanoclo.
 - Pairing any tado device on the test channel (channel 16), opened by the bridge button or by the server. The window lasts 120 s.
@@ -45,17 +63,27 @@ What works today (details and evidence: [`docs/status.md`](docs/status.md), [`do
 - Over-the-air self-update with automatic rollback.
 - Factory reset.
 
-What is not done, and the limits:
+**Built since, and tested on a computer only:**
 
-- HomeKit is not supported. The HomeKit coprocessor is left untouched.
+- The bridge framework, with a status page.
+- A bridge without a server, with zones, schedules, a config page and signed updates (`SERVER_MODE=none`).
+- HomeKit (`HOMEKIT=1`).
+- Matter with up to five apps (`SERVER_MODE=none MATTER=1`). It runs against Home Assistant's server and the official controller on a computer. **Not to be flashed yet.**
+- The first step to an ESP32-S3.
+- Smaller device tables, in every image. They change code that sends to the devices, and what a bridge has to show is in [`docs/memory-savings.md`](docs/memory-savings.md#6-before-it-goes-on-a-bridge).
+
+**Limits:**
+
 - The stock network is not imported. Every device must be re-paired to the new network.
 - One bench unit was tested. Other IB01 units may differ.
-- Images are not signed. An update is checked by SHA-256 and delivered over TLS, whose trust is the server's certificate.
-- The server needs changes that are on the owner's fork, branch `bridge-pairing-support` at <https://github.com/aavdiere/tanoclo>, until upstream tanoclo merges them (#38).
+- Images for a server are not signed. An update is checked by SHA-256 and delivered over TLS, whose trust is the server's certificate.
+- tanoclo needs changes that are on a fork, branch `bridge-pairing-support` at <https://github.com/aavdiere/tanoclo>, until upstream tanoclo merges them (#38 of the original project).
 
-The stage-by-stage development history is in [`docs/status.md`](docs/status.md).
+The stage-by-stage development history up to v0.1.0 is in [`docs/status.md`](docs/status.md).
 
 ## Requirements
+
+For the IB01:
 
 - An IB01 bridge, opened to reach the SWD test points.
 - An ST-Link (V2) and a Tag-Connect TC2050 cable or wires to the test points.
@@ -64,7 +92,7 @@ The stage-by-stage development history is in [`docs/status.md`](docs/status.md).
 
 ## Install
 
-In short: back up the stock firmware, set up tanoclo and its certificates, build, flash the bootloader and the application over SWD, write the identity record and the server record, then pair the devices. The step-by-step guide is [`docs/install.md`](docs/install.md). Read it completely before you open the bridge.
+For the IB01, and at your own risk, as an image from this repository has not run on a bridge. In short: back up the stock firmware, set up tanoclo and its certificates, build, flash the bootloader and the application over SWD, write the identity record and the server record, then pair the devices. The step-by-step guide is [`docs/install.md`](docs/install.md). Read it completely before you open the bridge.
 
 ## Safety
 
@@ -81,10 +109,13 @@ In short: back up the stock firmware, set up tanoclo and its certificates, build
 - [`docs/design.md`](docs/design.md): the design (stack, storage, self-update, server mode).
 - [`docs/hardware.md`](docs/hardware.md): IB01 hardware, pin map, SWD test points, backup.
 - [`docs/build.md`](docs/build.md): build and options.
+- [`docs/bridge-framework.md`](docs/bridge-framework.md): the framework, and what a board provides.
+- [`docs/matter.md`](docs/matter.md) and [`docs/homekit.md`](docs/homekit.md): the protocols for apps.
+- [`boards/esp32s3/`](boards/esp32s3/README.md): a first step to an ESP32-S3, run in an emulator only.
 
 ## Development
 
-Build with `make` (see [`docs/build.md`](docs/build.md)) and run the host tests with `make test`. Clone with `git clone --recursive`.
+Build with `make` (see [`docs/build.md`](docs/build.md)) and run the host tests with `make -j4 test`. Clone with `git clone --recursive`.
 
 Contributing rules: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
@@ -96,7 +127,7 @@ Security reports: [`SECURITY.md`](SECURITY.md).
 
 ## Support
 
-If this firmware is useful to you, you can support its development on Tipeee:
+The firmware that this project builds on is by Achim Vandierendonck. You can support that work on Tipeee:
 
 [![Support on Tipeee](https://img.shields.io/badge/Support%20on-Tipeee-f2545b?style=for-the-badge)](https://en.tipeee.com/achimvandierendonck/)
 
@@ -105,6 +136,8 @@ If this firmware is useful to you, you can support its development on Tipeee:
 MIT, see [`LICENSE`](LICENSE). Code ported from other projects and third-party components keep their own licences: see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and the texts in [`LICENSES/`](LICENSES/).
 
 ## FAQ
+
+Written by the original project's owner, about that project.
 
 **Q: Why make it identical to the existing internet bridge instead of simplifying for local use?**
 

@@ -1,18 +1,20 @@
-/* Host tests for src/uplink_hold.c (#62 review L-a, L-b): a joiner's
+/* Host tests for bridge/core/uplink_hold.c (#62 review L-a, L-b): a joiner's
  * uplinks held until its joiner report's first copy has gone, with the
  * real report queue and copy order (src/pair_found.c) and a model of the
- * net task's found_poll() (src/session.c): one copy at a time, a first
+ * net task's found_poll() (src/server/session.c): one copy at a time, a first
  * copy ahead of a second copy in flight (that one done, never a third
  * copy) or not sent yet (set aside, sent later), the server answering
  * after a set time or not at all, RFC 7252 giving up after 93 s. A pass is
- * found_poll() then relay_uplinks(), as session_poll() runs them. The
+ * found_poll() then bridge_uplink_poll(), as session_poll() runs them. The
  * addresses are made up. */
-#include "uplink_hold.h"
+#include "core/uplink_hold.h"
 
 #include "pair_found.h"
+#include "server/joiner_report.h"
 #include "test.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 
 static const uint8_t ip_j1[16]  = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0x1b, 0xc5, 0, 1, 1, 1, 1};
 static const uint8_t ip_j2[16]  = {0xfe, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0x1b, 0xc5, 0, 2, 2, 2, 2};
@@ -23,32 +25,33 @@ static const uint8_t netkey[16] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14
 /* --- The radio task's uplink queue (a FIFO, as src/msgq.c) -------------- */
 #define QN 32u
 static struct {
-    uint8_t  m[QN][RELAY_MSG_MAX];
-    size_t   n[QN];
-    unsigned head, tail;
+    struct board_uplink u[QN];
+    uint8_t             m[QN][BOARD_SEND_MAX];
+    unsigned            head, tail;
 } q;
 
-/* An uplink from ip with tag as its CoAP Message ID; len bytes in all. */
+/* An uplink from ip with tag as its CoAP Message ID; len bytes of CoAP. */
 static void uplink(const uint8_t ip[16], uint16_t tag, size_t len) {
     CHECK(q.tail - q.head < QN);
     uint8_t *m = q.m[q.tail % QN];
-    memset(m, 0, RELAY_MSG_MAX);
-    memcpy(m + UPLINK_HOLD_SRC, ip, 16);
-    m[RELAY_HDR_LEN]      = 0x40;
-    m[RELAY_HDR_LEN + 1u] = 0x02;
-    m[RELAY_HDR_LEN + 2u] = (uint8_t)(tag >> 8);
-    m[RELAY_HDR_LEN + 3u] = (uint8_t)tag;
-    q.n[q.tail % QN]      = len;
+    memset(m, (int)(tag & 0xFFu), BOARD_SEND_MAX);
+    m[0]                  = 0x40;
+    m[1]                  = 0x02;
+    m[2]                  = (uint8_t)(tag >> 8);
+    m[3]                  = (uint8_t)tag;
+    struct board_uplink u = {.udp_port = (uint16_t)(tag ^ 0x5A5Au), .coap = m, .len = len};
+    memcpy(u.ipv6, ip, 16);
+    q.u[q.tail % QN] = u;
     q.tail++;
 }
 
-static size_t q_peek(void *ctx, uint8_t *out, size_t cap) {
+static bool q_peek(void *ctx, struct board_uplink *out) {
     (void)ctx;
-    if (q.head == q.tail || q.n[q.head % QN] > cap) {
-        return 0;
+    if (q.head == q.tail) {
+        return false;
     }
-    memcpy(out, q.m[q.head % QN], q.n[q.head % QN]);
-    return q.n[q.head % QN];
+    *out = q.u[q.head % QN];
+    return true;
 }
 
 static void q_pop(void *ctx) {
@@ -96,7 +99,7 @@ static bool     found_full;       /* the send queue refuses the report's copies 
 
 static bool held(void *ctx, const uint8_t ipv6[16]) {
     (void)ctx;
-    return ready && pair_found_unsent(ipv6, f.copy == 1u && f.active);
+    return ready && bridge_server_joiner_is_waiting(ipv6, f.copy == 1u && f.active);
 }
 
 static void found_poll(void) {
@@ -106,11 +109,11 @@ static void found_poll(void) {
         f.copy   = 0;
         return;
     }
-    if ((f.active || f.held) && f.copy == 2u && pair_found_next(now) == PAIR_FOUND_NEXT_FIRST) {
+    if ((f.active || f.held) && f.copy == 2u && joiner_report_next(now) == JOINER_REPORT_NEXT_FIRST) {
         /* Sent: done, never sent again. Not sent: set aside, it stays
          * the oldest second copy. */
         if (f.active) {
-            pair_found_second_done();
+            joiner_report_second_done();
         }
         f.active = false;
         f.held   = false;
@@ -120,30 +123,30 @@ static void found_poll(void) {
         if (answer_after != UINT32_MAX && now - f.sent_ms >= answer_after) {
             f.active = false;
             if (f.copy == 1u) {
-                pair_found_first_done(true, f.again_ms);
+                joiner_report_first_done(true, f.again_ms);
             } else {
-                pair_found_second_done();
+                joiner_report_second_done();
             }
             f.copy = 0;
         } else if (now - f.sent_ms >= 93000u) {
             f.active = false; /* given up */
             if (f.copy == 1u) {
-                pair_found_first_done(false, 0);
+                joiner_report_first_done(false, 0);
             } else {
-                pair_found_second_done();
+                joiner_report_second_done();
             }
             f.copy = 0;
         }
         return;
     }
     if (!f.held) {
-        struct pair_found_report r;
-        enum pair_found_next     nx = pair_found_next(now);
-        if (nx == PAIR_FOUND_NEXT_NONE
-            || !(nx == PAIR_FOUND_NEXT_FIRST ? pair_found_peek(&r) : pair_found_second_peek(&r))) {
+        struct bridge_joiner r;
+        enum joiner_report_next     nx = joiner_report_next(now);
+        if (nx == JOINER_REPORT_NEXT_NONE
+            || !(nx == JOINER_REPORT_NEXT_FIRST ? bridge_server_joiner_peek(&r) : joiner_report_second_peek(&r))) {
             return;
         }
-        f.copy = nx == PAIR_FOUND_NEXT_FIRST ? 1u : 2u;
+        f.copy = nx == JOINER_REPORT_NEXT_FIRST ? 1u : 2u;
         memcpy(f.ip, r.ipv6, 16);
     }
     if (found_full) {
@@ -154,21 +157,26 @@ static void found_poll(void) {
     f.active  = true;
     f.sent_ms = now;
     if (f.copy == 1u) {
-        f.again_ms = now + PAIR_FOUND_AGAIN_MS;
+        f.again_ms = now + JOINER_REPORT_AGAIN_MS;
     }
     ev_add(f.copy == 1u ? EV_FIRST : EV_SECOND, f.ip);
 }
 
-/* --- relay_uplinks(), as src/session.c ------------------------------------- */
-static bool deliver(void *ctx, const uint8_t *msg, size_t n, const struct uplink_hold_rel *rel) {
+/* --- deliver(), as bridge/core/relay.c ------------------------------------- */
+static bool deliver(void *ctx, const struct board_uplink *u, const struct uplink_hold_rel *rel) {
     (void)ctx;
     if (ready && send_full) {
         return false;
     }
-    CHECK(n >= RELAY_HDR_LEN + 4u);
-    ev_add(EV_UP, msg + UPLINK_HOLD_SRC);
+    CHECK(u->len >= 4u);
+    ev_add(EV_UP, u->ipv6);
     struct ev *e = &evs[n_ev - 1u];
-    e->tag       = (uint16_t)(msg[RELAY_HDR_LEN + 2u] << 8 | msg[RELAY_HDR_LEN + 3u]);
+    e->tag       = (uint16_t)(u->coap[2] << 8 | u->coap[3]);
+    /* As it came, to the last byte. */
+    CHECK_EQ(u->udp_port, (uint16_t)(e->tag ^ 0x5A5Au));
+    for (size_t i = 4; i < u->len; i++) {
+        CHECK_EQ(u->coap[i], e->tag & 0xFFu);
+    }
     e->held      = rel != NULL;
     e->held_ms   = rel ? rel->held_ms : 0u;
     e->capped    = rel && rel->capped;
@@ -176,25 +184,53 @@ static bool deliver(void *ctx, const uint8_t *msg, size_t n, const struct uplink
     return true;
 }
 
-static void on_hold(void *ctx, const uint8_t *msg, size_t n) {
+static void on_hold(void *ctx, const struct board_uplink *u) {
     (void)ctx;
-    (void)msg;
-    (void)n;
+    (void)u;
     n_onhold++;
 }
 
+/* The hold's memory: at most one lent, freed when it comes back. */
+static void    *lent;
+static bool     no_mem;
+static unsigned lends;
+
+static void *borrow(void *ctx, size_t n) {
+    (void)ctx;
+    CHECK(lent == NULL);
+    CHECK_EQ(n, UPLINK_HOLD_BYTES);
+    if (no_mem) {
+        return NULL;
+    }
+    lends++;
+    lent = malloc(n);
+    memset(lent, 0xA5, n);
+    return lent;
+}
+
+static void give_back(void *ctx, void *p) {
+    (void)ctx;
+    CHECK(p != NULL && p == lent);
+    free(p);
+    lent = NULL;
+}
+
 static struct uplink_hold          hold;
-static uint8_t                     up_buf[RELAY_MSG_MAX];
-static const struct uplink_hold_io io = {.ctx     = NULL,
-                                         .peek    = q_peek,
-                                         .pop     = q_pop,
-                                         .held    = held,
-                                         .deliver = deliver,
-                                         .on_hold = on_hold};
+static const struct uplink_hold_io io = {.ctx       = NULL,
+                                         .peek      = q_peek,
+                                         .pop       = q_pop,
+                                         .held      = held,
+                                         .deliver   = deliver,
+                                         .on_hold   = on_hold,
+                                         .borrow    = borrow,
+                                         .give_back = give_back};
 
 static void pass(void) {
     found_poll();
-    uplink_hold_run(&hold, &io, up_buf, sizeof up_buf, now);
+    uplink_hold_run(&hold, &io, now);
+    if (uplink_hold_count(&hold) != 0) {
+        CHECK(lent != NULL);
+    }
 }
 
 /* Passes every 10 ms (the net task's loop) for ms. */
@@ -209,11 +245,12 @@ static void reset(void) {
     run_ms(200000); /* every report done or given up */
     CHECK_EQ(q.head, q.tail);
     CHECK_EQ(uplink_hold_count(&hold), 0);
-    struct pair_found_report r;
-    CHECK(!pair_found_peek(&r));
-    CHECK(!pair_found_second_peek(&r));
+    CHECK(lent == NULL && hold.buf == NULL);
+    struct bridge_joiner r;
+    CHECK(!bridge_server_joiner_peek(&r));
+    CHECK(!joiner_report_second_peek(&r));
     CHECK(!f.active && !f.held);
-    uplink_hold_init(&hold);
+    memset(&hold, 0, sizeof hold);
     n_ev = n_onhold = 0;
     send_full       = false;
     ready           = true;
@@ -257,7 +294,7 @@ static void test_single_joiner(void) {
     run_ms(6000);
     CHECK_EQ(count(EV_SECOND, ip_j1), 1);
     CHECK_EQ(evs[find(EV_SECOND, ip_j1, 0)].at - evs[find(EV_FIRST, ip_j1, 0)].at,
-             PAIR_FOUND_AGAIN_MS);
+             JOINER_REPORT_AGAIN_MS);
     CHECK_EQ(n_onhold, 0);
     reset();
 }
@@ -307,7 +344,7 @@ static void test_held_second_copy_waits(void) {
     pass();
     run_ms(100); /* J1's first copy answered */
     found_full = true;
-    run_ms(PAIR_FOUND_AGAIN_MS + 1000u);
+    run_ms(JOINER_REPORT_AGAIN_MS + 1000u);
     CHECK(f.held && f.copy == 2u);
     CHECK_EQ(count(EV_SECOND, ip_j1), 0);
     CHECK_EQ(pair_found_post(ip_j2, netkey), PAIR_FOUND_QUEUED);
@@ -543,26 +580,48 @@ static void test_no_session(void) {
     reset();
 }
 
-/* A short message (no frame header) is never held. */
-static void test_short(void) {
+/* Memory is borrowed for the first uplink moved aside and given back with
+ * the last. Without any, a joiner's uplink waits at the head, in order and
+ * at most UPLINK_HOLD_MS, and goes aside once there is memory. */
+static void test_memory(void) {
+    unsigned before = lends;
+    uplink(ip_d, 0x901, 60); /* no joiner: nothing borrowed */
+    pass();
+    CHECK(find(EV_UP, ip_d, 0x901) >= 0 && lends == before);
+
     answer_after = UINT32_MAX;
     CHECK_EQ(pair_found_post(ip_j1, netkey), PAIR_FOUND_QUEUED);
     pass();
     CHECK_EQ(pair_found_post(ip_j2, netkey), PAIR_FOUND_QUEUED);
-    uplink(ip_j2, 0x201, RELAY_HDR_LEN - 1u);
-    uint8_t out[RELAY_MSG_MAX];
-    CHECK_EQ(q_peek(NULL, out, sizeof out), RELAY_HDR_LEN - 1u);
-    send_full = true; /* a deliver() of it would fail: it stays at the head */
+    no_mem = true;
+    uplink(ip_j2, 0x201, 60);
+    uplink(ip_d, 0x902, 60);
+    run_ms(2000);
+    CHECK(hold.head_waits && lent == NULL && uplink_hold_count(&hold) == 0);
+    CHECK_EQ(find(EV_UP, ip_d, 0x902), -1);
+    no_mem = false;
     pass();
-    CHECK_EQ(n_onhold, 0);
-    CHECK_EQ(q.tail - q.head, 1u);
-    q.head++; /* taken out by hand: deliver() checks for a full header */
-    send_full = false;
+    CHECK(!hold.head_waits && lent != NULL && uplink_hold_count(&hold) == 1);
+    CHECK(find(EV_UP, ip_d, 0x902) >= 0 && lends == before + 1u);
+    run_ms(UPLINK_HOLD_MS - 2000u - 10u);
+    CHECK_EQ(find(EV_UP, ip_j2, 0x201), -1);
+    run_ms(30); /* its time counts from when it first waited */
+    int a = find(EV_UP, ip_j2, 0x201);
+    CHECK(a >= 0 && evs[a].capped && lent == NULL);
+
+    no_mem = true; /* never any memory: it goes from the head at the limit */
+    uplink(ip_j2, 0x202, 60);
+    run_ms(UPLINK_HOLD_MS - 10u);
+    CHECK_EQ(find(EV_UP, ip_j2, 0x202), -1);
+    run_ms(30);
+    a = find(EV_UP, ip_j2, 0x202);
+    CHECK(a >= 0 && evs[a].capped && lends == before + 1u);
+    no_mem = false;
     reset();
 }
 
 int main(void) {
-    uplink_hold_init(&hold);
+    memset(&hold, 0, sizeof hold);
     test_single_joiner();
     test_second_copy_gives_way();
     test_held_second_copy_waits();
@@ -573,6 +632,6 @@ int main(void) {
     test_head_keeps_its_time();
     test_send_full();
     test_no_session();
-    test_short();
+    test_memory();
     return TEST_REPORT("test_uplink_hold");
 }

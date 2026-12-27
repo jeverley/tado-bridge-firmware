@@ -20,6 +20,7 @@
 #include "store.h"
 
 #include "flash_layout.h"
+#include "flash_sum.h"
 
 #include "test.h"
 
@@ -176,14 +177,8 @@ static void flash_stock(void) {
     }
 }
 
-static uint32_t outside_sum(void) {
-    uint32_t h = 2166136261u;
-    for (uint32_t a = 0; a < FLASH_SIZE; a++) {
-        if (a < ID_BEGIN || a >= ID_END) {
-            h = (h ^ mem[a]) * 16777619u;
-        }
-    }
-    return h;
+static uint64_t outside_sum(void) {
+    return flash_sum_without(mem, ID_BEGIN, ID_END);
 }
 
 /* Test values only: not a real bridge. */
@@ -464,7 +459,7 @@ static void test_valid(void) {
 static void test_basic(void) {
     flash_stock();
     reboot();
-    uint32_t        sum = outside_sum();
+    uint64_t        sum = outside_sum();
     struct store_id got;
     uint32_t        seq = 0;
 
@@ -627,7 +622,7 @@ static void test_v3(void) {
     /* The bench unit. */
     flash_stock();
     reboot();
-    uint32_t sum = outside_sum();
+    uint64_t sum = outside_sum();
     CHECK(store_id_write(&a, NULL));  /* A, seq 1 */
     CHECK(store_id_write(&am, NULL)); /* B, seq 2 */
     uint8_t slot_b[FLASH_SECTOR];
@@ -761,7 +756,7 @@ static void test_versions(void) {
      * to slot B with seq 2; slot A keeps the v1 record. */
     flash_stock();
     reboot();
-    uint32_t sum = outside_sum();
+    uint64_t sum = outside_sum();
     CHECK(store_id_write(&a, &seq));
     CHECK_EQ(seq, 1);
     CHECK(store_id_load(&got, &seq, &ver));
@@ -883,7 +878,7 @@ static void test_cuts(void) {
                 for (unsigned seed = 0; seed < 8 && !past_end; seed++) {
                     flash_stock();
                     reboot();
-                    uint32_t        sum = outside_sum();
+                    uint64_t        sum = outside_sum();
                     struct store_id old = make_id(10), got;
                     struct store_id neu = make_kind(new_kind, 11);
                     uint32_t        seq = 0, old_seq = 0;

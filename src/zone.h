@@ -28,8 +28,8 @@
  *     sender with both IIDs elided;
  *   - a CoAP CON request, PUT or POST, to Uri-Path z/s, z/p or z/cpe (any
  *     Uri-Query: "lid=N");
- *   - the sender is a member of our network (src/members.h; the caller
- *     says so).
+ *   - the sender is a member of our network (src/devlist.h devlist_has(); the
+ *     caller says so).
  * Everything else, NON requests included, gets no answer and is only
  * logged. Nothing of the zone plane goes to the server.
  *
@@ -143,7 +143,7 @@ void zone_inspect(const uint8_t    *dg,
 
 /* The answer to a datagram zone_inspect() found ZONE_ANSWER: the CoAP ACK
  * 2.04 with the request's Message ID and token, Content-Format 42 and no
- * payload (src/coap.h coap_reply(), as stock answers), in a context-0
+ * payload (bridge/include/coap.h coap_reply(), as stock answers), in a context-0
  * datagram from own_wire to dst_wire (the request's L2 sender) with the
  * UDP ports swapped (lowpan_build_udp_ctx0()). At most ZONE_ACK_MAX bytes,
  * one Data frame. Returns its length, or 0 if n is not ZONE_ANSWER or cap

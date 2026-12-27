@@ -17,6 +17,47 @@
 
 static const uint8_t own[8]  = {0x10, 0x20, 0x30, 0x40, 0x50, 0xC5, 0x1B, 0x00};
 static const uint8_t dev1[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
+/* The device list: every device asked about is listed, 64 at most. */
+static uint8_t  dl_list[EXTUI_DEVICES][8];
+static unsigned dl_n;
+static bool     dl_gen[EXTUI_DEVICES];
+bool extui_port_gen(unsigned slot) {
+    return dl_gen[slot];
+}
+int extui_port_slot(const uint8_t wire[8]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], wire, 8) == 0) {
+            return (int)i;
+        }
+    }
+    static const uint8_t none[8];
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], none, 8) == 0) {
+            memcpy(dl_list[i], wire, 8);
+            return (int)i;
+        }
+    }
+    if (dl_n == EXTUI_DEVICES) {
+        return -1;
+    }
+    memcpy(dl_list[dl_n], wire, 8);
+    return (int)dl_n++;
+}
+void extui_port_wire(unsigned slot, uint8_t wire[8]) {
+    memcpy(wire, dl_list[slot], 8);
+}
+/* The device's slot goes to another: its last place in the list is free. */
+static void forget(const uint8_t wire[8]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], wire, 8) == 0) {
+            memset(dl_list[i], 0, 8);
+            struct extui_req none;
+            dl_gen[i] = !dl_gen[i];
+            (void)extui_due(0, 0, false, &none); /* seen on the next pass */
+        }
+    }
+}
+#define extui_init(own) (dl_n = 0, extui_init(own))
 static const uint8_t dev2[8] = {0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xC5, 0x1B, 0x00};
 static const uint8_t dev3[8] = {0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC5, 0x1B, 0x00};
 
@@ -524,14 +565,14 @@ static void test_bounds(void) {
     extui_heard(w, false, t + EXTUI_FULL_LOG_MS);
     CHECK_EQ(drain_log(), 1);
     CHECK_EQ(extui_stats()->full, 3);
-    /* A device that left the member set is forgotten: its slot takes the
+    /* A device whose slot is reused is forgotten: the slot takes the
      * new one, whose read is due as for any device first heard. */
     uint8_t gone[8];
     memcpy(gone, w, 8);
     gone[0] = 5;
-    extui_forget(gone);
+    forget(gone);
     CHECK_EQ(extui_stats()->forgotten, 1);
-    extui_forget(gone); /* not there any more: nothing */
+    forget(gone); /* not there any more: nothing */
     CHECK_EQ(extui_stats()->forgotten, 1);
     extui_heard(w, false, t);
     CHECK_EQ(extui_stats()->full, 3);
@@ -542,7 +583,7 @@ static void test_bounds(void) {
     extui_heard(dev1, false, t);
     CHECK(due(t + EXTUI_HEARD_DELAY_MS, true, &r1));
     extui_queued(&r1, EXTUI_Q_OK, t + EXTUI_HEARD_DELAY_MS);
-    extui_forget(dev1);
+    forget(dev1);
     extui_heard(dev2, false, t + EXTUI_HEARD_DELAY_MS);
     CHECK(due(t + 2u * EXTUI_HEARD_DELAY_MS + EXTUI_READ_GAP_MS, true, &r2));
     CHECK_EQ(r2.slot, r1.slot);
@@ -556,6 +597,24 @@ static void test_bounds(void) {
     al = answer(a, sizeof a, &r1, COAP_ACK, COAP_NOT_FOUND, NULL, 0);
     CHECK(!extui_answer(dev1, a, al, t + 2u * EXTUI_HEARD_DELAY_MS + EXTUI_READ_GAP_MS + 3u, &xack));
     drain_log();
+    /* Nor is a message of the new device taken for a copy of what the old
+     * one sent: its CON answer's Message ID goes with it. */
+    extui_init(own);
+    extui_heard(dev1, false, t);
+    t += EXTUI_HEARD_DELAY_MS;
+    CHECK(due(t, true, &r1));
+    extui_queued(&r1, EXTUI_Q_OK, t);
+    al = answer(a, sizeof a, &r1, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+    CHECK(extui_answer(dev1, a, al, t, &xack));
+    CHECK(extui_answer(dev1, a, al, t + 1u, &xack)); /* its own copy is */
+    forget(dev1);
+    extui_heard(dev2, false, t);
+    t += EXTUI_READ_GAP_MS;
+    CHECK(due(t, true, &r2));
+    CHECK_EQ(r2.slot, r1.slot);
+    extui_queued(&r2, EXTUI_Q_OK, t);
+    CHECK(!extui_answer(dev2, a, al, t, &xack));
+    drain_log();
     /* The log ring overflows when nobody reads it; nothing breaks. */
     extui_init(own);
     for (unsigned i = 0; i < 20u; i++) {
@@ -566,6 +625,127 @@ static void test_bounds(void) {
     CHECK_EQ(drain_log(), 8);
 }
 
+/* The token and Message ID of the devices asked last are kept in fewer
+ * entries than there are devices: an exchange that runs keeps its own, and
+ * so does a device that may still repeat its answer. */
+static void test_asked_pool(void) {
+    enum { N = 20 };
+    static uint8_t   a[N][200];
+    size_t           al[N];
+    uint32_t         sent[N];
+    struct extui_req r, first;
+    uint8_t          w[8] = {0, 0, 0, 0, 0x77, 0xC5, 0x1B, 0x00};
+    uint8_t          body[134] = {0};
+    char             s[64], p[64];
+    uint32_t         t = 1000;
+    extui_init(own);
+    extui_endpoint(own, 's', s, sizeof s);
+    extui_endpoint(own, 'p', p, sizeof p);
+    body_of(body, s, p);
+    for (unsigned i = 0; i < N; i++) {
+        w[0] = (uint8_t)i;
+        extui_heard(w, false, t);
+    }
+    /* The first stays in flight (its report never comes) while others are
+     * read, each with a CON answer at once. */
+    t += EXTUI_HEARD_DELAY_MS;
+    CHECK(due(t, true, &first));
+    extui_queued(&first, EXTUI_Q_OK, t);
+    unsigned done = 0;
+    for (unsigned i = 1; i <= EXTUI_QUEUED_MAX_MS / EXTUI_READ_GAP_MS - 1u; i++) {
+        t += EXTUI_READ_GAP_MS;
+        CHECK(due(t, true, &r));
+        CHECK_EQ(r.dst[0], i);
+        extui_queued(&r, EXTUI_Q_OK, t);
+        sent[i] = t;
+        al[i]   = answer(a[i], sizeof a[i], &r, COAP_CON, COAP_CONTENT, body, sizeof body);
+        w[0]    = (uint8_t)i;
+        CHECK(extui_answer(w, a[i], al[i], t, &xack));
+        CHECK(xack.due);
+        CHECK_EQ(extui_stats()->same, ++done);
+        /* Every device that may still repeat its answer gets our ACK again. */
+        for (unsigned k = 1; k < i; k++) {
+            if (t - sent[k] < EXTUI_CON_COPY_MS) {
+                w[0] = (uint8_t)k;
+                CHECK(extui_answer(w, a[k], al[k], sent[k] + EXTUI_CON_COPY_MS - 1u, &xack));
+                CHECK(xack.due);
+            }
+        }
+    }
+    CHECK(done > 7u); /* the entries have gone round */
+    w[0] = 1;
+    CHECK(!extui_answer(w, a[1], al[1], t, &xack)); /* long over: the server's */
+    CHECK(!xack.due);
+    al[0] = answer(a[0], sizeof a[0], &first, COAP_ACK, COAP_CONTENT, body, sizeof body);
+    CHECK(extui_answer(first.dst, a[0], al[0], t, &xack));
+    CHECK_EQ(extui_stats()->same, done + 1u);
+    CHECK_EQ(extui_stats()->failed_tries, 0);
+    drain_log();
+}
+
+/* An exchange that took minutes: its device still gets our ACK again for a
+ * copy of its answer, though others were asked since its request. */
+static void test_asked_long_exchange(void) {
+    struct extui_req r, slow;
+    uint8_t          w[8] = {0, 0, 0, 0, 0x77, 0xC5, 0x1B, 0x00}, a[200], b[200];
+    uint32_t         t    = 1000;
+    extui_init(own);
+    for (unsigned i = 0; i < 20u; i++) {
+        w[0] = (uint8_t)i;
+        extui_heard(w, false, t);
+    }
+    t += EXTUI_HEARD_DELAY_MS;
+    CHECK(due(t, true, &slow));
+    extui_queued(&slow, EXTUI_Q_OK, t);
+    size_t al = answer(a, sizeof a, &slow, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+    for (unsigned i = 0; i < 9u; i++) {
+        t += EXTUI_READ_GAP_MS;
+        CHECK(due(t, true, &r));
+        extui_queued(&r, EXTUI_Q_OK, t);
+        size_t bl = answer(b, sizeof b, &r, COAP_ACK, COAP_NOT_FOUND, NULL, 0);
+        CHECK(extui_answer(r.dst, b, bl, t, &xack));
+    }
+    CHECK(extui_answer(slow.dst, a, al, t + 1u, &xack));
+    t += EXTUI_READ_GAP_MS;
+    CHECK(due(t, true, &r)); /* takes the oldest entry, which is not that one */
+    extui_queued(&r, EXTUI_Q_OK, t);
+    CHECK(extui_answer(slow.dst, a, al, t, &xack));
+    CHECK(xack.due);
+    drain_log();
+}
+
+/* A device that has not answered in time is no older than its request: its
+ * late answer is ours, though another was asked since. */
+static void test_asked_late_first_answer(void) {
+    struct extui_req r, late;
+    uint8_t          w[8] = {0, 0, 0, 0, 0x77, 0xC5, 0x1B, 0x00}, a[200];
+    uint32_t         t    = 1000;
+    extui_init(own);
+    for (unsigned i = 0; i < 20u; i++) {
+        w[0] = (uint8_t)i;
+        extui_heard(w, false, t);
+    }
+    t += EXTUI_HEARD_DELAY_MS;
+    for (unsigned i = 0; i < 10u; i++, t += EXTUI_READ_GAP_MS) {
+        CHECK(due(t, true, &r));
+        extui_queued(&r, EXTUI_Q_OK, t);
+        size_t al = answer(a, sizeof a, &r, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+        CHECK(extui_answer(r.dst, a, al, t, &xack));
+    }
+    CHECK(due(t, true, &late));
+    extui_queued(&late, EXTUI_Q_OK, t);
+    extui_report(EXTUI_ID(late.slot, false), late.dst, true, true, t);
+    t += EXTUI_READ_GAP_MS; /* over EXTUI_ANSWER_MS: a failed try */
+    CHECK(due(t, true, &r));
+    CHECK(r.slot != late.slot);
+    CHECK_EQ(extui_stats()->failed_tries, 1);
+    extui_queued(&r, EXTUI_Q_OK, t);
+    size_t al = answer(a, sizeof a, &late, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+    CHECK(extui_answer(late.dst, a, al, t, &xack));
+    CHECK(xack.due);
+    drain_log();
+}
+
 int main(void) {
     test_vectors();
     test_holds();
@@ -573,5 +753,8 @@ int main(void) {
     test_read_write();
     test_retries();
     test_bounds();
+    test_asked_pool();
+    test_asked_long_exchange();
+    test_asked_late_first_answer();
     return TEST_REPORT("test_extui");
 }

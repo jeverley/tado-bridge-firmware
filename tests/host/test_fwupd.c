@@ -249,6 +249,32 @@ void fwupd_port_unlock(void) {
     m.locked--;
 }
 
+/* The transfer's read buffer: at most one lent. It is filled with rubbish
+ * and freed when it comes back, so the sanitizer sees any later use. */
+static struct {
+    void    *p;
+    bool     none; /* no memory for it now */
+    unsigned lent;
+} mem;
+
+void *fwupd_port_borrow(size_t n) {
+    CHECK(mem.p == NULL);
+    CHECK_EQ(n, FWUPD_READ_MAX);
+    if (mem.none) {
+        return NULL;
+    }
+    mem.lent++;
+    mem.p = malloc(n);
+    memset(mem.p, 0xA5, n);
+    return mem.p;
+}
+
+void fwupd_port_give_back(void *p) {
+    CHECK(p != NULL && p == mem.p);
+    free(p);
+    mem.p = NULL;
+}
+
 /* --- Images ------------------------------------------------------------------------ */
 /* An application image as the linker lays it out (cmake/sections.ld): stack
  * pointer, reset vector after the descriptor, the descriptor at 0x200, then
@@ -1039,6 +1065,65 @@ static void test_boot_state_unread(void) {
     CHECK_EQ(fixed_sum(), fixed0);
 }
 
+static bool is_settled(void) {
+    struct fwupd_info in;
+    fwupd_info(&in);
+    return in.settled;
+}
+static bool settled_in(uint8_t st, bool ours) {
+    struct fwimg_boot b = {.state = st, .tries = 1};
+    uint8_t           h[FWIMG_SHA_LEN];
+    CHECK_EQ(mbedtls_sha256(ours ? img_a : img_b, ours ? SZ_A : SZ_B, h, 0), 0);
+    memcpy(b.cand_id, h, FWIMG_ID_LEN);
+    m.in_boot = true; /* the bootloader writes these */
+    CHECK(fwimg_boot_write(&b));
+    m.in_boot = false;
+    app_boot(0);
+    return is_settled();
+}
+
+/* What an image may take as "the bridge will not go back": no state in which the bootloader may
+ * still install the image before, also when a write of its own failed and it started the new image
+ * without calling it TESTING. */
+static void test_settled(void) {
+    make_image(img_a, SZ_A, 71);
+    make_image(img_b, SZ_B, 72);
+    reset_models();
+    install_int(img_a, SZ_A);
+    m.ops_lost = true;
+    app_boot(0);
+    CHECK(!is_settled()); /* not read yet */
+    m.ops_lost = false;
+    app_boot(0);
+    CHECK(is_settled()); /* never updated */
+    ext[FLASH_BOOT_B + 100u] = 0;
+    app_boot(0);
+    CHECK(!is_settled()); /* there was a state once, and it cannot be read */
+    for (int ours = 0; ours < 2; ours++) {
+        CHECK(!settled_in(FWIMG_BOOT_PENDING, ours != 0));
+        CHECK(!settled_in(FWIMG_BOOT_TESTING, ours != 0));
+        CHECK(!settled_in(FWIMG_BOOT_ROLLBACK, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_CONFIRMED, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_ROLLED_BACK, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_REJECTED, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_NO_ROLLBACK, ours != 0));
+        CHECK(settled_in(FWIMG_BOOT_EXTERNAL, ours != 0));
+    }
+    /* A whole update: not before it is confirmed. */
+    reset_models();
+    install_int(img_a, SZ_A);
+    uint32_t t = 0;
+    app_boot(t);
+    CHECK_EQ(upload(img_b, SZ_B, t), FWUPD_DONE);
+    CHECK_EQ(boot(), BOOTCTL_JUMP);
+    app_boot(t);
+    CHECK(!is_settled());
+    CHECK_EQ(ticks(&t, 59000, true), FWUPD_EV_NONE);
+    CHECK(!is_settled());
+    CHECK_EQ(ticks(&t, 3000, true), FWUPD_EV_CONFIRMED);
+    CHECK(is_settled());
+}
+
 /* The PENDING write lands but its read-back fails (#24 review L1): a
  * reload finds PENDING with these ids, so the update is done and the
  * restart follows (before the fix: 5.00 with PENDING in flash, and no
@@ -1068,6 +1153,7 @@ static void test_pending_readback(void) {
     fwupd_info(&in);
     CHECK(in.done && !in.active);
     CHECK_EQ(in.boot.state, FWIMG_BOOT_PENDING);
+    CHECK(mem.p == NULL); /* this end too gives the read buffer back */
     CHECK_EQ(send(img_b, SZ_B, nblocks(SZ_B), t), FWUPD_DONE); /* its answer again */
     CHECK_EQ(ticks(&t, 4000, true), FWUPD_EV_RESTART);
     CHECK_EQ(boot(), BOOTCTL_JUMP);
@@ -1204,7 +1290,7 @@ static void test_slots(void) {
 /* --- With the uploader (tests/host/test_upload_tool.sh) ---------------------------
  * --write-image FILE SEED SIZE: a synthetic application image for
  * tools/update/upload.py. --feed-frames IMAGE FRAMES IPV6HEX: the frames
- * the tool wrote (each with a 2-byte length), taken apart as src/session.c
+ * the tool wrote (each with a 2-byte length), taken apart as src/server/session.c
  * does (28-byte frame addressed to the bridge, CoAP, CON POST b/fw, Block1
  * SZX 6) and handed to fwupd_block(); then the candidate must be the image
  * and the boot state PENDING for it. */
@@ -1282,6 +1368,71 @@ static int feed_frames(const char *image, const char *path, const char *ipv6hex)
     return TEST_REPORT("test_fwupd (frames of tools/update/upload.py)");
 }
 
+/* The read buffer is held from block 0 until the transfer ends, however it
+ * ends, and without one an update is refused before anything is written. */
+static void test_read_buffer(void) {
+    make_image(img_a, SZ_A, 91);
+    make_image(img_b, SZ_B, 92);
+    for (unsigned end = 0; end < 7u; end++) {
+        reset_models();
+        install_int(img_a, SZ_A);
+        uint32_t t = 0;
+        app_boot(t);
+        CHECK(mem.p == NULL);
+        unsigned w0 = m.app_programs + m.app_erases;
+        mem.none    = true;
+        CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_REFUSED);
+        CHECK(strstr(fwupd_why(), "memory") != NULL);
+        CHECK_EQ(m.app_programs + m.app_erases, w0);
+        struct fwupd_info in;
+        fwupd_info(&in);
+        CHECK(!in.active);
+        mem.none      = false;
+        unsigned lent = mem.lent;
+        CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_CONTINUE);
+        CHECK(mem.p != NULL);
+        mem.none = true; /* what the transfer has, it keeps */
+        switch (end) {
+            case 0: /* to its end */
+                for (uint32_t n = 1; n < nblocks(SZ_B); n++) {
+                    CHECK_EQ(send(img_b, SZ_B, n, t), FWUPD_CONTINUE);
+                    CHECK(mem.p != NULL);
+                }
+                CHECK_EQ(send(img_b, SZ_B, nblocks(SZ_B), t), FWUPD_DONE);
+                break;
+            case 1: /* its connection ended */
+                fwupd_abort();
+                break;
+            case 2: /* no block for FWUPD_IDLE_MS */
+                CHECK_EQ(ticks(&t, FWUPD_IDLE_MS + 1000u, true), FWUPD_EV_DROPPED);
+                break;
+            case 3: /* the first block is not an application */
+                memset(blk, 0, sizeof blk);
+                CHECK_EQ(fwupd_block(1, true, blk, FWUPD_BLOCK, true, t), FWUPD_BAD);
+                break;
+            case 4: /* the flash does not answer */
+                m.ops_lost = true;
+                CHECK_EQ(send(img_b, SZ_B, 1, t), FWUPD_FAILED);
+                m.ops_lost = false;
+                break;
+            case 5: /* block 0 again, which is refused */
+                memset(blk, 0, sizeof blk);
+                CHECK_EQ(fwupd_block(0, true, blk, FWUPD_BLOCK, true, t), FWUPD_BAD);
+                break;
+            default: /* block 0 again, which starts over with a buffer of its own */
+                mem.none = false;
+                CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_CONTINUE);
+                CHECK(mem.p != NULL && mem.lent == lent + 2u);
+                lent++;
+                fwupd_abort();
+                break;
+        }
+        CHECK(mem.p == NULL);
+        CHECK_EQ(mem.lent, lent + 1u);
+        mem.none = false;
+    }
+}
+
 int main(int argc, char **argv) {
     if (argc == 5 && strcmp(argv[1], "--write-image") == 0) {
         return write_image(
@@ -1300,6 +1451,8 @@ int main(int argc, char **argv) {
     test_status_text();
     test_slots();
     test_boot_state_unread();
+    test_settled();
     test_pending_readback();
+    test_read_buffer();
     return TEST_REPORT("test_fwupd");
 }

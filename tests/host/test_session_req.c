@@ -1,4 +1,4 @@
-/* Host tests for the bridge's own requests (#15, #59, src/session_req.c):
+/* Host tests for the bridge's own requests (#15, #59, src/server/session_req.c):
  * the stock login's POST auth/token (options 11 auth, 11 token, 12 = 42, no
  * 2048; TLV 0x0260 then TLV 0x0007, as the stock bridge's, docs/server-api.md
  * "Stock bridge behaviour (P8.2 capture, [V])"), the login without a
@@ -6,7 +6,7 @@
  * option 2048, and the limits. Byte for byte, and read back with the
  * firmware's own parser. Serials and credentials are made up, not a real
  * bridge's. */
-#include "session_req.h"
+#include "server/session_req.h"
 
 #include "coap.h"
 

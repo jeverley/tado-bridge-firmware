@@ -1,6 +1,6 @@
 /* Host tests for GET d/<IB>/config (#59, owner decision 2026-12-09):
- * src/config_get.c (request bytes, Block2 transfer, TLV text) and its
- * scheduling among the own uplinks in src/report.c (order in the burst,
+ * src/server/config_get.c (request bytes, Block2 transfer, TLV text) and its
+ * scheduling among the own uplinks in src/server/report.c (order in the burst,
  * ETag per answer code, the 3600 s timer, retries, cut-offs).
  *
  * The bytes come from tanoclo's own code (ws-server/lib/coap.js serialize()
@@ -14,13 +14,27 @@
  * 3) and path d/IB1234567890/config back.
  *
  * LOG ONLY: test_config_isolation.sh checks that this module and
- * src/report.c call nothing but the CoAP codec and the C library; here,
+ * src/server/report.c call nothing but the CoAP codec and the C library; here,
  * that a config with 0x016a = 26 only yields text. */
-#include "config_get.h"
-#include "report.h"
+#include "server/config_get.h"
+#include "server/report.h"
 #include "test.h"
 
 #include <stdint.h>
+
+/* The board's device list: every device heard is listed first, 64 at most. */
+#include "board_interface.h"
+static uint8_t  dev_list[64][8];
+static unsigned dev_n;
+bool board_device_get(unsigned slot, struct board_device *out) {
+    if (slot >= dev_n) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->iid, dev_list[slot], 8);
+    return true;
+}
+
 
 #define SERIAL "IB1234567890"
 static const uint8_t tok[4]     = {0xa1, 0xb2, 0xc3, 0xd4};
@@ -474,12 +488,12 @@ static void test_lines(void) {
     CHECK(!config_get_tlv_line(&g, &pos, l, sizeof l));
 }
 
-/* --- Scheduling (src/report.c) ---------------------------------------------------- */
+/* --- Scheduling (src/server/report.c) ---------------------------------------------------- */
 static uint16_t next_mid = 0x100;
 static uint32_t rnd0(void) {
     return 0; /* token 00 00 00 00, first timeout 2 s */
 }
-/* The stored ETag as src/etag.h gives it: not known until etag_known. */
+/* The stored ETag as src/server/etag.h gives it: not known until etag_known. */
 static bool    etag_known;
 static uint8_t etag_now[8];
 static uint8_t etag_now_len;
@@ -512,6 +526,8 @@ struct sent {
     unsigned szx;
     uint16_t mid;
 };
+static struct members mem; /* no neighbours: not this test's */
+
 static void parse_sent(const struct report *r, struct sent *s) {
     struct coap_msg m;
     memset(s, 0, sizeof *s);
@@ -663,7 +679,7 @@ static void test_order_and_etag(void) {
     static struct report r;
     struct tally         t   = {0};
     uint32_t             now = 1000;
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     struct report_fw f = fw_known();
     report_fw(&r, &f);
     /* Not before the ETag is known: the rest of the burst goes on. */
@@ -693,7 +709,7 @@ static void test_order_and_etag(void) {
 
     /* Stock's order when the ETag is known at the login: neighbors,
      * fw/state, GET config, sen, err. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     report_fw(&r, &f);
     memset(&t, 0, sizeof t);
     now = 5000;
@@ -713,7 +729,7 @@ static void test_order_and_etag(void) {
     CHECK_EQ(t.last_out.cfg_len, 20);
 
     /* No stored ETag: no option. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     etag_now_len = 0;
     report_session(&r, true, now);
@@ -736,7 +752,7 @@ static void test_order_and_etag(void) {
         {SRV_503, REPORT_ETAG_KEEP, false},
     };
     for (size_t i = 0; i < sizeof cases / sizeof cases[0]; i++) {
-        report_init(&r, 0);
+        report_init(&r, &mem, 0);
         memset(&t, 0, sizeof t);
         report_session(&r, true, now);
         run(&r, &now, now + 1000u, cases[i].srv, &t);
@@ -749,7 +765,7 @@ static void test_order_and_etag(void) {
 
     /* Two blocks through the scheduler: block 1 asked for with a new
      * Message ID, the same token, no ETag; the ETag stored at the end. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     report_session(&r, true, now);
     run(&r, &now, now + 1000u, SRV_TWO_BLOCKS, &t);
@@ -766,7 +782,7 @@ static void test_timer(void) {
     uint32_t             now = 1000;
     etag_known               = true;
     etag_now_len             = 8;
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     report_session(&r, true, now);
     run(&r, &now, now + 4u * 3600000u + 1000u, SRV_VALID, &t);
     /* At the login, then every 3600 s exactly. */
@@ -790,7 +806,7 @@ static void test_timer(void) {
 
     /* Failures: again after 60, 120, 240, ... s, at most 3600 s; a good
      * answer goes back to 60 s and the hourly check. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     now = 1000;
     report_session(&r, true, now);
@@ -811,7 +827,7 @@ static void test_timer(void) {
 
     /* A session start after a failure sends at once: the first since the
      * boot, and an hourly one after a good one. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     now = 1000;
     report_session(&r, true, now);
@@ -830,7 +846,7 @@ static void test_timer(void) {
     CHECK_EQ(t.gets, 4);
 
     /* No answer at all: given up after 5 sends, a failure. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     memset(&t, 0, sizeof t);
     now = 1000;
     report_session(&r, true, now);
@@ -867,7 +883,7 @@ static void test_cut_and_stale(void) {
     etag_known               = true;
     etag_now_len             = 8;
     memcpy(etag_now, stored, 8);
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     report_session(&r, true, 0);
     /* neighbors and sen out of the way: answer the PUTs until the GET. */
     struct sent s;
@@ -920,7 +936,7 @@ static void test_cut_and_stale(void) {
 
     /* The hourly check cut off by a session's end (a config came before):
      * sent again in the next session. */
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     struct tally t = {0};
     now            = 0;
     report_session(&r, true, now);
@@ -937,7 +953,7 @@ static void test_cut_and_stale(void) {
     /* Without the callback (the earlier reports' tests): no GET config. */
     static const struct report_ctx none = {
         .serial = SERIAL, .own = own, .session = session, .mid = &next_mid, .rnd = rnd0};
-    report_init(&r, 0);
+    report_init(&r, &mem, 0);
     report_session(&r, true, 0);
     for (uint32_t i = 0; i < 100u; i++) {
         if (report_poll(&r, &none, i * 10u, &o) == REPORT_SEND) {

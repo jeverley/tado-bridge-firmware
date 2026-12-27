@@ -525,9 +525,7 @@ bool cc110l_read_burst(uint8_t addr, uint8_t *val, size_t n) {
     if (!begin((uint8_t)(addr | HDR_READ | (n > 1 ? HDR_BURST : 0)), NULL)) {
         return false;
     }
-    for (size_t i = 0; i < n; i++) {
-        val[i] = spi1_xfer(0);
-    }
+    spi1_read(val, n);
     end();
     return true;
 }
@@ -567,9 +565,7 @@ bool cc110l_read_rxfifo(uint8_t *dst, size_t n) {
     if (!begin(ADDR_FIFO | HDR_READ | HDR_BURST, NULL)) {
         return false;
     }
-    for (size_t i = 0; i < n; i++) {
-        dst[i] = spi1_xfer(0);
-    }
+    spi1_read(dst, n);
     end();
     return true;
 }

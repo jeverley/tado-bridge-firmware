@@ -28,6 +28,7 @@
 #include "csl.h"
 #include "drv_model.h"
 #include "link.h"
+#include "radio_pins.h"
 #include "txgate.h"
 #include "watchdog.h"
 
@@ -90,10 +91,8 @@ bool rng_try_bytes(void *out, size_t len) {
     (void)len;
     return false;
 }
-uint16_t gpio_get(uint32_t gpioport, uint16_t gpios) {
-    (void)gpioport;
-    (void)gpios;
-    return 0;
+bool radio_gdo0_is_high(void) {
+    return false;
 }
 void log_printf(const char *fmt, ...) {
     (void)fmt;

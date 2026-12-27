@@ -1,36 +1,41 @@
 /* Radio task, flash work and update operations: the flash check at boot
  * and on request (#10), the factory reset (P6), the update's flash
  * operations handed over by the update task (#24), the config ETag record
- * (#59, src/etag.h), the device list record (#61, src/devlist.h), and
- * serving the receiver from inside flash work (#22, src/mx25r.h "Radio
- * port"). The
- * radio task owns SPI1, which the flash shares with the radio. Part of the
- * radio task (src/radio.c); the state it shares, src/radio_internal.h. */
+ * (#59, src/server/etag.h), and serving the receiver from inside flash work
+ * (#22, src/mx25r.h "Radio port"). The radio task owns SPI1, which the flash
+ * shares with the radio. This file is the IB01's: another board has its own
+ * with the same functions. Part of the radio task (src/radio.c); the state it
+ * shares, src/radio_internal.h. */
 #include "radio.h"
 
 #include "radio_internal.h"
 
 #include "cc110l.h"
-#include "devlist.h"
-#include "etag.h"
 #include "fwupd.h"
 #include "handoff.h"
-#include "link.h"
 #include "log.h"
 #include "mx25r.h"
 #include "network.h"
+#include "server/etag.h"
+#include "server/server_cfg.h"
 #include "watchdog.h"
+
+#if BRIDGE_MODEL
+#include "bridge_network.h"
+#include "local_protocol.h"
+#else
+#include "bridge_protocol_storage.h"
+#endif
 
 #include "FreeRTOS.h"
 #include "task.h"
 
 #include <libopencm3/cm3/scb.h>
-#include <libopencm3/stm32/gpio.h>
 
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "board.h"
+#include "radio_pins.h"
 
 /* --- Flash on the shared bus (#10) ----------------------------------------- */
 /* Wake the chip, wait for a program or erase still running (an MCU reset
@@ -57,7 +62,7 @@ bool flash_boot(void) {
 }
 
 void flash_check(void) {
-    bool     in_frame = radio_rx.assembling || gpio_get(GPIOA, BOARD_GDO0_PIN);
+    bool     in_frame = radio_rx.assembling || radio_gdo0_is_high();
     uint32_t id       = mx25r_read_id();
     if (id == MX25R_JEDEC_ID) {
         COUNT(flash_ok);
@@ -113,24 +118,72 @@ bool radio_update_op(struct fwupd_op *op) {
     return handoff_run(op, RADIO_UPDATE_OP_WAIT_MS);
 }
 
-bool flash_ready; /* flash_boot() succeeded: the records may be read and written */
-
 /* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
- * and the counter log, keep the identity, restart. At a quiet moment; the
- * erases (four sectors, up to about 1 s) receive frames meanwhile (#22),
- * which, without a key, are not acknowledged. The restart makes the next
+ * and the counter log, keep the identity, restart. With the bridge framework
+ * the zones and all that belongs to them go first (bridge/storage/snapshot.h),
+ * and with no server the zones' schedules (34 sectors, about 2 s if all were
+ * used and 8 s at worst; with what a local protocol keeps 66 sectors, 4 s and
+ * 16 s). At a quiet moment; the network's erases (four
+ * sectors, up to about 1 s) receive frames meanwhile (#22), which, without a
+ * key, are not acknowledged. The restart makes the next
  * boot read what the flash holds: no network after a complete reset
  * ("network: no network record"), or whatever survived a failed one. */
 #define FACTORY_LOG_MS 200u /* time for the debugger to read the last RTT lines */
+
+#if BRIDGE_MODEL
+/* How long the net task has to clear the local protocol's keys before the
+ * radio task does it: the net task looks at every pass of its loop. */
+#define BRIDGE_RESET_WAIT_MS 1000u
+
+/* The local protocol's keys and pairings go (src/local_protocol.h). With
+ * everything, the zones, their schedules, the time zone and what was learned
+ * about the devices go too. */
+static bool bridge_clear(bool everything) {
+    LOG("reset: clearing the local protocol's pairings%s",
+        everything ? ", the zones and what was learned about the devices" : "");
+    local_protocol_reset_request(everything);
+    for (unsigned waited = 0; !bridge_kvs_reset_is_applied() && waited < BRIDGE_RESET_WAIT_MS;
+         waited += 10u) {
+        vTaskDelay(pdMS_TO_TICKS(10));
+        watchdog_checkin(WDG_RADIO);
+    }
+    return bridge_reset(everything, xTaskGetTickCount());
+}
+#endif
+
+#if HOMEKIT || MATTER
+#define LOCAL_NAME (HOMEKIT ? "HomeKit" : "Matter")
+void local_reset(void) {
+    if (!flash_ready) {
+        LOG("%s reset: flash not ready at boot: nothing erased", LOCAL_NAME);
+        return;
+    }
+    bool ok = bridge_clear(false);
+    LOG("%s reset: %s; restarting",
+        LOCAL_NAME,
+        ok ? "done" : "FAILED (the record was not rewritten); hold the button again");
+    vTaskDelay(pdMS_TO_TICKS(FACTORY_LOG_MS));
+    scb_reset_system();
+}
+#endif
 
 void factory_reset(void) {
     if (!flash_ready) {
         LOG("factory reset: flash not ready at boot: nothing erased");
         return;
     }
-    LOG("factory reset: erasing the network record, the counter log and the device list; the "
-        "identity stays");
-    bool ok = network_factory_reset();
+    LOG("factory reset: erasing the network, the counter log, the device list and the keys of "
+        "apps; the identity stays");
+    bool ok = true;
+    /* The network last: after a power cut before it the devices are still
+     * paired, and holding the button again finishes the reset. */
+#if BRIDGE_MODEL
+    ok = bridge_clear(true);
+#else
+    /* An earlier image may have had a local protocol: its keys go too. */
+    ok = bridge_protocol_storage_erase();
+#endif
+    ok = network_factory_reset() && ok;
     LOG("factory reset: %s; restarting",
         ok ? "done" : "FAILED (an erase failed or did not read back blank); hold the button again");
     vTaskDelay(pdMS_TO_TICKS(FACTORY_LOG_MS));
@@ -145,7 +198,7 @@ void factory_reset(void) {
  * the loop runs csl_step() before the update task (lower priority) can
  * post the next one, so the coordinator gets a transaction in between
  * (tests/host/test_csl.c, test_update_windows_under_traffic()). */
-void update_op_run(void) {
+static void update_op_run(void) {
     struct fwupd_op *op = handoff_claim();
     if (op == NULL) {
         return; /* withdrawn by the update task a moment ago (src/handoff.h) */
@@ -169,12 +222,12 @@ void update_op_run(void) {
 }
 
 /* The config ETag record (#59): loaded at boot, written at a quiet moment
- * when the net task has a value the flash does not hold yet (src/etag.h).
+ * when the net task has a value the flash does not hold yet (src/server/etag.h).
  * Only the ETag's length is logged: the bytes are the server's, and the
  * length is enough to follow the record. A write is one sector erase and
  * one record program, as a network record's (#22: the receiver is served
  * throughout, the coordinator held). */
-void etag_flash_boot(bool flash_ok) {
+static void etag_flash_boot(bool flash_ok) {
     struct etag_boot_info i;
     etag_boot(flash_ok, &i);
     if (!i.flash) {
@@ -189,7 +242,7 @@ void etag_flash_boot(bool flash_ok) {
     }
 }
 
-void etag_flash_run(uint32_t now_ms) {
+static void etag_flash_run(uint32_t now_ms) {
     uint8_t          len = 0;
     uint32_t         seq = 0;
     enum etag_run_rc rc  = etag_run(now_ms, &len, &seq);
@@ -205,67 +258,70 @@ void etag_flash_run(uint32_t now_ms) {
     }
 }
 
-/* The device list record (#61): loaded at boot, bound to the network by
- * network_boot() (src/network.c logs which), written at a quiet moment
- * when a device is listed that the flash does not hold yet
- * (src/devlist.h). A write is one sector erase and one record program, as
- * a network record's (#22: the receiver is served throughout, the
- * coordinator held). Only counts are logged: the addresses are in every
- * frame on the air, and the server knows them, but a count is enough to
- * follow the record. */
-void devlist_flash_boot(bool flash_ok, uint32_t now_ms) {
-    struct devlist_boot_info i;
-    devlist_boot(flash_ok, now_ms, &i);
-    if (!i.flash) {
-        LOG("devlist: flash not ready: no device list; devices become ours by their uplinks");
-    } else if (i.found) {
-        LOG("devlist: record seq %lu: %u devices", (unsigned long)i.seq, i.n);
-    } else {
-        LOG("devlist: no device list record at 0x10A000/0x10B000: devices become ours by their "
-            "uplinks until it is written");
+/* --- The records of the IB01 alone ------------------------------------------- */
+void flash_records_boot(bool flash_ok) {
+    /* The server record (#93): before identity_boot() publishes its
+     * verdict, which the net task and the session wait for, so both see
+     * this one too (server/server_cfg.h). */
+    server_cfg_boot(flash_ok);
+    /* Before the session's first GET d/<IB>/config (#59), which waits for
+     * etag_ready(). */
+    etag_flash_boot(flash_ok);
+#if BRIDGE_MODEL
+    /* The net task waits for it (bridge_kvs_is_ready()). */
+    bridge_flash_boot(flash_ok);
+#endif
+}
+
+bool flash_records_due(uint32_t now_ms) {
+#if BRIDGE_MODEL
+    if (bridge_flash_is_due(now_ms)) {
+        return true;
+    }
+#endif
+    return handoff_pending() || etag_due(now_ms);
+}
+
+/* The framework's record first, which cannot be fetched again; losing the
+ * ETag costs one config transfer. The update operation last, as it may be the
+ * restart: what is due is then saved. The update task waits long enough
+ * for the writes before it (RADIO_UPDATE_OP_WAIT_MS). */
+void flash_records_run(uint32_t now_ms) {
+#if BRIDGE_MODEL
+    if (bridge_flash_is_due(now_ms) && flash_quiet()) {
+        bridge_flash_run(now_ms);
+    }
+#endif
+    if (etag_due(now_ms) && flash_quiet()) {
+        etag_flash_run(now_ms);
+    }
+    if (handoff_pending() && flash_quiet()) {
+        update_op_run();
     }
 }
 
-void devlist_flash_publish(uint32_t now_ms) {
-    devlist_publish();
-    /* This task is the list's only writer: every read succeeds here. */
-    unsigned n = devlist_count();
-    for (unsigned k = 0; k < n; k++) {
-        uint8_t iid[8];
-        if (devlist_entry(k, iid)) {
-            link_member_add(iid, now_ms);
-        }
+void flash_minute_log(const struct counters *snap, unsigned step) {
+    if (step == 0) {
+        LOG("flash: 60 s: JEDEC ID ok %lu, mismatch %lu (%lu during a frame); total frames %lu, "
+            "flash mismatches %lu",
+            (unsigned long)snap->flash_ok,
+            (unsigned long)snap->flash_bad,
+            (unsigned long)snap->flash_in_frame,
+            (unsigned long)radio_total.frames,
+            (unsigned long)radio_total.flash_bad);
+        return;
     }
-    struct devlist_state s;
-    devlist_state(&s);
-    LOG("devlist: %u devices of our network at boot (max %u)%s",
-        s.n,
-        STORE_DEVLIST_MAX,
-        s.bound ? "" : "; no network active: nothing is added");
-}
-
-void devlist_flash_run(uint32_t now_ms, bool pairing) {
-    unsigned            n   = 0;
-    uint32_t            seq = 0;
-    enum devlist_run_rc rc  = devlist_run(now_ms, pairing, &n, &seq);
-    if (rc == DEVLIST_RUN_WRITTEN) {
-        LOG("devlist: record seq %lu written: %u devices", (unsigned long)seq, n);
-    } else if (rc == DEVLIST_RUN_FAILED) {
-        LOG("devlist: record write FAILED (%u devices); retry in %u s", n, DEVLIST_GAP_MS / 1000u);
-    }
-}
-
-void devlist_flash_minute(void) {
-    static uint32_t      told;
-    struct devlist_state s;
-    devlist_state(&s);
-    if (s.refused != told) {
-        LOG("devlist: FULL (%u devices): %lu uplinks or pairings since the boot from devices not "
-            "listed",
-            s.n,
-            (unsigned long)s.refused);
-        told = s.refused;
-    }
+    const struct mx25r_stats *fs = mx25r_stats();
+    LOG("flash: 60 s: radio served %lu times during flash work, frames %lu, acks %lu",
+        (unsigned long)snap->flash_serve,
+        (unsigned long)snap->flash_frames,
+        (unsigned long)snap->flash_acks);
+    LOG("flash: totals: cycles %lu (longest %lu us), held %lu (longest %lu us, gave up %lu)",
+        (unsigned long)fs->cycles,
+        (unsigned long)fs->cycle_max,
+        (unsigned long)fs->held,
+        (unsigned long)fs->held_max,
+        (unsigned long)fs->gave_up);
 }
 
 /* --- Flash work while frames arrive (#22, src/mx25r.h) -------------------------
@@ -281,15 +337,10 @@ void devlist_flash_minute(void) {
  * flash work), the quiet-moment work, and the notifications for it, which
  * stay in pending_bits for the loop. A flash access made from here would
  * nest: there is none, and `serving` stops the nesting anyway. */
-bool        radio_running; /* bring-up done, the task loop runs */
 static bool serving;
 
 bool mx25r_port_radio_busy(void) {
     return radio_running && (packet_arriving() || cc110l_tx_expected());
-}
-
-bool radio_up(void) {
-    return radio_running && gdo_irq_on && cc110l_cal_ok();
 }
 
 void mx25r_port_radio_serve(void) {

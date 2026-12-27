@@ -5,8 +5,10 @@
  * stored with a 2-byte length.
  *
  * Safe with exactly one task calling msgq_put() and one calling
- * msgq_peek()/msgq_pop(): each side writes only its own index, and a 32-bit
- * index load or store is atomic on the Cortex-M4. Hardware independent. */
+ * msgq_peek()/msgq_pop(), also when the two run at once on two cores: each
+ * side writes only its own index, and publishes it after the bytes it stands
+ * for (release), which the other side sees once it has the index (acquire).
+ * Hardware independent. */
 #ifndef MSGQ_H
 #define MSGQ_H
 
@@ -15,15 +17,15 @@
 #include <stdint.h>
 
 struct msgq {
-    uint8_t          *buf;
-    uint32_t          cap;
-    volatile uint32_t head; /* next byte to read; reader only */
-    volatile uint32_t tail; /* next byte to write; writer only */
+    uint8_t *buf;
+    uint32_t cap;
+    uint32_t head; /* next byte to read; written by the reader only */
+    uint32_t tail; /* next byte to write; written by the writer only */
 };
 
 void msgq_init(struct msgq *q, uint8_t *buf, size_t cap);
 
-/* Largest message that can be put now (0 if not even an empty one fits). */
+/* Writer: largest message that can be put now (0 if not even an empty one fits). */
 size_t msgq_room(const struct msgq *q);
 
 /* Writer: store the message a | b (b may be NULL with blen 0). False, and

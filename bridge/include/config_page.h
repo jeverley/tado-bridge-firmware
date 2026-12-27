@@ -1,0 +1,58 @@
+#ifndef CONFIG_PAGE_H
+#define CONFIG_PAGE_H
+
+/* The config page (docs/config-page.md): rooms, devices and heating in a browser, with no server.
+ * The board has the connection on port 80, the button and the light; what is asked and answered
+ * is here. With a server the status page is in its place (status_page.h).
+ *
+ * Net task only, but for config_page_press() and config_page_light_is_on(). Host test
+ * tests/host/test_config_page.c. */
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define PAGE_PIECE_MAX 320u /* the longest piece of an answer, with its NUL */
+#define PAGE_LINE_MAX  64u  /* of a request; the rest of a longer line is not kept */
+#define PAGE_BODY_MAX  560u /* a change, with its NUL; a longer one is refused */
+
+/* A request, taken in as it arrives; all zero at first. */
+struct config_page_request {
+    char        line[PAGE_LINE_MAX];
+    uint8_t     n;
+    bool        is_cut;  /* the line is longer than that */
+    bool        started; /* its first line is in */
+    uint8_t     asks;    /* what for */
+    uint8_t     host;    /* of each header: 0 not seen, 1 good, 2 bad */
+    uint8_t     header;
+    bool        has_key;
+    uint8_t     key[16];
+    uint8_t     length; /* its body's: 0 not seen, 1 good, 2 bad */
+    uint16_t    body_n; /* of the body: bytes that it has, and that are in */
+    uint16_t    in_n;
+    bool        in_body;
+    char        body[PAGE_BODY_MAX]; /* or a room's week, to be answered */
+    bool        is_done;             /* what it asks for, once */
+    uint8_t     answer;
+    uint8_t     state; /* of the lock, for the answer */
+    uint8_t     room;  /* asked for, or a new one's */
+    const char *word;
+};
+/* True once the whole request is in. */
+bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n);
+/* The answer's next piece with its header, into out (PAGE_PIECE_MAX bytes). The first call
+ * does what the request asks for, once. *at starts as 0, and the same one gives the same piece
+ * again. Returns its length, 0 at the end. */
+size_t config_page_next(struct config_page_request *r, unsigned *at, char *out);
+
+/* Every pass. */
+void config_page_poll(uint32_t now_ms);
+
+/* From any task: a short press of the bridge's button. A press that opened the pairing window is
+ * none. */
+void config_page_press(void);
+/* From any task: whether the board's light is on now. While a browser waits for the press it has
+ * two flashes of 200 ms every 2 s, unlike a pairing window's. */
+bool config_page_light_is_on(uint32_t now_ms);
+
+#endif

@@ -22,25 +22,62 @@ set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/mbedtls")
 # by stage 0 (direct-cloud-plan.md, "Stage 0 result, rerun with the stock
 # login"). A tado build needs tado's root CA as SERVER_CA_PEM, checked
 # below. Passed to every application source as SERVER_MODE_TADO=0 or 1
-# (src/server_mode.h). From the top-level Makefile: `make SERVER_MODE=tado
+# (src/server_mode.h). `none` is no server at all: the bridge runs its
+# network itself (docs/coordinator.md, SERVER_MODE_NONE=1), which needs
+# BRIDGE_MODEL=1. From the top-level Makefile: `make SERVER_MODE=tado
 # SERVER_CA_PEM=<root>` (docs/build.md "Build options").
-set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default) or tado (tado's cloud directly)")
-set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado)
+set(SERVER_MODE "tanoclo" CACHE STRING "Server: tanoclo (default), tado (tado's cloud directly) or none")
+set_property(CACHE SERVER_MODE PROPERTY STRINGS tanoclo tado none)
 if(SERVER_MODE STREQUAL "tanoclo")
     set(SERVER_MODE_TADO_DEF 0)
+    set(SERVER_MODE_NONE_DEF 0)
 elseif(SERVER_MODE STREQUAL "tado")
     set(SERVER_MODE_TADO_DEF 1)
+    set(SERVER_MODE_NONE_DEF 0)
+elseif(SERVER_MODE STREQUAL "none")
+    set(SERVER_MODE_TADO_DEF 0)
+    set(SERVER_MODE_NONE_DEF 1)
 else()
-    message(FATAL_ERROR "SERVER_MODE '${SERVER_MODE}' must be tanoclo or tado")
+    message(FATAL_ERROR "SERVER_MODE '${SERVER_MODE}' must be tanoclo, tado or none")
+endif()
+
+# SERVER_MODE=none: the public time server, asked when the router names none
+# (DHCP option 42) or its own does not answer.
+set(NTP_SERVER "pool.ntp.org" CACHE STRING "Time server with SERVER_MODE=none")
+
+# SERVER_MODE=none: the owner's public key, 128 hex digits, which signs the
+# bridge's updates (src/update_direct/coord_update.h); `upload.py keygen` makes
+# it. Without one the image can only be replaced with the debug probe.
+set(UPDATE_KEY "" CACHE STRING "Public key for updates with SERVER_MODE=none (128 hex digits)")
+string(TOLOWER "${UPDATE_KEY}" UPDATE_KEY_LC)
+if(NOT UPDATE_KEY STREQUAL "")
+    if(NOT SERVER_MODE_NONE_DEF)
+        message(FATAL_ERROR "UPDATE_KEY is only for SERVER_MODE=none: other images are updated through their server")
+    endif()
+    string(LENGTH "${UPDATE_KEY}" UPDATE_KEY_LEN)
+    if(NOT UPDATE_KEY_LEN EQUAL 128 OR NOT UPDATE_KEY_LC MATCHES "^[0-9a-f]+$")
+        message(FATAL_ERROR "UPDATE_KEY must be the 128 hex digits that tools/update/upload.py keygen prints")
+    endif()
+    # A mistyped key would build an image that takes no update: a wrong
+    # digit gives a point off the curve, which this finds.
+    find_program(PYTHON3 python3)
+    if(NOT PYTHON3)
+        message(FATAL_ERROR "UPDATE_KEY needs python3 to check it (tools/update/upload.py check-key)")
+    endif()
+    execute_process(COMMAND ${PYTHON3} ${CMAKE_CURRENT_LIST_DIR}/../tools/update/upload.py check-key ${UPDATE_KEY_LC}
+        RESULT_VARIABLE UPDATE_KEY_RC ERROR_VARIABLE UPDATE_KEY_ERR OUTPUT_QUIET)
+    if(NOT UPDATE_KEY_RC EQUAL 0)
+        message(FATAL_ERROR "UPDATE_KEY was refused: ${UPDATE_KEY_ERR}")
+    endif()
 endif()
 
 # Server host name or address the firmware resolves and connects to
 # (docs/server-api.md "Transport") when the external flash holds no server
-# record (#93, src/server_cfg.h; tools/server/provision.sh writes one): a
+# record (#93, src/server/server_cfg.h; tools/server/provision.sh writes one): a
 # fallback for bench builds, as is SERVER_CA_PEM below. A valid record
 # replaces host, port and CA. The bench server is 10.42.0.1
 # (docs/test-bench.md "Bench network"). The server certificate must carry
-# this name or address in its subjectAltName (src/tls.c). Fixed in tado
+# this name or address in its subjectAltName (src/server/tls.c). Fixed in tado
 # mode (below), which never reads the record.
 set(NET_SERVER_HOST "10.42.0.1" CACHE STRING "tanoclo server host name or IPv4 address")
 # tanoclo's TLS WebSocket port (tanoclo/ws-server/lib/config.js:47)
@@ -59,6 +96,11 @@ if(SERVER_MODE_TADO_DEF)
     set(NET_SERVER_HOST "ingress.tado.com")
     set(NET_SERVER_PORT 443)
     message("Server: tado cloud directly, wss://${NET_SERVER_HOST}:${NET_SERVER_PORT}/hw/v2 (SERVER_MODE=tado)")
+elseif(SERVER_MODE_NONE_DEF)
+    message("Server: none, the bridge answers its devices itself; time from ${NTP_SERVER} (SERVER_MODE=none)")
+    if(UPDATE_KEY STREQUAL "")
+        message(WARNING "no UPDATE_KEY: this image takes no update over the network, only the debug probe can replace it")
+    endif()
 else()
     message("Server: tanoclo, from the server record in flash; without one ${NET_SERVER_HOST}:${NET_SERVER_PORT} (SERVER_MODE=tanoclo)")
 endif()
@@ -341,7 +383,7 @@ include(./toolchain-arm-none-eabi.cmake)
 
 ################################################################################
 # Setup project
-project(${BINARY})
+project(${BINARY} LANGUAGES C CXX ASM)
 
 ################################################################################
 # Device, e.g. STM32L476RG -> stm32l4.cmake + stm32l476rg.ld
@@ -362,6 +404,128 @@ endforeach()
 include(${FAMILY_CMAKE})
 
 ################################################################################
+# The bridge framework's parts (docs/bridge-interfaces.md "Choosing them").
+# The core is in every image. ON adds the model: what the devices report is
+# kept in the bridge, beside a server or with none (SERVER_MODE=none needs
+# it). Passed to every application source as BRIDGE_MODEL=0 or 1. OFF is the
+# default. From the top-level Makefile: `make BRIDGE_MODEL=1`.
+if(DEFINED BRIDGE_FRAMEWORK)
+    message(FATAL_ERROR "BRIDGE_FRAMEWORK is now BRIDGE_MODEL")
+endif()
+option(BRIDGE_MODEL "The bridge framework's model: the home's state kept in the bridge" OFF)
+string(TOUPPER "${BRIDGE_MODEL}" bridge_model_on)
+if(bridge_model_on STREQUAL "ON" OR bridge_model_on STREQUAL "1" OR bridge_model_on STREQUAL "TRUE")
+    set(BRIDGE_MODEL_DEF 1)
+    message("Bridge model: ON (BRIDGE_MODEL=1): zones and devices, their own record in flash")
+elseif(bridge_model_on STREQUAL "OFF" OR bridge_model_on STREQUAL "0" OR bridge_model_on STREQUAL "FALSE")
+    set(BRIDGE_MODEL_DEF 0)
+else()
+    message(FATAL_ERROR "BRIDGE_MODEL '${BRIDGE_MODEL}' must be ON or OFF (1 or 0)")
+endif()
+# The status page shows the model on port 80. It comes with the model;
+# `make STATUS_PAGE=0` leaves it out. With no server the config page is there.
+if(SERVER_MODE_NONE_DEF)
+    set(STATUS_PAGE 0 CACHE STRING "The status page on port 80 (0 or 1)")
+else()
+    set(STATUS_PAGE ${BRIDGE_MODEL_DEF} CACHE STRING "The status page on port 80 (0 or 1)")
+endif()
+if(NOT STATUS_PAGE MATCHES "^[01]$")
+    message(FATAL_ERROR "STATUS_PAGE '${STATUS_PAGE}' must be 0 or 1")
+endif()
+if(STATUS_PAGE AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "STATUS_PAGE=1 needs BRIDGE_MODEL=1: the page shows the model")
+endif()
+if(STATUS_PAGE AND SERVER_MODE_NONE_DEF)
+    message(FATAL_ERROR "STATUS_PAGE=1 needs a server: with none the config page is in its place")
+endif()
+if(SERVER_MODE_NONE_DEF AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "SERVER_MODE=none needs BRIDGE_MODEL=1")
+endif()
+# Its commands pushed to the zone's owner (bridge/messaging/exchange.h
+# "Commands"); 0 logs and refuses them. `make BRIDGE_SEND=1`.
+set(BRIDGE_SEND 0 CACHE STRING "The model's commands sent to the devices (0 or 1)")
+if(NOT BRIDGE_SEND MATCHES "^[01]$")
+    message(FATAL_ERROR "BRIDGE_SEND '${BRIDGE_SEND}' must be 0 or 1")
+endif()
+if(BRIDGE_SEND AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "BRIDGE_SEND=1 needs BRIDGE_MODEL=1: the commands it sends are the model's")
+endif()
+# A local protocol's records in the flash (bridge/include/bridge_records.h).
+set(BRIDGE_RECORDS 0 CACHE STRING "A local protocol has records in the flash (0 or 1)")
+if(NOT BRIDGE_RECORDS MATCHES "^[01]$")
+    message(FATAL_ERROR "BRIDGE_RECORDS '${BRIDGE_RECORDS}' must be 0 or 1")
+endif()
+if(BRIDGE_RECORDS AND NOT SERVER_MODE_NONE_DEF)
+    message(FATAL_ERROR "BRIDGE_RECORDS=1 needs SERVER_MODE=none")
+endif()
+
+################################################################################
+# HomeKit (docs/homekit.md): ON adds a HomeKit bridge accessory served by
+# Apple's ADK (vendor/HomeKitADK) beside the server session, in either
+# SERVER_MODE. Passed to every application source as HOMEKIT=0 or 1. OFF
+# (the default) builds the image as before the option existed: no ADK, no
+# mDNS, no multicast. It needs the framework's model. From the top-level
+# Makefile: `make HOMEKIT=1`, which turns that on.
+option(HOMEKIT "HomeKit bridge accessory (Apple's ADK) beside the server session" OFF)
+string(TOUPPER "${HOMEKIT}" homekit_on)
+if(homekit_on STREQUAL "ON" OR homekit_on STREQUAL "1" OR homekit_on STREQUAL "TRUE")
+    set(HOMEKIT_DEF 1)
+    message("HomeKit: ON (HOMEKIT=1): bridge accessory, mDNS, multicast reception")
+elseif(homekit_on STREQUAL "OFF" OR homekit_on STREQUAL "0" OR homekit_on STREQUAL "FALSE")
+    set(HOMEKIT_DEF 0)
+else()
+    message(FATAL_ERROR "HOMEKIT '${HOMEKIT}' must be ON or OFF (1 or 0)")
+endif()
+if(HOMEKIT_DEF AND NOT BRIDGE_MODEL_DEF)
+    message(FATAL_ERROR "HOMEKIT=1 needs BRIDGE_MODEL=1")
+endif()
+if(HOMEKIT_DEF AND BRIDGE_RECORDS)
+    message(FATAL_ERROR "BRIDGE_RECORDS=1 is not for HOMEKIT=1: an image has one local protocol")
+endif()
+# HomeKit connections at once (src/homekit/hk_config.h): 1, as stock, or 2
+# for a home hub and Home Assistant side by side. `make HK_SESSIONS=2`.
+set(HK_SESSIONS 1 CACHE STRING "HomeKit connections at once (1 or 2)")
+if(NOT HK_SESSIONS MATCHES "^[12]$")
+    message(FATAL_ERROR "HK_SESSIONS '${HK_SESSIONS}' must be 1 or 2")
+endif()
+# Matter (docs/matter.md, matter/): the bridge as a Matter node, with no server
+# and in place of HomeKit. Passed to every application source as MATTER=0 or 1.
+# From the top-level Makefile: `make SERVER_MODE=none MATTER=1`.
+set(MATTER 0 CACHE STRING "Matter, with SERVER_MODE=none (0 or 1)")
+if(NOT MATTER MATCHES "^[01]$")
+    message(FATAL_ERROR "MATTER '${MATTER}' must be 0 or 1")
+endif()
+if(MATTER AND (HOMEKIT_DEF OR NOT SERVER_MODE_NONE_DEF))
+    message(FATAL_ERROR "MATTER=1 needs SERVER_MODE=none and HOMEKIT=0")
+endif()
+if(MATTER AND NOT BRIDGE_RECORDS)
+    message(FATAL_ERROR "MATTER=1 needs BRIDGE_RECORDS=1: its apps are kept there")
+endif()
+if(MATTER)
+    message("Matter: ON (MATTER=1), step M5: to be measured, not for use in a home")
+endif()
+# The ADK is built from a copy in the build directory with patches/HomeKitADK
+# applied, so the submodule stays as Apple published it. The copy is made
+# again whenever a patch or the submodule's commit changes.
+set(ADK_SRC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/HomeKitADK")
+set(ADK_DIR "${CMAKE_BINARY_DIR}/HomeKitADK")
+if(HOMEKIT_DEF)
+    file(GLOB ADK_PATCHES "${CMAKE_CURRENT_SOURCE_DIR}/../patches/HomeKitADK/*.patch")
+    list(SORT ADK_PATCHES)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                 ${ADK_PATCHES} "${ADK_SRC_DIR}/HAP/HAP.h")
+    file(REMOVE_RECURSE "${ADK_DIR}")
+    file(COPY "${ADK_SRC_DIR}/HAP" "${ADK_SRC_DIR}/PAL" "${ADK_SRC_DIR}/External"
+         DESTINATION "${ADK_DIR}")
+    foreach(adk_patch ${ADK_PATCHES})
+        execute_process(COMMAND patch -p1 --quiet --forward -i "${adk_patch}"
+                        WORKING_DIRECTORY "${ADK_DIR}" RESULT_VARIABLE adk_patch_rc)
+        if(NOT adk_patch_rc EQUAL 0)
+            message(FATAL_ERROR "HomeKit: ${adk_patch} does not apply to vendor/HomeKitADK")
+        endif()
+    endforeach()
+endif()
+
 # Linker setup
 string(TOLOWER ${MCU_FAMILY} MCU_LIBNAME)
 
@@ -464,13 +628,14 @@ add_executable(${BINARY}
     ../src/store.c
     ../src/store_port.c
     ../src/identity.c
-    ../src/server_cfg.c
-    ../src/etag.c
+    ../src/server/server_cfg.c
+    ../src/server/etag.c
     ../src/devlist.c
     ../src/network.c
     ../src/radio.c
     ../src/radio_bringup.c
     ../src/radio_csl.c
+    ../src/radio_devlist.c
     ../src/radio_flash.c
     ../src/radio_pair.c
     ../src/radio_rx.c
@@ -480,14 +645,14 @@ add_executable(${BINARY}
     ../src/pa3_adc.c
     ../src/entropy.c
     ../src/rng.c
-    ../src/tls.c
-    ../src/ws.c
-    ../src/ws_ping.c
-    ../src/coap.c
-    ../src/bridge_cmd.c
-    ../src/session.c
-    ../src/members.c
-    ../src/session_req.c
+    ../src/mbed_heap.c
+    ../bridge/core/coap.c
+    ../bridge/core/members.c
+    ../bridge/core/relay.c
+    ../bridge/core/manage.c
+    ../src/board/core.c
+    ../src/board/devices.c
+    ../src/board/image_report.c
     ../src/ccm.c
     ../src/mac.c
     ../src/lowpan.c
@@ -504,14 +669,12 @@ add_executable(${BINARY}
     ../src/pair.c
     ../src/pair_remote.c
     ../src/pair_found.c
-    ../src/uplink_hold.c
-    ../src/report.c
-    ../src/config_get.c
     ../src/image_desc.c
     ../src/build_id.c
     ../src/fwimg.c
     ../src/fwupd.c
     ../src/fwupd_task.c
+    ../src/heap_borrow.c
     ../src/handoff.c
     ../src/freqoff.c
     ${FREERTOS_DIR}/tasks.c
@@ -522,15 +685,226 @@ add_executable(${BINARY}
     ${LWIP_SRCS}
     ${MBEDTLS_SRCS}
 )
-# Tado mode only (#46, src/cloud_guard.h): what the bridge refuses from the
+# The server session, or with no server what stands in for it.
+if(SERVER_MODE_NONE_DEF)
+    target_sources(${BINARY} PRIVATE
+        ../bridge/coordinator/request.c
+        ../bridge/coordinator/zone_config.c
+        ../bridge/coordinator/time_zone.c
+        ../bridge/coordinator/schedule.c
+        ../bridge/storage/flash_pair.c
+        ../bridge/storage/schedule_store.c
+        ../bridge/coordinator/utc_clock.c
+        ../src/board/coord_sntp.c
+        ../src/board/coord_port.c
+        ../src/update_direct/coord_update.c
+        ../src/update_direct/coord_update_port.c
+        ../src/update_direct/coord_update_sig.c
+    )
+    if(BRIDGE_RECORDS)
+        target_sources(${BINARY} PRIVATE ../bridge/storage/records.c)
+    endif()
+    target_compile_definitions(${BINARY} PRIVATE
+        NTP_SERVER="${NTP_SERVER}" UPDATE_KEY="${UPDATE_KEY_LC}")
+else()
+    target_sources(${BINARY} PRIVATE
+        ../src/server/tls.c
+        ../src/server/ws.c
+        ../src/server/ws_ping.c
+        ../src/server/session.c
+        ../bridge/core/uplink_hold.c
+        ../src/server/report.c
+        ../src/server/config_get.c
+        ../src/server/session_req.c
+        ../src/server/bridge_cmd.c
+        ../src/server/joiner_report.c
+        ../src/server/pair_request.c
+    )
+endif()
+# Tado mode only (#46, src/server/cloud_guard.h): what the bridge refuses from the
 # cloud. The tanoclo image does not compile it.
 if(SERVER_MODE_TADO_DEF)
-    target_sources(${BINARY} PRIVATE ../src/cloud_guard.c)
+    target_sources(${BINARY} PRIVATE ../src/server/cloud_guard.c)
 endif()
+
+# The bridge framework's model (bridge/, docs/bridge-framework.md) and this
+# board's side of it (src/board). The core and, with no server, the
+# coordinator are above.
+if(BRIDGE_MODEL_DEF)
+    target_sources(${BINARY} PRIVATE
+        ../bridge/bridge_network.c
+        ../bridge/command.c
+        ../bridge/bridge.c
+        ../bridge/bridge_configure.c
+        ../bridge/model/device_slot.c
+        ../bridge/storage/snapshot.c
+        ../bridge/storage/kvs.c
+        ../bridge/model/system.c
+        ../bridge/messaging/exchange.c
+        ../bridge/model/device.c
+        ../bridge/model/zone.c
+        ../src/board/model.c
+    )
+    if(NOT HOMEKIT_DEF AND NOT MATTER)
+        target_sources(${BINARY} PRIVATE ../src/board/no_protocol.c)
+    endif()
+endif()
+# In every image: the factory reset clears what a local protocol kept.
+target_sources(${BINARY} PRIVATE
+    ../bridge/storage/flash_wipe.c
+    ../src/board/storage.c
+)
+# The page on port 80, and that port on this board.
+if(STATUS_PAGE)
+    target_sources(${BINARY} PRIVATE
+        ../bridge/status/status_page.c
+        ../src/web/web_tcp.c
+    )
+endif()
+if(SERVER_MODE_NONE_DEF)
+    target_sources(${BINARY} PRIVATE
+        ../src/web/web_tcp.c
+        ../bridge/config/config_change.c
+        ../bridge/config/config_home.c
+        ../bridge/config/config_html.S
+        ../bridge/config/config_lock.c
+        ../bridge/config/config_page.c
+        ../bridge/config/config_schedule.c
+        ../bridge/config/config_status.c
+    )
+    set_source_files_properties(../bridge/config/config_html.S PROPERTIES OBJECT_DEPENDS
+        ${CMAKE_CURRENT_LIST_DIR}/../bridge/config/config.html)
+endif()
+
+# HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE
+# transport), its HTTP, JSON and Base64 helpers, our platform layer
+# (src/homekit), the mbedTLS modules HomeKit needs on top of the session's
+# (src/homekit/homekit_mbedtls_config.h), and lwIP's IGMP and mDNS
+# responder. The ADK's log is compiled out (HAP_LOG_LEVEL 0) to keep it in
+# flash; its preconditions and assertions stay, and panic.
+if(HOMEKIT_DEF)
+    file(GLOB ADK_HAP_SRCS ${ADK_DIR}/HAP/*.c)
+    list(FILTER ADK_HAP_SRCS EXCLUDE REGEX "/HAPBLE[^/]*\\.c$")
+    set(ADK_SRCS
+        ${ADK_HAP_SRCS}
+        ${ADK_DIR}/External/HTTP/util_http_reader.c
+        ${ADK_DIR}/External/JSON/util_json_reader.c
+        ${ADK_DIR}/External/Base64/util_base64.c
+        ${ADK_DIR}/PAL/HAPAssert.c
+        ${ADK_DIR}/PAL/HAPLog.c
+        ${ADK_DIR}/PAL/HAPBase+Crypto.c
+        ${ADK_DIR}/PAL/HAPBase+Double.c
+        ${ADK_DIR}/PAL/HAPBase+Float.c
+        ${ADK_DIR}/PAL/HAPBase+Int.c
+        ${ADK_DIR}/PAL/HAPBase+MACAddress.c
+        ${ADK_DIR}/PAL/HAPBase+RawBuffer.c
+        ${ADK_DIR}/PAL/HAPBase+Sha1Checksum.c
+        ${ADK_DIR}/PAL/HAPBase+String.c
+        ${ADK_DIR}/PAL/HAPBase+UTF8.c
+    )
+    set(HK_SRCS
+        ../src/homekit/hap_crypto_mbedtls3.c
+        ../src/homekit/hk_app.c
+        ../src/homekit/hk_db.c
+        ../src/homekit/hk_device_db.c
+        ../src/homekit/hk_mfi.c
+        ../src/homekit/hk_mfi_i2c.c
+        ../src/homekit/hk_pal.c
+        ../src/homekit/hk_port.c
+        ../src/homekit/hk_runloop.c
+        ../src/homekit/hk_sd.c
+        ../src/homekit/hk_tcp.c
+    )
+    set(HK_MBEDTLS_SRCS
+        ${MBEDTLS_DIR}/library/sha512.c
+        ${MBEDTLS_DIR}/library/hkdf.c
+        ${MBEDTLS_DIR}/library/chacha20.c
+        ${MBEDTLS_DIR}/library/poly1305.c
+        ${MBEDTLS_DIR}/library/chachapoly.c
+        ${MBEDTLS_DIR}/library/pkcs5.c
+    )
+    set(HK_LWIP_SRCS
+        ${LWIP_DIR}/src/core/ipv4/igmp.c
+        ${LWIP_DIR}/src/apps/mdns/mdns.c
+        ${LWIP_DIR}/src/apps/mdns/mdns_domain.c
+        ${LWIP_DIR}/src/apps/mdns/mdns_out.c
+    )
+    target_sources(${BINARY} PRIVATE ${ADK_SRCS} ${HK_SRCS} ${HK_MBEDTLS_SRCS} ${HK_LWIP_SRCS})
+    # Third-party code: built without our -Wundef, as mbedTLS is.
+    set_source_files_properties(${ADK_SRCS} ../src/homekit/hap_crypto_mbedtls3.c ../src/homekit/hk_db.c
+        ${HK_MBEDTLS_SRCS} PROPERTIES COMPILE_OPTIONS "-Wno-undef;-Wno-unused-parameter")
+    target_include_directories(${BINARY} PRIVATE
+        ../src/homekit
+        ${ADK_DIR}
+        ${ADK_DIR}/HAP
+        ${ADK_DIR}/PAL
+        ${ADK_DIR}/PAL/Crypto/MbedTLS
+        ${ADK_DIR}/External/HTTP
+        ${ADK_DIR}/External/JSON
+        ${ADK_DIR}/External/Base64
+    )
+    target_compile_definitions(${BINARY} PRIVATE HAP_IP=1 HAP_BLE=0 HAP_LOG_LEVEL=0
+        HK_IP_SESSIONS=${HK_SESSIONS}u)
+    set(MBEDTLS_CONFIG "homekit_mbedtls_config.h")
+else()
+    set(MBEDTLS_CONFIG "tado_mbedtls_config.h")
+endif()
+# Matter (MATTER=1): the stack, this board's side of it, what it needs of mbedTLS
+# on top of the rest, and lwIP's IPv6.
+if(MATTER)
+    set(MATTER_MBEDTLS_SRCS
+        ${MBEDTLS_DIR}/library/ccm.c
+        ${MBEDTLS_DIR}/library/hkdf.c
+        ${MBEDTLS_DIR}/library/pkcs5.c
+    )
+    target_sources(${BINARY} PRIVATE
+        ../matter/mt_app.c
+        ../matter/mt_attest.c
+        ../matter/mt_case.c
+        ../matter/mt_cert.c
+        ../matter/mt_crypto.c
+        ../matter/mt_device.c
+        ../matter/mt_event.c
+        ../matter/mt_group.c
+        ../matter/mt_home.c
+        ../matter/mt_im.c
+        ../matter/mt_keep.c
+        ../matter/mt_page.c
+        ../matter/mt_mdns.c
+        ../matter/mt_msg.c
+        ../matter/mt_pase.c
+        ../matter/mt_room.c
+        ../matter/mt_root.c
+        ../matter/mt_rules.c
+        ../matter/mt_sub.c
+        ../matter/mt_tlv.c
+        ../matter/mt_water.c
+        ../matter/mt_week.c
+        ../src/matter/matter_board.c
+        ../src/matter/matter_lwip.c
+        ${MATTER_MBEDTLS_SRCS}
+        ${LWIP_DIR}/src/core/ipv6/ethip6.c
+        ${LWIP_DIR}/src/core/ipv6/icmp6.c
+        ${LWIP_DIR}/src/core/ipv6/inet6.c
+        ${LWIP_DIR}/src/core/ipv6/ip6.c
+        ${LWIP_DIR}/src/core/ipv6/ip6_addr.c
+        ${LWIP_DIR}/src/core/ipv6/mld6.c
+        ${LWIP_DIR}/src/core/ipv6/nd6.c
+    )
+    set_source_files_properties(${MATTER_MBEDTLS_SRCS} PROPERTIES COMPILE_OPTIONS -Wno-undef)
+    target_include_directories(${BINARY} PRIVATE ../matter/include)
+endif()
+# Only the framework's own files see its other headers.
+get_target_property(FRAMEWORK_SRCS ${BINARY} SOURCES)
+list(FILTER FRAMEWORK_SRCS INCLUDE REGEX "^\\.\\./bridge/")
+set_source_files_properties(${FRAMEWORK_SRCS} PROPERTIES
+    INCLUDE_DIRECTORIES "${REPO_ROOT}/bridge")
 
 target_include_directories(${BINARY} PRIVATE
     ${OPENCM3_DIR}/include
     ../src
+    ../src/board
+    ../bridge/include # all that the firmware sees of it
     ${FREERTOS_DIR}/include
     ${FREERTOS_DIR}/portable/GCC/ARM_CM4F
     ${LWIP_DIR}/src/include
@@ -544,13 +918,22 @@ target_compile_definitions(${BINARY} PRIVATE
     NET_SERVER_HOST="${NET_SERVER_HOST}"
     NET_SERVER_PORT=${NET_SERVER_PORT}
     SERVER_MODE_TADO=${SERVER_MODE_TADO_DEF}
+    SERVER_MODE_NONE=${SERVER_MODE_NONE_DEF}
     RADIO_TX_ALLOWED=${RADIO_TX_ALLOWED_DEF}
     RADIO_NET_CHANNEL=${RADIO_NET_CHANNEL}
     RADIO_ALLOW_CH26=${RADIO_ALLOW_CH26_DEF}
     RADIO_PSA=${RADIO_PSA_DEF}
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
-    MBEDTLS_CONFIG_FILE="tado_mbedtls_config.h"
+    HOMEKIT=${HOMEKIT_DEF}
+    MATTER=${MATTER}
+    BRIDGE_MODEL=${BRIDGE_MODEL_DEF}
+    STATUS_PAGE=${STATUS_PAGE}
+    BRIDGE_COORDINATOR=${SERVER_MODE_NONE_DEF}
+    BRIDGE_SEND=${BRIDGE_SEND}
+    BRIDGE_RECORDS=${BRIDGE_RECORDS}
+    BRIDGE_PROTOCOL_KVS=${HOMEKIT_DEF}
+    MBEDTLS_CONFIG_FILE="${MBEDTLS_CONFIG}"
 )
 
 target_compile_options(${BINARY} PRIVATE

@@ -1,0 +1,5 @@
+# The CC1101 radio, listening only (docs/esp32-radio.md). The program runs from
+# PSRAM, so that a write to the flash does not hold up the radio.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y
+CONFIG_BRIDGE_DEVICES_CC1101=y

@@ -154,6 +154,12 @@ uint8_t spi1_xfer(uint8_t out) {
     return (uint8_t)SPI_DR(SPI1);
 }
 
+void spi1_read(uint8_t *dst, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        dst[i] = spi1_xfer(0);
+    }
+}
+
 bool spi1_miso_high(void) {
     return gpio_get(GPIOA, BOARD_SPI1_MISO_PIN) != 0;
 }

@@ -60,10 +60,89 @@ FW_VERSION		?= 0
 # (default) or tado, tado's cloud directly, which needs tado's root CA from
 # the owner's P0 backup, outside git: SERVER_CA_PEM=<path>. SERVER_CA_PEM,
 # when given, wins over config/local.cmake in either mode.
+# HomeKit (docs/homekit.md, cmake/CMakeLists.txt HOMEKIT): 0 (default) or 1.
+HOMEKIT			?= 0
+ifeq ($(filter 0 1,$(HOMEKIT)),)
+$(error HOMEKIT must be 0 or 1, not '$(HOMEKIT)')
+endif
+# Matter (docs/matter.md): 0 (default) or 1. In place of HomeKit, and with no
+# server. Steps M1 to M5 and M7, not for use in a home before M8.
+MATTER			?= 0
+ifeq ($(filter 0 1,$(MATTER)),)
+$(error MATTER must be 0 or 1, not '$(MATTER)')
+endif
+# HomeKit connections at once (src/homekit/hk_config.h): 1 (default, as
+# stock) or 2, for a home hub and Home Assistant side by side.
+HK_SESSIONS		?= 1
+ifeq ($(filter 1 2,$(HK_SESSIONS)),)
+$(error HK_SESSIONS must be 1 or 2, not '$(HK_SESSIONS)')
+endif
 SERVER_MODE		?= tanoclo
+# The bridge framework's model (docs/bridge-interfaces.md "Choosing them",
+# cmake/CMakeLists.txt BRIDGE_MODEL): 0 (default) or 1. With no server, and
+# under HomeKit, it is always there. The names it had before stop the build,
+# so that none is made without it by mistake.
+ifneq ($(origin BRIDGE_FRAMEWORK),undefined)
+$(error BRIDGE_FRAMEWORK is now BRIDGE_MODEL)
+endif
+ifneq ($(origin LOCAL_FRAMEWORK),undefined)
+$(error LOCAL_FRAMEWORK is now BRIDGE_MODEL)
+endif
+ifneq ($(origin LOCAL_SEND),undefined)
+$(error LOCAL_SEND is now BRIDGE_SEND)
+endif
+BRIDGE_MODEL	?= $(if $(filter none,$(SERVER_MODE))$(filter 1,$(HOMEKIT)),1,0)
+ifeq ($(filter 0 1,$(BRIDGE_MODEL)),)
+$(error BRIDGE_MODEL must be 0 or 1, not '$(BRIDGE_MODEL)')
+endif
+ifeq ($(HOMEKIT)$(BRIDGE_MODEL),10)
+$(error HOMEKIT=1 needs BRIDGE_MODEL=1, which is then the default)
+endif
+# The page on port 80. With no server it is always the config page, for the rooms
+# and devices (docs/config-page.md). With one it is the status page, which shows
+# the model and comes with it; STATUS_PAGE=0 leaves that out.
+STATUS_PAGE		?= $(if $(filter none,$(SERVER_MODE)),0,$(BRIDGE_MODEL))
+ifeq ($(filter 0 1,$(STATUS_PAGE)),)
+$(error STATUS_PAGE must be 0 or 1, not '$(STATUS_PAGE)')
+endif
+ifeq ($(STATUS_PAGE)$(BRIDGE_MODEL),10)
+$(error STATUS_PAGE=1 needs BRIDGE_MODEL=1: the page shows the model)
+endif
+ifeq ($(STATUS_PAGE)$(SERVER_MODE),1none)
+$(error STATUS_PAGE=1 needs a server: with none the config page is in its place)
+endif
+# Commands of the bridge framework sent to the devices (bridge/messaging/exchange.h
+# "Commands"): 0 (default) logs and refuses them; 1 pushes each to the zone's
+# owner, which reports it to the server. Only with BRIDGE_MODEL=1.
+BRIDGE_SEND		?= 0
+ifeq ($(filter 0 1,$(BRIDGE_SEND)),)
+$(error BRIDGE_SEND must be 0 or 1, not '$(BRIDGE_SEND)')
+endif
+ifeq ($(BRIDGE_SEND)$(BRIDGE_MODEL),10)
+$(error BRIDGE_SEND=1 needs BRIDGE_MODEL=1: the commands it sends are the model's)
+endif
+# SERVER_MODE=none: the owner's public key for updates over the home
+# network, as tools/update/upload.py keygen prints it (docs/coordinator.md).
+UPDATE_KEY		?=
 SERVER_CA_PEM	?=
-ifeq ($(filter tanoclo tado,$(SERVER_MODE)),)
-$(error SERVER_MODE must be tanoclo or tado, not '$(SERVER_MODE)')
+ifeq ($(filter tanoclo tado none,$(SERVER_MODE)),)
+$(error SERVER_MODE must be tanoclo, tado or none, not '$(SERVER_MODE)')
+endif
+# No server (docs/coordinator.md): the bridge runs its network itself.
+# A local protocol's records in the flash (bridge/include/bridge_records.h):
+# 0 (default) or 1, which a protocol that needs them sets. Only with no server.
+BRIDGE_RECORDS	?= $(MATTER)
+ifeq ($(filter 0 1,$(BRIDGE_RECORDS)),)
+$(error BRIDGE_RECORDS must be 0 or 1, not '$(BRIDGE_RECORDS)')
+endif
+ifeq ($(BRIDGE_RECORDS)$(filter none,$(SERVER_MODE)),1)
+$(error BRIDGE_RECORDS=1 needs SERVER_MODE=none)
+endif
+ifeq ($(BRIDGE_RECORDS)$(HOMEKIT),11)
+$(error BRIDGE_RECORDS=1 is not for HOMEKIT=1: an image has one local protocol)
+endif
+ifeq ($(SERVER_MODE)$(BRIDGE_MODEL),none0)
+$(error SERVER_MODE=none needs BRIDGE_MODEL=1, which is then the default)
 endif
 # A leading ~/ is the home directory, also from shells that leave it as it
 # is in VAR=~/... (fish). The stamp below holds the mode and a tag of the
@@ -75,7 +154,7 @@ DEVICE_LC		:= $(shell echo $(DEVICE) | tr '[:upper:]' '[:lower:]')
 FAMILY			:= $(shell echo $(DEVICE_LC) | cut -c1-7)
 FAMILY_CMAKE	:= cmake/$(FAMILY).cmake
 LINKER_SCRIPT	:= cmake/$(DEVICE_LC).ld
-DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)$(CA_TAG)
+DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-model$(BRIDGE_MODEL)-page$(STATUS_PAGE)-send$(BRIDGE_SEND)-rec$(BRIDGE_RECORDS)-hk$(HOMEKIT)-hks$(HK_SESSIONS)-mt$(MATTER)-key$(UPDATE_KEY)$(CA_TAG)
 OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 
 .PHONY: all format build cmake clean flash rtt size test identity-tool server-tool
@@ -83,7 +162,7 @@ OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 all: build
 build: $(FIRMWARE)
 
-SRCS := $(shell find src -name '*.[ch]' -or -name '*.[ch]pp')
+SRCS := $(shell find src bridge -name '*.[ch]' -or -name '*.[ch]pp')
 format: $(addsuffix .format, $(SRCS))
 
 %.format: %
@@ -105,12 +184,13 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 		-DRADIO_TX_ALLOWED=$(RADIO_TX_ALLOWED) -DFW_VERSION=$(FW_VERSION) \
 		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) -DRADIO_ALLOW_CH26=$(RADIO_ALLOW_CH26) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
-		-DSERVER_MODE=$(SERVER_MODE) \
+		-DSERVER_MODE=$(SERVER_MODE) -UBRIDGE_FRAMEWORK -DBRIDGE_MODEL=$(BRIDGE_MODEL) -DSTATUS_PAGE=$(STATUS_PAGE) -DBRIDGE_SEND=$(BRIDGE_SEND) -DBRIDGE_RECORDS=$(BRIDGE_RECORDS) -DUPDATE_KEY=$(UPDATE_KEY) \
+		-DHOMEKIT=$(HOMEKIT) -DHK_SESSIONS=$(HK_SESSIONS) -DMATTER=$(MATTER) \
 		$(if $(CA_PATH),-DSERVER_CA_PEM=$(CA_PATH),-USERVER_CA_PEM) cmake/
 
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
-# RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE or
-# SERVER_CA_PEM changes, so a cached value can never pick the variant
+# RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, BRIDGE_MODEL, STATUS_PAGE,
+# BRIDGE_SEND, BRIDGE_RECORDS, HOMEKIT, HK_SESSIONS, MATTER, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
 # (RADIO_ALLOW_CH26 follows from the channel, above)
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)

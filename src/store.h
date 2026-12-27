@@ -267,7 +267,7 @@ bool store_etag_load(struct store_etag *out, uint32_t *seq);
  * (*wrote false). On a write that failed or was cut, a boot loads the old
  * ETag or the new one, never anything else, or none if the record was
  * damaged; any of them is safe (see above). Must run with the ETag area
- * selected on the bridge (src/etag.c). */
+ * selected on the bridge (src/server/etag.c). */
 bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
 
 /* --- Device list record (#61) ---------------------------------------------- */
@@ -275,8 +275,8 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
  * 2026-12-10, docs/any-device-plan.md stage 1; docs/design.md
  * "Implementation: device list record (#61)"), at FLASH_DEVLIST_A /
  * FLASH_DEVLIST_B in its own writable area (src/flash_layout.h). A device
- * is its interface identifier of fe80::/64 (the address src/members.h
- * keys on), which for a tado device starts 02 1b c5 (its EUI-64, OUI
+ * is its interface identifier of fe80::/64 (the address its
+ * messages carry), which for a tado device starts 02 1b c5 (its EUI-64, OUI
  * 00 1b c5 first, with the universal/local bit flipped, RFC 4944 6,
  * src/lowpan.c lowpan_iid_from_wire()).
  *
@@ -286,10 +286,35 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
  * network, or a cut between the two erases of a factory reset). The store
  * only keeps it; it does not check it.
  *
- * Payload, version 1, 524 bytes: net_id[8] | n u8 | 0 u8 x 3 | iid[64][8],
- * the n devices first, zero after them. The struct below is the payload
- * byte for byte (all fields bytes). Not secret: net_id is a cut SHA-256
- * of the key, and the addresses go over the air in every frame.
+ * Payload, version 3, 1100 bytes: net_id[8] | n u8 | 0 u8 x 3 | iid[64][8] |
+ * flags[64] | serial[64][8], the n devices first, zero after them; each
+ * version's payload starts with the one before it. The struct below is the
+ * payload byte for byte (all fields bytes). Not secret: net_id is a cut
+ * SHA-256 of the key, and the addresses go over the air in every frame.
+ *
+ * Version 2 (fork owner, 2026-12-21: the tado app removes devices) adds
+ * a flags byte per entry. A device removed from the home keeps its entry
+ * and its slot, marked removed, so that it gets the same slot back if it
+ * pairs again; a slot is reused for another device only when the list is
+ * full, the one removed longest ago first (src/devlist.h). Bits 0-6: 0
+ * for a device of the home, else the device's place in the order of
+ * removal, 1 the oldest; the removed entries hold 1 to R, each once.
+ * Bit 7: flipped each time the slot is reused, so the slot's next device
+ * is never taken for the last one (bridge/model/device.h). A
+ * version 1 record (524 bytes, no flags) loads with every flag 0. A
+ * firmware that reads version 1 only refuses a later record and so starts
+ * with no devices; they become ours again by their uplinks.
+ *
+ * Version 3 (fork owner, 2026-12-21) adds each device's tado serial, 8
+ * bytes packed as bridge/model/device.c packs it (0 while not known), so
+ * that the bridge framework knows the devices' names after a restart,
+ * before they report again. The serial is
+ * learned from the device's own d/<serial>/... uplinks in the net task
+ * (bridge/messaging/exchange.c) and handed to the radio task, the list's only
+ * writer (devlist_serial()). A version 1 or 2 record loads as version 3
+ * with every serial 0; the next write is version 3. A firmware that
+ * reads version 2 at most refuses a version 3 record and so starts with
+ * no devices, as above.
  *
  * Larger than STORE_REC_PAYLOAD: the record is read and written in
  * STORE_XFER_MAX chunks with the CRC-32 computed on the way, never whole
@@ -299,23 +324,30 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
  * A firmware from before #61 never reads, erases or programs these
  * sectors (its flash driver has no area there). */
 #define STORE_DEVLIST_MAGIC   0x314C5644u /* "DVL1" */
-#define STORE_DEVLIST_VERSION 1u
+#define STORE_DEVLIST_VERSION 3u
 #define STORE_DEVLIST_MAX     64u /* owner decision 2026-12-10: 64 devices */
 #define STORE_DEVLIST_ID      8u
-#define STORE_DEVLIST_LEN     (STORE_DEVLIST_ID + 4u + 8u * STORE_DEVLIST_MAX) /* 524 */
+#define STORE_DEVLIST_V1_LEN  (STORE_DEVLIST_ID + 4u + 8u * STORE_DEVLIST_MAX) /* 524 */
+#define STORE_DEVLIST_V2_LEN  (STORE_DEVLIST_V1_LEN + STORE_DEVLIST_MAX)       /* 588 */
+#define STORE_DEVLIST_LEN     (STORE_DEVLIST_V2_LEN + 8u * STORE_DEVLIST_MAX)  /* 1100 */
+#define STORE_DEVLIST_RANK    0x7Fu /* flags: 0 of the home, else its order of removal */
+#define STORE_DEVLIST_GEN     0x80u /* flags: flipped at each reuse of the slot */
 
 struct store_devlist {
     uint8_t net_id[STORE_DEVLIST_ID];
     uint8_t n;      /* devices listed, at most STORE_DEVLIST_MAX */
     uint8_t rsv[3]; /* zero */
     uint8_t iid[STORE_DEVLIST_MAX][8];
+    uint8_t flags[STORE_DEVLIST_MAX];     /* version 2: STORE_DEVLIST_RANK, STORE_DEVLIST_GEN */
+    uint8_t serial[STORE_DEVLIST_MAX][8]; /* version 3: tado's serial, packed; 0 unknown */
 };
 
 /* An interface identifier the list may hold: a tado device's (02 1b c5
  * first). */
 bool store_devlist_entry_ok(const uint8_t iid[8]);
 /* n at most STORE_DEVLIST_MAX, rsv zero, the first n entries
- * store_devlist_entry_ok() and all different, the others all zero (one
+ * store_devlist_entry_ok() and all different, their removal ranks 1 to R
+ * each once among the R removed, the others all zero, flags included (one
  * way to write each list). */
 bool store_devlist_valid(const struct store_devlist *l);
 
@@ -323,12 +355,14 @@ bool store_devlist_valid(const struct store_devlist *l);
  * and *seq set, if there is one and store_devlist_valid() accepts its
  * payload; otherwise false and *out all zero (no devices). A newest record
  * that is refused gives false, and an older slot is not used in its
- * place, as for the identity and the ETag. Whether out->net_id is the
+ * place, as for the identity and the ETag. A slot that can't be read is
+ * tried twice, then the older one is used. Whether out->net_id is the
  * running network's is the caller's to check. */
 bool store_devlist_load(struct store_devlist *out, uint32_t *seq);
 
-/* Make the record hold l->net_id and the first n entries of l->iid (the
- * rest of the payload written as zero; l->n and l->rsv are not read), with
+/* Make the record hold l->net_id and the first n entries of l->iid and
+ * l->flags (the rest of the payload written as zero; l->n and l->rsv are
+ * not read), always as version 3, with
  * as few writes as possible:
  *   - nothing is written (*wrote false, true) if the newest valid record
  *     already holds exactly that, or if n is 0 and there is no valid
@@ -337,12 +371,12 @@ bool store_devlist_load(struct store_devlist *out, uint32_t *seq);
  *   - otherwise one slotted-record write, *wrote true, and the record read
  *     back as a boot would read it: true only if it is the newest valid
  *     record (*seq, its seq) and holds exactly that.
- * Only l->net_id and l->iid[0..n) are read, and they must not change
- * during the call (the flash driver serves the radio between its status
+ * Only l->net_id, l->iid[0..n) and l->flags[0..n) are read, and they
+ * must not change during the call (the flash driver serves the radio between its status
  * polls, src/mx25r.h, and a frame handled meanwhile may append to the
  * list after entry n; src/devlist.c). False without any flash access if n
- * is above STORE_DEVLIST_MAX or an entry is refused or repeated (*wrote
- * false). On a write that failed or was cut, a boot loads the old list or
+ * is above STORE_DEVLIST_MAX or the first n entries are not a valid
+ * list (*wrote false). On a write that failed or was cut, a boot loads the old list or
  * the new one, or none if it was the first. Must run with the device list
  * area selected on the bridge (src/devlist.c). */
 bool store_devlist_save(const struct store_devlist *l, unsigned n, bool *wrote, uint32_t *seq);
@@ -378,7 +412,7 @@ bool store_devlist_erase(void);
  * most 1536 bytes, about 2.4 times tado's root (639 B DER) and 3.7 times
  * the bench CA (410 B) (docs/design.md "Heap in tado mode"). This build's
  * mbedTLS verifies ECDSA on P-256 only (src/tado_mbedtls_config.h), so
- * the CA must carry a P-256 key; the store does not parse it (src/tls.c
+ * the CA must carry a P-256 key; the store does not parse it (src/server/tls.c
  * does, and fails closed). */
 #define STORE_SRV_MAGIC      0x31565253u /* "SRV1" */
 #define STORE_SRV_VERSION    1u
@@ -400,7 +434,7 @@ struct store_srv {
  * letters, digits and hyphens, separated by
  * single dots, a label never starting or ending with a hyphen, no dot at
  * either end (RFC 1123 2.1). An IPv4 address in dotted form passes; the
- * firmware's TCP is IPv4 only (src/tls.c), so ':' never does. Not
+ * firmware's TCP is IPv4 only (src/server/tls.c), so ':' never does. Not
  * NUL-terminated within STORE_SRV_HOST_FIELD bytes: refused. */
 bool store_srv_host_ok(const char *host);
 /* Shape of one DER certificate: ca_len in STORE_SRV_CA_MIN..MAX, an outer

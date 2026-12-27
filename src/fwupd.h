@@ -65,7 +65,8 @@ enum fwupd_op_kind {
     FWUPD_OP_ERASE,      /* the 4 KB sector at addr inside a slot, then read back blank */
     FWUPD_OP_PROGRAM,    /* len 1..FWUPD_PROG_MAX bytes from src inside one page of a slot,
                           * then read back and compared */
-    FWUPD_OP_BOOT_LOAD,  /* fwimg_boot_load() into boot; found: a record was there */
+    FWUPD_OP_BOOT_LOAD,  /* fwimg_boot_load() into boot; found: a record was there;
+                          * blank: there is none, and both its sectors are blank */
     FWUPD_OP_BOOT_WRITE, /* fwimg_boot_write(boot): PENDING or CONFIRMED, tries 0, only */
     FWUPD_OP_RESTART,    /* restart the MCU at the radio task's next quiet moment */
 };
@@ -77,7 +78,7 @@ struct fwupd_op {
     uint8_t          *dst;
     const uint8_t    *src;
     struct fwimg_boot boot;
-    bool              found;
+    bool              found, blank;
     bool              network; /* filled in by the radio task: a network is active */
     bool              ok;
     volatile bool     done; /* set by the radio task, last */
@@ -112,6 +113,10 @@ bool fwupd_port_op(struct fwupd_op *op);
 /* Around changes of the status that fwupd_info() copies (another task reads it). */
 void fwupd_port_lock(void);
 void fwupd_port_unlock(void);
+/* The transfer's read buffer, held from block 0 until the transfer ends:
+ * n bytes, or NULL if there is no memory for it now. */
+void *fwupd_port_borrow(size_t n);
+void  fwupd_port_give_back(void *p);
 
 /* --- Update logic (update task) ------------------------------------------------ */
 /* The running image: its bytes (internal flash at FWIMG_APP_BASE, image_size()
@@ -171,7 +176,7 @@ enum fwupd_event {
 enum fwupd_event fwupd_tick(uint32_t now_ms, bool healthy);
 
 /* An update slot's header, as fwupd_slots_refresh() read it (#59: the
- * fw/state report, src/report.h). Only the header (magic, CRC-32, fields):
+ * fw/state report, src/server/report.h). Only the header (magic, CRC-32, fields):
  * the image behind it is not hashed here. */
 struct fwupd_slot {
     bool     valid; /* the header parses (fwimg_hdr_parse()) */
@@ -196,6 +201,7 @@ struct fwupd_info {
     struct fwimg_boot boot;       /* as last read or written; state NONE if none */
     bool              boot_read;  /* the boot state was read since the boot */
     bool              testing;    /* waiting to confirm the running image */
+    bool              settled;    /* known: the bootloader will not go back to the one before */
     bool              active;     /* a transfer runs */
     bool              done;       /* an update was written; restart pending */
     uint32_t          next;       /* the block expected next */

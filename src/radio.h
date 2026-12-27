@@ -35,7 +35,7 @@ void radio_task_run(void);
  * Any task; no effect before the radio task has started. */
 void radio_request_flash_check(void);
 
-/* Wake the radio task after link_downlink_put() (src/link.h). Any task. */
+/* Wake the radio task after link_message_put() (src/link.h). Any task. */
 void radio_notify_link(void);
 
 /* The pair button was held (src/app.c): open a pairing window (any tado
@@ -66,6 +66,15 @@ bool radio_pairing_open(void);
  * (network_factory_reset()), keeps the identity record, and restarts the
  * MCU, which then boots without a network. Any task. */
 void radio_request_factory_reset(void);
+
+#if HOMEKIT || MATTER
+/* The reset button was released after its shorter hold (src/app.c): at its
+ * next quiet moment the radio task clears the keys and pairings of HomeKit
+ * or Matter, keeps HomeKit's setup code, the network, the rooms and the device
+ * list, and restarts the MCU, as stock's HomeKit reset (docs/homekit.md "Setup
+ * code and QR code"). Any task. */
+void radio_request_local_reset(void);
+#endif
 
 /* The update task (#24, src/fwupd_task.c): run one flash operation of the
  * update (src/fwupd.h) in the radio task, which owns SPI1, at its next

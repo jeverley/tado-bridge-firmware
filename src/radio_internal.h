@@ -33,6 +33,7 @@
 #define NOTE_RESET       (1u << 9)  /* the factory reset button (P6) */
 #define NOTE_UPDATE      (1u << 10) /* the update task posted a flash operation (#24) */
 #define NOTE_PAIR_REMOTE (1u << 11) /* a pair request of the server is posted (#40) */
+#define NOTE_LOCAL_RESET (1u << 12) /* the reset button's shorter hold (HOMEKIT=1, MATTER=1) */
 
 /* The notifications the receiver acts on (rx_service()). */
 #define RX_SERVICE_BITS (NOTE_GDO0 | NOTE_CRCOK | NOTE_SYNC | NOTE_ACK_CHECK | NOTE_ACK_REARM)
@@ -235,33 +236,43 @@ void pairing_remote(uint32_t now_ms);
  * (#59, the act report). */
 void pairing_publish(bool open);
 
-/* --- Flash work and update operations (#10, #22, #24, P6): src/radio_flash.c -- */
+/* --- Flash work, src/radio.c ---------------------------------------------------- */
 /* flash_boot() succeeded: the records may be read and written. */
 extern bool flash_ready;
 /* Bring-up done, the task loop runs. */
 extern bool radio_running;
+/* The moment for flash work: no packet arriving, no transaction set up. */
+bool flash_quiet(void);
 
-/* Wake the flash, wait for it, check its JEDEC ID; true if it may be used. */
+/* --- Flash work of the board: src/radio_flash.c on the IB01 ---------------------
+ * Another board has a file of its own with these functions. */
+/* Make the flash ready; true if it may be used. */
 bool flash_boot(void);
-/* The JEDEC ID check requested by radio_request_flash_check(). */
+/* The check requested by radio_request_flash_check(). */
 void flash_check(void);
 /* Erase the network record and counter log and restart (P6). */
 void factory_reset(void);
-/* Run the update operation posted by the update task (#24). */
-void update_op_run(void);
-/* The config ETag record (#59, src/etag.h): etag_boot() with its log line,
- * after identity_boot(); one etag_run() with its log line, at
- * flash_quiet() while etag_due(). */
-void etag_flash_boot(bool flash_ok);
-void etag_flash_run(uint32_t now_ms);
-/* The device list (#61, src/devlist.h): devlist_boot() with its log line,
- * before network_boot() (which binds the list to the network); after it,
- * devlist_flash_publish(): the radio task's members start from the list
- * (link_member_add()) and the net task may read it; one devlist_run() with
- * its log line, at flash_quiet() while devlist_due(); and the minute's
- * line, only when the list was full for a device. */
+#if HOMEKIT || MATTER
+/* Clear the local protocol's keys and pairings, keep everything else, restart. */
+void local_reset(void);
+#endif
+/* What only this board keeps or does in its flash, beside the identity, the
+ * network, the counter and the device list: read it at boot, before
+ * identity_boot(); whether some of it is due, for which the coordinator is
+ * held; and do what is due, each part only if flash_quiet() still holds. */
+void flash_records_boot(bool flash_ok);
+bool flash_records_due(uint32_t now_ms);
+void flash_records_run(uint32_t now_ms);
+/* The flash's lines of the minute log, in its steps 0 and 1. */
+void flash_minute_log(const struct counters *snap, unsigned step);
+
+/* --- Device list record (#61, src/devlist.h): src/radio_devlist.c ----------------
+ * devlist_boot() with its log line, before network_boot(); after it, the
+ * list goes to the net task (devlist_publish()); one
+ * devlist_run() at flash_quiet() while devlist_due(); and a line a minute
+ * when the list is full. */
 void devlist_flash_boot(bool flash_ok, uint32_t now_ms);
-void devlist_flash_publish(uint32_t now_ms);
+void devlist_flash_publish(void);
 void devlist_flash_run(uint32_t now_ms, bool pairing);
 void devlist_flash_minute(void);
 

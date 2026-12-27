@@ -1,0 +1,2 @@
+# After sdkconfig.cc1101, for a board with "R8" in its name. Without it: "R2".
+CONFIG_SPIRAM_MODE_OCT=y

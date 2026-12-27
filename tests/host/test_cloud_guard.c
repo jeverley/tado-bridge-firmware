@@ -1,9 +1,9 @@
-/* Host tests for src/cloud_guard.c: what the bridge refuses from tado's
+/* Host tests for src/server/cloud_guard.c: what the bridge refuses from tado's
  * cloud in tado mode (#46): firmware paths as tanoclo's proxy filters them
  * (ws-server/lib/proxy-manager.js:274-306) and the certificate expiry
  * test. The devices of our network: test_members.c. Paths are made up;
  * the reference times are calendar.timegm() values. */
-#include "cloud_guard.h"
+#include "server/cloud_guard.h"
 
 #include "test.h"
 

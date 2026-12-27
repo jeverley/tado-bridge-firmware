@@ -120,30 +120,52 @@ struct job {
  * without a table scan (fw-reviewer M1 of #65). Set when the queue is
  * created (nb_find()) and whenever an entry passes to another device
  * (anchor_bind()); the only other change to the table, csl_init(), drops
- * every queue too. It fits the padding before not_before: no RAM. */
+ * every queue too. */
 struct neighbor {
-    bool     used;
     uint8_t  dst[MAC_EUI_LEN];
-    uint8_t  head, tail, count;
+    uint8_t  head, tail;
+    uint8_t  count : 7;    /* 0: the queue is free */
+    uint8_t  air_wait : 1; /* the head job waits for airtime (csl_airtime_waiting()) */
     uint8_t  anchor;
-    bool     air_wait;   /* the head job waits for airtime (csl_airtime_waiting()) */
-    uint64_t not_before; /* retry gap, listen-before-transmit retry, airtime recheck */
+    uint32_t not_before; /* retry gap, listen-before-transmit retry, airtime recheck;
+                          * the low 32 bits of csl_port_now(), waits_until() */
 };
+_Static_assert(POOL_SLOTS < 128u, "a queue's count fits 7 bits");
 #define ANCHOR_NONE 0xFFu
 _Static_assert(CSL_ANCHORS < ANCHOR_NONE, "anchor index fits");
-_Static_assert(sizeof(struct neighbor) == 24u, "the anchor index and air_wait fit the padding");
+_Static_assert(sizeof(struct neighbor) == 16u, "a queue stays small");
 
 /* A device of the anchor table (csl.h "Anchors"): its anchor, valid while
- * misses < CSL_ANCHOR_MISSES, and the seqs it last ACKed from us. 16 bytes
- * before the two stamps, as before the history: it takes no RAM. */
+ * misses < CSL_ANCHOR_MISSES, and the seqs it last ACKed from us. */
 struct anchor {
-    bool     used;
-    uint8_t  dev[MAC_EUI_LEN];
-    uint8_t  misses;
-    uint8_t  seqs[CSL_SEQ_HIST]; /* newest first; 0: none (0 is never sent) */
-    uint64_t sample_us, refresh_us;
+    uint32_t         refresh_lo; /* the refresh, 48 bits of us: 8.9 years */
+    uint16_t         refresh_hi;
+    uint16_t         back;  /* the sample lies this many CSL_UNIT_US before it, under a period */
+    struct csl_drift drift; /* its clock drift (#91, src/csl_steer.h) */
+    uint8_t          dev[MAC_EUI_LEN];
+    uint8_t          seqs[CSL_SEQ_HIST]; /* newest first; 0: none (0 is never sent) */
+    uint8_t          misses;
+    bool             used;
 };
-_Static_assert(sizeof(struct anchor) == 32u, "the seq history fits the anchor's padding");
+_Static_assert(sizeof(struct anchor) == 28u, "an anchor stays small");
+_Static_assert(CSL_PERIOD_US % CSL_UNIT_US == 0u, "a period is whole units");
+
+static uint64_t refresh_of(const struct anchor *a) {
+    return (uint64_t)a->refresh_hi << 32 | a->refresh_lo;
+}
+
+static void refresh_set(struct anchor *a, uint64_t us) {
+    a->refresh_lo = (uint32_t)us;
+    a->refresh_hi = (uint16_t)(us >> 32);
+}
+
+/* A phase larger than the uptime moves the anchor one period forward
+ * instead of underflowing. */
+static uint64_t sample_of(const struct anchor *a) {
+    uint64_t end  = refresh_of(a);
+    uint32_t back = a->back * CSL_UNIT_US;
+    return end >= back ? end - back : end + CSL_PERIOD_US - back;
+}
 
 _Static_assert(CSL_STEER_FRAME_US == CSL_WAKE_AIR_US, "the step's frame is a wake-up frame");
 _Static_assert(MAC_WAKE_LEN == 12u, "src/csl_steer.h counts a 12-byte wake-up frame");
@@ -165,9 +187,6 @@ static struct {
     struct neighbor nb[CSL_NEIGHBORS];
     uint8_t         cursor;
     struct anchor   anchors[CSL_ANCHORS];
-    /* Each anchor entry's clock drift (#91, src/csl_steer.h), by index:
-     * apart from struct anchor, whose 32 bytes it would make 40. */
-    struct csl_drift drift[CSL_ANCHORS];
     /* A pairing window's advertisement with Frame Pending has started: its
      * pairing-key copy, behind it in the broadcast queue, was admitted with
      * it (csl.h "Airtime admission"). */
@@ -225,6 +244,18 @@ static struct anchor *anchor_find(const uint8_t dev[MAC_EUI_LEN]) {
     return a && a->misses < CSL_ANCHOR_MISSES ? a : NULL;
 }
 
+/* When n may go, on csl_port_now()'s clock; now if it may already. No wait
+ * is longer than WAIT_MAX_US, so a longer one is a time that has passed and
+ * wrapped: at worst a queue left alone for 71 minutes waits once more. */
+#define WAIT_MAX_US CSL_AIRTIME_RECHECK_US
+_Static_assert(CSL_LBT_RETRY_US + CSL_DEFER_PERIODS * CSL_PERIOD_US <= WAIT_MAX_US
+                   && CSL_RETRY_GAP_US <= WAIT_MAX_US,
+               "the longest wait");
+static uint64_t waits_until(const struct neighbor *n, uint64_t now) {
+    uint32_t left = n->not_before - (uint32_t)now;
+    return left <= WAIT_MAX_US ? now + left : now;
+}
+
 /* The anchor table entry of n's device, with or without an anchor: no
  * scan. */
 static struct anchor *nb_dev(const struct neighbor *n) {
@@ -241,7 +272,7 @@ static void anchor_bind(const struct anchor *a, const uint8_t dev[MAC_EUI_LEN]) 
         if (n->anchor == idx) {
             n->anchor = ANCHOR_NONE;
         }
-        if (n->used && memcmp(n->dst, dev, MAC_EUI_LEN) == 0) {
+        if (n->count && memcmp(n->dst, dev, MAC_EUI_LEN) == 0) {
             n->anchor = idx;
         }
     }
@@ -270,7 +301,7 @@ static struct anchor *dev_evict(void) {
         bool none      = a->misses >= CSL_ANCHOR_MISSES;
         bool best_none = best && best->misses >= CSL_ANCHOR_MISSES;
         if (!best || (none && !best_none)
-            || (none == best_none && a->refresh_us < best->refresh_us)) {
+            || (none == best_none && refresh_of(a) < refresh_of(best))) {
             best = a;
         }
     }
@@ -287,7 +318,7 @@ static struct anchor *anchor_put(const uint8_t dev[MAC_EUI_LEN], uint16_t phase,
     if (!a) {
         a = dev_evict();
         memset(a->seqs, 0, sizeof a->seqs); /* another device's */
-        csl_drift_reset(&g.drift[a - g.anchors]);
+        csl_drift_reset(&a->drift);
         anchor_bind(a, dev);
     }
     memcpy(a->dev, dev, MAC_EUI_LEN);
@@ -297,14 +328,11 @@ static struct anchor *anchor_put(const uint8_t dev[MAC_EUI_LEN], uint16_t phase,
         end_us = now;
     }
     /* The phase counts back to a sample the device woke on; later samples
-     * are whole periods apart, so only the phase modulo one period counts.
-     * A phase larger than the uptime moves the anchor one period forward
-     * instead of underflowing. */
-    uint64_t back = ((uint64_t)phase * CSL_UNIT_US) % CSL_PERIOD_US;
-    a->sample_us  = end_us >= back ? end_us - back : end_us + CSL_PERIOD_US - back;
-    a->refresh_us = end_us;
-    a->misses     = 0;
-    a->used       = true;
+     * are whole periods apart, so only the phase modulo one period counts. */
+    a->back = (uint16_t)(phase % (CSL_PERIOD_US / CSL_UNIT_US));
+    refresh_set(a, end_us);
+    a->misses = 0;
+    a->used   = true;
     return a;
 }
 
@@ -319,21 +347,22 @@ void csl_anchor_store(const uint8_t dev[MAC_EUI_LEN], uint16_t phase, uint64_t e
  * back, as anchor_guard() (fw-reviewer M1 of #65); an anchor that old has
  * drifted by about 130 ms at 30 ppm, still inside half a period. */
 static void anchor_error(const struct anchor *a, uint64_t was, uint64_t then, bool stamp_ok) {
+    uint64_t sample = sample_of(a), refresh = refresh_of(a);
     g.aerr.slot = (uint8_t)(a - g.anchors);
-    if (!stamp_ok || a->refresh_us < then) {
+    if (!stamp_ok || refresh < then) {
         g.aerr.kind = CSL_AERR_NO_STAMP;
         return;
     }
     /* Two ACKs less than a period apart can place the new sample before
      * the old one. */
-    bool     back = a->sample_us < was;
-    uint64_t d    = back ? was - a->sample_us : a->sample_us - was;
+    bool     back = sample < was;
+    uint64_t d    = back ? was - sample : sample - was;
     uint32_t mod  = d <= UINT32_MAX ? (uint32_t)d % CSL_PERIOD_US : (uint32_t)(d % CSL_PERIOD_US);
     if (back && mod != 0u) {
         mod = CSL_PERIOD_US - mod;
     }
     int32_t  err = mod >= CSL_PERIOD_US / 2u ? (int32_t)mod - (int32_t)CSL_PERIOD_US : (int32_t)mod;
-    uint64_t age = a->refresh_us - then;
+    uint64_t age = refresh - then;
     g.aerr.kind  = CSL_AERR_OK;
     g.aerr.err_us = err;
     g.aerr.age_ms = age <= UINT32_MAX          ? (uint32_t)age / 1000u
@@ -373,7 +402,8 @@ static struct anchor *anchor_for(const struct neighbor *n, bool *wide) {
  * that can have built up since the last refresh, times
  * CSL_WIDE_GUARD_FACTOR for a wide retry (src/csl_guard.h, S3-1). */
 static uint32_t anchor_guard(const struct anchor *a, uint64_t sample_us, bool wide) {
-    return csl_guard_us(sample_us > a->refresh_us ? sample_us - a->refresh_us : 0u, wide);
+    uint64_t then = refresh_of(a);
+    return csl_guard_us(sample_us > then ? sample_us - then : 0u, wide);
 }
 
 /* The wake window of a train on anchor a around its sample (S3-1 guard,
@@ -403,8 +433,9 @@ static bool anchor_window(const struct anchor *a,
                           uint32_t             cap,
                           uint64_t             from,
                           struct window       *w) {
-    const struct csl_drift *d = &g.drift[a - g.anchors];
-    int32_t drift = csl_drift_offset_us(d, sample > a->refresh_us ? sample - a->refresh_us : 0u);
+    const struct csl_drift *d     = &a->drift;
+    uint64_t                then  = refresh_of(a);
+    int32_t                 drift = csl_drift_offset_us(d, sample > then ? sample - then : 0u);
     struct csl_steer_window sw =
         csl_steer_window(guard, drift, cap, wide ? CSL_STEER_RETRY_PHASE_US : CSL_STEER_PHASE_US);
     if (sample < from + sw.lead_us) {
@@ -424,7 +455,7 @@ static bool anchor_window(const struct anchor *a,
  * while that sample is less than 71 minutes back (as above, M1). */
 static uint64_t anchor_next_sample(
     const struct anchor *a, uint64_t from, bool wide, uint32_t cap, struct window *w) {
-    uint64_t sample   = a->sample_us;
+    uint64_t sample   = sample_of(a);
     uint64_t earliest = from + CSL_SAMPLE_GUARD_US;
     if (sample < earliest) {
         uint64_t behind  = earliest - sample - 1u; /* periods: ceil((behind + 1) / period) */
@@ -479,10 +510,9 @@ static void seq_unconfirmed(const struct neighbor *n, const struct job *j) {
             a = &g.anchors[i];
             memset(a, 0, sizeof *a);
             memcpy(a->dev, n->dst, MAC_EUI_LEN);
-            csl_drift_reset(&g.drift[i]);      /* a free entry: none (csl_init()) */
-            a->misses     = CSL_ANCHOR_MISSES; /* no anchor */
-            a->refresh_us = csl_port_now();
-            a->used       = true;
+            a->misses = CSL_ANCHOR_MISSES; /* no anchor */
+            refresh_set(a, csl_port_now());
+            a->used = true;
             anchor_bind(a, n->dst);
         }
     }
@@ -571,7 +601,6 @@ static void pool_init(void) {
     g.free_head  = 0;
     g.free_count = POOL_SLOTS;
     for (unsigned i = 0; i < CSL_NEIGHBORS; i++) {
-        g.nb[i].used     = false;
         g.nb[i].head     = JOB_NONE;
         g.nb[i].tail     = JOB_NONE;
         g.nb[i].count    = 0;
@@ -636,22 +665,21 @@ static struct neighbor *nb_find(const uint8_t dst[MAC_EUI_LEN], bool create) {
     struct neighbor *free_slot = NULL;
     for (unsigned i = lo; i < hi; i++) {
         struct neighbor *n = &g.nb[i];
-        if (n->used && memcmp(n->dst, dst, MAC_EUI_LEN) == 0) {
+        if (n->count && memcmp(n->dst, dst, MAC_EUI_LEN) == 0) {
             return n;
         }
-        if (!n->used && !free_slot) {
+        if (!n->count && !free_slot) {
             free_slot = n;
         }
     }
     if (!create || !free_slot) {
         return NULL;
     }
-    free_slot->used = true;
     memcpy(free_slot->dst, dst, MAC_EUI_LEN);
     free_slot->head       = JOB_NONE;
     free_slot->tail       = JOB_NONE;
     free_slot->count      = 0;
-    free_slot->not_before = 0;
+    free_slot->not_before = (uint32_t)csl_port_now();
     free_slot->air_wait   = false;
     /* The one scan of the anchor table for this queue; anchor_bind() keeps
      * the index from here on. */
@@ -731,7 +759,7 @@ bool csl_enqueue_broadcast(
 }
 
 unsigned csl_broadcasts_queued(void) {
-    return g.nb[0].used ? g.nb[0].count : 0u;
+    return g.nb[0].count;
 }
 
 bool csl_room_for_broadcasts(unsigned n) {
@@ -741,7 +769,7 @@ bool csl_room_for_broadcasts(unsigned n) {
 unsigned csl_pairing_jobs(void) {
     unsigned n = 0;
     for (unsigned i = 0; i < CSL_NEIGHBORS; i++) {
-        if (!g.nb[i].used) {
+        if (!g.nb[i].count) {
             continue;
         }
         for (uint8_t idx = g.nb[i].head; idx != JOB_NONE; idx = g.jobs[idx].next) {
@@ -795,7 +823,7 @@ static unsigned drop_where(unsigned queues, bool (*match)(const struct job *)) {
     for (unsigned i = 0; i < queues; i++) {
         struct neighbor *n    = &g.nb[i];
         uint8_t          prev = JOB_NONE;
-        uint8_t          idx  = n->used ? n->head : JOB_NONE;
+        uint8_t          idx  = n->count ? n->head : JOB_NONE;
         while (idx != JOB_NONE) {
             struct job *j    = &g.jobs[idx];
             uint8_t     next = j->next;
@@ -851,7 +879,7 @@ unsigned csl_drop_pairing(void) {
 unsigned csl_airtime_waiting(void) {
     unsigned n = 0;
     for (unsigned i = 0; i < CSL_NEIGHBORS; i++) {
-        n += g.nb[i].used && g.nb[i].air_wait;
+        n += g.nb[i].count && g.nb[i].air_wait;
     }
     return n;
 }
@@ -881,9 +909,6 @@ static void nb_pop(struct neighbor *n) {
         n->tail = JOB_NONE;
     }
     n->count--;
-    if (n->count == 0) {
-        n->used = false;
-    }
     if (g.jobs[idx].flags & CSL_JOB_PAIRING) {
         mbedtls_platform_zeroize(g.jobs[idx].body, sizeof g.jobs[idx].body);
     }
@@ -927,7 +952,7 @@ static void drop_datagram(struct neighbor *n, enum csl_outcome outcome) {
     nb_pop(n);
     g.sent   = 0;
     g.air_us = 0; /* the rest of the datagram never ran */
-    while (n->used && n->head != JOB_NONE && g.jobs[n->head].id == id) {
+    while (n->count && n->head != JOB_NONE && g.jobs[n->head].id == id) {
         report(n, &g.jobs[n->head], CSL_ABANDONED, true);
         nb_pop(n);
     }
@@ -988,9 +1013,9 @@ static void finish(enum csl_outcome outcome) {
         j->attempts--;
         report(n, j, outcome, false);
         uint32_t r    = csl_port_random();
-        n->not_before = now + CSL_LBT_RETRY_US
-                        + (g.anchored ? (uint64_t)(r % CSL_DEFER_PERIODS) * CSL_PERIOD_US
-                                      : (uint64_t)(r % CSL_DEFER_SLOTS) * CSL_LBT_RETRY_US);
+        n->not_before = (uint32_t)now + CSL_LBT_RETRY_US
+                        + (g.anchored ? (r % CSL_DEFER_PERIODS) * CSL_PERIOD_US
+                                      : (r % CSL_DEFER_SLOTS) * CSL_LBT_RETRY_US);
         g.stats.deferrals++;
         return;
     }
@@ -1004,14 +1029,14 @@ static void finish(enum csl_outcome outcome) {
     report(n, j, outcome, false);
     /* A follow-up that got no ACK: the device most likely slept; its train
      * goes on the next sample (csl.h "Frame Pending coalescing"). */
-    n->not_before = now + (g.fp.active ? 0u : CSL_RETRY_GAP_US);
+    n->not_before = (uint32_t)now + (g.fp.active ? 0u : CSL_RETRY_GAP_US);
 #else
     if (outcome == CSL_NO_KEY || j->attempts >= CSL_ATTEMPTS) {
         drop_datagram(n, outcome);
         return;
     }
     report(n, j, outcome, false);
-    n->not_before = now + CSL_RETRY_GAP_US;
+    n->not_before = (uint32_t)now + CSL_RETRY_GAP_US;
 #endif
 }
 
@@ -1163,8 +1188,9 @@ static bool pair_copy(const struct job *j) {
  * queue: counted against every other transaction. */
 static uint32_t pair_reserve(void) {
     const struct neighbor *b = &g.nb[0];
-    return b->used && b->head != JOB_NONE && pair_copy(&g.jobs[b->head]) ? train_cost(CSL_PERIOD_US)
-                                                                         : 0u;
+    return b->count && b->head != JOB_NONE && pair_copy(&g.jobs[b->head])
+               ? train_cost(CSL_PERIOD_US)
+               : 0u;
 }
 
 /* May the head job j start a train of span_us now? anchored: on an anchor
@@ -1205,8 +1231,8 @@ static uint64_t airtime_wait(struct neighbor *n, uint64_t now) {
         return now; /* the next datagram of n, if any, at once */
     }
     n->air_wait   = true;
-    n->not_before = now + CSL_AIRTIME_RECHECK_US;
-    return n->not_before;
+    n->not_before = (uint32_t)now + CSL_AIRTIME_RECHECK_US;
+    return waits_until(n, now);
 }
 
 #if RADIO_FP_COALESCE
@@ -1227,7 +1253,8 @@ fp_arm(uint8_t idx, uint64_t ack_end_us, bool had_fp, bool eligible, bool after_
         g.fp.chain = 0;
     }
     const struct neighbor *n = &g.nb[idx];
-    if (!had_fp || !eligible || !n->used || n->head == JOB_NONE || !fp_eligible(&g.jobs[n->head])) {
+    if (!had_fp || !eligible || !n->count || n->head == JOB_NONE
+        || !fp_eligible(&g.jobs[n->head])) {
         return;
     }
     g.stats.fp_pairs++;
@@ -1308,7 +1335,7 @@ static bool fp_try(uint64_t now, uint64_t from) {
      * device before this (no API drops an eligible head job but
      * csl_flush(), which disarms), but a frame without a train goes only to
      * the device that has just ACKed. */
-    bool ok = n->used && n->head != JOB_NONE && memcmp(n->dst, g.fp.dst, MAC_EUI_LEN) == 0
+    bool ok = n->count && n->head != JOB_NONE && memcmp(n->dst, g.fp.dst, MAC_EUI_LEN) == 0
               && fp_eligible(&g.jobs[n->head])
               && lst + CSL_FP_LISTEN_US <= g.fp.ack_end_us + CSL_FP_WINDOW_US;
     if (ok) {
@@ -1363,11 +1390,12 @@ static uint32_t schedule(uint64_t now) {
     for (unsigned step = 0; step < CSL_NEIGHBORS; step++) {
         unsigned         i = (g.cursor + step) % CSL_NEIGHBORS;
         struct neighbor *n = &g.nb[i];
-        if (!n->used || n->count == 0) {
+        if (n->count == 0) {
             continue;
         }
-        if (n->not_before > now) {
-            soonest = n->not_before < soonest ? n->not_before : soonest;
+        uint64_t wait = waits_until(n, now);
+        if (wait > now) {
+            soonest = wait < soonest ? wait : soonest;
             continue;
         }
         const struct job *j    = &g.jobs[n->head];
@@ -1465,7 +1493,7 @@ static void toff_wait(struct neighbor *n, struct job *j, uint64_t free_at) {
     if (j->flags & CSL_JOB_PAIRING) {
         mbedtls_platform_zeroize(g.frame, sizeof g.frame);
     }
-    n->not_before = free_at;
+    n->not_before = (uint32_t)free_at;
     g.stats.toff_waits++;
 #if RADIO_FP_COALESCE
     if (g.fp.active) { /* an ACK of ours came first: the job goes the normal way */
@@ -1735,12 +1763,12 @@ bool csl_on_frame(const uint8_t *frame, size_t len, bool crc_ok, uint64_t end_us
     const struct anchor *entry   = dev_find(n->dst);
     bool                 dropped = entry && entry->misses >= CSL_ANCHOR_MISSES;
     const struct anchor *old     = dropped ? NULL : entry; /* anchor_find() */
-    uint64_t             was     = old ? old->sample_us : 0u;
-    uint64_t             then    = old ? old->refresh_us : 0u;
+    uint64_t             was     = old ? sample_of(old) : 0u;
+    uint64_t             then    = old ? refresh_of(old) : 0u;
     struct anchor       *a = anchor_put(n->dst, (uint16_t)(frame[21] | frame[22] << 8), end_us);
     /* anchor_put() replaces a stamp from the future or over a period old by
      * now: then the anchor is not the ACK's own either. */
-    stamp_ok = stamp_ok && a->refresh_us == end_us;
+    stamp_ok = stamp_ok && refresh_of(a) == end_us;
     if (old) {
         anchor_error(a, was, then, stamp_ok);
     } else {
@@ -1756,7 +1784,7 @@ bool csl_on_frame(const uint8_t *frame, size_t len, bool crc_ok, uint64_t end_us
      * (run-1216d-psa, 02:21:53). drift_kept counts the new anchors after
      * which an estimate stays that was dropped before: the full train's,
      * the first after a dropped anchor, and a moved grid. */
-    struct csl_drift *d     = &g.drift[a - g.anchors];
+    struct csl_drift *d     = &a->drift;
     bool              had   = d->weight_s != 0u;
     bool              moved = false;
     if (g.aerr.kind == CSL_AERR_OK) {
@@ -1826,9 +1854,9 @@ void csl_hold(bool on) {
 
 bool csl_drift_of(unsigned slot, int16_t *mppm) {
     if (slot >= CSL_ANCHORS || !g.anchors[slot].used || g.anchors[slot].misses >= CSL_ANCHOR_MISSES
-        || g.drift[slot].weight_s == 0u) {
+        || g.anchors[slot].drift.weight_s == 0u) {
         return false;
     }
-    *mppm = g.drift[slot].mppm;
+    *mppm = g.anchors[slot].drift.mppm;
     return true;
 }

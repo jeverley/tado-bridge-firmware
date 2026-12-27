@@ -1,0 +1,32 @@
+menu "Bridge's devices"
+
+    choice BRIDGE_DEVICES
+        prompt "How the bridge reaches them"
+        default BRIDGE_DEVICES_NONE
+
+        config BRIDGE_DEVICES_NONE
+            bool "Not at all"
+
+        config BRIDGE_DEVICES_CC1101
+            bool "A CC1101 radio, listening only"
+            depends on SPIRAM_XIP_FROM_PSRAM
+            help
+                Never run on a real board yet (docs/esp32-radio.md). The program
+                has to run from PSRAM, or a write to the flash would hold up the
+                radio: see sdkconfig.cc1101.
+
+        config BRIDGE_DEVICES_PRETEND
+            bool "Pretend devices, for the emulator"
+            help
+                In place of a radio: a few made-up devices send messages, and the
+                log says what became of them. For test_emulator.sh. Never for a
+                board that is to run a home.
+
+        config BRIDGE_DEVICES_PRETEND_CHIP
+            bool "The radio's code on a pretend chip, for the emulator"
+            help
+                The chip of the host tests in place of a CC1101, with made-up
+                frames on its air. For test_emulator.sh.
+    endchoice
+
+endmenu

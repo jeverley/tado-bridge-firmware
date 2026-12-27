@@ -26,7 +26,7 @@
 #include "../../src/mx25r.c"
 
 #include "devlist.h"
-#include "etag.h"
+#include "server/etag.h"
 #include "fwupd.h"
 #include "mac.h"
 #include "store.h"
@@ -308,7 +308,7 @@ static void start_cycle(bool erase, uint64_t lo, uint64_t hi) {
     fl.cyc_n    = fl.buf_n;
     memcpy(fl.cyc_buf, fl.buf, sizeof fl.buf);
     fl.wip_until = now_ns + rnd_range(lo, hi);
-    fl.scur &= (uint8_t)~(MX25R_SCUR_PFAIL | MX25R_SCUR_EFAIL);
+    fl.scur &= (uint8_t) ~(MX25R_SCUR_PFAIL | MX25R_SCUR_EFAIL);
 }
 
 void spi1_deselect(enum spi1_dev dev) {
@@ -647,7 +647,8 @@ static void test_fail_flags(void) {
  * boot-state area only its two sectors; in the slots area only the slots;
  * in the ETag area only the two ETag sectors; in the device list area only
  * the two device list sectors. The identity and everything from 0x10C000
- * up in no area. */
+ * up in no area, the framework's record and the zones' weeks aside, in the
+ * images that have them. */
 static void test_guard(void) {
     flash_reset_model();
     radio_reset(true);
@@ -661,7 +662,7 @@ static void test_guard(void) {
                                             MX25R_AREA_SLOTS,
                                             MX25R_AREA_ETAG,
                                             MX25R_AREA_DEVLIST,
-                                            (enum mx25r_area)7};
+                                            (enum mx25r_area)8};
     for (unsigned i = 0; i < sizeof areas / sizeof areas[0]; i++) {
         (void)mx25r_area(areas[i]);
         PANICS((void)mx25r_erase_sector(FLASH_ID_A), p);
@@ -722,6 +723,26 @@ static void test_guard(void) {
         }
         transactions = fl.transactions;
     }
+    (void)mx25r_area(MX25R_AREA_SCHEDULES);
+#if SERVER_MODE_NONE
+    CHECK(mx25r_erase_sector(FLASH_SCHEDULES_BEGIN));
+    CHECK(mx25r_erase_sector(FLASH_SCHEDULES_END - FLASH_SECTOR));
+    PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_END), p);
+    CHECK(p);
+#else
+    PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_BEGIN), p);
+    CHECK(p);
+#endif
+    (void)mx25r_area(MX25R_AREA_PROTOCOL);
+    /* Every image: the factory reset clears it. */
+    CHECK(mx25r_erase_sector(FLASH_PROTOCOL_BEGIN));
+    CHECK(mx25r_erase_sector(FLASH_PROTOCOL_END - FLASH_SECTOR));
+    PANICS((void)mx25r_erase_sector(FLASH_PROTOCOL_END), p);
+    CHECK(p);
+    PANICS((void)mx25r_erase_sector(FLASH_SCHEDULES_END - FLASH_SECTOR), p);
+    CHECK(p);
+    PANICS((void)mx25r_erase_sector(FLASH_LOCAL_B), p);
+    CHECK(p);
     /* The update's operations select their area and leave the default. */
     (void)mx25r_area(MX25R_AREA_RECORDS);
     struct fwupd_op o = {.kind = FWUPD_OP_ERASE, .addr = FLASH_SLOT_PREV + 0x10000u};
@@ -899,6 +920,13 @@ bool fwupd_port_op(struct fwupd_op *op) {
 }
 void fwupd_port_lock(void) {}
 void fwupd_port_unlock(void) {}
+void *fwupd_port_borrow(size_t n) {
+    (void)n;
+    return NULL;
+}
+void fwupd_port_give_back(void *p) {
+    (void)p;
+}
 void fwimg_port_progress(void) {}
 
 int main(void) {

@@ -9,6 +9,7 @@
 #include "store.h"
 
 #include "flash_layout.h"
+#include "flash_sum.h"
 #include "mac.h"
 #include "txgate.h"
 
@@ -249,14 +250,8 @@ static void flash_stock(void) {
     }
 }
 
-static uint32_t outside_sum(void) {
-    uint32_t h = 2166136261u;
-    for (uint32_t a = 0; a < FLASH_SIZE; a++) {
-        if (a < FLASH_RECORDS_BEGIN || a >= FLASH_RECORDS_END) {
-            h = (h ^ mem[a]) * 16777619u;
-        }
-    }
-    return h;
+static uint64_t outside_sum(void) {
+    return flash_sum_without(mem, FLASH_RECORDS_BEGIN, FLASH_RECORDS_END);
 }
 
 /* --- Helpers ------------------------------------------------------------------ */
@@ -290,7 +285,7 @@ static void test_crc(void) {
 static void test_record_basic(void) {
     flash_stock();
     reboot();
-    uint32_t         sum = outside_sum();
+    uint64_t         sum = outside_sum();
     struct store_net got;
     uint32_t         seq = 0;
 
@@ -443,7 +438,7 @@ static void test_record_cuts(void) {
             for (unsigned seed = 0; seed < 8 && !past_end; seed++) {
                 flash_stock();
                 reboot();
-                uint32_t         sum = outside_sum();
+                uint64_t         sum = outside_sum();
                 struct store_net old = make_net(10, 0), neu = make_net(11, 777), got;
                 uint32_t         seq = 0, old_seq = 0;
                 for (unsigned h = 0; h < history; h++) {
@@ -578,7 +573,7 @@ static void test_net_commit(void) {
 static void test_counter_run(void) {
     flash_stock();
     reboot();
-    uint32_t sum  = outside_sum();
+    uint64_t sum  = outside_sum();
     fm.rnd        = 4242;
     fm.cuts_erase = fm.cuts_program = 0;
 
@@ -772,7 +767,7 @@ static void test_counter_failing_programs(void) {
             flash_stock();
             reboot();
             fm.rnd       = mode * 101u + b + 1u;
-            uint32_t sum = outside_sum();
+            uint64_t sum = outside_sum();
             uint32_t first, limit, max, sector, max_sector;
             CHECK(store_counter_boot(1000, &first, &limit));
             for (unsigned i = 0; i < before[b]; i++) {
@@ -1012,7 +1007,7 @@ static void test_factory_reset(void) {
     uint32_t used = 0;
     factory_setup(2, &used);
     CHECK(fm.ctr_erases > 0);     /* the log changed sectors */
-    uint32_t sum = outside_sum(); /* the identity sectors included */
+    uint64_t sum = outside_sum(); /* the identity sectors included */
     unsigned ops = fm.ops;
     CHECK(store_factory_reset());
     CHECK_EQ(fm.ops - ops, 4); /* four sector erases, no programs */
@@ -1052,7 +1047,7 @@ static void test_factory_reset_cuts(void) {
             for (unsigned seed = 0; seed < 8; seed++) {
                 uint32_t used = 0;
                 factory_setup(records, &used);
-                uint32_t sum = outside_sum();
+                uint64_t sum = outside_sum();
                 uint8_t  log_before[2 * FLASH_SECTOR];
                 memcpy(log_before, mem + FLASH_CTR_A, sizeof log_before);
                 fm.rnd    = seed * 104729u + k;

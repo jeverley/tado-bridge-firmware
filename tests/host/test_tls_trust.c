@@ -3,7 +3,7 @@
  * firmware's client settings and a test server, both on vendor/mbedtls
  * built with src/tado_mbedtls_config.h (tests/host/mbedtls_tls_config.h).
  *
- * The client makes the calls src/tls.c makes: tls_setup() (the trust
+ * The client makes the calls src/server/tls.c makes: tls_setup() (the trust
  * anchor parsed from DER as the server record holds it, VERIFY_REQUIRED,
  * the anchor as the only CA, TLS 1.2 only, max_fragment_length 2048) and
  * tls_open() (mbedtls_ssl_set_hostname() with the record's host string).
@@ -26,7 +26,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* src/tado_mbedtls_config.h routes mbedTLS's allocations here (src/tls.c
+/* src/tado_mbedtls_config.h routes mbedTLS's allocations here (src/server/tls.c
  * has the firmware's). */
 void *tls_calloc(size_t n, size_t size) { return calloc(n, size); }
 void  tls_free(void *p) { free(p); }
@@ -146,7 +146,7 @@ static result_t handshake(const char *chain, const char *anchor, const char *hos
     CHECK_EQ(mbedtls_ssl_setup(&srv, &srv_conf), 0);
     mbedtls_ssl_set_bio(&srv, &server_end, pipe_send, pipe_recv, NULL);
 
-    /* Client: src/tls.c tls_setup() and tls_open(). */
+    /* Client: src/server/tls.c tls_setup() and tls_open(). */
     mbedtls_x509_crt    ca;
     mbedtls_ssl_config  conf;
     mbedtls_ssl_context ssl;
@@ -155,7 +155,7 @@ static result_t handshake(const char *chain, const char *anchor, const char *hos
     mbedtls_ssl_init(&ssl);
     snprintf(name, sizeof name, "%s.der", anchor);
     unsigned char *der = load(name, &len);
-    CHECK_EQ(mbedtls_x509_crt_parse_der(&ca, der, len), 0); /* src/tls.c ca_parse() */
+    CHECK_EQ(mbedtls_x509_crt_parse_der(&ca, der, len), 0); /* src/server/tls.c ca_parse() */
     free(der);
     CHECK_EQ(mbedtls_ssl_config_defaults(&conf, MBEDTLS_SSL_IS_CLIENT,
                                          MBEDTLS_SSL_TRANSPORT_STREAM,

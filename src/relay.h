@@ -55,7 +55,7 @@ bool relay_frame_parse(const uint8_t *msg, size_t len, struct relay_frame *f);
 /* Writes the uplink header for a CoAP message of coap_len bytes: direction
  * 1, the address, field_a/b/c 3 / 2 / 5 as stock sends them (above), the
  * port and the length. For the devices' relayed messages (src/link.c) and
- * the bridge's own (src/session.c) alike. */
+ * the bridge's own (src/server/session.c) alike. */
 void relay_frame_header(uint8_t       hdr[RELAY_HDR_LEN],
                         const uint8_t ipv6[16],
                         uint16_t      port,
@@ -76,20 +76,25 @@ bool relay_wire_from_ipv6(const uint8_t ipv6[16], uint8_t wire[MAC_EUI_LEN]);
 #define RELAY_PEERS         64u
 #define RELAY_DUP_WINDOW_MS 10000u /* freedo tado/mac_duplicate.go:13 */
 
+/* 24 bytes, so the 64 peers take 1.5 KB. The last datagram is kept as its
+ * CRC-32, not its bytes: another datagram under the same seq, of the same
+ * length and within RELAY_DUP_WINDOW_MS, would have to share its CRC-32 to
+ * be taken for a retransmission, about once in 4 billion such frames [I].
+ * A copy would cost 96 bytes more a peer. */
 struct relay_peer {
-    bool     used;
-    uint8_t  eui[MAC_EUI_LEN];
-    uint32_t seen_ms; /* last uplink, for eviction */
-    /* Last Data frame taken, to recognise a MAC retransmission. */
-    bool     have_last;
+    uint8_t eui[MAC_EUI_LEN];
+    bool    used : 1, have_ports : 1;
+    /* Last Data frame taken, to recognise a MAC retransmission; the one
+     * longest ago is evicted. last_len 0: none yet,
+     * as no datagram is empty. */
     uint8_t  last_seq;
     uint8_t  last_len;
     uint32_t last_ms;
-    uint8_t  last[MAC_DATA_MAX_DGRAM];
+    uint32_t last_crc; /* crc32_ieee() of the datagram */
     /* UDP ports of the last datagram from the device, for our answers. */
-    bool     have_ports;
     uint16_t sport, dport;
 };
+_Static_assert(sizeof(struct relay_peer) == 24u, "a peer stays small; see above");
 
 struct relay {
     uint8_t             own[MAC_EUI_LEN];
