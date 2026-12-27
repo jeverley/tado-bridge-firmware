@@ -64,5 +64,5 @@ First public release. Experimental: verified on one bench bridge only, on a test
 - Images are not signed: an update is checked by SHA-256 and delivered over TLS to your server.
 - One bench unit was tested; other IB01 units may differ.
 
-[Unreleased]: https://github.com/jeverley/tado-bridge-firmware/compare/before-framework...HEAD
+[Unreleased]: https://github.com/jeverley/tado-bridge-firmware/compare/d721fac...HEAD
 [0.1.0]: https://github.com/aavdiere/tado-bridge-firmware/releases/tag/v0.1.0
