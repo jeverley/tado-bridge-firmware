@@ -223,7 +223,7 @@ for f in listen_log.txt listen_lines.txt; do
     want $f.joined "bridge > valve-3f21  ACK 2.05  mid=0002 tok=0a  5000=0000"
     want $f " part 1 "
     [ "$(wc -l < "$out/$f.joined")" = 3 ] || { echo "test_emulator: $f has not 3 messages"; fail=1; }
-    grep -q "missing\|ends inside" "$out/$f.joined" && { echo "test_emulator: a part of $f is missing"; fail=1; }
+    grep -q "(incomplete)\|ends inside" "$out/$f.joined" && { echo "test_emulator: a part of $f is missing"; fail=1; }
 done
 # The made-up network's key and a secret value: in no log and on no page, as text or in hex.
 if grep -liE "somebody|736f6d65626f6479|SECR|53454352" "$out"/listen_[123].log "$out"/listen_*.txt; then

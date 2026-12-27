@@ -27,7 +27,7 @@ if (process.argv[2]) {
     [T(1) + "bridge > a-1  ACK  5000=4243 0162=01", T(2) + "bridge > b-2 (by the bridge)  ACK  5001=01 0162=02", T(3) + "a-1 > bridge  RST"]);
   /* The end is missing, then its number is used again. The beginning is missing. */
   is(join([T(1) + "part 7 96/200|bridge > a-1  ACK  50", T(2) + "part 7 96/100|bridge > a-1  ACK  60", T(3) + "part 7 100/100|61", T(4) + "part 9 100/100|4242"].join("\n")),
-    [T(1) + "bridge > a-1  ACK  50 (the rest is missing)", T(2) + "bridge > a-1  ACK  6061"]);
+    [T(1) + "bridge > a-1  ACK  50 (incomplete)", T(2) + "bridge > a-1  ACK  6061"]);
   /* Sent again within a minute, whole and in parts, and later. */
   is(join([T(1), T(9), T(59)].map(t => t + "a-1 > bridge  x").join("\n") + "\n2026-12-27 14:04:00.00  a-1 > bridge  x"),
     [T(1) + "a-1 > bridge  x", "2026-12-27 14:04:00.00  a-1 > bridge  x"]);
@@ -37,7 +37,7 @@ if (process.argv[2]) {
   /* A page that goes on with what comes next. */
   const j = joiner();
   j.add("+1.00  part 1 5/9|a-1 > b  x\n");
-  is(j.lines(9), ["+1.00  a-1 > b  x (the rest is missing)"]);
+  is(j.lines(9), ["+1.00  a-1 > b  x (incomplete)"]);
   j.add("+1.10  part 1 9/9|y\n");
   is(j.lines(9), ["+1.00  a-1 > b  xy"]);
   const hex = s => Buffer.from(s).toString("hex");

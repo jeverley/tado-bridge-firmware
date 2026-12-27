@@ -6,14 +6,15 @@
 <title>Bridge configuration</title>
 <link rel="icon" href="data:,">
 <style>
-:root{color-scheme:light dark;--bg:#f3f5f7;--card:#fff;--text:#1b2530;--soft:#5a6876;--line:#d5dbe1;--main:#1f5f99;--on:#fff;--bad:#a33a1c}
-@media(prefers-color-scheme:dark){:root{--bg:#12171c;--card:#1c232a;--text:#e6ebf0;--soft:#9dabb8;--line:#36414c;--main:#7db6ea;--on:#0e1a26;--bad:#f09a7d}}
+:root{color-scheme:light dark;--bg:#f2f2f2;--card:#fff;--text:#2c2e2e;--soft:#595959;--line:#d6d6d6;--main:#ffbe00;--on:#2c2e2e;--bad:#b24d00}
+@media(prefers-color-scheme:dark){:root{--bg:#1a1a1a;--card:#2c2e2e;--text:#f2f2f2;--soft:#b8baba;--line:#505353;--main:#ffbe00;--on:#2c2e2e;--bad:#ffa35c}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--text);font:16px/1.45 system-ui,sans-serif}
-main,header{max-width:44rem;margin:auto;padding:1rem}
+main{max-width:44rem;margin:auto;padding:1rem}
 main{padding-bottom:5rem}
-header{display:flex;justify-content:space-between;align-items:center;padding-bottom:0}
+header{display:flex;justify-content:space-between;align-items:center;min-height:4.25rem;padding:.75rem max(1rem,50% - 21rem);background:var(--main);color:var(--on)}
+header button{background:none;border-color:var(--on);color:var(--on)}
 h1{font-size:1.3rem;margin:0}
 h2{font-size:1.1rem;margin:0;overflow-wrap:anywhere}
 p{margin:.5rem 0}
@@ -22,8 +23,9 @@ nav button{border:0;border-bottom:3px solid transparent;border-radius:0;backgrou
 nav button[aria-pressed=true]{border-color:var(--main);color:var(--text);font-weight:600}
 button,select,input{font:inherit;min-height:2.75rem;padding:.4rem .8rem;border:1px solid var(--line);border-radius:.4rem;background:var(--card);color:var(--text);max-width:100%}
 button{cursor:pointer}
-button.main{background:var(--main);border-color:var(--main);color:var(--on)}
-:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+button.main{background:var(--main);border-color:var(--main);color:var(--on);font-weight:600}
+:focus-visible{outline:3px solid var(--text);outline-offset:2px}
+header :focus-visible{outline-color:var(--on)}
 section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;padding:1rem;margin-bottom:1rem}
 .top{display:flex;justify-content:space-between;align-items:center;gap:.5rem}
 .row{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:.3rem 1rem;align-items:center;margin-top:.7rem}
@@ -38,7 +40,7 @@ section.top{flex-wrap:wrap}
 .line button{padding:0}
 .line span{padding:.4rem .7rem}
 label{display:flex;align-items:center;gap:.7rem;min-height:2.75rem}
-label input{min-height:0;width:1.25rem;height:1.25rem}
+label input{min-height:0;width:1.25rem;height:1.25rem;flex:none;accent-color:var(--main)}
 @media(max-width:32rem){.row{grid-template-columns:minmax(0,1fr)}.line{grid-template-columns:minmax(0,1fr) 6.5rem 2.75rem}nav{flex-wrap:nowrap;justify-content:space-between;gap:0}nav button{padding:.4rem .2rem;font-size:.95rem}}
 fieldset{border:0;margin:0;padding:0;min-width:0}
 :disabled{opacity:.6}
@@ -46,7 +48,7 @@ dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);c
 dialog::backdrop{background:#0008}
 dialog input{width:100%}
 dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
-a{color:var(--main)}
+#log label{margin-top:1rem}
 #log pre{overflow:auto;max-height:70vh;font-size:.8rem;margin:1rem 0 0}
 #said{pointer-events:none;position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
 #said:empty{display:none}
@@ -61,7 +63,7 @@ a{color:var(--main)}
 <nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="log" hidden>Log</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
-<section id="log" hidden><h2>What is heard</h2><div id="heard"></div><label><input type="checkbox" id="redact" checked> Leave out serials and the home's number</label><p><button id="save">Save the log</button></p><p class="soft">Each serial then becomes a label such as VA-1. Keys and sign-ins are never in the log. It can still show when someone is at home, so look through it before you post it.</p><pre id="lines" tabindex="0"></pre></section>
+<section id="log" hidden><h2>Radio log</h2><div id="heard"></div><label><input type="checkbox" id="redact" checked> Remove serial numbers and home ID</label><p><button id="save">Save log</button></p><p class="soft">Serial numbers are replaced with labels such as VA-1. Keys and credentials are never recorded. The log can reveal when a home is occupied. Review it before sharing.</p><pre id="lines" tabindex="0"></pre></section>
 </main>
 <dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
@@ -70,49 +72,49 @@ a{color:var(--main)}
 const $ = id => document.getElementById(id);
 const KINDS = {valve: "TRV", thermostat: "Wall thermostat", sensor: "Temperature sensor", receiver: "Wireless receiver", unknown: "Device"};
 const NEEDS = {
-  interface: "Say how it is connected to the boiler",
-  water_max: "Its highest water temperature is not known yet.",
-  hot_water: "Say what switches the hot water",
-  reports: "It has not reported everything yet. This can take an hour. Look under Rooms too, whether each room is measured by a device.",
-  controller: "Choose the Zone Controller of its room.",
-  place: "The home has more wall thermostats and receivers than the bridge can keep."
+  interface: "Boiler connection not set",
+  water_max: "Maximum water temperature not yet reported.",
+  hot_water: "Hot water control not set",
+  reports: "Waiting for the device to report its settings. This can take up to an hour. Under Rooms, check that each room has a measuring device.",
+  controller: "Select a Zone Controller for its room.",
+  place: "The maximum number of wall thermostats and receivers has been reached."
 };
 const WHY = {
-  not_here: "A server decides this.",
-  busy: "The bridge is busy. Try again in a moment.",
-  no_room: "That room is gone.",
-  no_device: "That device is gone.",
-  invalid: "That is not possible.",
-  not_kept: "The bridge could not save it.",
-  not_in_room: "The device must be in that room.",
-  full: "There is no space for it. A room takes 7 devices.",
-  has_devices: "The room still has devices.",
-  has_thermostat: "The room has a wall thermostat or a sensor already, and takes one.",
-  needs_room: "Put the device in a room first.",
-  unknown_kind: "The device has not said yet what it is. Try again later.",
-  no_network: "No device was ever paired.",
-  not_for_room: "This device is never in a room.",
-  controller_not_known: "Choose the Zone Controller of the room first.",
-  controller_not_ready: "The Zone Controller of the room is not there. Choose another one.",
-  no_app: "That app is gone.",
-  no_schedule: "There is no schedule any more.",
-  listening: "The bridge only listens now. Stop that first, on the Log tab.",
+  not_here: "This setting is managed by the server.",
+  busy: "The bridge is busy. Try again shortly.",
+  no_room: "The room no longer exists.",
+  no_device: "The device no longer exists.",
+  invalid: "The value is not valid.",
+  not_kept: "The bridge could not store the change.",
+  not_in_room: "The device must be assigned to that room.",
+  full: "A room can have up to 7 devices.",
+  has_devices: "The room still contains devices.",
+  has_thermostat: "A room can have only one wall thermostat or temperature sensor.",
+  needs_room: "Assign the device to a room first.",
+  unknown_kind: "The device type is not yet known. Try again later.",
+  no_network: "No device has been paired.",
+  not_for_room: "This device cannot be assigned to a room.",
+  controller_not_known: "Select a Zone Controller for the room first.",
+  controller_not_ready: "The Zone Controller for the room is not available. Select another.",
+  no_app: "The app is no longer paired.",
+  no_schedule: "The schedule no longer exists.",
+  listening: "Not available while monitoring. Stop monitoring on the Log tab first.",
   no_time_zone: "Set the time zone first.",
-  not_a_change: "The bridge did not take it.",
-  "schedule no_room": "Nothing was heard from its devices yet.",
-  "schedule_follow busy": "It could not be sent. Try again in a moment.",
-  "time_zone invalid": "That is not a time zone's rule.",
-  "app_window full": "There is no space for another app. Remove one first."
+  not_a_change: "The bridge rejected the request.",
+  "schedule no_room": "No data received from its devices yet.",
+  "schedule_follow busy": "The command could not be sent. Try again shortly.",
+  "time_zone invalid": "The time zone rule is not valid.",
+  "app_window full": "The maximum number of apps is paired. Remove one first."
 };
 const DOOR = {
-  checking: "One moment.",
-  locked: "Someone at the bridge has to let you in. Select Unlock, then press the button on the bridge.",
-  waiting: "Now press the button on the bridge briefly. Its light flashes twice every 2 seconds. You have 2 minutes.",
-  clash: "Another browser asked too, so neither was let in. Do not press the button now. Wait half a minute, make sure that nobody else has this page open, and try again.",
-  rest: "Wait half a minute, then try again.",
-  in_use: "Another browser is using this page. It is free once that one selects Done, or after 10 minutes without a change.",
-  lost: "The bridge does not answer. Trying again.",
-  name: "Open this page by the bridge's address, such as http://192.168.1.20, and not by a name."
+  checking: "Connecting...",
+  locked: "Configuration is locked. Select Unlock, then confirm by pressing the button on the bridge.",
+  waiting: "Press the button on the bridge briefly to confirm. Its light flashes twice every 2 seconds. This request expires after 2 minutes.",
+  clash: "Access was requested from two browsers, so both requests were declined. Do not press the button. Close this page on other devices, wait 30 seconds and try again.",
+  rest: "Wait 30 seconds, then try again.",
+  in_use: "Configuration is in use in another browser. It becomes available when Done is selected there, or after 10 minutes of inactivity.",
+  lost: "The bridge is not responding. Reconnecting...",
+  name: "Open this page using the bridge's IP address, such as http://192.168.1.20, instead of its name."
 };
 let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", home = null, shown = "", busy = false, status = null, statusAt = 0;
 
@@ -153,7 +155,7 @@ function door(now) {
   }
   $("door").hidden = open;
   $("home").hidden = $("done").hidden = !open;
-  $("how").textContent = now === "locked" && listening() ? "Only what is heard shows here. To change something, select Unlock, then press the button on the bridge." : DOOR[now] || DOOR.locked;
+  $("how").textContent = now === "locked" && listening() ? "The log is visible without unlocking. To change settings, select Unlock, then confirm by pressing the button on the bridge." : DOOR[now] || DOOR.locked;
   $("brief").hidden = open || !status || now === "lost";
   showLog();
   $("ask").hidden = now === "checking" || now === "waiting" || now === "lost" || now === "name";
@@ -179,7 +181,7 @@ async function askName(title, was) {
   const yes = await ask(title, "", [["yes", "Save"]], was);
   const name = $("name").value.trim();
   if (yes && new TextEncoder().encode(name).length > 40) {
-    say("That name is too long.");
+    say("The name is too long.");
     return "";
   }
   return yes && name;
@@ -189,13 +191,13 @@ const who = d => d.id + (d.serial ? " " + d.serial : "");
 const device = id => home.devices.find(d => d.id === id);
 const room = id => home.rooms.find(r => r.id === id);
 const within = id => home.devices.filter(d => d.room === id && d.kind !== "receiver");
-const label = d => d ? KINDS[d.kind] + (d.serial ? " " + d.serial : "") : "A device that is gone";
+const label = d => d ? KINDS[d.kind] + (d.serial ? " " + d.serial : "") : "Removed device";
 const controllers = () => home.devices.filter(d => d.controls);
 const inRoom = d => d.kind === "receiver" || !!room(d.room);
 
 async function change(...lines) {
   if (busy) {
-    say("Not saved. The last change is still on its way.");
+    say("Not saved. The previous change is still in progress.");
     return draw();
   }
   busy = true;
@@ -204,7 +206,7 @@ async function change(...lines) {
     if (r.state) return door(r.state);
     say(r.result === "ok" ? "Saved" : "Not saved. " + (WHY[lines[0] + " " + r.result] || WHY[r.result] || "Try again."));
   } catch (e) {
-    say("The bridge did not answer. Look below whether it was saved.");
+    say("The bridge did not respond. Check below whether the change was saved.");
   } finally {
     busy = false;
   }
@@ -216,19 +218,19 @@ async function change(...lines) {
 /* The last device of a room takes the room with it. */
 async function mayLeave(d) {
   const r = room(d.room);
-  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the room. The room goes with it, and so does its schedule.", [["yes", "Go on"]]);
+  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the room. The room and its schedule will be deleted.", [["yes", "Continue"]]);
 }
 async function move(d, to) {
   if (!await mayLeave(d)) return draw();
   if (to !== "new") return change("device_room", who(d), to);
-  const name = await askName("Name of the new room", "");
+  const name = await askName("New room name", "");
   return name ? change("room_new", who(d), name) : draw();
 }
 async function remove(d) {
   const r = room(d.room);
-  let text = "It has to be paired again to come back.";
-  if (d.controls) text += " This is a Zone Controller. Reset it or switch it off as well, or the boiler may stay on.";
-  if (r && within(r.id).length === 1) text += " It is the last device in " + r.name + ", so the room and its schedule go too.";
+  let text = "To use the device again, you will need to pair it.";
+  if (d.controls) text += " This device is a Zone Controller. Reset it or switch it off as well, otherwise the boiler may stay on.";
+  if (r && within(r.id).length === 1) text += " It is the last device in " + r.name + ", so the room and its schedule will also be deleted.";
   if (await ask("Remove " + label(d) + "?", text, [["yes", "Remove"]])) change("device_remove", who(d));
 }
 const isRelay = n => [1, 5, 6, 7, 9].includes(n);
@@ -240,10 +242,10 @@ async function connect(d) {
   if (!isRelay(d.interface)) answers.push(["1", relaysOnly ? "Set relay" : "No, it switches the boiler on and off"]);
   if (d.controls === false) answers.push(["200", "It is not connected to the boiler"]);
   const how = relaysOnly
-    ? await ask("Set the connection to relay?", "A receiver that also switches the hot water has relays only.", answers)
-    : await ask("Is it connected to the boiler by OpenTherm?", "This is about the wires, not about what the boiler can do. If it is another digital connection, such as eBUS or EMS, or you are not sure, cancel. What the device reports is then kept.", answers);
+    ? await ask("Set the boiler connection to relay?", "A receiver that also controls the hot water supports relay connections only.", answers)
+    : await ask("Is it connected to the boiler by OpenTherm?", "Select the wiring in use, not what the boiler supports. For another digital connection, such as eBUS or EMS, or if you are unsure, select Cancel to keep the setting reported by the device.", answers);
   const words = {71: "OpenTherm", 1: "relay", 200: "not connected"}[how];
-  if (how && await ask("Are you sure?", "With the wrong answer the heating stops working, or the boiler may stay on, until it is put right.", [["yes", "Set " + words]])) change("boiler_interface", who(d), how);
+  if (how && await ask("Confirm the boiler connection", "An incorrect setting can stop the heating from working or leave the boiler on until it is corrected.", [["yes", "Set " + words]])) change("boiler_interface", who(d), how);
 }
 
 function row(words, ...kids) {
@@ -252,7 +254,7 @@ function row(words, ...kids) {
 /* Choices are [value, text]. One that is not offered, as it is lost or not known, shows as text. */
 function choose(words, now, choices, then, other) {
   const s = el("select", {ariaLabel: words}, ...choices.map(([value, text]) => el("option", {value, textContent: text})));
-  if (!choices.some(c => String(c[0]) === String(now))) s.prepend(el("option", {value: "?", textContent: other || "Not known", disabled: true}));
+  if (!choices.some(c => String(c[0]) === String(now))) s.prepend(el("option", {value: "?", textContent: other || "Unknown", disabled: true}));
   s.value = choices.some(c => String(c[0]) === String(now)) ? now : "?";
   s.onchange = () => then(s.value);
   return row(words, s);
@@ -269,22 +271,22 @@ const soft = (text, more) => el("p", {className: "soft " + (more || ""), textCon
 const long = s => s < 7200 ? Math.floor(s / 60) + " minutes" : Math.floor(s / 3600) + " hours";
 const ago = s => s < 120 ? "just now" : long(s) + " ago";
 function silence(d) {
-  return "Not heard " + (d.heard_s === undefined ? "since the bridge started" : "for " + long(d.heard_s)) + ". Check its "
+  return "No contact " + (d.heard_s === undefined ? "since the bridge started" : "for " + long(d.heard_s)) + ". Check its "
     + ({receiver: "power", thermostat: "batteries or power"}[d.kind] || "batteries") + ".";
 }
 /* A Zone Controller also waits for the thermostat that measures one of its rooms. It is that one
  * that has to be told how it is connected then. */
 const lacksConnection = d => d.needs.includes("interface") && (d.interface === undefined || d.controls && d.kind === "thermostat" && d.interface === 200);
 function need(d, n) {
-  if (n === "interface" && !lacksConnection(d)) return "It waits for the thermostat that measures one of its rooms. Say how that one is connected to the boiler.";
-  return (NEEDS[n] || n) + (n !== "interface" && n !== "hot_water" ? "" : tab === "heating" ? "." : ", under Heating.");
+  if (n === "interface" && !lacksConnection(d)) return "Waiting for the thermostat that measures one of its rooms. Set the boiler connection of that thermostat.";
+  return (NEEDS[n] || n) + (n !== "interface" && n !== "hot_water" ? "" : tab === "heating" ? "." : ". Set it under Heating.");
 }
 function states(d) {
   const all = inRoom(d) ? d.needs.map(n => soft(need(d, n), "needs"))
-    : [soft(tab === "heating" ? "Put it in a room first, under Devices." : "Put it in a room first.", "needs")];
+    : [soft(tab === "heating" ? "Not assigned to a room. Assign it under Devices." : "Not assigned to a room.", "needs")];
   if (d.quiet) all.unshift(soft(silence(d), "needs"));
-  if (d.due) all.push(soft("Updating. It has not read the last change yet."));
-  if (d.low) all.push(soft("Its battery is low.", "needs"));
+  if (d.due) all.push(soft("Update pending. The device has not yet received the latest change."));
+  if (d.low) all.push(soft("Battery low.", "needs"));
   return all;
 }
 const pick = d => [who(d), label(d)];
@@ -293,7 +295,7 @@ const chosen = id => id === null ? "none" : device(id) ? who(device(id)) : "?";
 
 function drawRooms() {
   const cards = home.rooms.map(r => {
-    const gone = {lost: "Not there any more", unknown: "Not known"}[r.controller];
+    const gone = {lost: "Not available", unknown: "Unknown"}[r.controller];
     return el("section", {},
       el("div", {className: "top"}, el("h2", {textContent: r.name}), button("Rename", async () => {
         const name = await askName("Rename " + r.name, r.name);
@@ -303,37 +305,37 @@ function drawRooms() {
       choose("Zone Controller", gone ? "?" : chosen(r.controller), pickOrNone(controllers(), "None"), v => change("room_controller", r.id, v), gone),
       row("Devices", el("span", {className: "soft", textContent: within(r.id).map(label).join(", ")})));
   });
-  return cards.length ? cards : [soft("There is no room yet. Pair a device, then put it in a room under Devices.")];
+  return cards.length ? cards : [soft("No rooms. Pair a device, then assign it to a room under Devices.")];
 }
 function drawDevices() {
   const cards = home.devices.map(d => {
     const parts = [el("div", {className: "top"}, el("h2", {textContent: label(d)}), button("Remove", () => remove(d)))];
-    if (d.heard_s !== undefined && !d.quiet) parts.push(soft("Heard " + ago(d.heard_s)));
+    if (d.heard_s !== undefined && !d.quiet) parts.push(soft("Last contact: " + ago(d.heard_s)));
     parts.push(...states(d));
     if (d.kind !== "receiver") {
       const rooms = home.rooms.map(r => [r.id, r.name]);
-      parts.push(choose("Room", inRoom(d) ? d.room : "?", [...rooms, ["new", "New room..."]], v => move(d, v), "None yet"));
+      parts.push(choose("Room", inRoom(d) ? d.room : "?", [...rooms, ["new", "New room..."]], v => move(d, v), "Not assigned"));
       if (inRoom(d) && d.offset !== undefined) parts.push(number("Temperature offset", d.offset / 100, "°C", -10, 10, 0.1, v => change("device_offset", who(d), Math.round(v * 100))));
     }
     return el("section", {}, ...parts);
   });
-  return cards.length ? cards : [soft("No device is paired yet. Hold the button on the bridge to pair one.")];
+  return cards.length ? cards : [soft("No devices. To pair one, hold the button on the bridge.")];
 }
 function drawHeating() {
   const cards = home.devices.filter(d => d.kind === "thermostat" || d.kind === "receiver").map(d => {
     const parts = [el("h2", {textContent: label(d)}), ...states(d)];
     if (!inRoom(d)) return el("section", {}, ...parts);
-    if (d.kind === "thermostat") parts.push(choose("What it does", d.controls === undefined ? "?" : d.controls ? "yes" : "no", [["yes", "Switches the heating"], ["no", "Only measures"]], v => change("device_controls", who(d), v)));
+    if (d.kind === "thermostat") parts.push(choose("Function", d.controls === undefined ? "?" : d.controls ? "yes" : "no", [["yes", "Heating control"], ["no", "Temperature measurement only"]], v => change("device_controls", who(d), v)));
     if (d.controls || lacksConnection(d)) {
-      const n = d.interface, words = n === undefined ? "Not known" : n === 71 ? "OpenTherm" : isRelay(n) ? "Relay" : n === 200 ? "Not connected" : "Other (" + n + ")";
+      const n = d.interface, words = n === undefined ? "Unknown" : n === 71 ? "OpenTherm" : isRelay(n) ? "Relay" : n === 200 ? "Not connected" : "Other (" + n + ")";
       const fixed = d.kind === "receiver" && home.hot_water.device === d.id && isRelay(n); /* it has nothing else */
       parts.push(row("Boiler connection", el("span", {textContent: words}), ...(fixed ? [] : [button("Change", () => connect(d))])));
     }
     if (d.controls && (d.interface === 71 || d.needs.includes("water_max"))) {
       const max = d.water_max;
-      parts.push(number("Highest water temperature", max || "", "°C", 30, 75, 1, v => change("boiler_water_max", who(d), v)));
+      parts.push(number("Maximum water temperature", max || "", "°C", 30, 75, 1, v => change("boiler_water_max", who(d), v)));
       if (max !== 0) parts[parts.length - 1].lastChild.append(button("No limit", () => change("boiler_water_max", who(d), 0)));
-      parts.push(soft((max === 0 ? "No limit is set. " : "") + "Common are 50 to 60 °C for radiators and 35 to 45 °C for underfloor heating. With underfloor heating, set one unless something else limits it."));
+      parts.push(soft((max === 0 ? "No limit set. " : "") + "Typical values are 50 to 60 °C for radiators and 35 to 45 °C for underfloor heating. For underfloor heating, set a limit unless the system has another one."));
     }
     return el("section", {}, ...parts);
   });
@@ -343,13 +345,13 @@ function drawHeating() {
   }))];
   /* Over OpenTherm a combi boiler, which has no tank, can have its hot water controlled as well. */
   const digital = controllers().some(d => d.interface === 71), none = digital ? "No hot water control" : "No hot water tank";
-  water.push(choose(digital ? "Hot water switched by" : "Tank switched by", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), none), async v => {
-    if (v === "none" && device(h.device) && !await ask(none + "?", "The hot water's schedule goes too, if it has one.", [["yes", "Go on"]])) return draw();
+  water.push(choose(digital ? "Hot water controller" : "Tank controller", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), none), async v => {
+    if (v === "none" && device(h.device) && !await ask(none + "?", "Any hot water schedule will be deleted.", [["yes", "Continue"]])) return draw();
     change("hot_water_device", v);
   }));
   if (h.device !== undefined && h.device !== null) water.push(choose("Controlled from", h.control === undefined ? "?" : chosen(h.control),
-    pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "The bridge alone"), v => change("hot_water_control", v)));
-  if ((device(h.device) || {}).quiet) water.push(soft("What switches it is not heard, so the hot water may not change.", "needs"));
+    pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "Bridge only"), v => change("hot_water_control", v)));
+  if ((device(h.device) || {}).quiet) water.push(soft("No contact with the hot water controller. Changes may not take effect.", "needs"));
   return [...cards, el("section", {}, ...water)];
 }
 function runs(s) {
@@ -361,34 +363,34 @@ function runs(s) {
 function brief() {
   const s = status, them = n => n === 1 ? "1 device" : n + " devices";
   const devices = [];
-  if (s.incomplete) devices.push(them(s.incomplete) + (s.incomplete === 1 ? " needs" : " need") + " something");
-  if (s.due) devices.push(them(s.due) + (s.due === 1 ? " has" : " have") + " not read the last change yet");
-  const all = [["Firmware", s.firmware], ["Running for", runs(s.up_s)]];
-  return listening() ? all : [...all, ["Devices", !s.devices ? "None paired yet" : devices.length ? devices.join(", ") : "All up to date"]];
+  if (s.incomplete) devices.push(them(s.incomplete) + (s.incomplete === 1 ? " requires" : " require") + " attention");
+  if (s.due) devices.push(them(s.due) + " with an update pending");
+  const all = [["Firmware", s.firmware], ["Uptime", runs(s.up_s)]];
+  return listening() ? all : [...all, ["Devices", !s.devices ? "None paired" : devices.length ? devices.join(", ") : "All up to date"]];
 }
 const rows = list => list.map(([words, text]) => row(words, text));
-const left = s => s < 60 ? "Less than a minute left." : Math.ceil(s / 60) + " minutes left.";
+const left = s => s < 60 ? "Expires in less than a minute." : "Expires in " + Math.ceil(s / 60) + " minutes.";
 /* The apps of a local protocol, such as Matter. An app chose its name itself. */
 function drawApps() {
   const a = home.apps, parts = [el("h2", {textContent: a.name + " apps"})];
-  if (!a.list.length) parts.push(soft("No app is paired yet."));
+  if (!a.list.length) parts.push(soft("No apps paired."));
   a.list.forEach(app => {
     const name = app.name.trim() || "App " + app.id;
     parts.push(el("div", {className: "row"}, el("span", {textContent: name}), el("span", {}, button("Remove", async () => {
-      if (await ask("Remove " + name + "?", "The app has to be paired again to come back.", [["yes", "Remove"]])) change("app_remove", app.id);
+      if (await ask("Remove " + name + "?", "To use the app again, you will need to pair it.", [["yes", "Remove"]])) change("app_remove", app.id);
     }))));
   });
-  if (a.open_s) parts.push(row("Code", el("span", {className: "code", textContent: a.code || "One moment."}), button("Stop", () => change("app_window", "close"))),
-    soft("Add a new device in the app, and type this code there. " + left(a.open_s)));
-  else parts.push(row("Another app", button("Add an app", () => change("app_window", "open"))));
+  if (a.open_s) parts.push(row("Code", el("span", {className: "code", textContent: a.code || "Generating..."}), button("Stop", () => change("app_window", "close"))),
+    soft("In the app, add a new device and enter this code. " + left(a.open_s)));
+  else parts.push(row("New app", button("Add an app", () => change("app_window", "open"))));
   return el("section", {}, ...parts);
 }
 /* --- The listener --- */
 const HEARD = {
-  none: "None yet. Unplug the tado bridge's Ethernet cable, not its power, and pair one valve with it again.",
-  wrapped: "None. A pairing was heard, but only the device can read its key. Is the tado bridge's Ethernet cable unplugged?",
-  found: "Found, but it has not opened a message yet",
-  in_use: "Found and in use"
+  none: "Not available. To obtain it, disconnect the tado bridge's Ethernet cable, leave its power connected, and pair one radiator valve with it again.",
+  wrapped: "Not available. A pairing was detected, but its key was encrypted for the device. Check that the tado bridge's Ethernet cable is disconnected.",
+  found: "Obtained. Not yet verified with a message",
+  in_use: "Active"
 };
 /* The bridge writes a line for each part of a message, "time  part 7 96/300|text": here they become
    one again. What is sent again whole within a minute is left out. tests/host/test_log_join.js */
@@ -427,7 +429,7 @@ function joiner() {
   };
   return {
     add: text => text.split("\n").forEach(l => l && add(l)),
-    lines: n => lines.slice(-n).map(m => m.time + "  " + m.text + (m.misses ? " (the rest is missing)" : ""))
+    lines: n => lines.slice(-n).map(m => m.time + "  " + m.text + (m.misses ? " (incomplete)" : ""))
   };
 }
 /* All that this page has heard: before a gap, and since then without one from logFrom to logTo. */
@@ -439,7 +441,7 @@ const readLog = path => call("GET", path, undefined, (r, t) => {
 async function hear() {
   const {at, text} = await readLog(logTo < 0 ? "log" : "log/" + logTo);
   if (at !== logTo) {
-    if (logTo >= 0) before.push(...log.lines(1e9), "(Some of it is missing here.)");
+    if (logTo >= 0) before.push(...log.lines(1e9), "(Log interrupted. Some messages are missing.)");
     log = joiner();
     logFrom = at;
   }
@@ -470,7 +472,7 @@ async function saveLog() {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
-$("save").onclick = () => saveLog().catch(() => say("The bridge does not answer. Try again."));
+$("save").onclick = () => saveLog().catch(() => say("The bridge is not responding. Try again."));
 const listening = () => !!status && status.listening;
 function showLog() {
   const on = listening(), open = state === "unlocked";
@@ -485,35 +487,35 @@ async function listen() {
   if (!now.key) return;
   const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
   if (await hear() || !listened) {
-    pre.textContent = [...before, ...log.lines(300)].slice(-300).join("\n") || "Nothing yet.";
+    pre.textContent = [...before, ...log.lines(300)].slice(-300).join("\n") || "No messages recorded.";
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
   listened = now;
-  $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Listening. It sends nothing." : "Not working. Check its wires."], ["Key of the network", HEARD[now.key]], ["Messages", now.messages],
-    ["Left out", now.repeats + " repeated, " + now.damaged + " damaged, " + now.foreign + " that the key does not open"],
-    ["Missed", now.incomplete + " with a part missing, " + now.lost + " as the bridge was too slow"]]));
+  $("heard").replaceChildren(...rows([["Radio", now.receiving ? "Active, receive only" : "Fault. Check the radio wiring."], ["Network key", HEARD[now.key]], ["Messages received", now.messages],
+    ["Frames discarded", now.repeats + " duplicate, " + now.damaged + " corrupted, " + now.foreign + " not decryptable"],
+    ["Losses", now.incomplete + " incomplete messages, " + now.lost + " dropped frames"]]));
 }
 async function setListen(on) {
-  if (await ask(on ? "Listen to another tado bridge?" : "Stop listening?", on
-    ? "The bridge restarts, then runs no home and sends nothing. It writes down what the other bridge and its devices say. Anyone on this network can read that until you stop it."
-    : "The bridge restarts and runs its own home again. The log goes, so save it first. The key is kept.", [["yes", on ? "Listen" : "Stop"]])) {
+  if (await ask(on ? "Monitor another tado bridge?" : "Stop monitoring?", on
+    ? "The bridge will restart in receive-only mode and record the radio messages of the other bridge and its devices. It will not control any heating or transmit. While monitoring is on, anyone on this network can read the log."
+    : "The bridge will restart and resume normal operation. The log will be deleted, so save it first. The network key is kept.", [["yes", on ? "Start monitoring" : "Stop monitoring"]])) {
     statusAt = 0;
     change("listen", on ? "yes" : "no");
   }
 }
 function drawLog() {
-  return [el("section", {}, keysOf(button("Stop listening", () => setListen(false)), button("Forget the key", async () => {
-    if (await ask("Forget the key?", "It has to be found again with another pairing. Before you give the bridge away, erase its flash over USB instead: traces of the key can stay in it.", [["yes", "Forget it"]])) change("listen_forget");
+  return [el("section", {}, keysOf(button("Stop monitoring", () => setListen(false)), button("Delete network key", async () => {
+    if (await ask("Delete the network key?", "Another pairing will be needed to obtain it again. Traces of the key can remain in flash memory. Before passing the bridge on, erase its flash over USB.", [["yes", "Delete"]])) change("listen_forget");
   })))];
 }
 function drawBridge() {
   if (listening()) return [el("section", {}, ...rows(brief()))];
   const apps = home.apps ? [drawApps()] : [];
-  if (status && status.listening === false) apps.push(el("section", {}, el("h2", {textContent: "Listen to another tado bridge"}), soft("To see what it and its devices say to each other."), keysOf(button("Listen", () => setListen(true)))));
-  if (!status) return [soft("The bridge has not said yet how it is doing."), ...apps];
+  if (status && status.listening === false) apps.push(el("section", {}, el("h2", {textContent: "Radio monitoring"}), soft("Record the messages between another tado bridge and its devices."), keysOf(button("Start monitoring", () => setListen(true)))));
+  if (!status) return [soft("Waiting for the bridge status."), ...apps];
   return [el("section", {}, ...rows([...brief(),
-    ["Schedules", {none: "None set", no_time_zone: "Waiting for the time zone", no_time: "Waiting for the time", running: "Running"}[status.schedules]],
-    ["Changes", status.saved ? "All saved" : "The latest are not saved yet"]])), ...apps];
+    ["Schedules", {none: "None", no_time_zone: "Time zone not set", no_time: "Waiting for the current time", running: "Active"}[status.schedules]],
+    ["Changes", status.saved ? "All saved" : "Saving..."]])), ...apps];
 }
 /* --- Schedules --- */
 const DAYS = {every: ["Every day"], week: ["Monday to Friday", "Saturday", "Sunday"], each: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]};
@@ -592,10 +594,10 @@ function browserRule() {
 }
 async function setZone() {
   const rule = browserRule(), place = (Intl.DateTimeFormat().resolvedOptions().timeZone || "").replace(/_/g, " ");
-  const how = rule ? await ask("Is the bridge in the time zone " + place + "?", "That is the one of the device you are using now. The bridge then changes the heating at the right time, in summer and winter.", [["use", "Use it"], ["type", "Another one"]]) : "type";
+  const how = rule ? await ask("Use the time zone " + place + "?", "This is the time zone of the device you are using. The bridge needs its own time zone to run schedules and adjust for daylight saving time.", [["use", "Use this time zone"], ["type", "Enter another"]]) : "type";
   if (how === "use") return change("time_zone", rule);
   if (how !== "type") return;
-  const yes = await ask("Time zone of the bridge", (rule ? "" : "The time zone of this device could not be worked out. ") + "Type its rule in the POSIX form, such as GMT0BST,M3.5.0/1,M10.5.0 for the United Kingdom.", [["yes", "Save"]], plan.time_zone || "");
+  const yes = await ask("Bridge time zone", (rule ? "" : "The time zone of this device could not be determined. ") + "Enter a POSIX time zone rule, such as GMT0BST,M3.5.0/1,M10.5.0 for the United Kingdom.", [["yes", "Save"]], plan.time_zone || "");
   if (yes) change("time_zone", $("name").value.trim());
 }
 
@@ -640,7 +642,7 @@ async function openWeek(id, name) {
       week = unpack(r.schedule);
       if (hot) for (const x of week.weeks.flat()) if (x.v !== null) x.v = Math.min(x.v, hottest()); /* as the bridge runs it */
     } catch (e) {
-      return say("The bridge did not answer. Try again.");
+      return say("The bridge did not respond. Try again.");
     }
   }
   edit = {id, name, isNew: s.schedule === "no", until: !!s.until_changed, copying: false, to: [], ...week};
@@ -648,27 +650,27 @@ async function openWeek(id, name) {
   scrollTo(0, 0);
 }
 function drawSchedules() {
-  if (!plan) return [soft("One moment.")];
-  if (!plan.time_zone) return [el("section", {}, el("h2", {textContent: "Time zone"}), soft("The bridge has to know its time zone before it can follow a schedule."), keysOf(el("button", {className: "main", textContent: "Set time zone", onclick: setZone})))];
+  if (!plan) return [soft("Loading...")];
+  if (!plan.time_zone) return [el("section", {}, el("h2", {textContent: "Time zone"}), soft("Set the time zone of the bridge to use schedules."), keysOf(el("button", {className: "main", textContent: "Set time zone", onclick: setZone})))];
   if (edit && (edit.id === 0 ? device(home.hot_water.device) : room(edit.id))) return drawWeek();
   stopEdit();
   const zones = home.rooms.map(r => [r.id, r.name]);
   if (device(home.hot_water.device)) zones.push([0, home.hot_water.name]);
-  const top = el("section", {className: "top"}, el("span", {textContent: plan.time ? "The bridge's time is " + plan.time + ", " + DAYS.each[plan.day] + "." : "The bridge does not know the time yet, so no schedule runs."}), button("Change time zone", setZone));
-  if (!zones.length) return [top, soft("There is no room yet. Put a device in a room under Devices first.")];
+  const top = el("section", {className: "top"}, el("span", {textContent: plan.time ? "Bridge time: " + DAYS.each[plan.day] + " " + plan.time : "The current time is not available. Schedules are paused."}), button("Change time zone", setZone));
+  if (!zones.length) return [top, soft("No rooms. Assign a device to a room under Devices first.")];
   return [top, ...zones.map(([id, name]) => {
     const s = ofRoom(id) || {}, keys = [];
-    let text = "Waiting to hear from its devices.";
-    if (s.schedule === "busy") text = "One moment.";
+    let text = "Waiting for data from its devices.";
+    if (s.schedule === "busy") text = "Loading...";
     if (s.schedule === "no") {
-      text = "No schedule. It stays as it is set.";
+      text = "No schedule. The current setting is kept.";
       keys.push(button("Add a schedule", () => openWeek(id, name)));
     }
     if (s.schedule === "yes") {
       if (s.manual) {
-        text = "Changed by hand to " + says(id, s.is) + ". The schedule says " + says(id, s.says) + ".";
-        keys.push(button("Follow the schedule again", () => change("schedule_follow", id)));
-      } else if (s.says) text = plan.time ? "On schedule, " + says(id, s.says) + " now." : "It has a schedule.";
+        text = "Manual: " + says(id, s.is) + ". Scheduled: " + says(id, s.says) + ".";
+        keys.push(button("Resume schedule", () => change("schedule_follow", id)));
+      } else if (s.says) text = plan.time ? "On schedule: " + says(id, s.says) + "." : "Schedule set.";
       keys.push(button("Edit", () => openWeek(id, name)));
     }
     return el("section", {}, el("h2", {textContent: name}), soft(text), ...(keys.length ? [keysOf(...keys)] : []));
@@ -678,7 +680,7 @@ const keysOf = (...keys) => el("div", {className: "keys"}, ...keys);
 
 async function regroup(to) {
   const first = DAYS[edit.days][0], was = edit.weeks, from = MASKS[edit.days];
-  if (from.length > MASKS[to].length && !await ask("Use fewer kinds of days?", (to === "every" ? "Every day then takes" : "Monday to Friday then take") + " the times of " + first + ".", [["yes", "Go on"]])) return draw();
+  if (from.length > MASKS[to].length && !await ask("Combine days?", (to === "every" ? "Every day" : "Monday to Friday") + " will use the schedule of " + first + ".", [["yes", "Continue"]])) return draw();
   edit.weeks = firstOf(to).map(d => was[from.findIndex(m => m >> d & 1)].map(x => ({...x})));
   edit.days = to;
   draw();
@@ -701,46 +703,46 @@ function drawLine(part, x, i, words) {
   return el("div", {className: "line"}, time, to, ...kids);
 }
 function drawWeek() {
-  const cool = soft("The boiler has a hot water tank. Below 55 °C, legionella can survive in it.", "needs");
+  const cool = soft("The boiler has a hot water tank. Legionella bacteria can survive below 55 °C.", "needs");
   (edit.warn = () => cool.hidden = !(edit.id === 0 && byWater() && home.hot_water.tank && edit.weeks.flat().some(x => x.v !== null && x.v < 55)))();
   const name = edit.id === 0 ? home.hot_water.name : room(edit.id).name;
   const others = home.rooms.filter(r => r.id !== edit.id);
   const parts = edit.weeks.map((part, k) => {
     const day = DAYS[edit.days][k];
-    const more = button("Add a change", () => {
+    const more = button("Add time", () => {
       const last = part[part.length - 1], hour = parseInt(last.t || "0") + 1;
       part.push({t: hour > 23 ? "23:59" : two(hour) + ":00", v: last.v});
       draw();
     });
     more.disabled = part.length >= 12;
-    return el("section", {}, el("h2", {textContent: day}), ...part.map((x, i) => drawLine(part, x, i, day + ", change " + (i + 1))), keysOf(more));
+    return el("section", {}, el("h2", {textContent: day}), ...part.map((x, i) => drawLine(part, x, i, day + ", entry " + (i + 1))), keysOf(more));
   });
   const keys = [el("button", {className: "main", textContent: "Save", onclick: saveWeek}), button("Cancel", () => { stopEdit(); draw(); })];
   const copy = [];
-  if (edit.id !== 0 && edit.copying) copy.push(el("p", {textContent: "Save it for these rooms as well. It replaces the schedule they have."}),
+  if (edit.id !== 0 && edit.copying) copy.push(el("p", {textContent: "Also save to these rooms. Their existing schedules will be replaced."}),
     ...others.map(r => el("label", {}, el("input", {type: "checkbox", checked: edit.to.includes(r.id), onchange: e => edit.to = e.target.checked ? [...edit.to, r.id] : edit.to.filter(id => id !== r.id)}), r.name)));
   else if (edit.id !== 0 && others.length) keys.push(button("Copy to other rooms", () => { edit.copying = true; draw(); }));
   if (!edit.isNew) keys.push(button("Delete schedule", async () => {
     const id = edit.id;
-    if (!await ask("Delete the schedule of " + name + "?", "It stays as it is set now, until someone changes it.", [["yes", "Delete"]])) return;
+    if (!await ask("Delete the schedule of " + name + "?", "The current setting is kept until it is changed.", [["yes", "Delete"]])) return;
     stopEdit();
     change("schedule_clear", id);
   }));
   return [el("fieldset", {disabled: saving}, el("section", {}, el("h2", {textContent: name}),
-    choose("Days", edit.days, [["every", "The same every day"], ["week", "Mon to Fri, Saturday, Sunday"], ["each", "Each day by itself"]], regroup),
-    choose("A manual change ends", edit.until ? "yes" : "no", [["no", "At the next scheduled time"], ["yes", "When someone changes it"]], v => edit.until = v === "yes"), cool),
+    choose("Days", edit.days, [["every", "Every day the same"], ["week", "Monday to Friday, Saturday, Sunday"], ["each", "Each day individually"]], regroup),
+    choose("Manual changes last", edit.until ? "yes" : "no", [["no", "Until the next scheduled change"], ["yes", "Until changed again"]], v => edit.until = v === "yes"), cool),
   ...parts, el("section", {}, ...copy, keysOf(...keys)))];
 }
 /* One room at a time. A week counts as saved once the bridge reads the same from its flash. Nothing
  * can be edited until then. */
 async function saveWeek() {
-  if (busy) return say("Not saved. The last change is still on its way.");
+  if (busy) return say("Not saved. The previous change is still in progress.");
   const e = edit, {id, until} = e, wrong = [];
   e.weeks.forEach((part, k) => {
     const at = x => x.t || "99"; /* a line without a time goes last */
     part.sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
-    if (part.some(x => !x.t)) wrong.push(DAYS[e.days][k] + " has a change without a time.");
-    else if (part.some((x, i) => i && x.t === part[i - 1].t)) wrong.push(DAYS[e.days][k] + " has two changes at the same time.");
+    if (part.some(x => !x.t)) wrong.push(DAYS[e.days][k] + " has an entry without a time.");
+    else if (part.some((x, i) => i && x.t === part[i - 1].t)) wrong.push(DAYS[e.days][k] + " has two entries with the same time.");
   });
   busy = saving = $("done").disabled = !wrong.length;
   draw();
@@ -753,11 +755,11 @@ async function saveWeek() {
       let r = await settled("POST", "change", ["schedule_set", to, hex].join("\n"));
       if (r.result === "ok") {
         r = await settled("GET", "schedule/" + to);
-        if (r.result === "busy") return say("The bridge took it for " + name + ", but has not said yet that it is saved. Try again in a minute.");
+        if (r.result === "busy") return say("The change for " + name + " was accepted, but storage is not yet confirmed. Try again in a minute.");
       }
       if (r.schedule === hex && to === id) r = {schedule: hex, ...await settled("POST", "change", ["schedule_until_changed", id, until ? "yes" : "no"].join("\n"))};
       if (r.state) {
-        say("The page was locked. Your changes are kept here. Unlock it and select Save again.");
+        say("Configuration was locked. Your changes are kept in this browser. Unlock and select Save again.");
         return door(r.state);
       }
       if (r.schedule !== hex || to === id && r.result !== "ok")
@@ -767,7 +769,7 @@ async function saveWeek() {
     if (edit === e) stopEdit();
     say("Saved");
   } catch (error) {
-    say("The bridge did not answer. Select Save again.");
+    say("The bridge did not respond. Select Save again.");
   } finally {
     busy = saving = $("done").disabled = false;
     draw();
@@ -782,7 +784,7 @@ function draw() {
   if (!home) return;
   document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
   const parts = {rooms: drawRooms, devices: drawDevices, schedules: drawSchedules, heating: drawHeating, log: drawLog, bridge: drawBridge}[tab]();
-  if (!home.ready && home.devices.length && !listening()) parts.unshift(soft("The bridge is starting. Nothing can be changed yet.", "needs"));
+  if (!home.ready && home.devices.length && !listening()) parts.unshift(soft("The bridge is starting. Settings cannot be changed yet.", "needs"));
   $("list").replaceChildren(...parts);
 }
 
@@ -791,7 +793,7 @@ const inUse = () => $("box").open || $("list").contains(document.activeElement) 
 async function look() {
   const now = await call("GET", "home");
   if (!now.rooms) {
-    if (state === "unlocked") say("The page is locked again.");
+    if (state === "unlocked") say("Configuration has been locked.");
     forget();
     return door(now.state || "locked");
   }
@@ -830,7 +832,7 @@ async function pass() {
     if (key && !busy && now === "unlocked") await look();
   } catch (e) {
     statusAt = 0;
-    if (state === "unlocked") say("The bridge does not answer. Trying again.");
+    if (state === "unlocked") say("The bridge is not responding. Reconnecting...");
     else door("lost");
   }
   again();
@@ -850,7 +852,7 @@ $("ask").onclick = async () => {
     if (r.key) sessionStorage.setItem("key", key = r.key);
     door(r.state);
   } catch (e) {
-    say("The bridge does not answer. Try again.");
+    say("The bridge is not responding. Try again.");
   }
 };
 $("done").onclick = async () => {
@@ -860,7 +862,7 @@ $("done").onclick = async () => {
     stopEdit();
     door("locked");
   } catch (e) {
-    say("The bridge does not answer. Try again.");
+    say("The bridge is not responding. Try again.");
   }
 };
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {

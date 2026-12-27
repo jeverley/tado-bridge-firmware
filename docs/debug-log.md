@@ -78,11 +78,11 @@ One line for each message, as the page shows and saves it (made-up values):
 
 **All else shows, known or not,** as unknown values are the point. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
 
-**To share a log:** serials show on the page, as they tell which device did what (fork owner, 2026-12-27). "Leave out serials and the home's number" is ticked when it is saved. Each serial is then a label that stays the same within the file, such as `VA-1`, and the home's number in a path is `*`. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
+**To share a log:** serials show on the page, as they tell which device did what (fork owner, 2026-12-27). "Remove serial numbers and home ID" is ticked when it is saved. Each serial is then a label that stays the same within the file, such as `VA-1`, and the home's number in a path is `*`. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
 
 ## On the config page
 
-**Turn it on:** unlock the page, then Bridge, "Listen to another tado bridge". The board restarts as a listener. The Log tab turns it off again.
+**Turn it on:** unlock the page, then Bridge, "Radio monitoring", "Start monitoring". The board restarts as a listener. The Log tab turns it off again.
 
 While it listens the page has two tabs, Log and Bridge. Log shows the state, the last 300 messages and a button that saves the whole log as text (`tado-log.txt`).
 
@@ -109,10 +109,10 @@ The state is: listening or not, the key (none, wrapped, found, or found and in u
 
 The board learns it by listening, and nobody sees it:
 
-1. The page says "No key". Unplug the tado bridge's **Ethernet**, not its power.
+1. The Log tab says that the network key is not available. Unplug the tado bridge's **Ethernet**, not its power.
 2. Open the bridge's pairing window with its button, and pair one valve again.
 3. The bridge sends the valve the key. That message is under the pairing key, which is the same for all of tado's devices, so the board can read it.
-4. The page says "Key found", and "in use" once it has opened a message. Plug the Ethernet in again.
+4. The network key shows as "Obtained", and as "Active" once it has opened a message. Plug the Ethernet in again.
 
 | | State |
 | :--- | :--- |
@@ -122,7 +122,7 @@ The board learns it by listening, and nobody sees it:
 | What the valve loses: its room, offset or schedule | **Not known.** Never do it with the thermostat or receiver that switches the boiler |
 
 - **It is kept in the board's settings storage** (NVS), so a restart does not lose it. It is not put with this firmware's own network (`src/store.h`), so that no other image on this board can take the home's network for its own.
-- **It is learned only while there is none,** so a neighbour's pairing cannot replace it. "Forget the key" on the Log tab removes it from use, but old flash contents can stay. **Erase the flash over USB before the board is given away.**
+- **It is learned only while there is none,** so a neighbour's pairing cannot replace it. "Delete network key" on the Log tab removes it from use, but old flash contents can stay. **Erase the flash over USB before the board is given away.**
 - **Only messages that open with it are logged,** so a neighbour's are not.
 - **If this does not work,** the key has to come from the bridge itself, with a debug probe. That is not part of this design.
 

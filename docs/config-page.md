@@ -40,7 +40,7 @@ flowchart LR
 | State | Meaning |
 | :--- | :--- |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
-| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Say how it is connected to the boiler" |
+| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Boiler connection not set" |
 | Not heard for some hours | The bridge has heard nothing from it for 90 minutes, or since it started (`BRIDGE_REACH_QUIET`). It says what to check: the batteries, or the power of a receiver. The hot water's card says so too if it is what switches the tank |
 | Battery low | It said so itself |
 
@@ -50,14 +50,14 @@ Targets and modes stay with HomeKit and Matter.
 
 One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning, as the states above and the list of rooms show what follows.
 
-**The page asks "Are you sure?" before four changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks before four changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
-| Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
+| Remove a device | It has to be paired to use it again. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
 | Move or remove the last device of a room | The room goes, and its schedule too |
 | Say that there is no hot water tank any more | Its schedule goes too |
-| Remove an app | It has to be paired again to come back |
+| Remove an app | It has to be paired to use it again |
 
 The framework has no function for this. The page knows it from what it lists: the controllers, and how many devices a room has.
 
@@ -209,11 +209,13 @@ stateDiagram-v2
 
 - **It is no option.** An image with no server always has it, as nothing else there sets up rooms. `STATUS_PAGE=1` is refused in one. The ESP32 image has no server, so it has it too.
 - **The page is one fixed file in flash,** `bridge/config/config.html`, which `config_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
+- **The colours are tado's** (fork owner, 2026-12-27): the yellow `#FFBE00` of its help centre, the charcoal `#2C2E2E` of its website and the greys and warning colour of both (`support.tado.com/en`, `www.tado.com/gb-en`, read on 2026-12-27) **[D]**. Yellow is never the colour of text on white, which nobody could read. No tado logo or name is used as the page's own.
+- **The words are plain and formal:** short statements such as "Battery low." and "Update pending.", with what to do next. No chat, and one name for each thing (fork owner, 2026-12-27).
 - **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button. Its Matter apps are made up. `tests/host/matter/build.sh` builds it with the real ones, for which it needs a tap interface (`build.md`).
 - **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash, 38 KB of it the page, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 49 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 

@@ -20,15 +20,18 @@ static const char HEAD[] =
     "<!DOCTYPE html><html lang=\"en\"><meta charset=\"utf-8\">"
     "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
     "<title>Bridge Wi-Fi</title><link rel=\"icon\" href=\"data:,\">"
-    "<style>:root{color-scheme:light dark}body{font:16px/1.5 system-ui,sans-serif;max-width:26rem;"
-    "margin:auto;padding:1rem}input,button{font:inherit;width:100%;padding:.6rem;margin:.3rem 0 "
-    "1rem;box-sizing:border-box}</style><h1>Bridge Wi-Fi</h1>";
+    "<style>:root{color-scheme:light dark}"
+    "body{font:16px/1.5 system-ui,sans-serif;max-width:26rem;margin:auto;padding:1rem;"
+    "background:light-dark(#fff,#2c2e2e);color:light-dark(#2c2e2e,#f2f2f2)}"
+    "input,button{font:inherit;width:100%;padding:.6rem;margin:.3rem 0 1rem;box-sizing:border-box}"
+    "button{background:#ffbe00;color:#2c2e2e;border:0;border-radius:.4rem;font-weight:600}"
+    "</style><h1>Bridge Wi-Fi</h1>";
 static const char FORM[] =
-    "<form method=\"post\" action=\"/save\" autocomplete=\"off\"><label>Name of your Wi-Fi"
+    "<form method=\"post\" action=\"/save\" autocomplete=\"off\"><label>Wi-Fi network name"
     "<input name=\"name\" list=\"found\" required maxlength=\"32\" autocapitalize=\"none\"></label>"
     "<label>Password<input name=\"password\" type=\"password\" maxlength=\"63\"></label>"
-    "<button>Save</button><p>It has to be a 2.4 GHz network. The bridge keeps the password "
-    "unencrypted.</p><datalist id=\"found\">";
+    "<button>Save</button><p>The network must use 2.4 GHz. The password is stored on the "
+    "bridge unencrypted.</p><datalist id=\"found\">";
 
 static void headers(httpd_req_t *r) {
     (void)httpd_resp_set_type(r, "text/html; charset=utf-8");
@@ -96,22 +99,22 @@ static esp_err_t form_post(httpd_req_t *r) {
     if (rc != WIFI_FORM_OK) {
         return say(r,
                    "400 Bad Request",
-                   rc == WIFI_FORM_NAME ? "<p>That name is not possible. <a href=\"/\">Back</a>"
+                   rc == WIFI_FORM_NAME ? "<p>The network name is not valid. <a href=\"/\">Back</a>"
                    : rc == WIFI_FORM_PASSWORD
-                       ? "<p>A password has 8 to 63 characters. <a href=\"/\">Back</a>"
-                       : "<p>That was not from this page. <a href=\"/\">Back</a>");
+                       ? "<p>The password must have 8 to 63 characters. <a href=\"/\">Back</a>"
+                       : "<p>The request did not come from this page. <a href=\"/\">Back</a>");
     }
     const bool ok = settings_wifi_set(&d);
     mbedtls_platform_zeroize(&d, sizeof d);
     if (!ok) {
-        return say(r, "500 Internal Server Error", "<p>It could not be saved.");
+        return say(r, "500 Internal Server Error", "<p>The settings could not be saved.");
     }
-    const esp_err_t e =
-        say(r,
-            "200 OK",
-            "<p>Saved. The bridge restarts and joins your Wi-Fi. Your router then lists it as "
-            "\"bridge\", with its address.<p>If it does not appear, hold the bridge's button for 5 "
-            "seconds, join its own Wi-Fi again and check the password.");
+    const esp_err_t e = say(
+        r,
+        "200 OK",
+        "<p>Saved. The bridge will restart and connect to your Wi-Fi. Your router will list "
+        "it as \"bridge\", with its IP address.<p>If it does not appear, hold the button on the "
+        "bridge for 5 seconds, reconnect to its Wi-Fi and check the password.");
     ESP_LOGI(TAG, "Wi-Fi details saved");
     atomic_store(&saved, true);
     return e;
