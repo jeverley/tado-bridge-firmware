@@ -100,3 +100,19 @@ One commit each:
 - **Before flashing:** `tools/check-all.sh` with ESP-IDF, both ESP32-S3 builds, and a "safe to flash" verdict from `fw-reviewer`.
 - **On the bench:** D and E need wake and transmit timing. B, C and F need the ACK timing with HomeKit. B and C also need a pairing, and a removed device whose place is reused.
 - **The fuzzer** is not needed, as `matter/` is not touched.
+
+### 6. Before it goes on a bridge
+
+**Done, 2026-12-27, at `1e30cda` [V host].** `tools/check-all.sh 490ea22` with ESP-IDF v5.5.7 loaded: all host tests, the seven images and the emulator test pass. The ACK path differs in the image with a server and HomeKit only, as in 2. Both ESP32-S3 builds are made with no warning, and the Wi-Fi one also with a made-up network name, as without a name the compiler leaves most of Wi-Fi out. `fw-reviewer`: safe to flash on the bench bridge, on channel 16, and with `HOMEKIT=1` for the timing run.
+
+**Still to do, on the bench.** Follow the rules of `test-bench.md`. Captures and logs stay outside git.
+
+| Run | Image | What to do | Good if |
+|---|---|---|---|
+| 1. ACK timing with HomeKit | `HOMEKIT=1` of `490ea22`, then of this branch | The method of `bench-radio.md`, "ACK timing (#18)", with `tools/sdr/ackgap.py`, the same way for both | The two agree, and no ACK is later than before |
+| 2. Wake and transmit timing | `make`, this branch | One start of more than 72 minutes, so that the 32-bit clock wraps, with a command to the spare device every few minutes, also around the wrap | Short trains are answered as before, the anchor errors in the log stay as in `radio-runtime.md`, and nothing waits longer at the wrap |
+| 3. Pairing | The same start | A window, then the spare device in pairing mode (`bench-radio.md`, "Pairing test (#19)"), then a restart | It pairs, its zone record is read, and a command reaches it. After the restart one reaches it before it has spoken |
+| 4. A place that is used again | `SERVER_MODE=none` | A list with all 64 places taken, one device removed, then the spare device paired | The spare device takes that place, is read and gets its settings |
+
+- **Run 4 needs a prepared list** of 63 made-up devices, as there is one spare device. No tool here makes one, so it has to be written first. The host test `test_slots` covers the same steps until then.
+- **The owner is needed** for the cables and to put the spare device into pairing mode.
