@@ -556,6 +556,24 @@ static void test_bounds(void) {
     al = answer(a, sizeof a, &r1, COAP_ACK, COAP_NOT_FOUND, NULL, 0);
     CHECK(!extui_answer(dev1, a, al, t + 2u * EXTUI_HEARD_DELAY_MS + EXTUI_READ_GAP_MS + 3u, &xack));
     drain_log();
+    /* Nor is a message of the new device taken for a copy of what the old
+     * one sent: its CON answer's Message ID goes with it. */
+    extui_init(own);
+    extui_heard(dev1, false, t);
+    t += EXTUI_HEARD_DELAY_MS;
+    CHECK(due(t, true, &r1));
+    extui_queued(&r1, EXTUI_Q_OK, t);
+    al = answer(a, sizeof a, &r1, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+    CHECK(extui_answer(dev1, a, al, t, &xack));
+    CHECK(extui_answer(dev1, a, al, t + 1u, &xack)); /* its own copy is */
+    extui_forget(dev1);
+    extui_heard(dev2, false, t);
+    t += EXTUI_READ_GAP_MS;
+    CHECK(due(t, true, &r2));
+    CHECK_EQ(r2.slot, r1.slot);
+    extui_queued(&r2, EXTUI_Q_OK, t);
+    CHECK(!extui_answer(dev2, a, al, t, &xack));
+    drain_log();
     /* The log ring overflows when nobody reads it; nothing breaks. */
     extui_init(own);
     for (unsigned i = 0; i < 20u; i++) {
@@ -566,6 +584,64 @@ static void test_bounds(void) {
     CHECK_EQ(drain_log(), 8);
 }
 
+/* The token and Message ID of the devices asked last are kept in fewer
+ * entries than there are devices: an exchange that runs keeps its own, and
+ * so does a device that may still repeat its answer. */
+static void test_asked_pool(void) {
+    enum { N = 20 };
+    static uint8_t   a[N][200];
+    size_t           al[N];
+    uint32_t         sent[N];
+    struct extui_req r, first;
+    uint8_t          w[8] = {0, 0, 0, 0, 0x77, 0xC5, 0x1B, 0x00};
+    uint8_t          body[134] = {0};
+    char             s[64], p[64];
+    uint32_t         t = 1000;
+    extui_init(own);
+    extui_endpoint(own, 's', s, sizeof s);
+    extui_endpoint(own, 'p', p, sizeof p);
+    body_of(body, s, p);
+    for (unsigned i = 0; i < N; i++) {
+        w[0] = (uint8_t)i;
+        extui_heard(w, false, t);
+    }
+    /* The first stays in flight (its report never comes) while others are
+     * read, each with a CON answer at once. */
+    t += EXTUI_HEARD_DELAY_MS;
+    CHECK(due(t, true, &first));
+    extui_queued(&first, EXTUI_Q_OK, t);
+    unsigned done = 0;
+    for (unsigned i = 1; i <= EXTUI_QUEUED_MAX_MS / EXTUI_READ_GAP_MS - 1u; i++) {
+        t += EXTUI_READ_GAP_MS;
+        CHECK(due(t, true, &r));
+        CHECK_EQ(r.dst[0], i);
+        extui_queued(&r, EXTUI_Q_OK, t);
+        sent[i] = t;
+        al[i]   = answer(a[i], sizeof a[i], &r, COAP_CON, COAP_CONTENT, body, sizeof body);
+        w[0]    = (uint8_t)i;
+        CHECK(extui_answer(w, a[i], al[i], t, &xack));
+        CHECK(xack.due);
+        CHECK_EQ(extui_stats()->same, ++done);
+        /* Every device that may still repeat its answer gets our ACK again. */
+        for (unsigned k = 1; k < i; k++) {
+            if (t - sent[k] < EXTUI_CON_COPY_MS) {
+                w[0] = (uint8_t)k;
+                CHECK(extui_answer(w, a[k], al[k], sent[k] + EXTUI_CON_COPY_MS - 1u, &xack));
+                CHECK(xack.due);
+            }
+        }
+    }
+    CHECK(done > 7u); /* the entries have gone round */
+    w[0] = 1;
+    CHECK(!extui_answer(w, a[1], al[1], t, &xack)); /* long over: the server's */
+    CHECK(!xack.due);
+    al[0] = answer(a[0], sizeof a[0], &first, COAP_ACK, COAP_CONTENT, body, sizeof body);
+    CHECK(extui_answer(first.dst, a[0], al[0], t, &xack));
+    CHECK_EQ(extui_stats()->same, done + 1u);
+    CHECK_EQ(extui_stats()->failed_tries, 0);
+    drain_log();
+}
+
 int main(void) {
     test_vectors();
     test_holds();
@@ -573,5 +649,6 @@ int main(void) {
     test_read_write();
     test_retries();
     test_bounds();
+    test_asked_pool();
     return TEST_REPORT("test_extui");
 }

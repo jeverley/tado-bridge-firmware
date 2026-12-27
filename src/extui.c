@@ -212,22 +212,35 @@ enum step { STEP_READ, STEP_WRITE, STEP_DONE };
 enum phase { PH_DUE, PH_QUEUED, PH_WAIT };
 
 struct dev {
-    bool     used;
-    bool     again; /* paired again during an exchange: read again after it */
-    bool     asked; /* a request was queued in this boot: tok and mid are its last */
     uint8_t  eui[8];
-    uint8_t  step, phase, tries;
-    uint8_t  tok[EXTUI_TOKEN_LEN];
+    uint8_t  used : 1;
+    uint8_t  again : 1; /* paired again during an exchange: read again after it */
+    uint8_t  step : 2, phase : 2, tries : 2;
+    uint32_t at_ms; /* PH_DUE: when; PH_WAIT: the answer's deadline */
+};
+_Static_assert(sizeof(struct dev) == 16u, "a device stays small");
+_Static_assert(EXTUI_TRIES < 4u && STEP_DONE < 4 && PH_WAIT < 4, "two bits each");
+
+/* What only a device asked lately needs, in ASKED entries for all of them.
+ * EXTUI_BUSY_MAX exchanges run at most, and theirs stay. The others are for
+ * late answers: a read takes the oldest, and reads start EXTUI_READ_GAP_MS
+ * apart, so an entry lasts longer than EXTUI_CON_COPY_MS after its request. */
+struct asked {
+    uint8_t  slot; /* its device's index + 1; 0: free */
+    bool     con_seen;
+    uint8_t  tok[EXTUI_TOKEN_LEN]; /* of the last request */
     uint16_t mid;
     /* The Message ID of the last CON answer taken from it, and when: a
      * copy the device sends again within EXTUI_CON_COPY_MS (our empty ACK
      * not there yet) is late and gets our ACK again, though the next
      * request has a new token by then. */
-    bool     con_seen;
     uint16_t con_mid;
-    uint32_t at_ms; /* PH_DUE: when; PH_WAIT: the answer's deadline */
     uint32_t con_ms;
+    uint32_t sent_ms; /* the last request: the oldest entry goes first */
 };
+#define ASKED 8u
+_Static_assert((ASKED - EXTUI_BUSY_MAX - 1u) * EXTUI_READ_GAP_MS > 2u * EXTUI_CON_COPY_MS,
+               "a late answer finds its entry");
 
 /* Log events, formatted only when the radio task logs them (extui_log_next()). */
 enum ev_kind {
@@ -261,6 +274,7 @@ static struct {
     char               ep_s[EXTUI_ENDPOINT_MAX + 1u], ep_p[EXTUI_ENDPOINT_MAX + 1u];
     uint8_t            ep_sl, ep_pl;
     struct dev         dev[EXTUI_DEVICES];
+    struct asked       asked[ASKED];
     bool               read_started;
     uint32_t           read_ms; /* the last read queued */
     struct extui_stats stats;
@@ -279,12 +293,27 @@ static void ev_put(const struct ev *e) {
     x.ring_n++;
 }
 
+static struct asked *asked_find(const struct dev *d) {
+    for (unsigned i = 0; i < ASKED; i++) {
+        if (x.asked[i].slot == (uint8_t)(d - x.dev) + 1u) {
+            return &x.asked[i];
+        }
+    }
+    return NULL;
+}
+
+/* The Message ID of its last request, for the log; 0 if not known any more. */
+static uint16_t mid_of(const struct dev *d) {
+    const struct asked *k = asked_find(d);
+    return k ? k->mid : 0u;
+}
+
 static void ev_dev(uint8_t kind, const struct dev *d) {
     struct ev e = {.kind  = kind,
                    .slot  = (uint8_t)(d - x.dev),
                    .step  = d->step,
                    .tries = d->tries,
-                   .mid   = d->mid};
+                   .mid   = mid_of(d)};
     ev_put(&e);
 }
 
@@ -310,6 +339,28 @@ static struct dev *find(const uint8_t wire[8]) {
 
 static bool in_flight(const struct dev *d) {
     return d->step != STEP_DONE && d->phase != PH_DUE;
+}
+
+/* The entry for a request to d: its own, a free one, or the one not in
+ * flight asked longest ago. Never none: ASKED is above EXTUI_BUSY_MAX. */
+_Static_assert(ASKED > EXTUI_BUSY_MAX, "an entry not in flight");
+static struct asked *asked_get(const struct dev *d, uint32_t now_ms) {
+    struct asked *k = asked_find(d);
+    for (unsigned i = 0; i < ASKED && !k; i++) {
+        k = x.asked[i].slot == 0 ? &x.asked[i] : NULL;
+    }
+    if (!k) {
+        for (unsigned i = 0; i < ASKED; i++) {
+            struct asked *c = &x.asked[i];
+            if (!in_flight(&x.dev[c->slot - 1u])
+                && (!k || now_ms - c->sent_ms > now_ms - k->sent_ms)) {
+                k = c;
+            }
+        }
+        memset(k, 0, sizeof *k);
+    }
+    k->slot = (uint8_t)(d - x.dev + 1);
+    return k;
 }
 
 static void start_read(struct dev *d, uint32_t at_ms) {
@@ -361,6 +412,10 @@ void extui_forget(const uint8_t wire[8]) {
     if (d) {
         x.stats.forgotten++;
         ev_dev(EV_FORGOTTEN, d);
+        struct asked *k = asked_find(d);
+        if (k) {
+            memset(k, 0, sizeof *k);
+        }
         memset(d, 0, sizeof *d);
     }
 }
@@ -383,7 +438,7 @@ static void fail_try(struct dev *d, uint8_t kind, uint32_t now_ms) {
                    .slot  = (uint8_t)(d - x.dev),
                    .step  = d->step,
                    .tries = d->tries,
-                   .mid   = d->mid};
+                   .mid   = mid_of(d)};
     if (d->tries >= EXTUI_TRIES) {
         e.gave_up = true;
         x.stats.gave_up++;
@@ -428,20 +483,21 @@ bool extui_due(uint32_t now_ms, uint32_t rnd, bool may_send, struct extui_req *r
         return false;
     }
     /* A new token and Message ID for every send. */
-    uint32_t h   = rnd * 2654435761u;
-    pick->tok[0] = (uint8_t)rnd;
-    pick->tok[1] = (uint8_t)(rnd >> 8);
-    pick->tok[2] = (uint8_t)(rnd >> 16);
-    pick->tok[3] = (uint8_t)(rnd >> 24);
-    pick->mid    = (uint16_t)(h >> 16);
+    uint32_t      h = rnd * 2654435761u;
+    struct asked *k = asked_get(pick, now_ms);
+    k->tok[0]       = (uint8_t)rnd;
+    k->tok[1]       = (uint8_t)(rnd >> 8);
+    k->tok[2]       = (uint8_t)(rnd >> 16);
+    k->tok[3]       = (uint8_t)(rnd >> 24);
+    k->mid          = (uint16_t)(h >> 16);
+    k->sent_ms      = now_ms;
     memset(req, 0, sizeof *req);
     memcpy(req->dst, pick->eui, 8);
     req->slot  = (uint8_t)(pick - x.dev);
     req->write = pick->step == STEP_WRITE;
-    req->mid   = pick->mid;
-    req->len   = req->write
-                     ? extui_build_put(req->coap, sizeof req->coap, pick->mid, pick->tok, x.own)
-                     : extui_build_get(req->coap, sizeof req->coap, pick->mid, pick->tok);
+    req->mid   = k->mid;
+    req->len   = req->write ? extui_build_put(req->coap, sizeof req->coap, k->mid, k->tok, x.own)
+                            : extui_build_get(req->coap, sizeof req->coap, k->mid, k->tok);
     return req->len != 0;
 }
 
@@ -466,7 +522,6 @@ void extui_queued(const struct extui_req *req, enum extui_queued q, uint32_t now
         return;
     }
     d->phase = PH_QUEUED;
-    d->asked = true;
     d->at_ms = now_ms + EXTUI_QUEUED_MAX_MS; /* never expected: the report ends it */
     if (d->step == STEP_READ) {
         x.stats.reads++;
@@ -504,33 +559,34 @@ bool extui_answer(
     ack->due          = false;
     struct dev     *d = find(src);
     struct coap_msg m;
-    if (!d || !d->asked || !coap_parse(coap, len, &m)) {
+    struct asked   *k = d ? asked_find(d) : NULL;
+    if (!k || !coap_parse(coap, len, &m)) {
         return false;
     }
-    bool tok_ok = m.tkl == EXTUI_TOKEN_LEN && memcmp(m.token, d->tok, EXTUI_TOKEN_LEN) == 0;
-    bool again  = m.type == COAP_CON && (m.code >> 5) >= 2u && d->con_seen && m.mid == d->con_mid
-                  && (uint32_t)(now_ms - d->con_ms) < EXTUI_CON_COPY_MS;
+    bool tok_ok = m.tkl == EXTUI_TOKEN_LEN && memcmp(m.token, k->tok, EXTUI_TOKEN_LEN) == 0;
+    bool again  = m.type == COAP_CON && (m.code >> 5) >= 2u && k->con_seen && m.mid == k->con_mid
+                  && (uint32_t)(now_ms - k->con_ms) < EXTUI_CON_COPY_MS;
     /* An empty ACK carries no token (RFC 7252 4.1, fw-reviewer L1 of #65);
      * one with our token is taken as well. */
     bool empty    = m.code == 0 && m.tkl == 0;
     bool by_mid   = (m.type == COAP_ACK && (tok_ok || empty)) || (m.type == COAP_RST && m.tkl == 0);
     bool separate = (m.type == COAP_CON || m.type == COAP_NON) && (m.code >> 5) >= 2u && tok_ok;
-    if (!((by_mid && m.mid == d->mid) || separate || again)) {
+    if (!((by_mid && m.mid == k->mid) || separate || again)) {
         return false;
     }
     if (m.type == COAP_CON) {
         ack->due    = true; /* copies too: the device waits for it */
         ack->mid    = m.mid;
-        d->con_seen = true;
-        d->con_mid  = m.mid;
-        d->con_ms   = now_ms;
+        k->con_seen = true;
+        k->con_mid  = m.mid;
+        k->con_ms   = now_ms;
     }
     if (again || !in_flight(d)) {
         x.stats.late++;
         struct ev e = {.kind = EV_LATE,
                        .slot = (uint8_t)(d - x.dev),
                        .step = d->step,
-                       .mid  = d->mid,
+                       .mid  = k->mid,
                        .con  = ack->due};
         ev_put(&e);
         return true;
@@ -539,7 +595,7 @@ bool extui_answer(
                    .slot  = (uint8_t)(d - x.dev),
                    .step  = d->step,
                    .tries = d->tries,
-                   .mid   = d->mid,
+                   .mid   = k->mid,
                    .code  = m.code,
                    .len   = (uint16_t)m.payload_len,
                    .con   = ack->due};
