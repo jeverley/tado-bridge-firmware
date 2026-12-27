@@ -8,13 +8,13 @@ Found against `490ea22`, 2026-12-26; line numbers are that commit's. Each saving
 
 ### 1. The answer
 
-About 4,300 bytes of fixed memory can be saved in each image (measured), with no heap and at most 328 bytes of flash. The tables were partly wasteful: the same 64 devices are listed three times over, and most of the rest is padding or exchange state that at most two devices use at once.
+About 4,300 bytes of fixed memory can be saved in each image (measured), with no heap and at most 280 bytes of flash. The tables were partly wasteful: the same 64 devices are listed three times over, and most of the rest is padding or exchange state that at most two devices use at once.
 
 | Image | Fixed memory left before | After all seven steps | Flash |
 |---|---:|---:|---:|
-| Server (`BRIDGE_MODEL=1`) | 14,896 | 19,224 (4,328 more) | +256 |
-| Server and HomeKit (`HOMEKIT=1`) | 520 | 4,840 (4,320 more) | +328 |
-| Matter, no server | 8,084 | 12,684 (4,600 more) | -256 |
+| Server (`BRIDGE_MODEL=1`) | 14,896 | 19,224 (4,328 more) | +208 |
+| Server and HomeKit (`HOMEKIT=1`) | 520 | 4,840 (4,320 more) | +280 |
+| Matter, no server | 8,084 | 12,668 (4,584 more) | -200 |
 
 All measured. For one image with a server and Matter, expect about 4,300 more as well (inferred, that image was not built).
 
@@ -34,7 +34,7 @@ Bytes saved in the server image. No step uses any heap. "Same" under ACK path me
 | F | z/extui: refer to a device by its list number, not its address. Needs B | `src/extui.c:214` | 520 | -64 | Low once B is in | Differs with HomeKit |
 | G | Relay peers: drop a second time stamp and pack the flags. 32 to 24 bytes each | `src/relay.h:84` | 512 | 0 | Low | Same |
 
-**How sure this is.** Sizes are measured, each step on top of the ones before it (order in 5). All host tests pass on the seven steps together, with the checks below. The anchor and queue tests pass with none of them changed. Tests were changed for a new struct size (G), for the new interface (C), for the behaviour in 3, and because test devices now have to be on the list. Nothing ran on a bridge. Each step was broken on purpose when it was built, and its tests failed.
+**How sure this is.** The totals above are of the finished branch. The sizes below are from the copy, each step on top of the ones before it (F came last there), and differ from the totals by a few bytes. All host tests pass on the seven steps together, with the checks below. The anchor and queue tests pass unchanged, with new ones for the clocks. Tests were changed for a new struct size (G), for the new interface (C), for the behaviour in 3, and because test devices now have to be on the list. Nothing ran on a bridge. Each step was broken on purpose when it was built, and its tests failed.
 
 **Worst case of each**
 
@@ -57,7 +57,7 @@ Bytes saved in the server image. No step uses any heap. "Same" under ACK path me
 
 | Step | What is lost | When | Today |
 |---|---|---|---|
-| B, C | A device with our key that is **not on the list** no longer counts as ours. Its messages still go to the server, but **nothing is sent to it, not even the answers to them**, so it repeats each one that wants an answer. It gets no zone settings, z/extui reads or unicast advertisements either, and is not reported as a neighbour | All 64 places are taken. This includes a removed device whose place went to a new one | It counts as ours by pushing out the real device silent longest, until that one speaks. Documented as "Full", `docs/design.md:245` |
+| B, C | A device with our key that is **not on the list** no longer counts as ours. Its messages still go to the server, but **no message from the server is sent to it, not even the answers to them**, so it repeats each one that wants an answer. It gets no zone settings, z/extui reads or unicast advertisements either, and is not reported as a neighbour | All 64 places are taken. This includes a removed device whose place went to a new one | It counts as ours by pushing out the real device silent longest, until that one speaks. Documented as "Full", `docs/design.md:245` |
 | C | A server command to a joining device is accepted slightly **earlier**, once it is listed and not after its report | During pairing | Accepted after the report |
 
 With up to 64 tado devices, all listed, nothing is lost. Removed devices keep their place, so they count towards the 64. The new behaviour is better, as an unlisted device can no longer push out a real one. The owner accepted it.

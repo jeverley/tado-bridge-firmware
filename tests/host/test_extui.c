@@ -714,6 +714,38 @@ static void test_asked_long_exchange(void) {
     drain_log();
 }
 
+/* A device that has not answered in time is no older than its request: its
+ * late answer is ours, though another was asked since. */
+static void test_asked_late_first_answer(void) {
+    struct extui_req r, late;
+    uint8_t          w[8] = {0, 0, 0, 0, 0x77, 0xC5, 0x1B, 0x00}, a[200];
+    uint32_t         t    = 1000;
+    extui_init(own);
+    for (unsigned i = 0; i < 20u; i++) {
+        w[0] = (uint8_t)i;
+        extui_heard(w, false, t);
+    }
+    t += EXTUI_HEARD_DELAY_MS;
+    for (unsigned i = 0; i < 10u; i++, t += EXTUI_READ_GAP_MS) {
+        CHECK(due(t, true, &r));
+        extui_queued(&r, EXTUI_Q_OK, t);
+        size_t al = answer(a, sizeof a, &r, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+        CHECK(extui_answer(r.dst, a, al, t, &xack));
+    }
+    CHECK(due(t, true, &late));
+    extui_queued(&late, EXTUI_Q_OK, t);
+    extui_report(EXTUI_ID(late.slot, false), late.dst, true, true, t);
+    t += EXTUI_READ_GAP_MS; /* over EXTUI_ANSWER_MS: a failed try */
+    CHECK(due(t, true, &r));
+    CHECK(r.slot != late.slot);
+    CHECK_EQ(extui_stats()->failed_tries, 1);
+    extui_queued(&r, EXTUI_Q_OK, t);
+    size_t al = answer(a, sizeof a, &late, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+    CHECK(extui_answer(late.dst, a, al, t, &xack));
+    CHECK(xack.due);
+    drain_log();
+}
+
 int main(void) {
     test_vectors();
     test_holds();
@@ -723,5 +755,6 @@ int main(void) {
     test_bounds();
     test_asked_pool();
     test_asked_long_exchange();
+    test_asked_late_first_answer();
     return TEST_REPORT("test_extui");
 }
