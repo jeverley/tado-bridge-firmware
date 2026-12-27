@@ -120,6 +120,16 @@ void devlist_publish(void);
  */
 void devlist_heard(const uint8_t ipv6[16], bool paired);
 
+/* The device at ipv6 is one of our network: it is listed. So is one that was
+ * removed, until its slot goes to another: it still holds the key. Radio
+ * task, as the three below. */
+bool devlist_has(const uint8_t ipv6[16]);
+/* Its slot, or -1; and the device in slot i, which is taken. */
+int  devlist_slot_of(const uint8_t ipv6[16]);
+void devlist_iid(unsigned i, uint8_t iid[8]);
+/* Slot i's generation: it flips when the slot goes to another device. */
+bool devlist_gen(unsigned i);
+
 /* Pairing (#62): a device at ipv6 may pair without overflowing the list:
  * it is listed already, or the list has room, or no list is bound (no
  * network: nothing is added anyway). False only for a device not listed

@@ -35,7 +35,50 @@ static unsigned dl_n_paired;
 static bool     dl_room = true;
 static unsigned dl_room_calls;
 
+static unsigned dl_n;
+static bool     dl_gen[64];
+static bool     dl_take = true;
+static uint8_t  dl_take_log[8][16];
+static unsigned dl_take_calls;
+#ifndef TEST_REAL_DEVLIST /* test_slots.c has src/devlist.c itself */
+/* The list itself: what it has heard, in order, 64 at most. */
+static uint8_t  dl_list[64][16];
+bool devlist_has(const uint8_t ipv6[16]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], ipv6, 16) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+int devlist_slot_of(const uint8_t ipv6[16]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], ipv6, 16) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+void devlist_iid(unsigned i, uint8_t iid[8]) {
+    memcpy(iid, dl_list[i] + 8, 8);
+}
+bool devlist_gen(unsigned i) {
+    return dl_gen[i];
+}
+static void dl_add(const uint8_t ipv6[16]) {
+    if (dl_n < 64u && !devlist_has(ipv6)) {
+        memcpy(dl_list[dl_n++], ipv6, 16);
+    }
+}
+static void list_add(const uint8_t iid[8], uint32_t now_ms) {
+    uint8_t ll[16] = {0xFE, 0x80};
+    link_member_add(iid, now_ms);
+    memcpy(ll + 8, iid, 8);
+    dl_add(ll);
+}
+
 void devlist_heard(const uint8_t ipv6[16], bool paired) {
+    dl_add(ipv6);
     dl_calls++;
     memcpy(dl_ipv6, ipv6, 16);
     dl_paired = paired;
@@ -52,10 +95,6 @@ bool devlist_room(const uint8_t ipv6[16]) {
 
 /* devlist_take() (#62 review L3): every joiner a d/pair is sent to, in
  * order; false: the list has filled since its beacon. */
-static bool     dl_take = true;
-static uint8_t  dl_take_log[8][16];
-static unsigned dl_take_calls;
-
 bool devlist_take(const uint8_t ipv6[16]) {
     if (dl_take_calls < 8) {
         memcpy(dl_take_log[dl_take_calls], ipv6, 16);
@@ -63,6 +102,15 @@ bool devlist_take(const uint8_t ipv6[16]) {
     dl_take_calls++;
     return dl_take;
 }
+
+#else
+static void list_add(const uint8_t iid[8], uint32_t now_ms) {
+    uint8_t ll[16] = {0xFE, 0x80};
+    link_member_add(iid, now_ms);
+    memcpy(ll + 8, iid, 8);
+    devlist_heard(ll, false);
+}
+#endif
 
 /* --- Airtime of the last hour (src/link.h port), for the z/extui gate ---------- */
 /* What link_poll() sees (the z/extui requests' gate) and, unless
@@ -307,6 +355,7 @@ static void test_pairing(uint32_t *now_ms) {
     sim_pan = 0x4E43u;
 
     /* No key, no window; never one named for ourselves. */
+    dl_n = 0;
     link_init(own);
     CHECK(!link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     link_set_key(sim_pan, v_key.p, 2000, UINT32_MAX);
@@ -708,6 +757,7 @@ static unsigned reports_of(uint16_t id, unsigned from, struct csl_report *out, u
 static void test_ra_collapse(uint32_t *now_ms) {
     static uint8_t       f[MAC_FRAME_MAX];
     static const uint8_t rs[] = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 45000, 45000); /* nothing goes */
@@ -747,6 +797,7 @@ static void test_repair_anchor(uint32_t *now_ms) {
     }
     _Static_assert(CSL_ATTEMPTS >= 3u && PAIR_EX_DPAIR_MAX >= 1u, "at least 3 d/pair attempts");
     ccm_set_key(&pk, pair_static_key);
+    dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 3000, UINT32_MAX);
     run_ms(now_ms, 2000);
@@ -875,6 +926,7 @@ static void test_several_joiners(uint32_t *now_ms) {
         rnd[i] = (uint8_t)(i * 13u);
     }
     ccm_set_key(&pk, pair_static_key);
+    dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 5000, UINT32_MAX);
     run_ms(now_ms, 2000);
@@ -981,6 +1033,7 @@ static void test_dpair_list_full(uint32_t *now_ms) {
         rnd[i] = (uint8_t)(i * 7u);
     }
     ccm_set_key(&pk, pair_static_key);
+    dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 5000, UINT32_MAX);
     run_ms(now_ms, 2000);
@@ -1066,6 +1119,7 @@ static size_t zone_push(uint8_t       *f,
 static void test_zone(uint32_t *now_ms) {
     static const uint8_t zdev[8] = {0xD1, 0xD2, 0xD3, 0xD4, 0xD5, 0xC5, 0x1B, 0x00};
     static uint8_t       f[MAC_FRAME_MAX], out[RELAY_MSG_MAX];
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 7000, UINT32_MAX);
@@ -1187,6 +1241,7 @@ static void test_zone(uint32_t *now_ms) {
 static void test_member_add(uint32_t *now_ms) {
     static const uint8_t mdev[8] = {0xE1, 0xE2, 0xE3, 0xE4, 0xE5, 0xC5, 0x1B, 0x00};
     static uint8_t       f[MAC_FRAME_MAX];
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 11000, UINT32_MAX);
@@ -1196,13 +1251,14 @@ static void test_member_add(uint32_t *now_ms) {
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_NOT_MEMBER);
     uint8_t ll[16];
     relay_ipv6_from_wire(mdev, ll);
-    link_member_add(ll + 8, *now_ms);
+    list_add(ll + 8, *now_ms);
     unsigned calls = dl_calls;
     n              = zone_push(f, mdev, 0x51, COAP_CON, 0x2002, NULL);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_QUEUED);
     CHECK_EQ(dl_calls, calls); /* nothing new for the list */
     /* link_init() (a new identity) starts from no members again. */
+    dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 12000, UINT32_MAX);
     n = zone_push(f, mdev, 0x52, COAP_CON, 0x2003, NULL);
@@ -1266,6 +1322,7 @@ static void test_extui_link(uint32_t *now_ms) {
     static const uint8_t xdev[8] = {0x31, 0x32, 0x33, 0x34, 0x35, 0xC5, 0x1B, 0x00};
     static const uint8_t ndev[8] = {0x41, 0x42, 0x43, 0x44, 0x45, 0xC5, 0x1B, 0x00};
     static uint8_t       f[MAC_FRAME_MAX], out[RELAY_MSG_MAX], coap[RELAY_COAP_MAX];
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 21000, UINT32_MAX);
@@ -1451,6 +1508,7 @@ static void test_zone_relay_link(uint32_t *now_ms) {
     static const uint8_t mb[8] = {0x61, 0x62, 0x63, 0x64, 0x65, 0xC5, 0x1B, 0x00};
     static const uint8_t nm[8] = {0x71, 0x72, 0x73, 0x74, 0x75, 0xC5, 0x1B, 0x00};
     static uint8_t       f[MAC_FRAME_MAX], out[RELAY_MSG_MAX], copy[MAC_FRAME_MAX];
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 31000, UINT32_MAX);
@@ -1460,9 +1518,9 @@ static void test_zone_relay_link(uint32_t *now_ms) {
      * would go: the airtime gate holds them back in this test). */
     uint8_t ll[16];
     relay_ipv6_from_wire(ma, ll);
-    link_member_add(ll + 8, *now_ms);
+    list_add(ll + 8, *now_ms);
     relay_ipv6_from_wire(mb, ll);
-    link_member_add(ll + 8, *now_ms);
+    list_add(ll + 8, *now_ms);
     sim_airtime_us    = AIRTIME_BUDGET_US;
     sim_airtime_rx_us = 0; /* the hops' own gate (#65 review L4): open */
     struct link_stats s0 = *link_stats();
@@ -1599,6 +1657,7 @@ static void test_review65_link(uint32_t *now_ms) {
     static const uint8_t xdev[8] = {0x81, 0x82, 0x83, 0x84, 0x85, 0xC5, 0x1B, 0x00};
     static uint8_t       f[MAC_FRAME_MAX], out[RELAY_MSG_MAX], copy[MAC_FRAME_MAX], msg[RELAY_MSG_MAX];
     static uint8_t       coap[RELAY_COAP_MAX];
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 41000, UINT32_MAX);
@@ -1695,6 +1754,7 @@ static void test_review65_link(uint32_t *now_ms) {
     /* Nit 2: 64 members (the device list), then a 65th device's uplink
      * pushes the one heard longest ago out of the set, and with it out of
      * the z/extui table: the 65th is read, the table never full. */
+    dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 43000, UINT32_MAX);
     auto_ack = NULL;
@@ -1703,7 +1763,7 @@ static void test_review65_link(uint32_t *now_ms) {
     for (unsigned i = 0; i < EXTUI_DEVICES; i++) { /* MEMBERS_MAX, src/link.c */
         w64[0] = (uint8_t)i;
         relay_ipv6_from_wire(w64, ip);
-        link_member_add(ip + 8, *now_ms + i);
+        list_add(ip + 8, *now_ms + i);
         /* Each one heard (any frame of a member): its read becomes due. */
         n = zone_push(f, w64, (uint8_t)i, COAP_NON, (uint16_t)(0x6000 + i), NULL);
         CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + i), LINK_RX_NOT_RELAYED);
@@ -1716,8 +1776,17 @@ static void test_review65_link(uint32_t *now_ms) {
     n  = mac_build_data(&key, f, MAC_FRAME_MAX, false, 0x77, own, w64, 0x77, dg, dl);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + 100u), LINK_RX_FORWARDED);
     link_uplink_pop();
-    CHECK_EQ(extui_stats()->forgotten, forgot + 1u);
+    /* The full list takes no 65th: it is no member and is not read. */
+    CHECK_EQ(extui_stats()->forgotten, forgot);
     CHECK_EQ(extui_stats()->full, full);
+    /* A device that takes a removed one's slot: what was kept of that goes. */
+    w64[0]  = 7;
+    dl_gen[7] = true;
+    dl      = lowpan_build_udp_ll(dg, sizeof dg, w64, own, 40001, 5683, req, sizeof req);
+    n       = mac_build_data(&key, f, MAC_FRAME_MAX, false, 0x78, own, w64, 0x78, dg, dl);
+    CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + 200u), LINK_RX_FORWARDED);
+    link_uplink_pop();
+    CHECK_EQ(extui_stats()->forgotten, forgot + 1u);
     bool saw_forgotten = false;
     while (link_extui_log(t, sizeof t)) {
         saw_forgotten |= strstr(t, "forgotten") != NULL;
@@ -1738,6 +1807,7 @@ static void test_ra_admission(uint32_t *now_ms) {
     static uint8_t       f[MAC_FRAME_MAX];
     static const uint8_t rs[]   = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
     static const uint8_t coap[] = {0x40, 0x01, 0x22, 0x33, 0xB1, 's'};
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 80000, UINT32_MAX);
@@ -1796,6 +1866,7 @@ static void test_pair_jobs_end_with_window(uint32_t *now_ms) {
     static const uint8_t rs[] = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
     uint8_t              rnd[PAIR_RAND_LEN];
     memset(rnd, 0x5A, sizeof rnd);
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 90000, UINT32_MAX);
@@ -1841,6 +1912,7 @@ static void test_tx_kinds(uint32_t *now_ms) {
     static const uint8_t rs[]  = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
     static const uint8_t req[] = {0x40, 0x03, 0x12, 0x40, 0xB1, 's'}; /* CON PUT */
     static const uint8_t ans[] = {0x60, 0x44, 0x12, 0x41};            /* ACK 2.04 */
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 70000, UINT32_MAX);
@@ -1916,6 +1988,7 @@ static void test_message_parts(uint32_t *now_ms) {
     static const size_t   lens[]  = {4, 60, 96, 97, 155, 400};
     uint8_t               ip[16];
     relay_ipv6_from_wire(dev, ip);
+    dl_n = 0;
     link_init(own);
     link_set_key(MAC_PAN_TADO, v_key.p, 80000, UINT32_MAX);
     sim_pan  = MAC_PAN_TADO;
@@ -2031,6 +2104,7 @@ static unsigned drain_notes(char *last, size_t cap) {
 static void test_icmp_link(uint32_t *now_ms) {
     static uint8_t f[MAC_FRAME_MAX], p[MAC_FRAME_MAX];
     char           last[LINK_NOTE_MAX] = "";
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 95000, UINT32_MAX);
@@ -2214,6 +2288,7 @@ static void test_ra_before_dpair_link(uint32_t *now_ms) {
     uint8_t              rnd[PAIR_RAND_LEN];
     memset(rnd, 0x21, sizeof rnd);
     ccm_set_key(&pk, pair_static_key);
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 97000, UINT32_MAX);
@@ -2288,6 +2363,7 @@ static void test_ra_unicast(uint32_t *now_ms) {
     static const uint8_t devb[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA6, 0xC5, 0x1B, 0x00};
     static const uint8_t gw[4]   = {192, 168, 1, 1};
     char                 last[LINK_NOTE_MAX] = "";
+    dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 99000, UINT32_MAX);
@@ -2299,7 +2375,7 @@ static void test_ra_unicast(uint32_t *now_ms) {
     link_uplink_pop();
     uint8_t ll[16];
     relay_ipv6_from_wire(devb, ll);
-    link_member_add(ll + 8, *now_ms);
+    list_add(ll + 8, *now_ms);
     run_ms(now_ms, 15000); /* the first advertisement after the key */
     csl_anchor_store(dev, 100, now_us);
     csl_anchor_store(devb, 300, now_us);
@@ -2483,6 +2559,7 @@ int main(void) {
 
     /* Identity but no key: frames for us are seen and left alone; a server
      * message is refused; nothing is queued for the air. */
+    dl_n = 0;
     link_init(own);
     CHECK(!link_ready());
     CHECK_MEM(link_own(), own, 8);

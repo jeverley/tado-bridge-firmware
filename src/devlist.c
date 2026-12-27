@@ -245,6 +245,23 @@ static void heard(const uint8_t ipv6[16], bool paired, bool joining) {
     changed(k, paired);
 }
 
+bool devlist_has(const uint8_t ipv6[16]) {
+    static const uint8_t ll[8] = {0xFE, 0x80, 0, 0, 0, 0, 0, 0};
+    return memcmp(ipv6, ll, sizeof ll) == 0 && listed(ipv6 + 8);
+}
+
+int devlist_slot_of(const uint8_t ipv6[16]) {
+    return devlist_has(ipv6) ? (int)index_of(ipv6 + 8) : -1;
+}
+
+void devlist_iid(unsigned i, uint8_t iid[8]) {
+    memcpy(iid, list.iid[i], 8);
+}
+
+bool devlist_gen(unsigned i) {
+    return (list.flags[i] & STORE_DEVLIST_GEN) != 0u;
+}
+
 void devlist_heard(const uint8_t ipv6[16], bool paired) {
     heard(ipv6, paired, false);
 }

@@ -212,13 +212,13 @@ enum step { STEP_READ, STEP_WRITE, STEP_DONE };
 enum phase { PH_DUE, PH_QUEUED, PH_WAIT };
 
 struct dev {
-    uint8_t  eui[8];
     uint8_t  used : 1;
     uint8_t  again : 1; /* paired again during an exchange: read again after it */
     uint8_t  step : 2, phase : 2, tries : 2;
+    bool     gen;   /* the slot's, when it was taken: see entry() */
     uint32_t at_ms; /* PH_DUE: when; PH_WAIT: the answer's deadline */
 };
-_Static_assert(sizeof(struct dev) == 16u, "a device stays small");
+_Static_assert(sizeof(struct dev) == 8u, "a device stays small");
 _Static_assert(EXTUI_TRIES < 4u && STEP_DONE < 4 && PH_WAIT < 4, "two bits each");
 
 /* What only a device asked lately needs, in ASKED entries for all of them.
@@ -328,13 +328,32 @@ const struct extui_stats *extui_stats(void) {
     return &x.stats;
 }
 
-static struct dev *find(const uint8_t wire[8]) {
-    for (unsigned i = 0; i < EXTUI_DEVICES; i++) {
-        if (x.dev[i].used && memcmp(x.dev[i].eui, wire, 8) == 0) {
-            return &x.dev[i];
+/* What is kept for slot i, or NULL. What was kept for the device that had the
+ * slot before is forgotten here. Every use of an entry comes through this,
+ * and extui_due() asks for each one at every pass, long before a slot could
+ * change hands twice and have its first generation again. */
+static struct dev *entry(unsigned i) {
+    struct dev *d = &x.dev[i];
+    if (d->used && d->gen != extui_port_gen(i)) {
+        x.stats.forgotten++;
+        ev_dev(EV_FORGOTTEN, d);
+        struct asked *k = asked_find(d);
+        if (k) {
+            memset(k, 0, sizeof *k);
         }
+        memset(d, 0, sizeof *d);
     }
-    return NULL;
+    return d->used ? d : NULL;
+}
+
+static struct dev *find(const uint8_t wire[8]) {
+    int i = extui_port_slot(wire);
+    return i >= 0 ? entry((unsigned)i) : NULL;
+}
+
+/* The slot still holds the device at wire. */
+static bool is_at(const struct dev *d, const uint8_t wire[8]) {
+    return extui_port_slot(wire) == d - x.dev;
 }
 
 static bool in_flight(const struct dev *d) {
@@ -374,11 +393,8 @@ static void start_read(struct dev *d, uint32_t at_ms) {
 void extui_heard(const uint8_t wire[8], bool paired, uint32_t now_ms) {
     struct dev *d = find(wire);
     if (!d) {
-        for (unsigned i = 0; i < EXTUI_DEVICES && !d; i++) {
-            if (!x.dev[i].used) {
-                d = &x.dev[i];
-            }
-        }
+        int slot = extui_port_slot(wire);
+        d        = slot >= 0 ? &x.dev[slot] : NULL;
         if (!d) {
             x.stats.full++;
             if (!x.full_logged || (uint32_t)(now_ms - x.full_log_ms) >= EXTUI_FULL_LOG_MS) {
@@ -391,7 +407,7 @@ void extui_heard(const uint8_t wire[8], bool paired, uint32_t now_ms) {
         }
         memset(d, 0, sizeof *d);
         d->used = true;
-        memcpy(d->eui, wire, 8);
+        d->gen  = extui_port_gen((unsigned)slot);
         start_read(d, now_ms + (paired ? EXTUI_PAIRED_DELAY_MS : EXTUI_HEARD_DELAY_MS));
         ev_dev(paired ? EV_PAIRED : EV_FIRST, d);
         return;
@@ -405,19 +421,6 @@ void extui_heard(const uint8_t wire[8], bool paired, uint32_t now_ms) {
     }
     start_read(d, now_ms + EXTUI_PAIRED_DELAY_MS);
     ev_dev(EV_PAIRED, d);
-}
-
-void extui_forget(const uint8_t wire[8]) {
-    struct dev *d = find(wire);
-    if (d) {
-        x.stats.forgotten++;
-        ev_dev(EV_FORGOTTEN, d);
-        struct asked *k = asked_find(d);
-        if (k) {
-            memset(k, 0, sizeof *k);
-        }
-        memset(d, 0, sizeof *d);
-    }
 }
 
 /* The exchange is over: done, or read again for a pairing meanwhile. */
@@ -455,8 +458,8 @@ bool extui_due(uint32_t now_ms, uint32_t rnd, bool may_send, struct extui_req *r
     unsigned    busy = 0;
     struct dev *pick = NULL;
     for (unsigned i = 0; i < EXTUI_DEVICES; i++) {
-        struct dev *d = &x.dev[i];
-        if (!d->used || d->step == STEP_DONE) {
+        struct dev *d = entry(i);
+        if (!d || d->step == STEP_DONE) {
             continue;
         }
         if (d->phase != PH_DUE && (int32_t)(now_ms - d->at_ms) >= 0) {
@@ -492,7 +495,7 @@ bool extui_due(uint32_t now_ms, uint32_t rnd, bool may_send, struct extui_req *r
     k->mid          = (uint16_t)(h >> 16);
     k->sent_ms      = now_ms;
     memset(req, 0, sizeof *req);
-    memcpy(req->dst, pick->eui, 8);
+    extui_port_wire((unsigned)(pick - x.dev), req->dst);
     req->slot  = (uint8_t)(pick - x.dev);
     req->write = pick->step == STEP_WRITE;
     req->mid   = k->mid;
@@ -505,9 +508,8 @@ void extui_queued(const struct extui_req *req, enum extui_queued q, uint32_t now
     if (req->slot >= EXTUI_DEVICES) {
         return;
     }
-    struct dev *d = &x.dev[req->slot];
-    if (!d->used || d->step == STEP_DONE || d->phase != PH_DUE
-        || memcmp(d->eui, req->dst, 8) != 0) {
+    struct dev *d = entry(req->slot);
+    if (!d || d->step == STEP_DONE || d->phase != PH_DUE || !is_at(d, req->dst)) {
         return;
     }
     if (q == EXTUI_Q_NOT_MEMBER) {
@@ -538,10 +540,10 @@ void extui_report(uint16_t id, const uint8_t dst[8], bool final, bool delivered,
         return;
     }
     unsigned    k     = id - EXTUI_ID_FIRST;
-    struct dev *d     = &x.dev[k / 2u];
+    struct dev *d     = entry(k / 2u);
     bool        write = (k & 1u) != 0;
-    if (!d->used || d->step == STEP_DONE || d->phase != PH_QUEUED || !final
-        || write != (d->step == STEP_WRITE) || memcmp(d->eui, dst, 8) != 0) {
+    if (!d || d->step == STEP_DONE || d->phase != PH_QUEUED || !final
+        || write != (d->step == STEP_WRITE) || !is_at(d, dst)) {
         /* An answer came first, a MAC retry follows, the other step's, or
          * a device forgotten since (its slot now another's). */
         return;
@@ -780,8 +782,10 @@ bool extui_log_next(char *out, size_t cap) {
                      con);
             break;
         case EV_FORGOTTEN:
-            snprintf(
-                out, cap, "device %u: left the member set: forgotten, slot free", (unsigned)e.slot);
+            snprintf(out,
+                     cap,
+                     "device %u: its slot went to another device: forgotten",
+                     (unsigned)e.slot);
             break;
         default:
             snprintf(out, cap, "table FULL (%u devices): a member not checked", EXTUI_DEVICES);

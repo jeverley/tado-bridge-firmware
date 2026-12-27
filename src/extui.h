@@ -60,7 +60,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define EXTUI_DEVICES         64u /* one per member (MEMBERS_MAX, bridge/include/members.h) */
+#define EXTUI_DEVICES         64u /* one per slot of the device list (src/devlist.h) */
 #define EXTUI_TRIES           3u
 #define EXTUI_READ_GAP_MS     30000u /* freedo extuiReadSpacing (tado/extui_read.go) */
 #define EXTUI_HEARD_DELAY_MS  5000u
@@ -71,9 +71,8 @@
  * change drops both, extui_init()) counts as not delivered after this. */
 #define EXTUI_QUEUED_MAX_MS 300000u
 #define EXTUI_BUSY_MAX      2u
-/* "table FULL" is logged at most this often (counted every time). With
- * extui_forget() for every member that leaves the set it is not expected
- * at all (fw-reviewer nit 2 of #65). */
+/* "table FULL" is logged at most this often (counted every time). It is not
+ * expected, as src/link.c passes on only what is in the device list. */
 #define EXTUI_FULL_LOG_MS 60000u
 /* A device's copy of a CON answer it sent us is recognised by its Message
  * ID this long (RFC 7252 4.8.2: MAX_TRANSMIT_SPAN is 45 s). */
@@ -117,16 +116,19 @@ bool extui_body_holds(const uint8_t    *body,
 /* Forget every device (a new identity, key or network). */
 void extui_init(const uint8_t own_wire[8]);
 
-/* A frame of the member at wire was taken under our key (paired: its 2.04
+/* A frame of the listed device at wire was taken under our key (paired: its 2.04
  * to d/pair). The first of this boot, and every pairing, makes a read due. */
 void extui_heard(const uint8_t wire[8], bool paired, uint32_t now_ms);
 
-/* The device at wire is no longer a member (it left the member set,
- * bridge/include/members.h members_heard_left()): its entry is freed, also during an
- * exchange (its reports and answers are not taken any more), so the table
- * never holds more devices than the member set. Heard again as a member,
- * it is read again. */
-void extui_forget(const uint8_t wire[8]);
+/* Port (src/link.c): the slot of a listed device, or -1; the address of the
+ * device in a slot; and the slot's generation, which flips when the slot goes
+ * to another device. The table has an entry for each slot and keeps no
+ * address. An entry made under the other generation is another device's and is
+ * dropped, also during an exchange: its reports and answers are not taken any
+ * more. */
+int  extui_port_slot(const uint8_t wire[8]);
+void extui_port_wire(unsigned slot, uint8_t wire[8]);
+bool extui_port_gen(unsigned slot);
 
 /* A request to send. Its datagram id is the device's own, one for its read
  * and one for its write (EXTUI_ID(slot, write)), so that no other job of
@@ -195,8 +197,8 @@ struct extui_stats {
     uint32_t failed_tries;  /* not delivered, or no answer */
     uint32_t gave_up;       /* EXTUI_TRIES failed tries of one step */
     uint32_t late;          /* answers after their exchange ended */
-    uint32_t full;          /* a member not taken: the table is full */
-    uint32_t forgotten;     /* entries freed: the device left the member set */
+    uint32_t full;          /* a device not taken: it has no slot */
+    uint32_t forgotten;     /* entries dropped: the slot went to another device */
     uint32_t log_lost;      /* log events lost: the ring was full */
 };
 const struct extui_stats *extui_stats(void);

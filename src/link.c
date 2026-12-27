@@ -197,7 +197,7 @@ _Static_assert(ID_ANSWER_LAST - ID_ANSWER_FIRST + 1u > CSL_JOB_POOL,
 _Static_assert(ID_EXTUI_FIRST > RELAY_ID_LAST && ID_EXTUI_LAST < ID_HOP_FIRST,
                "z/extui ids are the link's");
 _Static_assert(ID_HOP_LAST < ID_ANSWER_FIRST, "relay hop ids are the link's");
-_Static_assert(EXTUI_DEVICES == MEMBERS_MAX, "a z/extui slot for every member");
+_Static_assert(EXTUI_DEVICES == STORE_DEVLIST_MAX, "a z/extui entry for every slot");
 
 /* z/extui requests (#65 step 2, src/extui.h) leave this many jobs free for
  * the server's downlinks and the zone answers, and start only while the
@@ -354,16 +354,26 @@ void link_init(const uint8_t own_wire[MAC_EUI_LEN]) {
     link_clear_key();
 }
 
-/* ipv6 is a member from now on; a member that left the full set for it
- * loses its z/extui state (#65 review nit 2), so the z/extui table never
- * holds more devices than the set. */
+/* z/extui keeps what it knows of a device by the device's slot in the list. */
+int extui_port_slot(const uint8_t wire[8]) {
+    uint8_t ll[16];
+    relay_ipv6_from_wire(wire, ll);
+    return devlist_slot_of(ll);
+}
+
+void extui_port_wire(unsigned slot, uint8_t wire[8]) {
+    uint8_t iid[8];
+    devlist_iid(slot, iid);
+    lowpan_wire_from_iid(iid, wire);
+}
+
+bool extui_port_gen(unsigned slot) {
+    return devlist_gen(slot);
+}
+
+/* ipv6 is a member from now on. */
 static void member_heard(const uint8_t ipv6[16], uint32_t now_ms) {
-    uint8_t left[8];
-    if (members_heard_left(&members, ipv6, now_ms, left)) {
-        uint8_t wire[MAC_EUI_LEN];
-        lowpan_wire_from_iid(left, wire);
-        extui_forget(wire);
-    }
+    (void)members_heard(&members, ipv6, now_ms);
 }
 
 void link_member_add(const uint8_t iid[8], uint32_t now_ms) {
@@ -992,7 +1002,7 @@ static enum link_rx on_data(const uint8_t *frame, size_t len, uint32_t now_ms) {
          * becomes one by its uplinks or its pairing, below. */
         uint8_t ll[16];
         relay_ipv6_from_wire(d.src, ll);
-        if (members_has(&members, ll)) {
+        if (devlist_has(ll)) {
             extui_heard(d.src, false, now_ms);
         }
     }
@@ -1042,7 +1052,9 @@ static enum link_rx on_data(const uint8_t *frame, size_t len, uint32_t now_ms) {
             relay_uplink_relayed(&up);
             member_heard(up.ipv6, now_ms);
             devlist_heard(up.ipv6, false); /* written within DEVLIST_GAP_MS (#61) */
-            extui_heard(d.src, false, now_ms);
+            if (devlist_has(up.ipv6)) {    /* not one that a full list has no place for */
+                extui_heard(d.src, false, now_ms);
+            }
             return LINK_RX_FORWARDED;
         }
         case RELAY_UP_HELD:

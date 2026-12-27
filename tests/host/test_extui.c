@@ -17,6 +17,47 @@
 
 static const uint8_t own[8]  = {0x10, 0x20, 0x30, 0x40, 0x50, 0xC5, 0x1B, 0x00};
 static const uint8_t dev1[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
+/* The device list: every device asked about is listed, 64 at most. */
+static uint8_t  dl_list[EXTUI_DEVICES][8];
+static unsigned dl_n;
+static bool     dl_gen[EXTUI_DEVICES];
+bool extui_port_gen(unsigned slot) {
+    return dl_gen[slot];
+}
+int extui_port_slot(const uint8_t wire[8]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], wire, 8) == 0) {
+            return (int)i;
+        }
+    }
+    static const uint8_t none[8];
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], none, 8) == 0) {
+            memcpy(dl_list[i], wire, 8);
+            return (int)i;
+        }
+    }
+    if (dl_n == EXTUI_DEVICES) {
+        return -1;
+    }
+    memcpy(dl_list[dl_n], wire, 8);
+    return (int)dl_n++;
+}
+void extui_port_wire(unsigned slot, uint8_t wire[8]) {
+    memcpy(wire, dl_list[slot], 8);
+}
+/* The device's slot goes to another: its last place in the list is free. */
+static void forget(const uint8_t wire[8]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], wire, 8) == 0) {
+            memset(dl_list[i], 0, 8);
+            struct extui_req none;
+            dl_gen[i] = !dl_gen[i];
+            (void)extui_due(0, 0, false, &none); /* seen on the next pass */
+        }
+    }
+}
+#define extui_init(own) (dl_n = 0, extui_init(own))
 static const uint8_t dev2[8] = {0xB1, 0xB2, 0xB3, 0xB4, 0xB5, 0xC5, 0x1B, 0x00};
 static const uint8_t dev3[8] = {0xC1, 0xC2, 0xC3, 0xC4, 0xC5, 0xC5, 0x1B, 0x00};
 
@@ -524,14 +565,14 @@ static void test_bounds(void) {
     extui_heard(w, false, t + EXTUI_FULL_LOG_MS);
     CHECK_EQ(drain_log(), 1);
     CHECK_EQ(extui_stats()->full, 3);
-    /* A device that left the member set is forgotten: its slot takes the
+    /* A device whose slot is reused is forgotten: the slot takes the
      * new one, whose read is due as for any device first heard. */
     uint8_t gone[8];
     memcpy(gone, w, 8);
     gone[0] = 5;
-    extui_forget(gone);
+    forget(gone);
     CHECK_EQ(extui_stats()->forgotten, 1);
-    extui_forget(gone); /* not there any more: nothing */
+    forget(gone); /* not there any more: nothing */
     CHECK_EQ(extui_stats()->forgotten, 1);
     extui_heard(w, false, t);
     CHECK_EQ(extui_stats()->full, 3);
@@ -542,7 +583,7 @@ static void test_bounds(void) {
     extui_heard(dev1, false, t);
     CHECK(due(t + EXTUI_HEARD_DELAY_MS, true, &r1));
     extui_queued(&r1, EXTUI_Q_OK, t + EXTUI_HEARD_DELAY_MS);
-    extui_forget(dev1);
+    forget(dev1);
     extui_heard(dev2, false, t + EXTUI_HEARD_DELAY_MS);
     CHECK(due(t + 2u * EXTUI_HEARD_DELAY_MS + EXTUI_READ_GAP_MS, true, &r2));
     CHECK_EQ(r2.slot, r1.slot);
@@ -566,7 +607,7 @@ static void test_bounds(void) {
     al = answer(a, sizeof a, &r1, COAP_CON, COAP_NOT_FOUND, NULL, 0);
     CHECK(extui_answer(dev1, a, al, t, &xack));
     CHECK(extui_answer(dev1, a, al, t + 1u, &xack)); /* its own copy is */
-    extui_forget(dev1);
+    forget(dev1);
     extui_heard(dev2, false, t);
     t += EXTUI_READ_GAP_MS;
     CHECK(due(t, true, &r2));

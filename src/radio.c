@@ -398,9 +398,8 @@ static void minute_step(unsigned step) {
                 (unsigned long)xs->failed_tries,
                 (unsigned long)xs->gave_up,
                 (unsigned long)xs->late);
-            LOG("extui: totals: acks to CON answers %lu (not queued %lu), forgotten (left the "
-                "member "
-                "set) %lu, table full %lu, log lost %lu",
+            LOG("extui: totals: acks to CON answers %lu (not queued %lu), forgotten (slot "
+                "reused) %lu, table full %lu, log lost %lu",
                 (unsigned long)ls->extui_acks_queued,
                 (unsigned long)ls->extui_acks_dropped,
                 (unsigned long)xs->forgotten,

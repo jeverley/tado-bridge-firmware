@@ -28,7 +28,46 @@ static const uint8_t  own[8]   = {0x10, 0x20, 0x30, 0x40, 0x50, 0xC5, 0x1B, 0x00
 static const uint8_t  spare[8] = {0x0b, 0xb1, 0xce, 0xfa, 0x07, 0xc5, 0x1b, 0x00};
 static const uint8_t  other[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
 
+/* The list itself: what it has heard, in order, 64 at most. */
+static uint8_t  dl_list[64][16];
+static unsigned dl_n;
+bool devlist_has(const uint8_t ipv6[16]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], ipv6, 16) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+int devlist_slot_of(const uint8_t ipv6[16]) {
+    for (unsigned i = 0; i < dl_n; i++) {
+        if (memcmp(dl_list[i], ipv6, 16) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+void devlist_iid(unsigned i, uint8_t iid[8]) {
+    memcpy(iid, dl_list[i] + 8, 8);
+}
+static bool dl_gen[64];
+bool devlist_gen(unsigned i) {
+    return dl_gen[i];
+}
+static void dl_add(const uint8_t ipv6[16]) {
+    if (dl_n < 64u && !devlist_has(ipv6)) {
+        memcpy(dl_list[dl_n++], ipv6, 16);
+    }
+}
+static void list_add(const uint8_t iid[8], uint32_t now_ms) {
+    uint8_t ll[16] = {0xFE, 0x80};
+    link_member_add(iid, now_ms);
+    memcpy(ll + 8, iid, 8);
+    dl_add(ll);
+}
+
 void devlist_heard(const uint8_t ipv6[16], bool paired) {
+    dl_add(ipv6);
     (void)ipv6;
     (void)paired;
 }
@@ -149,15 +188,16 @@ int main(void) {
     static uint8_t f[MAC_FRAME_MAX];
     uint32_t       now_ms = 1000;
     ccm_set_key(&key, v_key.p);
+    dl_n = 0;
     link_init(own);
     link_set_key(MAC_PAN_TADO, v_key.p, 1000, UINT32_MAX);
     run_ms(&now_ms, 2000);
     /* Both devices are members, the spare heard often: no z/extui read. */
     uint8_t ll[16];
     relay_ipv6_from_wire(spare, ll);
-    link_member_add(ll + 8, now_ms);
+    list_add(ll + 8, now_ms);
     relay_ipv6_from_wire(other, ll);
-    link_member_add(ll + 8, now_ms);
+    list_add(ll + 8, now_ms);
     static const uint8_t up[] = {0x40, 0x02, 0x00, 0x01, 0xB1, 'x'};
     uint8_t              dg[LOWPAN_FRAME_MAX];
     size_t dl = lowpan_build_udp_ll(dg, sizeof dg, spare, own, 5683, 5683, up, sizeof up);
