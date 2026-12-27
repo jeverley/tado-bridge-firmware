@@ -266,7 +266,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **Block sizes:** a wireless sensor asks for 128 bytes at a time but is served 64, and counts its blocks in those (`:2640-2662`) **[D]**. All others get 128.
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
 - **A new home** gets a random home number with its first device. If a thermostat or receiver has a server's documents, or a device has not said what it is, the bridge waits, as the home may have a number.
-- **A device leaves the network** only by the button on it; nothing sent by radio can do it (`:1251-1252`) **[D]**. The bridge can forget it without that ("Removing a device").
+- **A device leaves the network** only by the button on it; nothing sent by radio can do it (`:1251-1252`) **[D]**. tanoclo's notes list a debug command that may, which nobody here has tried (`open-questions.md` row 50). The bridge can forget it without that ("Removing a device").
 - **Nothing calls them yet.** The framework's interface offers them as its configure part (`bridge/include/bridge.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
 
 The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
@@ -367,8 +367,8 @@ What a removal does:
 3. The others of the zone get new documents, and so do those of each zone it was the controller of. If those cannot be made yet, the bridge keeps a note of the zone, also over a restart, and tells them once they can be. Until then they keep what they have.
 
 - **Its slot** stays its own. If it pairs again it gets that back, in no zone. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory. The accessory numbers of a slot are two, taken in turn, so a slot's third device has the number of its first.
-- **Reset the device too, with its button.** Until then it holds the network key and goes on with its last settings, and the bridge still answers it but shows nothing of it.
-- **With 64 devices and one of the removed ones not reset,** 65 devices speak and the tables of who was heard have 64 places. The device silent for longest then drops out until it is heard again. A message sent to it meanwhile is refused, the next one needs the long wake-up, and its zone record is read again. In a simulation with a report every 5 to 30 minutes each device was out about 1.5% of the time.
+- **Reset the device too, with its button.** Until then it holds the network key and goes on with its last settings, and the bridge still answers it but shows nothing of it, for as long as its slot is its own.
+- **A removed device whose slot went to another** no longer counts as one of the home's (fork owner, 2026-12-27, `memory-savings.md`). If it was not reset it still speaks, but gets no more settings or answers, and pushes none of the 64 out **[I]**. Only the table that finds repeated messages still counts it, so a repeat may now and then be taken as new.
 - **A power cut** within the moment in which a removed device's slot has already gone to a new one, but the framework has not saved the removal, leaves the others of its zone untold. It takes 64 slots in use and a device that pairs right after the removal.
 - **Beside a server** it answers "not here": the server decides who is in the home, and what the bridge sees of that is not known (`open-questions.md` row 39).
 

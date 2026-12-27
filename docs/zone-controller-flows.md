@@ -167,7 +167,7 @@ flowchart TB
   Q -.-> Q2["Back again, it asks its rooms.<br/>What it missed, it reads within the hour"]
 ```
 
-- **Removed:** its rooms become independent, as in the app **[D]**. It can go on by the documents it has until it is reset or has no power **[I]**. No message can make a valve leave (`:1251-1252`) **[D]**. That this holds for a wall thermostat or a receiver is **[I]**.
+- **Removed:** its rooms become independent, as in the app **[D]**. It can go on by the documents it has until it is reset or has no power **[I]**. No message can make a valve leave (`:1251-1252`) **[D]**. One that may is still to be looked at (`open-questions.md` row 50). That this holds for a wall thermostat or a receiver is **[I]**.
 - **Reset:** a wall thermostat is silent until it gets its document (`:715-720`) **[D]**. The bridge can give it only if it knows all that belongs in it.
 - **No power:** it heats nothing, so nothing is stuck. **Out of reach but powered:** it hears no room, and keeps the last demand (`:123-124`) **[D]**. The bridge cannot help, with a server or without.
 - **The bridge shows** when it last heard the controller, and that it has not read a change.
