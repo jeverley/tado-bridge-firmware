@@ -1,0 +1,550 @@
+/* The listener (boards/esp32s3/listener/core): made-up messages of a made-up home as
+ * frames on the air, and the lines that come out. With -DLIBFUZZER and clang's -fsanitize=fuzzer it is a fuzzer. */
+#include "test.h"
+
+#include "coap.h"
+#include "listen.h"
+#include "log_ring.h"
+#include "lowpan.h"
+#include "mac.h"
+#include "pair.h"
+
+#include <stdint.h>
+#include <stdlib.h>
+
+/* --- A made-up home --------------------------------------------------------- */
+static const uint8_t home_key[16] = "a made-up key 01", other_key[16] = "a made-up key 02";
+static const uint8_t bridge[8] = {0x11, 0x22, 0x01, 0x00, 0x00, 0xC5, 0x1B, 0x00};
+static const uint8_t valve[8]  = {0x21, 0x3F, 0x02, 0x00, 0x00, 0xC5, 0x1B, 0x00};
+static const uint8_t relay_[8] = {0xC4, 0x90, 0x03, 0x00, 0x00, 0xC5, 0x1B, 0x00};
+
+static struct ccm_key net, other, pairing;
+static void          *memory;
+static char           lines[64][6100];
+static unsigned       n_lines;
+static uint32_t       now, counter;
+
+void listen_line(const char *line, size_t len) {
+    CHECK(strlen(line) == len);
+    CHECK(len < 6000u);
+    for (size_t i = 0; i < len; i++) {
+        CHECK(line[i] >= ' ' && line[i] < 0x7F && !strchr("<\"'", line[i]));
+    }
+    if (n_lines < 64u) {
+        memcpy(lines[n_lines], line, len + 1u);
+    }
+    n_lines++;
+}
+
+static void start(bool with_key) {
+    struct listen_secret k = {.has_bridge = true};
+    memcpy(k.key, home_key, 16);
+    memcpy(k.bridge, bridge, 8);
+    ccm_set_key(&net, home_key);
+    ccm_set_key(&other, other_key);
+    ccm_set_key(&pairing, pair_static_key);
+    memory = memory ? memory : malloc(listen_memory_size());
+    listen_init(memory, with_key ? &k : NULL);
+    n_lines = 0;
+    now     = 1000;
+}
+
+static void frame(const uint8_t *f, size_t len, bool crc_ok) {
+    /* A copy of its own size, so that a read past its end is seen. */
+    uint8_t *own = malloc(len ? len : 1u);
+    memcpy(own, f, len);
+    now += 10;
+    listen_frame(own, len, crc_ok, "T", now);
+    free(own);
+}
+
+static size_t data(uint8_t f[127], const struct ccm_key *k, const uint8_t to[8],
+                   const uint8_t from[8], const uint8_t *dg, size_t n) {
+    counter++;
+    const size_t len = mac_build_data(k, f, 127, false, (uint8_t)counter, to, from, counter, dg, n);
+    CHECK(len > 0);
+    return len;
+}
+
+/* One datagram in as many frames as it needs; skip: a frame that is lost. */
+static uint16_t part_tag;
+static void     send_dg(const struct ccm_key *k, const uint8_t to[8], const uint8_t from[8],
+                        const uint8_t *dg, size_t n, int skip) {
+    uint8_t f[127], body[LOWPAN_FRAME_MAX];
+    if (n <= LOWPAN_FRAME_MAX) {
+        frame(f, data(f, k, to, from, dg, n), true);
+        return;
+    }
+    part_tag++;
+    size_t b;
+    for (unsigned i = 0; (b = lowpan_frag_body(dg, n, part_tag, i, body)) != 0; i++) {
+        if ((int)i != skip) {
+            frame(f, data(f, k, to, from, body, b), true);
+        }
+    }
+}
+
+struct msg {
+    uint8_t            coap[1300], dg[1400];
+    struct coap_writer w;
+};
+static struct msg m;
+static void       begin(uint8_t type, uint8_t code, uint16_t mid, const char *path) {
+    coap_begin(&m.w, m.coap, sizeof m.coap, type, code, mid, (const uint8_t *)"\x07", 1);
+    while (path && *path) {
+        const char *e = strchr(path, '/');
+        size_t      n = e ? (size_t)(e - path) : strlen(path);
+        coap_option(&m.w, COAP_OPT_URI_PATH, path, n);
+        path += n + (e != NULL);
+    }
+}
+static size_t dgram(const uint8_t to[8], const uint8_t from[8]) {
+    CHECK(!m.w.overflow);
+    size_t n = lowpan_build_udp_ll(m.dg, sizeof m.dg, from, to, 5683, 5683, m.coap, m.w.len);
+    CHECK(n > 0);
+    return n;
+}
+static void send_msg(const struct ccm_key *k, const uint8_t to[8], const uint8_t from[8]) {
+    send_dg(k, to, from, m.dg, dgram(to, from), -1);
+}
+
+static bool has(const char *text) { /* in any line */
+    for (unsigned i = 0; i < n_lines && i < 64u; i++) {
+        if (strstr(lines[i], text)) {
+            return true;
+        }
+    }
+    return false;
+}
+static void only_line(const char *want) {
+    CHECK_EQ(n_lines, 1);
+    if (strcmp(lines[0], want) != 0) {
+        t_failed++;
+        printf("FAIL line: %s\n     want: %s\n", lines[0], want);
+    }
+    t_checks++;
+    n_lines = 0;
+}
+/* A secret, or any 4 bytes of it, in no line. */
+static void hidden(const uint8_t *secret, size_t n) {
+    for (size_t i = 0; i + 4u <= n; i++) {
+        char hex[9];
+        snprintf(hex, sizeof hex, "%02x%02x%02x%02x", secret[i], secret[i + 1], secret[i + 2],
+                 secret[i + 3]);
+        CHECK(!has(hex));
+        char text[5] = {0};
+        memcpy(text, secret + i, 4);
+        CHECK(!has(text));
+    }
+}
+
+/* --- Lines ------------------------------------------------------------------ */
+static void test_lines(void) {
+    start(true);
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_FOUND);
+    begin(COAP_CON, COAP_PUT, 0x1A2B, "d/VA0123456789/sen");
+    coap_option(&m.w, COAP_OPT_SESSION, "ABCDEFGH", 8);
+    coap_payload(&m.w, "\x01\x62\x02\x0B\x3A\x01\x35\x02\x02\x00", 10);
+    send_msg(&net, bridge, valve);
+    only_line("T  valve-3f21 > bridge  CON PUT d/*/sen  mid=1a2b tok=07 o2048[8]  0162=0b3a 0135=0200");
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_IN_USE);
+
+    begin(COAP_ACK, COAP_CHANGED, 0x1A2B, NULL);
+    send_msg(&net, valve, bridge);
+    only_line("T  bridge > valve-3f21  ACK 2.04  mid=1a2b tok=07");
+
+    /* The home's number, a serial of another kind, a question, another option. */
+    begin(COAP_CON, COAP_GET, 1, "h/424242/z/1/act");
+    coap_option(&m.w, 15, "id=1", 4);
+    coap_option(&m.w, 15, "RU9876543210", 12);
+    send_msg(&net, bridge, valve);
+    only_line("T  thermostat-3f21 > bridge  CON GET h/*/z/1/act?id=1&*  mid=0001 tok=07");
+    begin(COAP_CON, COAP_GET, 2, NULL);
+    coap_option(&m.w, 6, "\x00", 1);
+    coap_option(&m.w, 11, "z", 1);
+    send_msg(&net, bridge, relay_);
+    only_line("T  device-90c4 > bridge  CON GET z  mid=0002 tok=07 o6=00");
+    /* A kind that is not known, and text that would harm a page. */
+    begin(COAP_NON, COAP_POST, 3, "d/XY0123456789/<b>\"&'\n");
+    coap_payload(&m.w, "\x99\x99", 2);
+    send_msg(&net, bridge, relay_);
+    only_line("T  XY-90c4 > bridge  NON POST d/*/%3cb%3e%22%26%27%0a  mid=0003 tok=07  raw=9999");
+    /* Not CoAP. */
+    size_t n = lowpan_build_udp_ll(m.dg, sizeof m.dg, valve, bridge, 7, 9, (const uint8_t *)"\x01\x02\x03", 3);
+    send_dg(&net, bridge, valve, m.dg, n, -1);
+    only_line("T  thermostat-3f21 > bridge  port 7 > 9  raw=010203");
+}
+
+static void test_passed_on(void) {
+    start(true);
+    begin(COAP_NON, COAP_CONTENT, 0x0C11, NULL);
+    coap_payload(&m.w, "\x40\x60\x01\x23", 4);
+    /* From the valve for the receiver, straight. */
+    size_t n = lowpan_build_udp_ctx0(m.dg, sizeof m.dg, valve, relay_, 5683, 5683, m.coap, m.w.len);
+    CHECK(n > 0);
+    send_dg(&net, relay_, valve, m.dg, n, -1);
+    only_line("T  device-3f21 > device-90c4  NON 2.05  mid=0c11 tok=07  4060=23");
+    /* To the bridge, the receiver's address inline, and on from there. */
+    uint8_t dg[127] = {0x7E, 0xF5, 0x00};
+    lowpan_iid_from_wire(relay_, dg + 3);
+    memcpy(dg + 11, m.dg + 3, n - 3u);
+    send_dg(&net, bridge, valve, dg, n + 8u, -1);
+    only_line("T  device-3f21 > device-90c4 (to the bridge)  NON 2.05  mid=0c11 tok=07  4060=23");
+    uint8_t iid[8];
+    lowpan_iid_from_wire(valve, iid);
+    n = lowpan_build_udp_ctx0_relay(m.dg, sizeof m.dg, iid, relay_, 63, 5683, 5683, m.coap,
+                                    m.w.len);
+    CHECK(n > 0);
+    send_dg(&net, relay_, bridge, m.dg, n, -1);
+    only_line("T  device-3f21 > device-90c4 (by the bridge)  NON 2.05  mid=0c11 tok=07  4060=23");
+}
+
+static void test_parts(void) {
+    static uint8_t body[1000];
+    start(true);
+    for (unsigned i = 0; i < sizeof body; i += 100u) {
+        body[i] = 0x50, body[i + 1] = (uint8_t)i, body[i + 2] = 97;
+        memset(body + i + 3, 0x42, 97);
+    }
+    begin(COAP_ACK, COAP_CONTENT, 5, NULL);
+    coap_payload(&m.w, body, sizeof body);
+    size_t n = dgram(valve, bridge);
+    send_dg(&net, valve, bridge, m.dg, n, -1);
+    CHECK_EQ(n_lines, 1);
+    CHECK(has(" 5000=4242") && has(" 5084=4242"));
+    CHECK_EQ(strlen(lines[0]) > 2000u, 1);
+    /* Again as a whole, with a new tag: a repeat. */
+    send_dg(&net, valve, bridge, m.dg, n, -1);
+    CHECK_EQ(n_lines, 1);
+    CHECK_EQ(listen_counts()->repeats, 1);
+    CHECK_EQ(listen_counts()->incomplete, 0);
+
+    /* Two at once from one sender, their frames in turn and backwards, to more devices
+     * than the joining code has room for. */
+    n_lines = 0;
+    static uint8_t f[6][20][127];
+    size_t         fl[6][20], k = 0;
+    for (unsigned d = 0; d < 6u; d++) {
+        uint8_t to[8];
+        memcpy(to, valve, 8);
+        to[2] = (uint8_t)(0x40u + d);
+        begin(COAP_ACK, COAP_CONTENT, (uint16_t)(0x100u + d), NULL);
+        coap_payload(&m.w, body, sizeof body);
+        n = dgram(to, bridge);
+        part_tag++;
+        uint8_t b[LOWPAN_FRAME_MAX];
+        size_t  bl;
+        for (k = 0; (bl = lowpan_frag_body(m.dg, n, part_tag, (unsigned)k, b)) != 0; k++) {
+            fl[d][k] = data(f[d][k], &net, to, bridge, b, bl);
+        }
+    }
+    for (size_t i = k; i-- > 0;) {
+        for (unsigned d = 0; d < 6u; d++) {
+            frame(f[d][i], fl[d][i], true);
+            frame(f[d][i], fl[d][i], true); /* and each twice */
+        }
+    }
+    CHECK_EQ(n_lines, 6);
+    CHECK_EQ(listen_counts()->incomplete, 0);
+
+    /* One part lost: counted once its time is over, and none is written. */
+    n_lines = 0;
+    begin(COAP_ACK, COAP_CONTENT, 7, NULL);
+    coap_payload(&m.w, body, sizeof body);
+    n = dgram(valve, bridge);
+    send_dg(&net, valve, bridge, m.dg, n, 2);
+    CHECK_EQ(n_lines, 0);
+    now += 61000;
+    begin(COAP_ACK, COAP_CONTENT, 8, NULL);
+    coap_payload(&m.w, body, sizeof body);
+    n = dgram(valve, bridge);
+    send_dg(&net, valve, bridge, m.dg, n, -1);
+    CHECK_EQ(n_lines, 1);
+    CHECK_EQ(listen_counts()->incomplete, 1);
+    /* Four more with a part lost, where three have room. */
+    for (unsigned i = 0; i < 4u; i++) {
+        begin(COAP_ACK, COAP_CONTENT, (uint16_t)(20u + i), NULL);
+        coap_payload(&m.w, body, sizeof body);
+        n = dgram(valve, bridge);
+        send_dg(&net, valve, bridge, m.dg, n, 3);
+    }
+    CHECK_EQ(listen_counts()->incomplete, 2);
+}
+
+static void test_counts(void) {
+    uint8_t f[127];
+    start(true);
+    begin(COAP_CON, COAP_GET, 1, "time");
+    size_t n = dgram(bridge, valve), len = data(f, &net, bridge, valve, m.dg, n);
+    frame(f, len, false);
+    CHECK_EQ(listen_counts()->damaged, 1);
+    frame(f, len, true);
+    frame(f, len, true);
+    CHECK_EQ(n_lines, 1);
+    CHECK_EQ(listen_counts()->repeats, 1);
+    now += 61000; /* the same after a minute is news */
+    frame(f, len, true);
+    CHECK_EQ(n_lines, 2);
+    len = data(f, &other, bridge, valve, m.dg, n);
+    frame(f, len, true);
+    CHECK_EQ(listen_counts()->wrong_key, 1);
+    CHECK_EQ(n_lines, 2);
+    frame(f, data(f, &net, bridge, relay_, m.dg, n), true); /* another sender: news */
+    CHECK_EQ(n_lines, 3);
+    mac_build_wakeup(f, MAC_PAN_TADO, 1, valve, 9);
+    frame(f, MAC_WAKE_LEN, true);
+    CHECK_EQ(listen_counts()->wake, 1);
+    frame(f, 0, true);
+    CHECK_EQ(listen_counts()->frames, 8);
+    start(false);
+    frame(f, data(f, &net, bridge, valve, m.dg, n), true);
+    CHECK_EQ(listen_counts()->no_key, 1);
+    CHECK_EQ(n_lines, 0);
+
+    /* A line that is too long is cut, not overrun. */
+    start(true);
+    coap_begin(&m.w, m.coap, sizeof m.coap, COAP_NON, COAP_GET, 1, (const uint8_t *)"", 0);
+    for (unsigned i = 0; i < 1100u; i++) {
+        coap_option(&m.w, 100, "", 0);
+    }
+    send_msg(&net, bridge, valve);
+    CHECK_EQ(listen_counts()->cut, 1);
+    CHECK_EQ(n_lines, 1);
+    CHECK(strcmp(lines[0] + strlen(lines[0]) - 4u, " cut") == 0);
+}
+
+/* --- Secrets ---------------------------------------------------------------- */
+static void test_hidden(void) {
+    static const uint8_t  secret[16] = {0xD1, 0xE2, 0xF3, 0xA4, 0xB5, 0xC6, 0xD7, 0xE8,
+                                        0xD9, 0xEA, 0xFB, 0xAC, 0xBD, 0xCE, 0xDF, 0xE0};
+    static const uint16_t tags[]     = {0x0003, 0x0007, 0x0012, 0x025E, 0x0261, 0x0262};
+    uint8_t               b[64];
+    start(true);
+    for (unsigned i = 0; i < 6u; i++) {
+        size_t n = 0;
+        n_lines  = 0;
+        CHECK(tlv_put(b, sizeof b, &n, 0x025F, "\x05\xA0", 2));
+        CHECK(tlv_put(b, sizeof b, &n, tags[i], secret, 16));
+        begin(COAP_ACK, COAP_CONTENT, (uint16_t)i, NULL); /* an answer has no path */
+        coap_payload(&m.w, b, n);
+        send_msg(&net, valve, bridge);
+        CHECK_EQ(n_lines, 1);
+        CHECK(has(" 025f=05a0 ") && has("[16]"));
+        /* The same cut off in the middle of the secret, or with something before it. */
+        begin(COAP_ACK, COAP_CONTENT, (uint16_t)(0x100u + i), NULL);
+        coap_payload(&m.w, b, n - 3u);
+        send_msg(&net, bridge, valve);
+        begin(COAP_ACK, COAP_CONTENT, (uint16_t)(0x200u + i), NULL);
+        coap_payload(&m.w, b + 2, n - 2u);
+        send_msg(&net, relay_, bridge);
+        CHECK_EQ(n_lines, 3);
+        hidden(secret, 16);
+    }
+    /* Sign-ins and pairings by their path, whatever is in them. */
+    static const char *const paths[] = {"auth/token", "auth/key", "d/pair", "d/I/x/pair/found"};
+    for (unsigned i = 0; i < 4u; i++) {
+        n_lines = 0;
+        begin(COAP_CON, COAP_POST, (uint16_t)(0x300u + i), paths[i]);
+        coap_option(&m.w, 100, secret, 8);
+        coap_payload(&m.w, secret, 16);
+        send_msg(&net, bridge, valve);
+        CHECK_EQ(n_lines, 1);
+        CHECK(has(paths[i]) && has("hidden[16]") && has("o100[8]"));
+        hidden(secret, 16);
+    }
+    /* Everything under the pairing key, also an answer, which has no path. */
+    n_lines = 0;
+    begin(COAP_ACK, COAP_CONTENT, 0x380, NULL);
+    coap_payload(&m.w, secret, 16);
+    send_msg(&pairing, bridge, valve);
+    CHECK_EQ(n_lines, 1);
+    CHECK(has("hidden[16]"));
+    hidden(secret, 16);
+    /* The network's key anywhere: in a value, in an option, in something unknown. */
+    n_lines  = 0;
+    size_t n = 0;
+    CHECK(tlv_put(b, sizeof b, &n, 0x7777, home_key, 16));
+    begin(COAP_CON, COAP_PUT, 0x400, "x");
+    coap_option(&m.w, 100, home_key, 16);
+    coap_payload(&m.w, b, n);
+    send_msg(&net, bridge, valve);
+    n = lowpan_build_udp_ll(m.dg, sizeof m.dg, valve, bridge, 7, 9, home_key, 16);
+    send_dg(&net, bridge, valve, m.dg, n, -1);
+    CHECK_EQ(n_lines, 2);
+    hidden(home_key, 16);
+}
+
+/* --- The key ---------------------------------------------------------------- */
+static void test_key(void) {
+    uint8_t              coap[PAIR_COAP_LEN], f[127];
+    struct listen_secret k;
+    start(false);
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_NONE);
+    /* One that only the device can read. */
+    begin(COAP_CON, COAP_POST, 9, "d/pair");
+    coap_payload(&m.w, "\x07\x10qqqqqqqqqqqqqqqq", 18);
+    send_msg(&pairing, valve, bridge);
+    CHECK_EQ(listen_counts()->wrapped, 1);
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_NONE);
+    /* The same path under no pairing key, a cut off one, one of another length. */
+    begin(COAP_CON, COAP_POST, 10, "d/pair");
+    coap_payload(&m.w, "\x12\x10short", 7);
+    send_msg(&pairing, valve, bridge);
+    begin(COAP_CON, COAP_POST, 11, "d/pair");
+    coap_payload(&m.w, "\x12\x04" "abcd", 6);
+    send_msg(&pairing, valve, bridge);
+    begin(COAP_CON, COAP_POST, 12, "x/pair");
+    coap_payload(&m.w, "\x12\x10qqqqqqqqqqqqqqqq", 18);
+    send_msg(&pairing, valve, bridge);
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_NONE);
+    CHECK(!listen_secret_take(&k));
+    /* As this firmware sends it (src/pair.c). */
+    size_t n = pair_build_coap(coap, sizeof coap, 13, (const uint8_t *)"sessions", home_key);
+    CHECK_EQ(n, PAIR_COAP_LEN);
+    n = lowpan_build_udp_ll(m.dg, sizeof m.dg, bridge, valve, 5683, 5683, coap, n);
+    send_dg(&pairing, valve, bridge, m.dg, n, -1);
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_FOUND);
+    CHECK(listen_secret_take(&k));
+    CHECK(!listen_secret_take(&k));
+    CHECK_MEM(k.key, home_key, 16);
+    CHECK(k.has_bridge);
+    CHECK_MEM(k.bridge, bridge, 8);
+    CHECK(has("bridge > device-3f21  CON POST d/pair") && has("hidden[18]"));
+    hidden(home_key, 16);
+    hidden((const uint8_t *)"sessions", 8);
+    /* A second one, such as a neighbour's, changes nothing. */
+    n = pair_build_coap(coap, sizeof coap, 14, (const uint8_t *)"sessions", other_key);
+    n = lowpan_build_udp_ll(m.dg, sizeof m.dg, relay_, valve, 5683, 5683, coap, n);
+    send_dg(&pairing, valve, relay_, m.dg, n, -1);
+    CHECK(!listen_secret_take(&k));
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_FOUND);
+    begin(COAP_CON, COAP_GET, 15, "time");
+    n = dgram(bridge, valve);
+    frame(f, data(f, &net, bridge, valve, m.dg, n), true);
+    CHECK_EQ(listen_key_state(), LISTEN_KEY_IN_USE);
+    /* Saved without the bridge's address: its advertisements tell it. */
+    memset(&k, 0, sizeof k);
+    memcpy(k.key, home_key, 16);
+    listen_init(memory, &k);
+    static const uint8_t ip[4];
+    n   = lowpan_build_ra(m.dg, sizeof m.dg, bridge, ip, ip);
+    n   = mac_build_broadcast(&other, f, sizeof f, false, 1, relay_, 1, m.dg, n);
+    CHECK(n > 0);
+    frame(f, n, true);
+    CHECK(!listen_secret_take(&k));
+    n = lowpan_build_ra(m.dg, sizeof m.dg, bridge, ip, ip);
+    n = mac_build_broadcast(&net, f, sizeof f, false, 1, bridge, 1, m.dg, n);
+    frame(f, n, true);
+    CHECK(listen_secret_take(&k));
+    CHECK_MEM(k.bridge, bridge, 8);
+}
+
+/* --- The log ---------------------------------------------------------------- */
+static void test_ring(void) {
+    char            memory_[32], out[64];
+    struct log_ring r;
+    uint64_t        at = 0;
+    log_ring_init(&r, memory_, sizeof memory_);
+    CHECK_EQ(log_ring_read(&r, &at, out, sizeof out), 0);
+    CHECK_EQ(log_ring_last(&r, 5), 0);
+    log_ring_add(&r, "one", 3);
+    log_ring_add(&r, "t\no", 3);
+    CHECK_EQ(log_ring_read(&r, &at, out, sizeof out), 8);
+    CHECK_MEM(out, "one\nt o\n", 8);
+    at = log_ring_last(&r, 1);
+    CHECK_EQ(log_ring_read(&r, &at, out, sizeof out), 4);
+    at = 2; /* in the middle of a line that then goes */
+    log_ring_add(&r, "0123456789012345678901234", 25);
+    CHECK_EQ(log_ring_read(&r, &at, out, sizeof out), 30);
+    CHECK_MEM(out, "t o\n0123", 8);
+    log_ring_add(&r, "0123456789012345678901234567890123", 34); /* never fits */
+    log_ring_add(&r, "abcdefghijabcdefghijabcdefghija", 31);    /* just fits */
+    at = 0;
+    CHECK_EQ(log_ring_read(&r, &at, out, 10), 10);
+    CHECK_EQ(log_ring_read(&r, &at, out + 10, 54), 22);
+    CHECK_MEM(out, "abcdefghijabcdefghijabcdefghija\n", 32);
+    /* Many of any length: always whole lines. */
+    for (unsigned i = 0; i < 5000u; i++) {
+        memset(out, 'a' + (int)(i % 26u), sizeof out);
+        log_ring_add(&r, out, (i * 7u) % 32u);
+        CHECK(r.end - r.begin <= sizeof memory_);
+        at       = 0;
+        size_t n = log_ring_read(&r, &at, out, sizeof out), run = 0;
+        CHECK(n > 0 && out[n - 1u] == '\n');
+        for (size_t j = 0; j < n; j++) {
+            CHECK(out[j] == '\n' || run == 0 || out[j] == out[j - 1u]);
+            run = out[j] == '\n' ? 0 : run + 1u;
+        }
+    }
+}
+
+/* --- Random bytes ------------------------------------------------------------ */
+/* The first byte chooses: a frame as it is, or one that the key opens, with the rest as
+ * its datagram, as the message in it, or as parts. */
+static void any(const uint8_t *p, size_t n) {
+    uint8_t f[127];
+    if (n < 2u) {
+        return;
+    }
+    const uint8_t        how = *p++;
+    const struct ccm_key *k  = how & 0x80u ? &pairing : &net;
+    const uint8_t *to = how & 0x40u ? valve : bridge, *from = how & 0x40u ? bridge : valve;
+    n--;
+    if ((how & 3u) == 0) {
+        frame(p, n < 200u ? n : 200u, true);
+    } else if ((how & 3u) == 1u || n > 1200u) {
+        n = n < MAC_DATA_MAX_DGRAM ? n : MAC_DATA_MAX_DGRAM;
+        frame(f, data(f, k, to, from, p, n), true);
+    } else if ((how & 3u) == 2u) {
+        size_t dl = lowpan_build_udp_ll(m.dg, sizeof m.dg, from, to, 5683, 5683, p, n);
+        send_dg(k, to, from, m.dg, dl, -1);
+    } else { /* a well-formed head, so that its options and payload are reached */
+        m.coap[0] = 0x40, m.coap[1] = p[0], m.coap[2] = 0, m.coap[3] = p[0];
+        memcpy(m.coap + 4, p, n);
+        size_t dl = lowpan_build_udp_ll(m.dg, sizeof m.dg, from, to, 5683, 5683, m.coap, n + 4u);
+        send_dg(k, to, from, m.dg, dl, how & 4u ? 1 : -1);
+    }
+    now += (uint32_t)(how & 0x38u) * 200u;
+    n_lines = 0;
+}
+
+#ifdef LIBFUZZER
+int LLVMFuzzerTestOneInput(const uint8_t *p, size_t n);
+int LLVMFuzzerTestOneInput(const uint8_t *p, size_t n) {
+    static unsigned runs;
+    if (runs++ % 1000u == 0) {
+        start(runs % 2000u < 1000u);
+    }
+    any(p, n);
+    if (t_failed) {
+        abort();
+    }
+    return 0;
+}
+#else
+static void test_random(void) {
+    static uint8_t b[1300];
+    srand(1);
+    start(true);
+    for (unsigned i = 0; i < 40000u; i++) {
+        size_t n = (size_t)rand() % (i % 8u == 0 ? sizeof b : 120u);
+        for (size_t j = 0; j < n; j++) {
+            b[j] = (uint8_t)(rand() % (i % 3u == 0 ? 18 : 256));
+        }
+        any(b, n);
+    }
+}
+
+int main(void) {
+    test_lines();
+    test_passed_on();
+    test_parts();
+    test_counts();
+    test_hidden();
+    test_key();
+    test_ring();
+    test_random();
+    free(memory);
+    return TEST_REPORT("test_listen");
+}
+#endif

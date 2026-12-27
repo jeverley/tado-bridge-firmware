@@ -135,8 +135,8 @@ The board learns it by listening, and nobody sees it:
 
 | Step | Content | Done when |
 | :--- | :--- | :--- |
-| L1 | Decrypt, join, drop repeats, hide, write the line | The tests on a computer pass |
-| L2 | Learn the key | The same |
+| L1 | Decrypt, join, drop repeats, hide, write the line: `boards/esp32s3/listener/core/` | The tests on a computer pass (`tests/host/test_listen.c`). Built, and not yet part of any image |
+| L2 | Learn the key | The same. Built, but keeping it over a restart is part of L3 |
 | L3 | The program for the ESP32-S3, with Wi-Fi, the clock and the page | The emulator test passes |
 | L4 | Review, then a real board | The page fills beside a tado bridge. First the counts of `esp32-radio.md`, step 2, that show how well it receives |
 
