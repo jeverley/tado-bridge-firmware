@@ -268,11 +268,11 @@ void flash_minute_log(const struct counters *snap, unsigned step);
 
 /* --- Device list record (#61, src/devlist.h): src/radio_devlist.c ----------------
  * devlist_boot() with its log line, before network_boot(); after it, the
- * list's devices given to both tasks' members (devlist_publish()); one
+ * list goes to the net task (devlist_publish()); one
  * devlist_run() at flash_quiet() while devlist_due(); and a line a minute
  * when the list is full. */
 void devlist_flash_boot(bool flash_ok, uint32_t now_ms);
-void devlist_flash_publish(uint32_t now_ms);
+void devlist_flash_publish(void);
 void devlist_flash_run(uint32_t now_ms, bool pairing);
 void devlist_flash_minute(void);
 

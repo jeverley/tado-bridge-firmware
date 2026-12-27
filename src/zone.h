@@ -28,8 +28,8 @@
  *     sender with both IIDs elided;
  *   - a CoAP CON request, PUT or POST, to Uri-Path z/s, z/p or z/cpe (any
  *     Uri-Query: "lid=N");
- *   - the sender is a member of our network (bridge/include/members.h; the caller
- *     says so).
+ *   - the sender is a member of our network (src/devlist.h devlist_has(); the
+ *     caller says so).
  * Everything else, NON requests included, gets no answer and is only
  * logged. Nothing of the zone plane goes to the server.
  *

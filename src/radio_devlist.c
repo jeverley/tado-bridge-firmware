@@ -3,7 +3,6 @@
 #include "radio_internal.h"
 
 #include "devlist.h"
-#include "link.h"
 #include "log.h"
 
 #include <stdbool.h>
@@ -30,16 +29,8 @@ void devlist_flash_boot(bool flash_ok, uint32_t now_ms) {
     }
 }
 
-void devlist_flash_publish(uint32_t now_ms) {
+void devlist_flash_publish(void) {
     devlist_publish();
-    /* This task is the list's only writer: every read succeeds here. */
-    unsigned n = devlist_count();
-    for (unsigned k = 0; k < n; k++) {
-        uint8_t iid[8];
-        if (devlist_entry(k, iid)) {
-            link_member_add(iid, now_ms);
-        }
-    }
     struct devlist_state s;
     devlist_state(&s);
     LOG("devlist: %u devices of our network at boot (max %u)%s",

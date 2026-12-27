@@ -59,9 +59,8 @@ static void dl_add(const uint8_t ipv6[16]) {
         memcpy(dl_list[dl_n++], ipv6, 16);
     }
 }
-static void list_add(const uint8_t iid[8], uint32_t now_ms) {
+static void list_add(const uint8_t iid[8]) {
     uint8_t ll[16] = {0xFE, 0x80};
-    link_member_add(iid, now_ms);
     memcpy(ll + 8, iid, 8);
     dl_add(ll);
 }
@@ -195,9 +194,9 @@ int main(void) {
     /* Both devices are members, the spare heard often: no z/extui read. */
     uint8_t ll[16];
     relay_ipv6_from_wire(spare, ll);
-    list_add(ll + 8, now_ms);
+    list_add(ll + 8);
     relay_ipv6_from_wire(other, ll);
-    list_add(ll + 8, now_ms);
+    list_add(ll + 8);
     static const uint8_t up[] = {0x40, 0x02, 0x00, 0x01, 0xB1, 'x'};
     uint8_t              dg[LOWPAN_FRAME_MAX];
     size_t dl = lowpan_build_udp_ll(dg, sizeof dg, spare, own, 5683, 5683, up, sizeof up);

@@ -7,7 +7,6 @@
 #include "extui.h"
 #include "icmp6.h"
 #include "lowpan.h"
-#include "members.h"
 #include "msgq.h"
 #include "pair.h"
 #include "pair_found.h"
@@ -225,15 +224,6 @@ static uint32_t link_ms;
 /* A pairing window was open since pairing jobs were last found gone. */
 static bool pair_jobs_left;
 
-/* The devices of our network, as the radio task knows them (#65): the same
- * evidence as the net task's set (bridge/include/members.h), fed here at the same
- * events: an uplink queued for the server, a joiner paired; and, since
- * #61, the device list loaded at boot (link_member_add()). A zone push is
- * answered only for a member. Each event also goes to the device list
- * (devlist_heard(), src/devlist.h), which keeps the devices over reboots.
- * Radio task only. */
-static struct members members;
-
 /* The last frame's datagram that was not relayed, for its log line
  * (link_zone_note()), and the next zone answer's datagram id. */
 static struct zone_note zone_last;
@@ -336,7 +326,6 @@ void link_init(const uint8_t own_wire[MAC_EUI_LEN]) {
         memcpy(own, own_wire, MAC_EUI_LEN);
     }
     relay_init(&relay, own);
-    members_init(&members);
     extui_init(own);
     zone_hops_init(&hops);
     zone_last_valid = false;
@@ -369,17 +358,6 @@ void extui_port_wire(unsigned slot, uint8_t wire[8]) {
 
 bool extui_port_gen(unsigned slot) {
     return devlist_gen(slot);
-}
-
-/* ipv6 is a member from now on. */
-static void member_heard(const uint8_t ipv6[16], uint32_t now_ms) {
-    (void)members_heard(&members, ipv6, now_ms);
-}
-
-void link_member_add(const uint8_t iid[8], uint32_t now_ms) {
-    uint8_t ll[16] = {0xFE, 0x80};
-    memcpy(ll + 8, iid, 8);
-    member_heard(ll, now_ms);
 }
 
 static void csl_restart(uint32_t counter, uint32_t limit) {
@@ -730,7 +708,7 @@ static void member_solicits(const uint8_t  src[MAC_EUI_LEN],
     }
     uint8_t ll[16];
     relay_ipv6_from_wire(src, ll);
-    bool member = members_has(&members, ll), anchor = csl_anchor_known(src);
+    bool member = devlist_has(ll), anchor = csl_anchor_known(src);
 #if TXGATE_NET_ON_PROTECTED
     member = member && txgate_unicast_allowed(src);
 #endif
@@ -859,7 +837,7 @@ static void zone_forward(const struct mac_data *d, const struct relay_uplink *up
     if (zone_relay_target(&zone_last, target)) {
         uint8_t tll[16];
         relay_ipv6_from_wire(target, tll);
-        target_member = members_has(&members, tll);
+        target_member = devlist_has(tll);
     }
     static uint8_t hop[LOWPAN_FRAME_MAX]; /* radio task only; off its stack */
     size_t         n = zone_relay_build(&zone_last,
@@ -925,7 +903,7 @@ static void zone_forward(const struct mac_data *d, const struct relay_uplink *up
 static void zone_datagram(const struct mac_data *d, const struct relay_uplink *up) {
     uint8_t ll[16];
     relay_ipv6_from_wire(d->src, ll);
-    bool member = members_has(&members, ll);
+    bool member = devlist_has(ll);
     zone_inspect(up->dgram, up->dgram_len, d->src, own, member, &zone_last);
     zone_last_valid = true;
     if (zone_last.verdict == ZONE_NOT_OWN) {
@@ -1019,7 +997,6 @@ static enum link_rx on_data(const uint8_t *frame, size_t len, uint32_t now_ms) {
                     bool    hk = pair_net_key(k);
                     (void)pair_found_post(up.ipv6, hk ? k : NULL);
                     mbedtls_platform_zeroize(k, sizeof k);
-                    member_heard(up.ipv6, now_ms);
                     devlist_heard(up.ipv6, true); /* written at once (#61) */
                     extui_heard(d.src, true, now_ms);
                     return LINK_RX_PAIRED;
@@ -1035,7 +1012,6 @@ static enum link_rx on_data(const uint8_t *frame, size_t len, uint32_t now_ms) {
              * A CON answer gets our empty ACK (#65 review L2). */
             struct extui_ack xack;
             if (extui_answer(d.src, up.coap, up.coap_len, now_ms, &xack)) {
-                member_heard(up.ipv6, now_ms);
                 devlist_heard(up.ipv6, false);
                 if (xack.due) {
                     extui_ack_send(d.src, &up, xack.mid);
@@ -1050,7 +1026,6 @@ static enum link_rx on_data(const uint8_t *frame, size_t len, uint32_t now_ms) {
             /* Its ports, for the server's answer (#65 review L3: only a
              * datagram the server got). */
             relay_uplink_relayed(&up);
-            member_heard(up.ipv6, now_ms);
             devlist_heard(up.ipv6, false); /* written within DEVLIST_GAP_MS (#61) */
             if (devlist_has(up.ipv6)) {    /* not one that a full list has no place for */
                 extui_heard(d.src, false, now_ms);
@@ -1388,7 +1363,7 @@ static void extui_poll(uint32_t now_ms, uint32_t rnd) {
     }
     uint8_t ll[16];
     relay_ipv6_from_wire(req.dst, ll);
-    if (!members_has(&members, ll)) {
+    if (!devlist_has(ll)) {
         extui_queued(&req, EXTUI_Q_NOT_MEMBER, now_ms);
         return;
     }

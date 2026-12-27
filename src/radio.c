@@ -645,8 +645,8 @@ void radio_task_run(void) {
         LOG("network: flash not ready: network record not read: no key, nothing sent");
     }
     /* Before the first frame and before the session's first downlink: the
-     * members of both tasks start from the device list (#61). */
-    devlist_flash_publish((uint32_t)xTaskGetTickCount());
+     * device list says which devices are ours (#61). */
+    devlist_flash_publish();
     gdo_irq_setup();
 
     while (!radio_configure()) {

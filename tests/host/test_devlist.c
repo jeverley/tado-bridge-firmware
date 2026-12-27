@@ -1326,6 +1326,20 @@ static void slot_of(unsigned i, struct devlist_slot *s) {
     CHECK(devlist_slot(i, s));
 }
 
+/* The radio task's view of the device at a: in slot want, or -1 for none. */
+static void radio_sees(const uint8_t a[16], int want) {
+    CHECK_EQ(devlist_has(a), want >= 0);
+    CHECK_EQ(devlist_slot_of(a), want);
+    if (want >= 0) {
+        struct devlist_slot s;
+        uint8_t             iid[8];
+        slot_of((unsigned)want, &s);
+        devlist_iid((unsigned)want, iid);
+        CHECK_MEM(iid, a + 8, 8);
+        CHECK_EQ(devlist_gen((unsigned)want), s.gen);
+    }
+}
+
 /* Removal (the owner, or the tado app, fork owner 2026-12-21): a removed device keeps
  * its slot and gets it back by pairing again; its slot goes to another
  * device only when the list is full, the one removed longest ago first,
@@ -1417,6 +1431,9 @@ static void test_module_remove(void) {
     devlist_heard(b, false);
     slot_of(2, &sl);
     CHECK(sl.removed && !sl.gen);
+    radio_sees(b, -1);
+    ip(a, 8, 2);
+    radio_sees(a, 2); /* removed, and in the list all the same */
     devlist_state(&st);
     CHECK_EQ(st.refused, 1);
     CHECK(devlist_take(b));
@@ -1424,6 +1441,12 @@ static void test_module_remove(void) {
     slot_of(2, &sl);
     CHECK(!sl.removed && sl.gen);
     CHECK_MEM(sl.iid, b + 8, 8);
+    radio_sees(b, 2);
+    radio_sees(a, -1);
+    /* Only its link-local address is the device's. */
+    memcpy(a, b, 16);
+    a[1] = 0x81;
+    radio_sees(a, -1);
     slot_of(0, &sl);
     CHECK(sl.removed && !sl.gen);
     /* Not paired yet: no write at once; its pairing makes it due. */

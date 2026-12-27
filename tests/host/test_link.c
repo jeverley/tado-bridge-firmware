@@ -70,9 +70,8 @@ static void dl_add(const uint8_t ipv6[16]) {
         memcpy(dl_list[dl_n++], ipv6, 16);
     }
 }
-static void list_add(const uint8_t iid[8], uint32_t now_ms) {
+static void list_add(const uint8_t iid[8]) {
     uint8_t ll[16] = {0xFE, 0x80};
-    link_member_add(iid, now_ms);
     memcpy(ll + 8, iid, 8);
     dl_add(ll);
 }
@@ -104,9 +103,8 @@ bool devlist_take(const uint8_t ipv6[16]) {
 }
 
 #else
-static void list_add(const uint8_t iid[8], uint32_t now_ms) {
+static void list_add(const uint8_t iid[8]) {
     uint8_t ll[16] = {0xFE, 0x80};
-    link_member_add(iid, now_ms);
     memcpy(ll + 8, iid, 8);
     devlist_heard(ll, false);
 }
@@ -1251,7 +1249,7 @@ static void test_member_add(uint32_t *now_ms) {
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_NOT_MEMBER);
     uint8_t ll[16];
     relay_ipv6_from_wire(mdev, ll);
-    list_add(ll + 8, *now_ms);
+    list_add(ll + 8);
     unsigned calls = dl_calls;
     n              = zone_push(f, mdev, 0x51, COAP_CON, 0x2002, NULL);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
@@ -1518,9 +1516,9 @@ static void test_zone_relay_link(uint32_t *now_ms) {
      * would go: the airtime gate holds them back in this test). */
     uint8_t ll[16];
     relay_ipv6_from_wire(ma, ll);
-    list_add(ll + 8, *now_ms);
+    list_add(ll + 8);
     relay_ipv6_from_wire(mb, ll);
-    list_add(ll + 8, *now_ms);
+    list_add(ll + 8);
     sim_airtime_us    = AIRTIME_BUDGET_US;
     sim_airtime_rx_us = 0; /* the hops' own gate (#65 review L4): open */
     struct link_stats s0 = *link_stats();
@@ -1763,7 +1761,7 @@ static void test_review65_link(uint32_t *now_ms) {
     for (unsigned i = 0; i < EXTUI_DEVICES; i++) { /* MEMBERS_MAX, src/link.c */
         w64[0] = (uint8_t)i;
         relay_ipv6_from_wire(w64, ip);
-        list_add(ip + 8, *now_ms + i);
+        list_add(ip + 8);
         /* Each one heard (any frame of a member): its read becomes due. */
         n = zone_push(f, w64, (uint8_t)i, COAP_NON, (uint16_t)(0x6000 + i), NULL);
         CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + i), LINK_RX_NOT_RELAYED);
@@ -2375,7 +2373,7 @@ static void test_ra_unicast(uint32_t *now_ms) {
     link_uplink_pop();
     uint8_t ll[16];
     relay_ipv6_from_wire(devb, ll);
-    list_add(ll + 8, *now_ms);
+    list_add(ll + 8);
     run_ms(now_ms, 15000); /* the first advertisement after the key */
     csl_anchor_store(dev, 100, now_us);
     csl_anchor_store(devb, 300, now_us);
