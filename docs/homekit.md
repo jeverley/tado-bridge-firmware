@@ -44,7 +44,7 @@ Pair setup is the peak for the heap. In the host test of the crypto port (`tests
 
 The first `HOMEKIT=1` link, with the platform layer, two connections, 1088-byte receive and send buffers, a 1 KB scratch buffer, a 2 KB record arena and 2 KB more lwIP memory, was 5084 B over in RAM **[V build]**. HomeKit adds about 19.5 KB of static RAM. The largest parts are the two connections' buffers (4352 B), the ADK's server object (2424 B), the record arena (2048 B), lwIP's memory (2048 B), the read and write contexts (1904 B), the connections themselves (1712 B) and the scratch buffer (1024 B) **[V build]**. HomeKit's own buffers are near their floor (a HAP frame is 1042 bytes).
 
-The room came from the relay (fork owner, 2026-12-21): each of its 64 peers kept a copy of the last datagram it took, 96 bytes, only to recognise a MAC retransmission, and now keeps its CRC-32 instead (`src/relay.h`, `struct relay_peer`; `tests/host/test_relay.c`) **[V host]**. That saves 6144 B in every image:
+The room came from the relay (fork owner, 2026-12-21): each of its 64 peers kept a copy of the last datagram it took, 96 bytes, only to recognise a MAC retransmission, and now keeps its CRC-32 instead (`src/relay.h`, `struct relay_peer`; `tests/host/test_relay.c`) **[V host]**. Since 2026-12-27 a peer is 24 bytes and not 32 ([`memory-savings.md`](memory-savings.md)). The CRC-32 saves 6144 B in every image:
 
 | At step B (2026-12-21) | Default image | `HOMEKIT=1` | Region |
 | :--- | ---: | ---: | ---: |

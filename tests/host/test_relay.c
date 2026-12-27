@@ -227,7 +227,7 @@ static void test_uplink(void) {
     CHECK_EQ(relay_uplink(&relay, &up_d, 12200, &up), RELAY_UP_DUPLICATE);
     /* The check is the CRC-32 of zlib and the records. */
     CHECK_EQ(crc32_ieee((const uint8_t *)"123456789", 9), 0xCBF43926u);
-    CHECK_EQ(sizeof(struct relay_peer), 32u);
+    CHECK_EQ(sizeof(struct relay_peer), 24u);
     /* Another device with the same seq and bytes is no duplicate either. */
     uint8_t dev2[8];
     memcpy(dev2, dev, 8);
@@ -282,6 +282,22 @@ static void test_uplink(void) {
         size_t l = lowpan_build_udp_ll(dg, sizeof dg, e, own, 1, 5683, coap, sizeof coap);
         make_uplink(e, own, 1, dg, l);
         CHECK_EQ(relay_uplink(&relay, &up_d, 100 + i, &up), RELAY_UP_FORWARD);
+    }
+    /* The one silent longest goes: of the last RELAY_PEERS the first speaks
+     * again, so one device more takes the second's entry and not its. */
+    uint8_t  e[8];
+    unsigned first = 2u * RELAY_PEERS;
+    memcpy(e, dev, 8);
+    for (unsigned k = 0; k < 5u; k++) {
+        /* first again; a new device; first, still known; second, forgotten;
+         * the third's place went to it, and first is known all the same. */
+        static const uint8_t add[5] = {0, RELAY_PEERS, 0, 1, 0};
+        static const uint8_t seq[5] = {2, 1, 2, 1, 2};
+        e[1]     = (uint8_t)(first + add[k]);
+        size_t l = lowpan_build_udp_ll(dg, sizeof dg, e, own, 1, 5683, coap, sizeof coap);
+        make_uplink(e, own, seq[k], dg, l);
+        CHECK_EQ(relay_uplink(&relay, &up_d, 1000 + k, &up),
+                 k == 2u || k == 4u ? RELAY_UP_DUPLICATE : RELAY_UP_FORWARD);
     }
 }
 

@@ -84,7 +84,8 @@ static struct relay_peer *peer_find(struct relay *r, const uint8_t eui[MAC_EUI_L
 }
 
 /* The entry for eui; a new device takes a free entry or the one silent
- * for the longest time. */
+ * for the longest time (a retransmission does not count as speaking).
+ * duplicate() stamps the entry. */
 static struct relay_peer *peer_get(struct relay *r, const uint8_t eui[MAC_EUI_LEN], uint32_t now) {
     struct relay_peer *p = peer_find(r, eui);
     if (!p) {
@@ -95,7 +96,7 @@ static struct relay_peer *peer_get(struct relay *r, const uint8_t eui[MAC_EUI_LE
                 p = c;
                 break;
             }
-            if ((uint32_t)(now - c->seen_ms) > (uint32_t)(now - p->seen_ms)) {
+            if ((uint32_t)(now - c->last_ms) > (uint32_t)(now - p->last_ms)) {
                 p = c;
             }
         }
@@ -103,7 +104,6 @@ static struct relay_peer *peer_get(struct relay *r, const uint8_t eui[MAC_EUI_LE
         p->used = true;
         memcpy(p->eui, eui, MAC_EUI_LEN);
     }
-    p->seen_ms = now;
     return p;
 }
 
@@ -115,15 +115,14 @@ static struct relay_peer *peer_get(struct relay *r, const uint8_t eui[MAC_EUI_LE
  * (freedo tado/mac_duplicate.go). */
 static bool duplicate(struct relay_peer *p, const struct mac_data *d, uint32_t now) {
     uint32_t crc = crc32_ieee(d->dgram, d->dgram_len);
-    if (p->have_last && p->last_seq == d->seq && p->last_len == d->dgram_len
+    if (p->last_seq == d->seq && p->last_len == d->dgram_len
         && (uint32_t)(now - p->last_ms) < RELAY_DUP_WINDOW_MS && p->last_crc == crc) {
         return true;
     }
-    p->have_last = true;
-    p->last_seq  = d->seq;
-    p->last_len  = (uint8_t)d->dgram_len;
-    p->last_ms   = now;
-    p->last_crc  = crc;
+    p->last_seq = d->seq;
+    p->last_len = (uint8_t)d->dgram_len;
+    p->last_ms  = now;
+    p->last_crc = crc;
     return false;
 }
 
