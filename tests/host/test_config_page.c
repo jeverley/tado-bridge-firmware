@@ -388,6 +388,25 @@ static void test_lock_rests(void) {
 /* --- Requests ------------------------------------------------------------------------ */
 static char answer[65536];
 
+/* The pieces with their lengths become the body again. */
+static bool keeps;
+static void unchunk(void) {
+    char *from = strstr(answer, "\r\n\r\n");
+    CHECK(from != NULL);
+    char    *to = from += 4;
+    unsigned n;
+    do {
+        char *end;
+        n = (unsigned)strtoul(from, &end, 16);
+        CHECK(end == from + (n != 0 ? 3 : 1) && memcmp(end, "\r\n", 2) == 0 && memcmp(end + 2 + n, "\r\n", 2) == 0);
+        memmove(to, end + 2, n);
+        to += n;
+        from = end + 4 + n;
+    } while (n != 0);
+    CHECK(*from == '\0');
+    *to = '\0';
+}
+
 /* Taken in one by one byte or whole, as `step`. */
 static const char *ask_in(const char *text, size_t step) {
     struct config_page_request r = {0};
@@ -400,7 +419,7 @@ static const char *ask_in(const char *text, size_t step) {
     CHECK(done && made[0] == '\0');
     unsigned at = 0;
     size_t   len = 0, k;
-    char     piece[PAGE_PIECE_MAX], again[PAGE_PIECE_MAX];
+    char     piece[PAGE_OUT_MAX], again[PAGE_OUT_MAX];
     do {
         unsigned same = at;
         k             = config_page_next(&r, &same, again);
@@ -410,6 +429,14 @@ static const char *ask_in(const char *text, size_t step) {
         len += k;
     } while (k != 0);
     answer[len] = '\0';
+    CHECK_EQ(config_page_next(&r, &at, piece), 0);
+    keeps = config_page_keeps(&r);
+    CHECK((strstr(answer, "Transfer-Encoding: chunked\r\nKeep-Alive: timeout=4\r\n") != NULL) == keeps);
+    CHECK((strstr(answer, "Connection: close\r\n") == NULL) == keeps);
+    if (keeps) {
+        unchunk();
+        CHECK(config_page_input(&r, (const uint8_t *)"G", 1) && !config_page_keeps(&r)); /* too early */
+    }
     return answer;
 }
 static const char *ask(const char *what, const char *host, const char *key) {
@@ -963,6 +990,60 @@ static void test_changes(void) {
 static const char *body(void) {
     return strstr(answer, "\r\n\r\n") + 4;
 }
+/* Which connections stay open: only for what the page itself reads. */
+static void test_keeps(void) {
+#define GETS "GET /api/status HTTP/1.1\r\n"
+#define OURS "Host: " HOST "\r\nX-Config-Key: none\r\n"
+    static const struct {
+        const char *text;
+        bool        keeps;
+    } ALL[] = {
+        {GETS OURS "\r\n", true},
+        {GETS OURS "Connection: keep-alive\r\n\r\n", true},
+        {GETS OURS "Connection: close\r\n\r\n", false},
+        {GETS OURS "connection: Close\r\n\r\n", false},
+        {"GET /api/status HTTP/1.0\r\n" OURS "\r\n", false},
+        {"GET /api/status \r\n" OURS "\r\n", false},
+        {GETS "Host: " HOST "\r\n\r\n", false}, /* from another website */
+        {GETS "Host: evil.example\r\nX-Config-Key: none\r\n\r\n", false},
+        {GETS OURS "X-Config-Key: none\r\n\r\n", false},
+        {GETS OURS "Transfer-Encoding: chunked\r\n\r\n", false},
+        {GETS OURS "Content-Length: 0\r\n\r\n", false},
+        {GETS OURS "Content-Length: 4\r\n\r\nGET ", false},
+        {GETS OURS "Content-Length: 9999\r\n\r\n", false},
+        {"GET / HTTP/1.1\r\n" OURS "\r\n", false},
+        {"GET /other HTTP/1.1\r\n" OURS "\r\n", false},
+        {"POST /api/lock HTTP/1.1\r\n" OURS "\r\n", false},
+        {"POST /api/unlock HTTP/1.1\r\n" OURS "\r\n", false},
+    };
+    for (unsigned i = 0; i < sizeof ALL / sizeof ALL[0]; i++) {
+        ask_in(ALL[i].text, 1);
+        CHECK_EQ(keeps, ALL[i].keeps);
+        ask_in(ALL[i].text, strlen(ALL[i].text));
+        CHECK_EQ(keeps, ALL[i].keeps);
+    }
+    /* A second request in the first one's body, or right behind it, is never answered. */
+    static const char *const TWO[] = {
+        GETS OURS "\r\n" GETS OURS "\r\n",
+        "POST /other HTTP/1.1\r\nHost: " HOST "\r\n\r\nPOST /api/unlock HTTP/1.1\r\n" OURS "\r\n",
+    };
+    for (unsigned i = 0; i < 2u; i++) {
+        struct config_page_request r = {0};
+        unsigned                   at = 0, heads = 0;
+        char                       piece[PAGE_OUT_MAX];
+        size_t                     n;
+        CHECK(config_page_input(&r, (const uint8_t *)TWO[i], strlen(TWO[i])));
+        while ((n = config_page_next(&r, &at, piece)) != 0) {
+            if (n > 8u && memcmp(piece, "HTTP/1.1", 8) == 0) {
+                heads++;
+                CHECK(strstr(piece, "Connection: close\r\n") != NULL);
+            }
+        }
+        CHECK(heads == 1u && !config_page_keeps(&r));
+    }
+    step(2u * LOCK_UNLOCKED_MS); /* nobody waits any more */
+}
+
 static void test_listener(void) {
     static const char *const OPEN[] = {"GET /api/listener", "GET /api/log", "GET /api/log/0"};
     log_begin = 1ull << 40, log_end = log_begin + 20000u;
@@ -1069,6 +1150,7 @@ int main(void) {
     test_full();
     test_schedules();
     test_changes();
+    test_keeps();
     test_listener();
     return TEST_REPORT("test_config_page");
 }

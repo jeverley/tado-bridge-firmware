@@ -118,7 +118,7 @@ const DOOR = {
 };
 let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", home = null, shown = "", busy = false, status = null, statusAt = 0;
 
-/* One at a time, as the bridge answers one at a time. What only reads is asked for again. */
+/* One at a time, as the bridge answers one at a time, mostly over one connection. What only reads is asked for again. */
 let last = Promise.resolve();
 function call(method, path, body, as) {
   const once = async () => {
@@ -433,7 +433,7 @@ function joiner() {
   };
 }
 /* All that this page has heard: before a gap, and since then without one from logFrom to logTo. */
-let listened = null, listenedAt = 0, before = [], log = joiner(), logFrom = -1, logTo = -1;
+let listened = null, listenedAt = 0, more = false, lookedAt = 0, before = [], log = joiner(), logFrom = -1, logTo = -1;
 const readLog = path => call("GET", path, undefined, (r, t) => {
   if (!r.ok) throw Error();
   return {at: +r.headers.get("X-Log-At"), text: t.slice(0, t.lastIndexOf("\n") + 1)};
@@ -482,15 +482,15 @@ function showLog() {
   $("log").hidden = !on || open && tab !== "log";
 }
 async function listen() {
-  const now = await call("GET", "listener"), pre = $("lines");
-  listenedAt = Date.now();
-  if (!now.key) return;
-  const atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
-  if (await hear() || !listened) {
+  const pre = $("lines"), atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
+  more = await hear();
+  if (more || !listened) {
     pre.textContent = [...before, ...log.lines(300)].slice(-300).join("\n") || "No messages recorded.";
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
-  listened = now;
+  if (Date.now() - listenedAt < 1900) return;
+  const now = listened = await call("GET", "listener");
+  listenedAt = Date.now();
   $("heard").replaceChildren(...(now.receiving ? [] : [soft("Radio fault. Check the radio module and its wiring.", "needs")]),
     ...rows([["Last frame received", now.heard_s === undefined ? "None" : now.heard_s < 120 ? now.heard_s + " s ago" : ago(now.heard_s)], ["Network key", HEARD[now.key]], ["Messages received", now.messages],
     ["Frames discarded", now.repeats + " duplicate, " + now.damaged + " corrupted, " + now.foreign + " not decryptable"],
@@ -793,6 +793,7 @@ function draw() {
 const inUse = () => $("box").open || $("list").contains(document.activeElement) && document.activeElement.matches("input,select");
 async function look() {
   const now = await call("GET", "home");
+  lookedAt = Date.now();
   if (!now.rooms) {
     if (state === "unlocked") say("Configuration has been locked.");
     forget();
@@ -829,8 +830,8 @@ async function pass() {
       }
     }
     if (Date.now() - statusAt > (listening() ? 4000 : 9000)) await news();
-    if (listening() && Date.now() - listenedAt > 1900) await listen(); /* on any tab, to miss nothing */
-    if (key && !busy && now === "unlocked") await look();
+    if (listening()) await listen(); /* on any tab, to miss nothing */
+    if (key && !busy && now === "unlocked" && !(listening() && Date.now() - lookedAt < 1900)) await look();
   } catch (e) {
     statusAt = 0;
     if (state === "unlocked") say("The bridge is not responding. Reconnecting...");
@@ -838,12 +839,12 @@ async function pass() {
   }
   again();
 }
-/* The next look. While an app can be added its code comes soon, and then the app. */
+/* The next look. While lines of the log come there may be more at once. While an app can be added its code comes soon, and then the app. */
 let next;
 function again() {
   clearTimeout(next);
   const soon = home && home.apps && home.apps.open_s || tab === "schedules" && plan && plan.schedules.some(s => s.schedule === "busy");
-  next = setTimeout(pass, state !== "unlocked" ? 1000 : soon ? 2000 : listening() ? 2000 : 10000);
+  next = setTimeout(pass, listening() ? more ? 50 : 1000 : state !== "unlocked" ? 1000 : soon ? 2000 : 10000);
 }
 
 $("ask").onclick = async () => {
@@ -868,7 +869,7 @@ $("done").onclick = async () => {
 };
 document.querySelectorAll("nav button").forEach(b => b.onclick = () => {
   tab = b.dataset.tab;
-  statusAt = listenedAt = 0;
+  statusAt = listenedAt = lookedAt = 0;
   draw();
   clearTimeout(next);
   pass();

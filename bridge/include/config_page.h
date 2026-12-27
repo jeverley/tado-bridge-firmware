@@ -12,7 +12,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PAGE_PIECE_MAX 320u /* the longest piece of an answer, with its NUL */
+#define PAGE_PIECE_MAX 320u                  /* the longest piece of an answer, with its NUL */
+#define PAGE_OUT_MAX   (PAGE_PIECE_MAX + 8u) /* with its length before it, if it is sent so */
 #define PAGE_LINE_MAX  64u  /* of a request; the rest of a longer line is not kept */
 #define PAGE_BODY_MAX  560u /* a change, with its NUL; a longer one is refused */
 
@@ -31,6 +32,11 @@ struct config_page_request {
     uint16_t    body_n; /* of the body: bytes that it has, and that are in */
     uint16_t    in_n;
     bool        in_body;
+    bool        is_1_1;              /* HTTP/1.1 */
+    bool        is_alone;            /* it wants the connection closed, or can have a body */
+    bool        is_in;               /* all of it */
+    bool        has_more;            /* something came after it */
+    bool        keeps;               /* the answer leaves the connection open */
     char        body[PAGE_BODY_MAX]; /* or a room's week, to be answered */
     bool        is_done;             /* what it asks for, once */
     uint8_t     answer;
@@ -39,12 +45,16 @@ struct config_page_request {
     uint64_t    log_from, log_to; /* the listener's log, its part that is asked for */
     const char *word;
 };
-/* True once the whole request is in. */
+/* True once the whole request is in. What comes after that goes in here as well. */
 bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n);
-/* The answer's next piece with its header, into out (PAGE_PIECE_MAX bytes). The first call
+/* The answer's next piece with its header, into out (PAGE_OUT_MAX bytes). The first call
  * does what the request asks for, once. *at starts as 0, and the same one gives the same piece
  * again. Returns its length, 0 at the end. */
 size_t config_page_next(struct config_page_request *r, unsigned *at, char *out);
+/* After the end: the connection can take another request, with a request that is all zero again. An
+ * open one with nothing on its way gives way to a new one, or is closed after PAGE_KEEP_MS. */
+bool config_page_keeps(const struct config_page_request *r);
+#define PAGE_KEEP_MS 6000u /* the browser is told 4 s, so that it stops using it first */
 
 /* Every pass. */
 void config_page_poll(uint32_t now_ms);

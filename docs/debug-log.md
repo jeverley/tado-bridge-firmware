@@ -64,7 +64,7 @@ One line for each message, as the page shows and saves it (made-up values):
 
 - **The browser joins the parts of a message** (fork owner, 2026-12-27), so the bridge needs no memory for it. The bridge writes a line for each part, `part 7 96/300|text`: the message's number, how much of it that makes, and the text to put together. A message with a missing part ends there, as nobody can tell what the bytes after it are.
 - **The browser drops what is sent again whole** within a minute. A frame that the radio repeats never gets into the log.
-- **The page goes on from where it was,** every 2 seconds, and keeps all that it has heard. So it can have more than the bridge, and says where something is missing. It also takes what the bridge has from before the page was opened.
+- **The page goes on from where it was,** at once after new lines and else every second, over one connection ([`config-page.md`](config-page.md), "How it is built"). It keeps all that it has heard. So it can have more than the bridge, and says where something is missing. It also takes what the bridge has from before the page was opened.
 - **Messages with nothing for us,** such as wake-up signals and advertisements, are only counted.
 - **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A board with 2 MB of PSRAM keeps 1 MB or less. A restart empties it, so download it before you leave a test.
 

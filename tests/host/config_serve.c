@@ -210,10 +210,11 @@ static uint32_t ms(void) {
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+static int kept = -1; /* open for the next request */
 static void serve(int s) {
     struct config_page_request r = {0};
     uint8_t                   b[512];
-    char                      piece[PAGE_PIECE_MAX];
+    char                      piece[PAGE_OUT_MAX];
     unsigned                  at = 0;
     ssize_t                   n;
     size_t                    k;
@@ -223,6 +224,10 @@ static void serve(int s) {
         if (config_page_input(&r, b, (size_t)n)) {
             while ((k = config_page_next(&r, &at, piece)) != 0
                    && send(s, piece, k, MSG_NOSIGNAL) == (ssize_t)k) {
+            }
+            if (config_page_keeps(&r)) {
+                kept = s;
+                return;
             }
             break;
         }
@@ -258,13 +263,13 @@ int main(int argc, char **argv) {
     printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
     fflush(stdout);
     for (;;) {
-        struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}, {.fd = -1, .events = POLLIN}};
+        struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}, {.fd = -1, .events = POLLIN}, {.fd = kept, .events = POLLIN}};
 #if MATTER
         p[2].fd = tap;
-        (void)poll(p, 3, matter_wait());
+        (void)poll(p, 4, matter_wait());
         matter_step();
 #else
-        (void)poll(p, 2, 100);
+        (void)poll(p, 4, 100);
 #endif
         config_page_poll(ms());
         listener_poll();
@@ -300,7 +305,16 @@ int main(int argc, char **argv) {
                 config_page_poll(ms());
             }
         }
+        if (p[3].revents) {
+            const int s = kept;
+            kept        = -1;
+            serve(s);
+        }
         if (p[0].revents) {
+            if (kept >= 0) {
+                close(kept);
+                kept = -1;
+            }
             serve(accept(l, NULL, NULL));
         }
         for (uint8_t d = 1; d < DEVICES; d++) {

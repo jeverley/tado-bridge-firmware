@@ -8,6 +8,7 @@
 #include "config/config_schedule.h"
 #include "config/config_status.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -170,6 +171,7 @@ static void line_take(struct config_page_request *r) {
     if (!r->started) {
         r->started = true;
         r->asks    = asks_for(r->line, &r->room, &r->log_from);
+        r->is_1_1  = !r->is_cut && r->n > 9u && strcmp(r->line + r->n - 9u, " HTTP/1.1") == 0;
     } else if ((v = value_of(r->line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
     } else if ((v = value_of(r->line, "x-config-key")) != NULL) {
@@ -179,6 +181,10 @@ static void line_take(struct config_page_request *r) {
         const unsigned n = length_read(v);
         r->length        = r->length == NOT_SEEN && n < sizeof r->body ? GOOD : BAD;
         r->body_n        = r->length == GOOD ? (uint16_t)n : 0u;
+    } else if (value_of(r->line, "transfer-encoding") != NULL
+               || ((v = value_of(r->line, "connection")) != NULL
+                   && strstr(v, "eep-") == NULL)) { /* "keep-alive", or it is closed */
+        r->is_alone = true;
     }
 }
 
@@ -268,20 +274,20 @@ static void act(struct config_page_request *r) {
 
 bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n) {
     for (size_t i = 0; i < n; i++) {
+        if (r->is_in) {
+            r->has_more = true;
+            break;
+        }
         if (r->in_body) {
             r->body[r->in_n++] = (char)p[i];
-            if (r->in_n == r->body_n) {
-                return true; /* what follows it is not ours */
-            }
+            r->is_in           = r->in_n == r->body_n;
         } else if (p[i] == '\n') {
             if (r->n != 0 && r->line[r->n - 1u] == '\r') {
                 r->n--;
             }
             if (r->n == 0 && r->started) {
                 r->in_body = r->body_n != 0;
-                if (!r->in_body) {
-                    return true;
-                }
+                r->is_in   = !r->in_body;
                 continue;
             }
             r->line[r->n] = '\0';
@@ -294,7 +300,21 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
             r->is_cut = true;
         }
     }
-    return false;
+    return r->is_in;
+}
+
+/* Only what the page itself reads leaves the connection open. Another website can send a request
+ * with a body, but never our header. If the connection went on after one, the body could be read as
+ * the next request, with any header in it. */
+static bool may_keep(const struct config_page_request *r) {
+    return (r->answer == STATUS || r->answer == LISTENER || r->answer == LISTENER_LOG
+            || r->answer == HOME)
+           && r->is_1_1 && r->host == GOOD && r->header == GOOD && r->length == NOT_SEEN
+           && !r->is_alone && !r->has_more;
+}
+
+bool config_page_keeps(const struct config_page_request *r) {
+    return r->keeps && !r->has_more;
 }
 
 /* --- The answer --------------------------------------------------------------- */
@@ -308,9 +328,16 @@ static size_t text(char *out, const char *s) {
     "HTTP/1.1 " code "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" \
     "X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n"
 
+#define JSON_OPEN                                                                      \
+    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" \
+    "X-Content-Type-Options: nosniff\r\n"
+/* Each piece then has its length before it, as the end no longer closes the connection. */
+#define KEEPS  "Transfer-Encoding: chunked\r\nKeep-Alive: timeout=4\r\n"
+#define CLOSES "Connection: close\r\n"
+
 #define LOG_TEXT                                                                                \
     "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n" \
-    "X-Content-Type-Options: nosniff\r\nConnection: close\r\n"
+    "X-Content-Type-Options: nosniff\r\n"
 
 static size_t head(const struct config_page_request *r, char *out) {
     const bool ok = r->asks == ASKS_UNLOCK ? r->state == LOCK_WAITING
@@ -328,11 +355,13 @@ static size_t head(const struct config_page_request *r, char *out) {
             /* Where the text begins, for the page to go on after it. */
             return (size_t)snprintf(out,
                                     PAGE_PIECE_MAX,
-                                    LOG_TEXT "X-Log-At: %llu\r\n\r\n",
+                                    LOG_TEXT "%sX-Log-At: %llu\r\n\r\n",
+                                    r->keeps ? KEEPS : CLOSES,
                                     (unsigned long long)r->log_from);
         case STATUS:
         case LISTENER:
         case HOME:
+            return text(out, r->keeps ? JSON_OPEN KEEPS "\r\n" : JSON("200 OK"));
         case SCHEDULES:
         case SCHEDULE:
             return text(out, JSON("200 OK"));
@@ -401,15 +430,8 @@ static size_t log_next(struct config_page_request *r, unsigned *in, char *out) {
     return n;
 }
 
-size_t config_page_next(struct config_page_request *r, unsigned *at, char *out) {
-    if (!r->is_done) {
-        r->is_done = true;
-        act(r);
-    }
-    if (*at == 0) {
-        *at = 1;
-        return head(r, out);
-    }
+/* What the answer has at *at, after its header. */
+static size_t part_next(struct config_page_request *r, unsigned *at, char *out) {
     unsigned in = *at - 1u; /* of the part's own */
     size_t   n  = 0;
     if (r->answer == PAGE) {
@@ -439,6 +461,35 @@ size_t config_page_next(struct config_page_request *r, unsigned *at, char *out) 
     }
     *at = in + 1u;
     return n;
+}
+
+size_t config_page_next(struct config_page_request *r, unsigned *at, char *out) {
+    static const char END[] = "0\r\n\r\n";
+    if (!r->is_done) {
+        r->is_done = true;
+        act(r);
+        r->keeps = may_keep(r);
+    }
+    if (*at == 0) {
+        *at = 1;
+        return head(r, out);
+    }
+    if (!r->keeps) {
+        return part_next(r, at, out);
+    }
+    if (*at == UINT_MAX) {
+        return 0;
+    }
+    char         length[6];
+    const size_t n = part_next(r, at, out + 5);
+    if (n == 0) {
+        *at = UINT_MAX;
+        return text(out, END);
+    }
+    snprintf(length, sizeof length, "%03x\r\n", (unsigned)n & 0xFFFu);
+    memcpy(out, length, 5);
+    memcpy(out + 5 + n, "\r\n", 2);
+    return n + 7u;
 }
 
 /* --- The board's side ---------------------------------------------------------- */

@@ -135,6 +135,11 @@ done
     get /api/log listen_lines.txt $listen_page_port
     get /api/log/0 listen_log.txt $listen_page_port
     get /api/status listen_status.txt $listen_page_port
+    # As the page does it: one connection for all. Then one for each, in turn.
+    url=http://127.0.0.1:$listen_page_port/api
+    curl --noproxy '*' -s --max-time 40 -H 'X-Config-Key: none' -w '\n%{http_code} %{num_connects}\n' \
+        "$url/status" "$url/listener" "$url/log/0" "$url/log" "$url/listener" > "$out/listen_kept.txt"
+    get /api/status listen_after.txt $listen_page_port
     stop
     run listen listen_2.log 'restarts, as it was turned off'
     run listen listen_3.log 'radio: RX on channel'
@@ -213,6 +218,9 @@ want listen_3.log "radio: RX on channel 16"
 grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
 want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0,"heard_s":'
 want listen_status.txt '"listening":true'
+want listen_after.txt '"listening":true'
+[ "$(grep -a '^200 [01]$' "$out/listen_kept.txt" | tr '\n' ' ')" = "200 1 200 0 200 0 200 0 200 0 " ] \
+    || { echo "test_emulator: the page's connection is not kept"; fail=1; }
 want listen_log.txt "X-Log-At: "
 # As the page puts it together: three messages, the last one in parts.
 for f in listen_log.txt listen_lines.txt; do
