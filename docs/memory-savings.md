@@ -10,7 +10,7 @@ Found against `490ea22`, 2026-12-26; line numbers are that commit's. Each saving
 
 About 4,300 bytes of fixed memory can be saved in each image (measured), with no heap and at most 328 bytes of flash. The tables were partly wasteful: the same 64 devices are listed three times over, and most of the rest is padding or exchange state that at most two devices use at once.
 
-| Image | Fixed memory left today | After all seven steps | Flash |
+| Image | Fixed memory left before | After all seven steps | Flash |
 |---|---:|---:|---:|
 | Server (`BRIDGE_MODEL=1`) | 14,896 | 19,224 (4,328 more) | +256 |
 | Server and HomeKit (`HOMEKIT=1`) | 520 | 4,840 (4,320 more) | +328 |
@@ -34,14 +34,14 @@ Bytes saved in the server image. No step uses any heap. "Same" under ACK path me
 | F | z/extui: refer to a device by its list number, not its address. Needs B | `src/extui.c:214` | 520 | -64 | Low once B is in | Differs with HomeKit |
 | G | Relay peers: drop a second time stamp and pack the flags. 32 to 24 bytes each | `src/relay.h:84` | 512 | 0 | Low | Same |
 
-**How sure this is.** Sizes are measured, each step on top of the ones before it (order in 5). All host tests pass on the seven steps together, with the checks below. The anchor and queue tests pass with none of them changed. Tests were changed for a new struct size (G), for the new interface (C), for the behaviour in 3, and because test devices now have to be on the list. Nothing ran on a bridge. Only the checks below have been broken on purpose so far.
+**How sure this is.** Sizes are measured, each step on top of the ones before it (order in 5). All host tests pass on the seven steps together, with the checks below. The anchor and queue tests pass with none of them changed. Tests were changed for a new struct size (G), for the new interface (C), for the behaviour in 3, and because test devices now have to be on the list. Nothing ran on a bridge. Each step was broken on purpose when it was built, and its tests failed.
 
 **Worst case of each**
 
 - **A:** at most 2 requests are in flight and reads are 30 s apart, so 8 places outlast any answer. An answer later still would be relayed as an ordinary message (inferred).
 - **B and C:** each check compares up to 64 addresses, as now. In C each also copies them from the list, about 0.1 ms in the net task (inferred).
 - **D:** the sample time comes out exact, because the time units divide evenly. The refresh time wraps after 8.9 years.
-- **E:** a queue left alone for 71 minutes may wait up to 10 s once more. No test covers this yet.
+- **E:** a queue left alone for 71 minutes may wait up to 10 s once more. `test_queue_clock_wrap()` in `tests/host/test_csl.c` covers it.
 - **G:** if a 65th device needs a place, which one leaves can differ, but only by a repeat within 10 s.
 
 **When a place goes to another device.** The list flips a marker for that place, and keeps it in flash. C and F compare it, so nothing kept for the old device is used for the new one. These checks are in the sizes above and cost no fixed memory (measured).
@@ -49,7 +49,7 @@ Bytes saved in the server image. No step uses any heap. "Same" under ACK path me
 - **F:** every use of a z/extui entry compares the marker, and so does a pass every 100 ms. An entry of another device is dropped.
 - **C:** every pass of the net task, at least every 50 ms when nothing holds it up, drops a neighbour whose place has changed hands. The same check covers a new network, where the list starts empty.
 - **Limit:** the marker has two states, so two changes between two passes would look like none. Each change needs a device to pair, which takes seconds.
-- **Test:** a new one runs the real list, radio, z/extui and neighbour code together. It fills all 64 places, removes a device with a request to it waiting, pairs another, and then reuses one place twice. Taking out any one of the checks makes a test fail.
+- **Test:** a new one runs the real list, radio, z/extui and neighbour code together. It fills all 64 places, removes a device with a request to it waiting, pairs another, and then reuses one place twice. Taking out a check that decides something makes a test fail. A few in `src/extui.c` repeat what another one catches.
 
 **ACK path with HomeKit.** From B on, the compiler lays out `exti1_isr` differently: 222 instructions, not 224. Its source is untouched, but this needs `fw-reviewer` and a timing run on the bench.
 
@@ -57,7 +57,7 @@ Bytes saved in the server image. No step uses any heap. "Same" under ACK path me
 
 | Step | What is lost | When | Today |
 |---|---|---|---|
-| B, C | A device with our key that is **not on the list** no longer counts as ours. Its messages are still relayed, but it gets no zone settings, z/extui reads or server commands | All 64 places are taken. This includes a removed device whose place went to a new one | It counts as ours by pushing out the real device silent longest, until that one speaks. Documented as "Full", `docs/design.md:245` |
+| B, C | A device with our key that is **not on the list** no longer counts as ours. Its messages still go to the server, but **nothing is sent to it, not even the answers to them**, so it repeats each one that wants an answer. It gets no zone settings, z/extui reads or unicast advertisements either, and is not reported as a neighbour | All 64 places are taken. This includes a removed device whose place went to a new one | It counts as ours by pushing out the real device silent longest, until that one speaks. Documented as "Full", `docs/design.md:245` |
 | C | A server command to a joining device is accepted slightly **earlier**, once it is listed and not after its report | During pairing | Accepted after the report |
 
 With up to 64 tado devices, all listed, nothing is lost. Removed devices keep their place, so they count towards the 64. The new behaviour is better, as an unlisted device can no longer push out a real one. The owner accepted it.
@@ -88,9 +88,9 @@ One commit each:
 2. **D**, anchors
 3. **E**, queues, with a new test for the 71 minutes
 4. **A**, z/extui exchanges
-5. **B**, radio members
-6. **C**, net members, with its marker check
-7. **F**, z/extui by number, with its marker check
+5. **F**, z/extui by number, with its marker check. Done before B, which then needs no way to tell z/extui that a device has left
+6. **B**, radio members
+7. **C**, net members, with its marker check
 
 **Checks, by `../CLAUDE.md`**
 

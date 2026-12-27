@@ -1255,7 +1255,7 @@ static void test_member_add(uint32_t *now_ms) {
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_QUEUED);
     CHECK_EQ(dl_calls, calls); /* nothing new for the list */
-    /* link_init() (a new identity) starts from no members again. */
+    /* An empty list: it is no member again. */
     dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 12000, UINT32_MAX);
@@ -1749,9 +1749,9 @@ static void test_review65_link(uint32_t *now_ms) {
     CHECK(first != prev);
     run_ms(now_ms, 20000);
 
-    /* Nit 2: 64 members (the device list), then a 65th device's uplink
-     * pushes the one heard longest ago out of the set, and with it out of
-     * the z/extui table: the 65th is read, the table never full. */
+    /* Nit 2: 64 members (the device list), then a 65th device's uplink:
+     * it is relayed, but the full list has no place for it, so it is not
+     * read and pushes nobody out. */
     dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 43000, UINT32_MAX);

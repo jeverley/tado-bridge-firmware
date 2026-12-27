@@ -83,6 +83,17 @@ int main(void) {
     CHECK_MEM(iid, c + 8, 8);
     CHECK_EQ(members_neighbours(&s), 1);
 
+    /* The newcomer is heard before a pass has seen the change: the old one's
+     * mark is not its own, whichever way it is heard first. */
+    put(63, 2);
+    CHECK(members_heard_neighbour(&s, b, t + 7210u));
+    CHECK_EQ(members_neighbours(&s), 1);
+    put(63, 3);
+    members_heard(&s, c, t + 7220u);
+    CHECK(!members_neighbour_get(&s, 63, iid));
+    CHECK_EQ(members_neighbours(&s), 0);
+    CHECK(members_heard_neighbour(&s, c, t + 7230u));
+
     /* Another network: the list is empty, and generations start again. */
     memset(used, 0, sizeof used);
     memset(dev, 0, sizeof dev);

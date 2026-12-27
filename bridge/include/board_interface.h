@@ -35,7 +35,10 @@
 bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len);
 /* The oldest message from a device, false if there is none. It opened under
  * our network key. It stays the oldest until it is popped; coap stays in place
- * until the next peek. */
+ * until the next peek. The board lists the device about when it hands over its
+ * first message: at once where the radio task goes before the net task, within
+ * microseconds on two cores. An answer that comes before that is refused, and
+ * the device asks again. */
 struct board_uplink {
     uint8_t        ipv6[16]; /* the device's link-local address */
     uint16_t       udp_port; /* the one it sent from */

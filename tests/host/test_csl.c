@@ -2750,12 +2750,6 @@ static void test_seq_unconfirmed(void) {
     }
 }
 
-/* fw-reviewer M1 of #65: each queue keeps its device's index in the anchor
- * table, so that schedule() needs no scan. The index follows the table: an
- * entry evicted while its old device has frames queued, an anchor placed
- * while the device's queue waits, an entry that passes to a device with
- * frames queued. And anchors far older than the 32-bit fast paths of the
- * guard (143 s) and of the period count (71 minutes). */
 /* An anchor keeps its refresh in 48 bits and works its sample out from it. */
 static void test_anchor_stamps(void) {
     /* After hours of uptime: every train after the first is short. */
@@ -2859,6 +2853,12 @@ static void test_queue_clock_wrap(void) {
     CHECK(n_sent > first && sent[first].start_us - start < 100000u);
 }
 
+/* fw-reviewer M1 of #65: each queue keeps its device's index in the anchor
+ * table, so that schedule() needs no scan. The index follows the table: an
+ * entry evicted while its old device has frames queued, an anchor placed
+ * while the device's queue waits, an entry that passes to a device with
+ * frames queued. And anchors far older than the 32-bit fast paths of the
+ * guard (143 s) and of the period count (71 minutes). */
 static void test_anchor_index(void) {
     /* X anchored, then 63 newer anchors fill the table. */
     reset();

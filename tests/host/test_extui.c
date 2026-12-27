@@ -683,6 +683,37 @@ static void test_asked_pool(void) {
     drain_log();
 }
 
+/* An exchange that took minutes: its device still gets our ACK again for a
+ * copy of its answer, though others were asked since its request. */
+static void test_asked_long_exchange(void) {
+    struct extui_req r, slow;
+    uint8_t          w[8] = {0, 0, 0, 0, 0x77, 0xC5, 0x1B, 0x00}, a[200], b[200];
+    uint32_t         t    = 1000;
+    extui_init(own);
+    for (unsigned i = 0; i < 20u; i++) {
+        w[0] = (uint8_t)i;
+        extui_heard(w, false, t);
+    }
+    t += EXTUI_HEARD_DELAY_MS;
+    CHECK(due(t, true, &slow));
+    extui_queued(&slow, EXTUI_Q_OK, t);
+    size_t al = answer(a, sizeof a, &slow, COAP_CON, COAP_NOT_FOUND, NULL, 0);
+    for (unsigned i = 0; i < 9u; i++) {
+        t += EXTUI_READ_GAP_MS;
+        CHECK(due(t, true, &r));
+        extui_queued(&r, EXTUI_Q_OK, t);
+        size_t bl = answer(b, sizeof b, &r, COAP_ACK, COAP_NOT_FOUND, NULL, 0);
+        CHECK(extui_answer(r.dst, b, bl, t, &xack));
+    }
+    CHECK(extui_answer(slow.dst, a, al, t + 1u, &xack));
+    t += EXTUI_READ_GAP_MS;
+    CHECK(due(t, true, &r)); /* takes the oldest entry, which is not that one */
+    extui_queued(&r, EXTUI_Q_OK, t);
+    CHECK(extui_answer(slow.dst, a, al, t, &xack));
+    CHECK(xack.due);
+    drain_log();
+}
+
 int main(void) {
     test_vectors();
     test_holds();
@@ -691,5 +722,6 @@ int main(void) {
     test_retries();
     test_bounds();
     test_asked_pool();
+    test_asked_long_exchange();
     return TEST_REPORT("test_extui");
 }

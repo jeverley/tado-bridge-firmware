@@ -224,7 +224,7 @@ _Static_assert(EXTUI_TRIES < 4u && STEP_DONE < 4 && PH_WAIT < 4, "two bits each"
 /* What only a device asked lately needs, in ASKED entries for all of them.
  * EXTUI_BUSY_MAX exchanges run at most, and theirs stay. The others are for
  * late answers: a read takes the oldest, and reads start EXTUI_READ_GAP_MS
- * apart, so an entry lasts longer than EXTUI_CON_COPY_MS after its request. */
+ * apart, so an entry lasts longer than EXTUI_CON_COPY_MS after its last use. */
 struct asked {
     uint8_t  slot; /* its device's index + 1; 0: free */
     bool     con_seen;
@@ -236,7 +236,7 @@ struct asked {
      * request has a new token by then. */
     uint16_t con_mid;
     uint32_t con_ms;
-    uint32_t sent_ms; /* the last request: the oldest entry goes first */
+    uint32_t used_ms; /* the last request or answer: the oldest entry goes first */
 };
 #define ASKED 8u
 _Static_assert((ASKED - EXTUI_BUSY_MAX - 1u) * EXTUI_READ_GAP_MS > 2u * EXTUI_CON_COPY_MS,
@@ -372,7 +372,7 @@ static struct asked *asked_get(const struct dev *d, uint32_t now_ms) {
         for (unsigned i = 0; i < ASKED; i++) {
             struct asked *c = &x.asked[i];
             if (!in_flight(&x.dev[c->slot - 1u])
-                && (!k || now_ms - c->sent_ms > now_ms - k->sent_ms)) {
+                && (!k || now_ms - c->used_ms > now_ms - k->used_ms)) {
                 k = c;
             }
         }
@@ -493,7 +493,7 @@ bool extui_due(uint32_t now_ms, uint32_t rnd, bool may_send, struct extui_req *r
     k->tok[2]       = (uint8_t)(rnd >> 16);
     k->tok[3]       = (uint8_t)(rnd >> 24);
     k->mid          = (uint16_t)(h >> 16);
-    k->sent_ms      = now_ms;
+    k->used_ms      = now_ms;
     memset(req, 0, sizeof *req);
     extui_port_wire((unsigned)(pick - x.dev), req->dst);
     req->slot  = (uint8_t)(pick - x.dev);
@@ -582,6 +582,7 @@ bool extui_answer(
         k->con_seen = true;
         k->con_mid  = m.mid;
         k->con_ms   = now_ms;
+        k->used_ms  = now_ms;
     }
     if (again || !in_flight(d)) {
         x.stats.late++;

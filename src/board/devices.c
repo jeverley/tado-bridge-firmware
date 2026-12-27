@@ -20,6 +20,7 @@
 
 /* --- Devices and their messages ------------------------------------------------ */
 _Static_assert(MEMBERS_MAX == RELAY_PEERS, "as many members as the relay's devices");
+_Static_assert(MEMBERS_MAX == STORE_DEVLIST_MAX, "every slot of the device list is looked at");
 _Static_assert(BOARD_SEND_MAX == RELAY_COAP_MAX, "the longest message to a device");
 
 bool board_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {

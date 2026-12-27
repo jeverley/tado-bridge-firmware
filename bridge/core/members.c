@@ -5,6 +5,8 @@
 
 #include <string.h>
 
+_Static_assert(MEMBERS_MAX <= 64u, "a bit for each slot");
+
 static int find(const uint8_t ipv6[16], struct board_device *d) {
     static const uint8_t ll[8] = {0xFE, 0x80, 0, 0, 0, 0, 0, 0};
     for (unsigned i = 0; memcmp(ipv6, ll, sizeof ll) == 0 && i < MEMBERS_MAX; i++) {
