@@ -221,7 +221,7 @@ struct report_fw {
 };
 
 struct report {
-    struct members *members; /* the neighbour table is part of it (bridge/include/members.h) */
+    struct members *members; /* the neighbour table (bridge/include/members.h) */
     uint32_t        empty_since_ms;
 
     bool     ready, had_session;

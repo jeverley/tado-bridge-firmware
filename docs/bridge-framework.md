@@ -61,7 +61,7 @@ bridge/
     bridge_server.h     where a server's connection plugs in
     board_interface.h   what the board provides
     bridge_manage.h     pairing, updates and a restart
-    members.h           the table of the home's devices
+    members.h           which devices are the home's, and when each was heard
     status_page.h       the page's text, for the board to serve, beside a server
     config_page.h       the config page and its requests, with no server
     coap.h              the CoAP codec, which the firmware uses too

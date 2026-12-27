@@ -17,6 +17,32 @@
 
 #include <stdint.h>
 
+/* The board's device list: every device heard is listed first, 64 at most. */
+#include "board_interface.h"
+static uint8_t  dev_list[64][8];
+static unsigned dev_n;
+bool board_device_get(unsigned slot, struct board_device *out) {
+    if (slot >= dev_n) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->iid, dev_list[slot], 8);
+    return true;
+}
+static void list_add(const uint8_t ip[16]) {
+    for (unsigned i = 0; i < dev_n; i++) {
+        if (memcmp(dev_list[i], ip + 8, 8) == 0) {
+            return;
+        }
+    }
+    if (dev_n < 64u) {
+        memcpy(dev_list[dev_n++], ip + 8, 8);
+    }
+}
+#define report_heard(r, ip, t) (list_add(ip), report_heard(r, ip, t))
+#define members_init(m) (dev_n = 0, members_init(m))
+
+
 static const uint8_t tok[4]     = {0xa1, 0xb2, 0xc3, 0xd4};
 static const uint8_t session[8] = {1, 2, 3, 4, 5, 6, 7, 8};
 static const uint8_t own[16]    = {
@@ -622,11 +648,13 @@ static void test_full(void) {
     CHECK_EQ(members_neighbours(&mem), REPORT_NBR_MAX);
     bool has1 = false, has99 = false, has0 = false;
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        has0 |= mem.iid[i][7] == 0u;
-        has1 |= mem.iid[i][7] == 1u;
-        has99 |= mem.iid[i][7] == 0x99u;
+        uint8_t iid[8];
+        CHECK(members_neighbour_get(&mem, i, iid));
+        has0 |= iid[7] == 0u;
+        has1 |= iid[7] == 1u;
+        has99 |= iid[7] == 0x99u;
     }
-    CHECK(has0 && has99 && !has1);
+    CHECK(has0 && has1 && !has99); /* a full list takes no 65th */
 }
 
 /* --- fw/state and sen (#59, owner decisions 2026-12-09) ------------------------- */

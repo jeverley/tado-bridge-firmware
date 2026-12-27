@@ -46,7 +46,7 @@ obj() {
 LIBC='^(memcpy|memcmp|memset|memmove|strlen|strchr|snprintf|__stack_chk_fail|__stack_chk_guard)$'
 declare -A ALLOW=(
     [config_get]='^(coap_begin|coap_option|coap_next_option|coap_block|coap_block1_put)$'
-    [report]='^(coap_begin|coap_option|coap_payload|coap_block1_put|tlv_put|config_get_begin|config_get_build|config_get_answer|joiner_report_tx_start|joiner_report_tx_due|joiner_report_tx_match|members_heard_neighbour|members_expire|members_neighbours)$'
+    [report]='^(coap_begin|coap_option|coap_payload|coap_block1_put|tlv_put|config_get_begin|config_get_build|config_get_answer|joiner_report_tx_start|joiner_report_tx_due|joiner_report_tx_match|members_heard_neighbour|members_expire|members_neighbours|members_neighbour_get)$'
 )
 for m in config_get report; do
     obj "$m"

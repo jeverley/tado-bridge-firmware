@@ -207,12 +207,11 @@ size_t report_neighbors_payload(const struct report *r,
     *n         = 0;
     (void)tlv_put(out, REPORT_NBR_PAYLOAD_MAX, &len, REPORT_FID_SELF, own, 16);
     for (unsigned i = 0; i < REPORT_NBR_MAX; i++) {
-        if (!(r->members->used[i] & MEMBER_NEIGHBOUR)) {
+        uint8_t in[19], ipv6[16] = {0xFE, 0x80};
+        if (!members_neighbour_get(r->members, i, ipv6 + 8)) {
             continue;
         }
-        uint8_t in[19], ipv6[16] = {0xFE, 0x80};
-        size_t  il = 0;
-        memcpy(ipv6 + 8, r->members->iid[i], 8);
+        size_t il = 0;
         (void)tlv_put(in, sizeof in, &il, REPORT_FID_NBR_IP6, ipv6, 16);
         if (tlv_put(out, REPORT_NBR_PAYLOAD_MAX, &len, REPORT_FID_NBR, in, il)) {
             (*n)++;

@@ -44,7 +44,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_mx25r test_mx25r_none test_flash_wipe test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
          test_freqoff test_pair_found test_joiner_report test_pair_request test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
          test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
-         test_cloud_guard test_members test_zone test_extui test_devlist \
+         test_cloud_guard test_members test_slots test_zone test_extui test_devlist \
          test_manage test_fwupd_task test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
@@ -210,6 +210,11 @@ test_relay_ch26_CH := 26
 # With the bridge framework here, without it on channel 26 and with PSA.
 test_link_MODEL := 1
 test_link_ch26_SRCS := $(test_link_SRCS)
+# The device list, the radio task's side and the net task's, each the real
+# one: what is kept by slot when a slot goes to another device.
+test_slots_SRCS  := $(test_link_SRCS) devlist.c store.c ../bridge/core/members.c
+test_slots_DEPS  := test_link.c
+test_slots_MODEL := 1
 test_link_ch26_CH := 26
 # Polite spectrum access (stage S4, #78-#85, src/psa.h): the listen's
 # verdict from RSSI samples against a pulsed carrier (src/cca.h), and the

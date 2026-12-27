@@ -22,6 +22,20 @@
 
 #include <stdint.h>
 
+/* The board's device list: every device heard is listed first, 64 at most. */
+#include "board_interface.h"
+static uint8_t  dev_list[64][8];
+static unsigned dev_n;
+bool board_device_get(unsigned slot, struct board_device *out) {
+    if (slot >= dev_n) {
+        return false;
+    }
+    memset(out, 0, sizeof *out);
+    memcpy(out->iid, dev_list[slot], 8);
+    return true;
+}
+
+
 #define SERIAL "IB1234567890"
 static const uint8_t tok[4]     = {0xa1, 0xb2, 0xc3, 0xd4};
 static const uint8_t session[8] = {1, 2, 3, 4, 5, 6, 7, 8};

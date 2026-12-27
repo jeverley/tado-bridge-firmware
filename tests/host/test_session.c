@@ -330,7 +330,7 @@ bool etag_clear(void) {
 }
 static bool     list_ready = true;
 static unsigned list_n;
-static uint8_t  list[4][8];
+static uint8_t  list[64][8];
 bool            devlist_ready(void) {
     return list_ready;
 }
@@ -419,7 +419,18 @@ bool radio_pairing_open(void) {
 }
 
 /* A device's message, as the radio task queues it. The payload tells them apart. */
+/* The radio task lists a device before its message or its pairing gets here. */
+static void lists(const uint8_t ipv6[16]) {
+    for (unsigned i = 0; i < list_n; i++) {
+        if (memcmp(list[i], ipv6 + 8, 8) == 0) {
+            return;
+        }
+    }
+    memcpy(list[list_n++], ipv6 + 8, 8);
+}
+#define pair_found_post(ip, key) (lists(ip), pair_found_post(ip, key))
 static void device_sends(const uint8_t ipv6[16], uint16_t mid, const char *path) {
+    lists(ipv6);
     uint8_t *f = up.msg[(up.first + up.n) % 64u];
     size_t   n = request(f + HDR, COAP_CON, COAP_POST, mid, path, (const uint8_t *)"\x01\x02\x03", 3);
     relay_frame_header(f, ipv6, 5683, n);

@@ -125,6 +125,7 @@ static void device(uint8_t slot, uint8_t which, bool gen) {
     list[slot].used  = true;
     list[slot].d.gen = gen;
 }
+static bool list_ready;
 bool board_device_get(unsigned slot, struct board_device *out) {
     CHECK(slot < 64u);
     *out = list[slot].d;
@@ -177,7 +178,6 @@ void board_uplink_pop(void) {
     CHECK(has_waiting);
     has_waiting = false;
 }
-static bool list_ready;
 bool        board_devices_is_ready(void) {
     return list_ready;
 }
@@ -456,18 +456,19 @@ static void test_home(void) {
     device(11, 3, false);
     address(a, 10);
     address(b, 11);
-    list[11].used = false;
+    list[10].used = list[11].used = false; /* the board gives none until it is ready */
     make(COAP_GET, "z", NULL, 0);
     const unsigned n = sent.n;
     CHECK(!bridge_server_receive(a, 0, msg, msg_len));
-    list_ready = true;
+    list_ready = list[10].used = true;
     CHECK(bridge_server_receive(a, 0, msg, msg_len) && sent.n == n + 1u);
     CHECK(!bridge_server_receive(b, 0, msg, msg_len) && sent.n == n + 1u);
+    list[11].used = true; /* the radio task lists it before its message gets here */
     CHECK(take(b, UDP_PORT, msg, msg_len, ms));
     CHECK(bridge_server_receive(b, 0, msg, msg_len) && sent.n == n + 2u);
     b[0] = 0x20; /* not a device's address */
     CHECK(!bridge_server_receive(b, 0, msg, msg_len) && sent.n == n + 2u);
-    list[10].used = false;
+    list[10].used = list[11].used = false;
 }
 
 /* The server's rule holds a device's messages, 10 s at most. */
@@ -575,11 +576,13 @@ static void test_command(void) {
  * has paired. */
 static void test_new_device(void) {
     device(9, 2, false);
+    list[9].used = false; /* listed by the radio task when it is handed the key */
     memset(&joiner, 0x5A, sizeof joiner);
     address(joiner.ipv6, 9);
     sent.n = 0;
     CHECK(!core_message_send(list[9].d.iid, 0, (const uint8_t *)"abcd", 4) && sent.n == 0);
-    has_joiner = true;
+    has_joiner   = true;
+    list[9].used = true;
     bridge_uplink_poll(ms);
     CHECK(!has_joiner && lines("a device has paired") == 1);
     CHECK(core_message_send(list[9].d.iid, 0, (const uint8_t *)"abcd", 4) && sent.n == 1);

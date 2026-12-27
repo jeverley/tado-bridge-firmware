@@ -8,15 +8,13 @@
  * module keeps the list in RAM, decides when it is written, and hands the
  * list loaded at boot to the net task.
  *
- * A device enters the list on the same evidence that makes it a member
- * (bridge/include/members.h): it paired with us, or it sent an uplink that opened
- * under our network key. Both are seen in the radio task (src/link.c),
- * which calls devlist_heard(). Since #62 (review L3) a joiner enters it
- * already when its d/pair is sent (devlist_take()). The list is what the
- * radio task goes by (devlist_has()): the zone plane, z/extui and unicast
- * advertisements are for listed devices only. The net task's set for
- * downlinks starts from it, so a server command reaches a paired device at
- * once after a restart.
+ * A device enters the list on evidence that it is one of our network: it
+ * paired with us, or it sent an uplink that opened under our network key.
+ * Both are seen in the radio task (src/link.c), which calls devlist_heard(). Since #62 (review L3)
+ * a joiner enters it already when its d/pair is sent (devlist_take()). The list is what the radio
+ * task goes by (devlist_has()): the zone plane, z/extui and unicast advertisements are for listed
+ * devices only. The net task asks it too (devlist_slot(), bridge/core/members.c), so a server
+ * command reaches a paired device at once after a restart.
  *
  * The list belongs to one network: it is bound to a value derived from the
  * network's key (devlist_net_id()), and a record for another key is never

@@ -47,12 +47,10 @@ bool bridge_server_receive(const uint8_t  ipv6[16],
                            size_t         len);
 
 /* --- Devices ----------------------------------------------------------------------- */
-/* The home's devices and when each was last heard (members.h), for the report
- * of the bridge's neighbours: it marks in the table which ones it told of. It
- * starts with the devices kept from before the restart; each one heard is
- * added, and the connection adds one that joins. */
+/* When each of the home's devices was last heard (members.h), for the report
+ * of the bridge's neighbours: it marks in the table which ones it told of. */
 struct members;
-struct members *bridge_server_devices(uint32_t now_ms);
+struct members *bridge_server_devices(void);
 
 /* A device that has just paired. */
 #define BRIDGE_KEY_LEN 16u

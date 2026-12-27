@@ -50,7 +50,7 @@ for p in core model page none records config; do
     x=$(others $p)
     [ -z "$x" ] || bad "$p needs more than the board:" $x
 done
-board core 25
+board core 24
 board model 35
 board page 35
 board none 30

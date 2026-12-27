@@ -141,7 +141,7 @@ static bool    have_token;
 static uint32_t up_relayed, up_dropped, down_relayed, down_dropped;
 
 /* The downlinks refused in the last minute for a device not of our network
- * (bridge_server_devices()). Net task only. */
+ * (members_has()). Net task only. */
 static uint32_t down_not_ours;
 
 #if SERVER_MODE_TADO
@@ -1356,13 +1356,12 @@ static void on_message(const uint8_t *d, size_t n) {
 #endif
         /* Only devices of our network. Refused here, before the radio task's
          * queue: nothing is sent, no wake-up train. */
-        if (!members_has(bridge_server_devices(now_ms()), d + 3)) {
+        if (!members_has(d + 3)) {
             char path[40];
             coap_path(&m, path, sizeof path);
             down_not_ours++;
             LOG("session: downlink for a device (mid %04x, /%s): not a device of our network "
-                "(not in the device list, nothing heard from it in this boot): not relayed, "
-                "nothing sent",
+                "(not in the device list): not relayed, nothing sent",
                 (unsigned)m.mid,
                 path);
             return;
@@ -1539,12 +1538,11 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
      * comes before the report (#41 review L1). */
     if (!rep_init) {
         rep_init = true;
-        report_init(&rep, bridge_server_devices(now_ms()), now_ms());
+        report_init(&rep, bridge_server_devices(), now_ms());
         static const struct bridge_server to_server = {.send      = up_to_server,
                                                        .must_wait = up_must_wait};
         bridge_server_set(&to_server);
     }
-    (void)bridge_server_devices(now_ms()); /* it takes in the device list once that is read */
     if (!found_poll()) {
         bridge_uplink_poll(now_ms());
     }

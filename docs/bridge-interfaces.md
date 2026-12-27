@@ -182,7 +182,7 @@ Built 2026-12-23.
 | `bridge_server_set()` | Plugs a server in: how it takes a device's message, and which devices must wait |
 | `bridge_server_receive()` | Passes the server's message to a device |
 | `bridge_server_identity_get()` | Serial and login, for signing in |
-| `bridge_server_devices()` | The home's devices and when each was heard, for the neighbour report |
+| `bridge_server_devices()` | When each of the home's devices was last heard, for the neighbour report |
 | `bridge_server_joiner_peek()`, `_pop()`, `_is_waiting()` | A device that has just paired, with the key it was given |
 | `bridge_server_network_key_get()` | The network key. Never logged |
 | `bridge_server_light_set()` | The cloud light, which also blinks while connecting |
@@ -197,14 +197,14 @@ An image with no server has none of these.
 
 | Needed by | Functions | What for |
 | :--- | ---: | :--- |
-| Core | 25 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, what the bridge is, restart, light, log, borrowing memory |
-| Model | 10 | Storage, locks, whether the network is there, a device's serial, random numbers |
+| Core | 24 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, what the bridge is, restart, light, log, borrowing memory |
+| Model | 11 | Storage, locks, whether the network and the device list are there, a device's serial, random numbers |
 | Coordinator | 1 | Removing a device |
 | **Total** | **36** | |
 
 The status page needs none of its own. The page's build, server and uptime come from `bridge_info_get()`, with the serial and the images.
 
-A board that runs the core alone provides 25. So an ESP32 can start as a plain relay, and gain zones and HomeKit later.
+A board that runs the core alone provides 24. So an ESP32 can start as a plain relay, and gain zones and HomeKit later.
 
 ### Steps
 
@@ -324,7 +324,7 @@ The rules are as before.
 | `src/pair_found.[ch]` holds the radio's queue of new devices, and the report's message, answer, repeats and second copies | The queue stayed. The rest is in `src/server/joiner_report.[ch]` |
 | `src/pair_remote.[ch]` holds the request to the radio, and the server's message, its checks and its copies | The request stayed. The rest is in `src/server/pair_request.[ch]` |
 | The table of the home's devices was in `session.c`, and again in `src/board/coord_port.c` for no server | Once, in `bridge/core/relay.c`, for every image |
-| Sending to a device, and reading the device list at boot were written twice, in the same two files | Once, beside that table. Only the core may send, so nothing goes to a device that is not the home's |
+| Sending to a device, and reading the device list at boot were written twice, in the same two files | Once, beside that table. Since 2026-12-27 nothing is read at boot: `members_has()` asks the board's list each time. Only the core may send, so nothing goes to a device that is not the home's |
 | The default image relayed by itself, and an image with the framework through it | One relay, `bridge/core/relay.c` |
 | `src/server/uplink_hold.[ch]` held the messages of a new device | `bridge/core/uplink_hold.[ch]` |
 | Tado mode's rule against firmware requests was checked before the framework | In the function that takes every message for the server, so no way goes around it |

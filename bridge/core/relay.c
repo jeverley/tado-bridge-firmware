@@ -1,5 +1,5 @@
-/* The way of every message between the devices and the server, and the table of
- * the home's devices it is checked against (core.h). */
+/* The way of every message between the devices and the server, checked against
+ * the home's devices (core.h, members.h). */
 #include "board_interface.h"
 #include "bridge_network.h"
 #include "bridge_server.h"
@@ -23,33 +23,8 @@ void bridge_log(const char *fmt, ...) {
     board_log_write(line);
 }
 
-/* --- The home's devices -------------------------------------------------------- */
-static struct members table;
-
-/* The devices of the board's list are the home's from the start (#61): once,
- * as soon as it can be read, long before a server can send them anything. */
-static struct members *devices(uint32_t now_ms) {
-    static bool done;
-    if (!done && board_devices_is_ready()) {
-        done       = true;
-        unsigned n = 0;
-        for (unsigned i = 0; i < MEMBERS_MAX; i++) {
-            struct board_device d;
-            uint8_t             ll[16] = {0xFE, 0x80};
-            if (board_device_get(i, &d)) {
-                memcpy(ll + 8, d.iid, 8);
-                members_heard(&table, ll, now_ms);
-                n++;
-            }
-        }
-        bridge_log("devices: %u of the device list are devices of our network from the start", n);
-    }
-    return &table;
-}
-
 /* --- To a device ----------------------------------------------------------------- */
 static const struct core_reader *reader;
-static uint32_t                  at_ms; /* the last pass */
 
 void core_reader_set(const struct core_reader *r) {
     reader = r;
@@ -58,7 +33,7 @@ void core_reader_set(const struct core_reader *r) {
 bool core_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *coap, size_t len) {
     uint8_t ipv6[16] = {0xFE, 0x80};
     memcpy(ipv6 + 8, iid, 8);
-    return members_has(devices(at_ms), ipv6) && board_message_send(iid, udp_port, coap, len);
+    return members_has(ipv6) && board_message_send(iid, udp_port, coap, len);
 }
 
 /* --- From the devices ------------------------------------------------------------- */
@@ -66,18 +41,14 @@ bool core_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *c
 void bridge_uplink_poll(uint32_t now_ms) {
     struct bridge_joiner j;
     struct board_uplink  u;
-    at_ms = now_ms;
     /* A device that has just paired is one of the home's. Nobody is told: that
      * is for a server. */
     while (board_joiner_peek(&j)) {
-        members_heard(devices(now_ms), j.ipv6, now_ms);
         bridge_joiner_wipe(&j);
         board_joiner_pop();
         bridge_log("devices: a device has paired");
     }
     while (board_uplink_peek(&u)) {
-        /* It opened under our network key: a device of our network. */
-        members_heard(devices(now_ms), u.ipv6, now_ms);
         if (reader != NULL) {
             (void)reader->uplink(u.ipv6, u.coap, u.len, now_ms);
         }
@@ -87,20 +58,22 @@ void bridge_uplink_poll(uint32_t now_ms) {
 #else
 static const struct bridge_server *server;
 static struct uplink_hold          hold;
+static struct members              table; /* when each device was last heard */
+static uint32_t                    at_ms; /* the last pass */
 
 void bridge_server_set(const struct bridge_server *s) {
     server = s;
 }
 
-struct members *bridge_server_devices(uint32_t now_ms) {
-    return devices(now_ms);
+struct members *bridge_server_devices(void) {
+    return &table;
 }
 
 bool bridge_server_receive(const uint8_t  ipv6[16],
                            uint16_t       udp_port,
                            const uint8_t *coap,
                            size_t         len) {
-    if (!members_has(devices(at_ms), ipv6)) {
+    if (!members_has(ipv6)) {
         return false;
     }
     if (reader != NULL) {
@@ -140,8 +113,7 @@ static void on_hold(void *ctx, const struct board_uplink *u) {
 
 static bool deliver(void *ctx, const struct board_uplink *u, const struct uplink_hold_rel *rel) {
     (void)ctx;
-    /* It opened under our network key: a device of our network. */
-    members_heard(devices(at_ms), u->ipv6, at_ms);
+    members_heard(&table, u->ipv6, at_ms);
     if (reader != NULL && reader->uplink(u->ipv6, u->coap, u->len, at_ms)) {
         return true;
     }
