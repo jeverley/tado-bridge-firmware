@@ -54,9 +54,11 @@ extern uint64_t cal_at, cal_good_at;
 #define RADIO_CAL_MAX_AGE_US (12u * 60u * 1000000u)
 _Static_assert(RADIO_CAL_MAX_AGE_US < 0x80000000u, "age compared on the 32-bit clock");
 
-/* Reset, load and verify the configuration, calibrate, receive. */
-bool radio_configure(void);
-/* The same at run time: first checks that the chip does not transmit and stops it. */
+/* Reset, load and verify the configuration, calibrate, receive on this channel
+ * of the plan (src/phy.h). */
+bool radio_configure(uint8_t channel);
+/* The same at run time, on the same channel: first checks that the chip does not transmit and stops
+ * it. */
 void radio_reinit(void);
 /* Calibrate and go back to receiving, at a quiet moment. */
 void radio_recalibrate(void);

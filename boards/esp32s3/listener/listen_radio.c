@@ -57,11 +57,10 @@ static bool calibrate(void) {
 }
 
 static bool chip_start(void) {
-    bool ok = radio_configure();
+    bool ok = radio_configure(CHANNEL);
     gdo_irq_enable(false);
-    ok = ok && cc110l_set_pa(PA_LOWEST) && idle() && cc110l_write_reg(CC_CHANNR, CHANNEL)
-         && calibrate() && cc110l_read_burst(0, regs, sizeof regs) && regs[CC_CHANNR] == CHANNEL
-         && receive_on();
+    ok = ok && cc110l_set_pa(PA_LOWEST) && idle() && calibrate()
+         && cc110l_read_burst(0, regs, sizeof regs) && regs[CC_CHANNR] == CHANNEL && receive_on();
     ok = tx_watch() && ok;
     if (ok) {
         LOG("listener: receives on channel %u, and has no way to send", (unsigned)CHANNEL);

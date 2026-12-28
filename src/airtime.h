@@ -10,13 +10,14 @@
 
 /* Rolling airtime limit for the transmitter (#17, duty cycle).
  *
- * The test channel 16 (866.3242 MHz) lies in the 865-868 MHz SRD band:
+ * A network's channel, 10 to 27 (src/txgate.h), lies in the 865-868 MHz or the
+ * 868.0-868.6 MHz SRD band. The first (channel 16: 866.3242 MHz) is
  * Commission Implementing Decision (EU) 2017/1483, Annex, band 47: 25 mW
  * e.r.p. and a duty cycle of at most 1 %, unless "techniques to access
  * spectrum and mitigate interference" are used (checked 2026-12-15 [D],
  * docs/radio-runtime.md "Airtime"); band 47b (866.2-866.4 MHz) needs
- * Adaptive Power Control, which we do not have. Channel 26 is band 48,
- * also 1 %. The duty cycle is taken over one hour (EN 300 220 [I]): at
+ * Adaptive Power Control, which we do not have. The second (channel 26:
+ * 868.3237 MHz) is band 48, also 1 %. The duty cycle is taken over one hour (EN 300 220 [I]): at
  * most 36 s of transmission per hour. The bridge's listen-before-transmit
  * (docs/radio-runtime.md) is not the regulated LBT+AFA, so the 1 % limit is
  * the one that applies.

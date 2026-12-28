@@ -58,7 +58,7 @@ Delete `build/cc1101` and `build/cc1101.sdkconfig` before you change the files. 
 
 **With the wrong files** the board restarts for ever with "Failed to init external RAM!" in its log: an image with PSRAM on a board without it, or for the other type. Flash the right image over USB. When in doubt take the one without PSRAM, which should run on all of these boards **[I]**.
 
-It receives on the test channel, 16, where a home's tado devices are not. As a listener it receives on 26, tado's own (`BRIDGE_LISTEN_CHANNEL`).
+It receives on its network's channel, or without one on 26, a new network's. As a listener it receives on 26, tado's own (`BRIDGE_LISTEN_CHANNEL`).
 
 ### With an SX1262
 

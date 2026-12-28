@@ -30,7 +30,7 @@ The owner accepted this plan in advance on 2026-12-15, including its decision it
 | Item | Requirement | Source |
 | :--- | :--- | :--- |
 | Band of channel 16 (866.3242 MHz) | Band L, 865-868 MHz, 25 mW e.r.p., "≤ 1 % duty cycle or polite spectrum access", max occupied bandwidth 3 MHz | V3.3.1 Table 4 (p. 20); V3.2.1 Table B.1 row L, band 47 of 2017/1483 (p. 22) [D] |
-| Band of channel 26 (868.3237 MHz, protected) | Band M, 868.0-868.6 MHz, same rule; we never transmit there | V3.3.1 Table 4; `CLAUDE.md` hard rules [D] |
+| Band of channel 26 (868.3237 MHz) | Band M, 868.0-868.6 MHz, same rule. A new network's channel since 2026-12-28 (fork owner); nothing of ours was sent there under PSA yet | V3.3.1 Table 4; `CLAUDE.md` hard rules [D] |
 | Duty cycle exemption | Duty cycle applies to all transmitters except those using PSA in bands K, L, M, N, O, Q or W | V3.3.1 4.4.3.1 (p. 23); V3.2.1 4.3.3.0 [D] |
 | Duty cycle measure | Ton_cum over Tobs 1 h over the band; "each transmission consists of an RF emission, or sequence of RF emissions separated by intervals < Tdisregard" | V3.3.1 4.4.3.2; EN 300 220-1 V3.1.1 5.4.1 (p. 28) [D] |
 | Tdisregard | Declared by the manufacturer: below it two emissions count as one transmission | V3.3.1 3.1 (p. 16); EN 300 220-1 V3.1.1 3.1 [D] |
@@ -119,7 +119,7 @@ Built in full, host-tested; what costs delivery runs only in PSA mode.
 - Full-train cap 0.99 s on air (G5).
 - CCA before the Enhanced ACK (G6).
 - Threshold -88 dBm (G2).
-- A channel-26 build cannot select it (`_Static_assert`, like `TXGATE_NET_ON_PROTECTED`); the protected-channel rule does not change.
+- A channel-26 build could not select it until 2026-12-28. Now it is the default on every channel, as band M has the same rule.
 - The boot banner names the mode, and the minute log prints: listens, busy by RSSI and by sync, deferrals, ACKs refused for Toff, ACKs refused for CCA, trains capped, airtime used against the mode's budget.
 
 **Default rule.** `RADIO_PSA` stays default 0 unless every gate G1-G9 is closed with **[V]** bench evidence, or by a cited document where the bench cannot measure. G2 and G8 cannot be closed by measurement on this bench, so **the expected result was default 0**: the owner switches it on themselves (`make RADIO_PSA=1`). **Overridden by the owner on 2026-12-16 (#87, "Turn it on by default"): default 1, with G2, G6 and G8 open; see `README.md` "Project decisions".** Every PSA image is radio-transmit code and needs a `fw-reviewer` "safe to flash" verdict (`CLAUDE.md`, bench permission).
@@ -240,7 +240,7 @@ Taken as decided with the plan's acceptance; each is the recommended choice.
 3. **PSA budget 90 s hard, 84 s and 75 s admission.**
 4. **CCA threshold:** -85 dBm in 1 % mode (as now), -88 dBm in PSA mode.
 5. **Dense CCA and random deferral in both modes**, so the default image is also more polite than today.
-6. **No AFA.** Single channel 16; no PSA in a channel-26 build; the protected-channel rules are unchanged.
+6. **No AFA.** One channel, the network's. (Channel 26 was excluded until 2026-12-28.)
 7. **Short-train guard from measured anchor error**, never below 10 ms plus 30 ppm of the anchor's age (C1, after S2-1).
 8. **Unicast RA on a short train** for a soliciting member with an anchor; broadcast otherwise (C2).
 9. **RA interval 600-900 s** if the 6 h test passes, else back to 200-600 s (C3).

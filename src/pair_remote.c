@@ -10,20 +10,18 @@ uint32_t pair_remote_window_ms(uint32_t dur_s) {
 }
 
 static const char *const texts[BRIDGE_PAIRING_RESULT_COUNT] = {
-    [BRIDGE_PAIRING_OPENED]     = "window opened",
-    [BRIDGE_PAIRING_WAS_OPEN]   = "window already open, left as it is",
-    [BRIDGE_PAIRING_CLOSED]     = "window closed",
-    [BRIDGE_PAIRING_WAS_CLOSED] = "no window was open",
-    [BRIDGE_PAIRING_RX_ONLY]    = "receive-only image (RADIO_TX_ALLOWED 0)",
-    [BRIDGE_PAIRING_SELF_TARGET] =
-        "PAIR_TARGET_EUI64 (channel-26 build) is the bridge's own EUI-64",
+    [BRIDGE_PAIRING_OPENED]      = "window opened",
+    [BRIDGE_PAIRING_WAS_OPEN]    = "window already open, left as it is",
+    [BRIDGE_PAIRING_CLOSED]      = "window closed",
+    [BRIDGE_PAIRING_WAS_CLOSED]  = "no window was open",
+    [BRIDGE_PAIRING_RX_ONLY]     = "receive-only image (RADIO_TX_ALLOWED 0)",
     [BRIDGE_PAIRING_NO_FLASH]    = "flash not ready at boot",
     [BRIDGE_PAIRING_NO_IDENTITY] = "no identity",
     [BRIDGE_PAIRING_RADIO]       = "radio not ready to transmit (no PLL lock or interrupts off)",
     [BRIDGE_PAIRING_QUEUED]  = "frames of the last window still queued; try again in a few seconds",
     [BRIDGE_PAIRING_NETWORK] = "a network record exists but is not in use, no new network over it",
-    [BRIDGE_PAIRING_OPEN_FAILED] = "window not opened (key not read back, no random numbers, or "
-                                   "bad name)",
+    [BRIDGE_PAIRING_OPEN_FAILED] = "window not opened (key not read back, or no random "
+                                   "numbers)",
     [BRIDGE_PAIRING_NO_RADIO]    = "the radio task did not take it in time",
 };
 

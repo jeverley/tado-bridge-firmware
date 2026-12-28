@@ -181,7 +181,7 @@ The fix changes the IB01's code too, so that needs a review before it is flashed
 | :--- | :--- | :--- | :--- |
 | 1 | **Share the code. Built 2026-12-23.** The small header, the queue fix, the ESP32-S3's SPI, clock and pins, and the radio's partition | Nothing | Done: the host tests pass, the IB01's answer path is the same instructions (`tools/ack-path-diff.sh`), and in the emulator the radio code receives frames from the tests' simulated chip and sends nothing |
 | 2 | **Listen only.** A build that cannot transmit (`RADIO_TX_ALLOWED=0`) | Board and CC1101 | The numbers below |
-| 3 | **Send test frames**, at low power on the test channel, 16 | A second receiver, and a safety review first | The other receiver reads them, and nothing is on another channel |
+| 3 | **Send test frames**, at low power, on channel 16 near a live network | A second receiver, and a safety review first | The other receiver reads them, and nothing is on another channel |
 | 4 | **Pair one spare device** | The review, and the bridge's address settled | It reports its temperature, and gets answers |
 | 5 | **Send commands** (`BRIDGE_SEND=1`) | A review of its own | |
 
@@ -210,4 +210,4 @@ The time to answer is measured without answering: everything runs up to the comm
 | 3 | **Which address does the bridge use?** The radio's addresses assume tado's own prefix, so the board cannot simply use its Wi-Fi address | For a test network, one made up under that prefix, as freedo does. To take over from an IB01, that bridge's own, with the IB01 switched off for good. Before step 4 |
 | 4 | How to see what we send, with no bench | A second CC1101 as receiver for step 3. It cannot show weak signals on other channels, which an SDR can |
 
-Unchanged: never on channel 26, never answer a frame that is not for us, the limits on time on air and power, and a safety review before anything that transmits. These rules are in the shared files, so the ESP32-S3 has them too.
+Unchanged: nothing that sends on channel 26 near a live network without the owner's approval, never answer a frame that is not for us, the limits on time on air and power, and a safety review before anything that transmits. These rules are in the shared files, so the ESP32-S3 has them too.

@@ -152,30 +152,21 @@ struct store_net {
     uint32_t counter_floor; /* counters below this were possibly used */
 };
 
-/* Is this a network the bridge may run? For now only the test channel (the
- * build's RADIO_NET_CHANNEL, src/txgate.h; docs/test-bench.md; never the
- * protected channel 26, except in a channel-26 build with the opt-in
- * RADIO_ALLOW_CH26, stage P7.1), and a PAN a network may have
- * (mac_pan_usable(): not 0xffff or 0xfffe). The PAN need not be tado's
+/* Is this a network the bridge may run? One on a channel our limits on time on
+ * air are made for (txgate_channel_allowed(), src/txgate.h), with a PAN a network
+ * may have (mac_pan_usable(): not 0xffff or 0xfffe). The PAN need not be tado's
  * 0xABCD (#43): the bridge uses the record's PAN in its wake-up frames and
- * beacon (src/network.c, src/txgate.h rule 7). */
+ * beacon, and the record's channel for everything (src/network.c). */
 bool store_net_allowed(const struct store_net *n);
 
 /* The newest valid network record that store_net_allowed() accepts. */
 bool store_net_load(struct store_net *out, uint32_t *seq);
-/* The newest valid network record is one for a usable PAN
- * (mac_pan_usable()) on a channel of the plan other than this image's
- * (written by an image built for another RADIO_NET_CHANNEL, stage P7.1):
- * true, with its channel and seq. False for no record, a damaged or
- * unreadable one, one store_net_allowed() accepts, or one for an unusable
- * PAN or off the plan. Its key is never returned. */
-bool store_net_other_channel(uint8_t *channel, uint32_t *seq);
 /* Is there any network record at all, valid or not? Reads the first four
  * bytes of both slots: *any is true if either holds the record's magic,
  * which is programmed last (the commit mark), so a write that was cut
  * before it left no magic. False if a read failed. A network may be
  * created only where there has never been one (#19): with *any true and no
- * valid record, the record is damaged or refused (another channel), and
+ * valid record, the record is damaged or refused, and
  * devices may still be paired to the network it held. */
 bool store_net_probe(bool *any);
 /* Refuses a network store_net_allowed() rejects. *seq (if not NULL): the

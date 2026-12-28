@@ -6,53 +6,29 @@ FIRMWARE		?= $(BUILD_DIR)/$(BINARY).elf
 # The bootloader (#24), built with the application by the same CMake run.
 BOOTLOADER		:= $(BUILD_DIR)/$(BINARY)-boot.elf
 # Radio transmitter (cmake/CMakeLists.txt, owner decision 2026-11-17):
-# 1 builds it in (test channel only), 0 a receive-only image.
+# 1 builds it in, 0 a receive-only image.
 RADIO_TX_ALLOWED	?= 1
 ifeq ($(filter 0 1,$(RADIO_TX_ALLOWED)),)
 $(error RADIO_TX_ALLOWED must be 0 or 1, not '$(RADIO_TX_ALLOWED)')
 endif
-# Network channel (stage P7.1, cmake/CMakeLists.txt, src/txgate.h): the one
-# channel the image transmits on, default 16. Channel 26, the protected
-# channel of the owner's stock network, needs RADIO_ALLOW_CH26=1 as well
-# (CLAUDE.md hard rule and its P7.1 exception), so that no one-word slip
-# builds a channel-26 image.
-RADIO_NET_CHANNEL	?= 16
-RADIO_ALLOW_CH26	?= 0
-ifeq ($(filter 0 1,$(RADIO_ALLOW_CH26)),)
-$(error RADIO_ALLOW_CH26 must be 0 or 1, not '$(RADIO_ALLOW_CH26)')
-endif
-ifeq ($(RADIO_NET_CHANNEL),26)
-ifneq ($(RADIO_ALLOW_CH26),1)
-$(error RADIO_NET_CHANNEL=26 is the protected channel, the owner's stock tado network (CLAUDE.md hard rule). A stage P7.1 channel-26 image needs RADIO_ALLOW_CH26=1 as well, and the P7.1 gates before it is flashed (docs/bench-radio.md "P7.1 channel 26, plan"))
-endif
-else ifeq ($(RADIO_ALLOW_CH26),1)
-$(error RADIO_ALLOW_CH26=1 is for RADIO_NET_CHANNEL=26 only, not '$(RADIO_NET_CHANNEL)')
-endif
+# The channel of a new network (cmake/CMakeLists.txt, src/txgate.h): 10 to 27,
+# default 26, as tado's own bridge. A network that the bridge already has keeps
+# its channel, whatever the image was built with.
+RADIO_NET_CHANNEL	?= 26
 # Radio access mode (stage S4, #80; src/psa.h, cmake/CMakeLists.txt): 1
 # polite spectrum access, 0 the 1 % duty cycle. On by default (owner
-# decision 2026-12-16, #87), except in a channel-26 build, whose default is
-# 0: the protected channel's rules do not change, and an explicit
-# RADIO_PSA=1 with channel 26 is refused below.
-RADIO_PSA		?= $(if $(filter 26,$(RADIO_NET_CHANNEL)),0,1)
+# decision 2026-12-16, #87).
+RADIO_PSA		?= 1
 ifeq ($(filter 0 1,$(RADIO_PSA)),)
 $(error RADIO_PSA must be 0 or 1, not '$(RADIO_PSA)')
-endif
-ifeq ($(RADIO_PSA)-$(RADIO_NET_CHANNEL),1-26)
-$(error RADIO_PSA=1 is not for a channel-26 build: the protected channel's rules do not change (CLAUDE.md hard rules))
 endif
 # Frame Pending follow-ups (#76, S3-5; src/csl.h, cmake/CMakeLists.txt):
 # 1 sends a device's next queued frame right after its Enhanced ACK to a
 # frame with Frame Pending, without a train; 0 sends every frame behind a
-# train. On by default (owner decision 2026-12-19, #76), except in a
-# channel-26 build, whose default is 0: the protected channel's behaviour
-# does not change, and an explicit RADIO_FP_COALESCE=1 with channel 26 is
-# refused below, as RADIO_PSA.
-RADIO_FP_COALESCE	?= $(if $(filter 26,$(RADIO_NET_CHANNEL)),0,1)
+# train. On by default (owner decision 2026-12-19, #76).
+RADIO_FP_COALESCE	?= 1
 ifeq ($(filter 0 1,$(RADIO_FP_COALESCE)),)
 $(error RADIO_FP_COALESCE must be 0 or 1, not '$(RADIO_FP_COALESCE)')
-endif
-ifeq ($(RADIO_FP_COALESCE)-$(RADIO_NET_CHANNEL),1-26)
-$(error RADIO_FP_COALESCE=1 is not for a channel-26 build: the protected channel's behaviour does not change (CLAUDE.md hard rules))
 endif
 # The image descriptor's fw_version (#24, cmake/CMakeLists.txt FW_VERSION).
 FW_VERSION		?= 0
@@ -182,7 +158,7 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 	cmake -G "Unix Makefiles" -B$(BUILD_DIR) -DBINARY=$(BINARY) \
 		-DDEVICE=$(DEVICE) -DCMAKE_BUILD_TYPE=$(BUILD_TYPE) \
 		-DRADIO_TX_ALLOWED=$(RADIO_TX_ALLOWED) -DFW_VERSION=$(FW_VERSION) \
-		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) -DRADIO_ALLOW_CH26=$(RADIO_ALLOW_CH26) \
+		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
 		-DSERVER_MODE=$(SERVER_MODE) -UBRIDGE_FRAMEWORK -DBRIDGE_MODEL=$(BRIDGE_MODEL) -DSTATUS_PAGE=$(STATUS_PAGE) -DBRIDGE_SEND=$(BRIDGE_SEND) -DBRIDGE_RECORDS=$(BRIDGE_RECORDS) -DUPDATE_KEY=$(UPDATE_KEY) \
 		-DHOMEKIT=$(HOMEKIT) -DHK_SESSIONS=$(HK_SESSIONS) -DMATTER=$(MATTER) \
@@ -191,7 +167,6 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
 # RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, BRIDGE_MODEL, STATUS_PAGE,
 # BRIDGE_SEND, BRIDGE_RECORDS, HOMEKIT, HK_SESSIONS, MATTER, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
-# (RADIO_ALLOW_CH26 follows from the channel, above)
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)

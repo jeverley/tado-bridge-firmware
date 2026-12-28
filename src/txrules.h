@@ -65,10 +65,12 @@ enum radio_tx_result {
 
 /* Our wire EUI-64, for the transmit gate. Without it nothing is sent. */
 void txrules_set_identity(const uint8_t own[8]);
-/* Our network's PAN, from its record (#43), for the transmit gate (rule 7:
- * wake-up frames and the beacon carry it). MAC_PAN_NONE (the reset value)
- * while no network is active: no wake-up frame or beacon is sent. */
-void txrules_set_pan(uint16_t pan);
+/* Our network's channel and PAN, from its record, for the transmit gate: its
+ * channel is the only one anything goes out on (rule 1), and wake-up frames and
+ * the beacon carry its PAN (#43, rule 6). Until txrules_set_net(), and after
+ * txrules_no_net(), there is no network and nothing is sent. */
+void txrules_set_net(uint8_t channel, uint16_t pan);
+void txrules_no_net(void);
 
 /* The transmit gate's last verdict. */
 enum txgate_verdict txrules_verdict(void);
@@ -142,15 +144,15 @@ struct txrules_pass {
 };
 
 /* May this frame start now? The driver has made sure that no prepared ACK can
- * go out any more and that no frame of ours is on the air. r: the carrier the
- * chip is on, NULL if that is not certain. answered, flags: as
+ * go out any more and that no frame of ours is on the air. channel: the one the
+ * chip is on, TXGATE_NO_CHANNEL if that is not certain. answered, flags: as
  * radio_tx_answer(). */
-enum radio_tx_result txrules_frame(const struct txgate_radio *r,
-                                   const uint8_t             *frame,
-                                   size_t                     len,
-                                   const uint8_t             *answered,
-                                   unsigned                   flags,
-                                   struct txrules_pass       *pass);
+enum radio_tx_result txrules_frame(uint8_t              channel,
+                                   const uint8_t       *frame,
+                                   size_t               len,
+                                   const uint8_t       *answered,
+                                   unsigned             flags,
+                                   struct txrules_pass *pass);
 /* The last thing before the chip is touched: charges the frame's airtime.
  * False: the hour's budget is spent. */
 bool txrules_charge(size_t len, const struct txrules_pass *pass);
@@ -171,14 +173,22 @@ struct txrules_ack {
 };
 extern struct txrules_ack tx_ack;
 
+/* The network that txrules_set_net() gave. Written by the task alone. */
+extern struct txgate_net tx_net;
+/* Rule 1 once more, when a prepared ACK goes out: the chip is on our network's
+ * channel. For the interrupt, so inlined and without a call. */
+static inline __attribute__((always_inline)) bool txrules_channel_holds(uint8_t channel) {
+    return channel == tx_net.channel && channel <= TXGATE_MAX_CHANNEL;
+}
+
 /* May this Enhanced ACK go out? Then it is charged and in tx_ack, and the
  * interrupt may send it. tail_us: from now to the ACK's end, at most.
  * looked_us: when the driver last read the carrier back. */
-enum radio_tx_result txrules_ack(const struct txgate_radio *r,
-                                 const uint8_t              ack[MAC_ACK_LEN],
-                                 const uint8_t              answered[MAC_HDR_LEN],
-                                 uint32_t                   tail_us,
-                                 uint32_t                   looked_us);
+enum radio_tx_result txrules_ack(uint8_t       channel,
+                                 const uint8_t ack[MAC_ACK_LEN],
+                                 const uint8_t answered[MAC_HDR_LEN],
+                                 uint32_t      tail_us,
+                                 uint32_t      looked_us);
 
 /* A transmission of our own is on the air from its start (tx_start_us) for
  * tx_len_us. Written by the task (a frame) and by the interrupt (an Enhanced

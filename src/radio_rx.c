@@ -1,6 +1,6 @@
 /* Radio task, receive, the part that is the same for every radio chip:
  * whether a frame gets an Enhanced ACK (radio_ack_consider()), complete
- * frames (radio_frame(), which hands a Beacon Request of the pairing target
+ * frames (radio_frame(), which hands a Beacon Request in a window
  * to the beacon answer) and the wake-up train summary. The chip's part calls
  * the first two (src/radio_chip.h; the CC110L's is src/radio_cc110l_rx.c).
  * How it works and its deadlines: the top of src/radio.c. Part of the radio
@@ -229,8 +229,8 @@ static const char *const link_rx_name[LINK_RX_COUNT] = {
     [LINK_RX_MIC_FAIL]      = "mic fail",
     [LINK_RX_BROADCAST]     = "broadcast",
     [LINK_RX_BEACON_REQ]    = "beacon request",
-    [LINK_RX_BEACON_ANSWER] = "beacon request of the pairing target",
-    [LINK_RX_PAIRING]       = "pairing target, pairing key",
+    [LINK_RX_BEACON_ANSWER] = "beacon request in a pairing window",
+    [LINK_RX_PAIRING]       = "joining device, pairing key",
     [LINK_RX_PAIRED]        = "PAIRED: the target took the network key",
     [LINK_RX_EXTUI]         = "answer to our z/extui request (not relayed)",
     [LINK_RX_OTHER]         = "other",

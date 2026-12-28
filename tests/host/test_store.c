@@ -256,7 +256,7 @@ static uint64_t outside_sum(void) {
 
 /* --- Helpers ------------------------------------------------------------------ */
 static struct store_net make_net(uint8_t tag, uint32_t floor) {
-    struct store_net n = {.pan_id = MAC_PAN_TADO, .channel = TXGATE_TEST_CHANNEL};
+    struct store_net n = {.pan_id = MAC_PAN_TADO, .channel = TXGATE_NEW_CHANNEL};
     for (unsigned i = 0; i < CCM_KEY_LEN; i++) {
         n.key[i] = (uint8_t)(tag * 17u + i);
     }
@@ -347,17 +347,9 @@ static void test_record_basic(void) {
     CHECK(same_net(&got, &d));
 }
 
-/* The channel the record policy must refuse besides the old ones: the
- * protected channel 26, or in the channel-26 build (RADIO_NET_CHANNEL 26
- * with the opt-in, test_store_ch26) the default test channel 16, so that
- * an image never runs a network of another image's channel. */
-#if TXGATE_NET_ON_PROTECTED
-#define REFUSED_CH 16u
-_Static_assert(TXGATE_TEST_CHANNEL == TXGATE_PROTECTED_CHANNEL, "the channel-26 build");
-#else
-#define REFUSED_CH TXGATE_PROTECTED_CHANNEL
-_Static_assert(TXGATE_TEST_CHANNEL == 16u, "the default build");
-#endif
+/* A network may be on any channel that our limits on time on air are made for
+ * (src/txgate.h), whatever channel the image gives a new one. */
+#define REFUSED_CH 28u
 
 static void test_record_policy(void) {
     flash_stock();
@@ -367,11 +359,14 @@ static void test_record_policy(void) {
     unsigned         ops_start = fm.ops;
     n.channel                  = REFUSED_CH;
     CHECK(!store_net_write(&n, NULL));
-    n.channel = TXGATE_TEST_CHANNEL - 1u;
+    n.channel = 9u;
     CHECK(!store_net_write(&n, NULL));
-    n.channel = 10u; /* the test channel until 2026-11-17 */
+    n.channel = TXGATE_NO_CHANNEL;
     CHECK(!store_net_write(&n, NULL));
-    n.channel     = TXGATE_TEST_CHANNEL;
+    for (uint8_t ch = 10u; ch <= 27u; ch++) {
+        n.channel = ch;
+        CHECK(store_net_allowed(&n));
+    }
     n.pan_id      = 0xFFFF;
     unsigned ops0 = fm.ops;
     CHECK(!store_net_write(&n, NULL));
@@ -387,8 +382,11 @@ static void test_record_policy(void) {
         CHECK(store_net_allowed(&n));
     }
 
-    /* A record for another PAN goes in and comes back as it was. */
-    n.pan_id      = 0x4E43u;
+    /* A record for another PAN, and another channel than a new network's, goes
+     * in and comes back as it was. */
+    n.pan_id  = 0x4E43u;
+    n.channel = 16u;
+    CHECK(n.channel != TXGATE_NEW_CHANNEL);
     uint32_t wseq = 0;
     CHECK(store_net_commit(&n, &got, &seq));
     CHECK_EQ(got.pan_id, 0x4E43u);
@@ -401,25 +399,24 @@ static void test_record_policy(void) {
     CHECK(same_net(&got, &n));
     /* The same payload with PAN 0xffff, written around the policy: never
      * loaded, so no image ever runs it. */
-    uint8_t q[STORE_NET_LEN] = {0xFF, 0xFF, TXGATE_TEST_CHANNEL, 0};
+    uint8_t q[STORE_NET_LEN] = {0xFF, 0xFF, TXGATE_NEW_CHANNEL, 0};
     CHECK(store_slot_write(FLASH_NET_A, STORE_NET_MAGIC, STORE_NET_VERSION, q, sizeof q, NULL));
     CHECK(!store_net_load(&got, &seq));
     flash_stock();
     reboot();
 
-    /* A well-formed record for channel 26 (written around the policy) is
-     * never loaded (channel-26 build: one for channel 16). */
+    /* A well-formed record for a channel that is not allowed (written around
+     * the policy) is never loaded. */
     uint8_t p[STORE_NET_LEN] = {0xCD, 0xAB, REFUSED_CH, 0};
     CHECK(store_slot_write(FLASH_NET_A, STORE_NET_MAGIC, STORE_NET_VERSION, p, sizeof p, NULL));
     CHECK(!store_net_load(&got, &seq));
     bool any = false;
     CHECK(store_net_probe(&any));
     CHECK(any); /* a record, refused: not "no network" */
-    /* Nor one for the old test channel 10 (owner decision 2026-11-17). */
-    p[2] = 10u;
+    p[2] = 9u;
     CHECK(store_slot_write(FLASH_NET_A, STORE_NET_MAGIC, STORE_NET_VERSION, p, sizeof p, NULL));
     CHECK(!store_net_load(&got, &seq));
-    p[2] = TXGATE_TEST_CHANNEL;
+    p[2] = TXGATE_NEW_CHANNEL;
     CHECK(store_slot_write(FLASH_NET_A, STORE_NET_MAGIC, STORE_NET_VERSION, p, sizeof p, NULL));
     CHECK(store_net_load(&got, &seq));
     CHECK_EQ(seq, 3); /* after the two refused records */
@@ -1117,99 +1114,6 @@ static void test_factory_reset_failing(void) {
 
 /* A record written around the policy, as an image built for that channel
  * writes it (raw payload: pan, channel, 0, key, floor). */
-static void raw_net(uint8_t channel, uint16_t pan, uint8_t tag) {
-    uint8_t p[STORE_NET_LEN] = {(uint8_t)pan, (uint8_t)(pan >> 8), channel, 0};
-    for (unsigned i = 0; i < CCM_KEY_LEN; i++) {
-        p[4 + i] = (uint8_t)(tag + i);
-    }
-    CHECK(store_slot_write(FLASH_NET_A, STORE_NET_MAGIC, STORE_NET_VERSION, p, sizeof p, NULL));
-}
-
-/* Stage P7.1: a record for another channel (an image built for another
- * RADIO_NET_CHANNEL) is reported as such, never loaded, and a new record
- * for this image's channel replaces it; a cut at any step of that write
- * leaves the old record or the new one. */
-static void test_record_other_channel(void) {
-    uint8_t  ch  = 0;
-    uint32_t seq = 0;
-    flash_stock();
-    reboot();
-    CHECK(!store_net_other_channel(&ch, &seq)); /* stock data in slot A: no record */
-    raw_net(REFUSED_CH, MAC_PAN_TADO, 1);
-    struct store_net got;
-    CHECK(!store_net_load(&got, &seq));
-    CHECK(store_net_other_channel(&ch, &seq));
-    CHECK_EQ(ch, REFUSED_CH);
-    CHECK_EQ(seq, 1);
-    /* Only the newest counts: ours on top of it is a record of ours. */
-    raw_net(TXGATE_TEST_CHANNEL, MAC_PAN_TADO, 2);
-    CHECK(store_net_load(&got, &seq));
-    CHECK(!store_net_other_channel(&ch, &seq));
-    /* Another channel again on top of ours (seq 3), the older one ours. */
-    raw_net(10u, MAC_PAN_TADO, 3);
-    CHECK(store_net_other_channel(&ch, &seq));
-    CHECK_EQ(ch, 10u);
-    CHECK_EQ(seq, 3);
-    /* The older slot damaged (a flipped bit): not "another channel" any
-     * more, since a damaged record may hold devices. */
-    uint32_t old_slot = FLASH_NET_B; /* seq 1 and 3 went to A, seq 2 to B */
-    CHECK_EQ(mem[FLASH_NET_A + 8], 3);
-    mem[old_slot + STORE_REC_HDR + 6] ^= 0x01;
-    CHECK(!store_net_other_channel(&ch, &seq));
-    mem[old_slot + STORE_REC_HDR + 6] ^= 0x01;
-    CHECK(store_net_other_channel(&ch, &seq));
-    /* Another usable PAN (#43): a network of ours as well. */
-    flash_stock();
-    reboot();
-    raw_net(REFUSED_CH, 0x1234, 4);
-    CHECK(store_net_other_channel(&ch, &seq));
-    CHECK_EQ(ch, REFUSED_CH);
-    /* An unusable PAN, a channel off the plan, a non-zero reserved byte: no. */
-    flash_stock();
-    reboot();
-    raw_net(REFUSED_CH, 0xFFFF, 4);
-    CHECK(!store_net_other_channel(&ch, &seq));
-    flash_stock();
-    reboot();
-    raw_net(REFUSED_CH, 0xFFFE, 4);
-    CHECK(!store_net_other_channel(&ch, &seq));
-    flash_stock();
-    reboot();
-    raw_net(50u, MAC_PAN_TADO, 5);
-    CHECK(!store_net_other_channel(&ch, &seq));
-
-    /* The replacement, cut at every step. */
-    unsigned cases = 0;
-    for (unsigned k = 1;; k++) {
-        flash_stock();
-        reboot();
-        raw_net(REFUSED_CH, MAC_PAN_TADO, 6);
-        struct store_net neu = make_net(12, 99);
-        fm.cut_in            = k;
-        bool ok              = store_net_write(&neu, NULL);
-        if (fm.cut_in != 0) {
-            CHECK(ok);
-            break;
-        }
-        CHECK(!ok);
-        cases++;
-        reboot();
-        if (store_net_load(&got, &seq)) {
-            CHECK_EQ(seq, 2);
-            CHECK(same_net(&got, &neu));
-            CHECK(!store_net_other_channel(&ch, &seq));
-        } else {
-            CHECK(store_net_other_channel(&ch, &seq));
-            CHECK_EQ(ch, REFUSED_CH);
-            CHECK_EQ(seq, 1);
-        }
-    }
-    CHECK(cases >= 3u);
-    CHECK(store_net_load(&got, &seq));
-    CHECK_EQ(seq, 2);
-    CHECK(!store_net_other_channel(&ch, &seq));
-}
-
 /* A record written straight into the model (test_record_trace()). */
 static void plant_rec(uint32_t addr, uint32_t magic, uint16_t version, uint16_t len, uint32_t seq) {
     uint8_t r[STORE_REC_HDR + STORE_REC_PAYLOAD + 4u];
@@ -1326,7 +1230,6 @@ int main(void) {
     test_record_trace();
     test_record_basic();
     test_record_policy();
-    test_record_other_channel();
     test_record_cuts();
     test_net_commit();
     test_counter_floor();

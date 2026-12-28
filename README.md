@@ -54,7 +54,7 @@ Experimental. Keep a way to control the heating by hand.
 **Tested on a real bridge, in v0.1.0.** One IB01, on a test network of its own, by the original project (details and evidence: [`docs/status.md`](docs/status.md), [`docs/README.md`](docs/README.md)). The code of most of this has changed since, and has not been tested on a bridge again:
 
 - A TLS and WebSocket session to tanoclo.
-- Pairing any tado device on the test channel (channel 16), opened by the bridge button or by the server. The window lasts 120 s.
+- Pairing any tado device on the network's channel (26 for a new network, as stock), opened by the bridge button or by the server. The window lasts 120 s.
 - Downlinks to devices with CSL wake trains.
 - Polite spectrum access (listen before talk, transmit-on and transmit-off limits) with an airtime budget; a mode with a plain 1 % duty cycle is a build option.
 - Frame Pending follow-ups.
@@ -97,7 +97,7 @@ For the IB01, and at your own risk, as an image from this repository has not run
 ## Safety
 
 - **Back up first.** Keep the full dump of the stock internal and external flash. Without it you cannot go back. The dump holds your bridge's network key and identity: never commit it, and keep it outside any git repository, for example in `~/ib01-backups/`.
-- **Radio rules.** 868 MHz is a short-range-device band with regional rules. By default the firmware enforces channel 16, away from the channel stock tado uses, and a duty-cycle and airtime budget. You are responsible for following the rules where you live.
+- **Radio rules.** 868 MHz is a short-range-device band with regional rules. The firmware sends on its network's channel only (26 for a new network, as stock tado, or another from 10 to 27 at build time) and keeps a duty-cycle and airtime budget. Beside another tado network choose another channel. You are responsible for following the rules where you live.
 - **No warranty.** Flashing can brick the bridge, and recovery needs SWD access.
 - **Power.** Power the board from its 5 V USB connection with the ST-Link's 3V3 wire disconnected: the ST-Link's 3V3 sags below what the Ethernet chip needs ([`docs/install.md`](docs/install.md), step 1). Never feed it from two sources at once. Do not reconfigure PA13 or PA14 (SWD).
 

@@ -6,9 +6,9 @@
 #include <string.h>
 
 /* --- Who we are and the gate's verdict ---------------------------------------- */
-static uint8_t  own_eui[MAC_EUI_LEN];
-static bool     own_set;
-static uint16_t net_pan = MAC_PAN_NONE; /* #43 */
+static uint8_t    own_eui[MAC_EUI_LEN];
+static bool       own_set;
+struct txgate_net tx_net = {.pan = MAC_PAN_NONE, .channel = TXGATE_NO_CHANNEL};
 
 static enum txgate_verdict last_verdict = TXGATE_NO_IDENTITY;
 
@@ -17,8 +17,13 @@ void txrules_set_identity(const uint8_t own[8]) {
     own_set = true;
 }
 
-void txrules_set_pan(uint16_t pan) {
-    net_pan = pan;
+void txrules_set_net(uint8_t channel, uint16_t pan) {
+    tx_net.pan     = pan;
+    tx_net.channel = channel;
+}
+
+void txrules_no_net(void) {
+    txrules_set_net(TXGATE_NO_CHANNEL, MAC_PAN_NONE);
 }
 
 enum txgate_verdict txrules_verdict(void) {
@@ -29,15 +34,11 @@ void txrules_refuse(enum txgate_verdict v) {
     last_verdict = v;
 }
 
-/* The gate's verdict on a frame, for the carrier r (NULL: not certain). */
-static bool judge(const struct txgate_radio *r,
-                  const uint8_t             *frame,
-                  size_t                     len,
-                  const uint8_t             *answered,
-                  unsigned                   flags) {
+/* The gate's verdict on a frame, with the chip on this channel. */
+static bool
+judge(uint8_t channel, const uint8_t *frame, size_t len, const uint8_t *answered, unsigned flags) {
     last_verdict =
-        r ? txgate_check_frame(r, own_set ? own_eui : NULL, net_pan, frame, len, answered, flags)
-          : TXGATE_OFF_PLAN;
+        txgate_check_frame(&tx_net, channel, own_set ? own_eui : NULL, frame, len, answered, flags);
     return last_verdict == TXGATE_OK;
 }
 
@@ -252,19 +253,19 @@ polite(const struct emission *e, uint32_t now, size_t len, uint32_t *extra_us, b
 }
 
 /* --- Frames of the task ----------------------------------------------------------- */
-enum radio_tx_result txrules_frame(const struct txgate_radio *r,
-                                   const uint8_t             *frame,
-                                   size_t                     len,
-                                   const uint8_t             *answered,
-                                   unsigned                   flags,
-                                   struct txrules_pass       *pass) {
+enum radio_tx_result txrules_frame(uint8_t              channel,
+                                   const uint8_t       *frame,
+                                   size_t               len,
+                                   const uint8_t       *answered,
+                                   unsigned             flags,
+                                   struct txrules_pass *pass) {
     *pass = (struct txrules_pass){0};
 #if RADIO_PSA && RADIO_FP_COALESCE
     /* radio_tx_followup()'s frame (its mark off before the gate). */
     bool followup = (flags & TXRULES_FOLLOWUP) != 0u;
     flags &= ~TXRULES_FOLLOWUP;
 #endif
-    if (!judge(r, frame, len, answered, flags)) {
+    if (!judge(channel, frame, len, answered, flags)) {
         return RADIO_TX_REFUSED;
     }
     /* A 1 % build does not look at the last frame for one that answers (the
@@ -351,12 +352,12 @@ txrules_followup_toff_left_us(const uint8_t dst[MAC_EUI_LEN], size_t len, uint32
 #endif
 
 /* --- Enhanced ACKs ------------------------------------------------------------------ */
-enum radio_tx_result txrules_ack(const struct txgate_radio *r,
-                                 const uint8_t              ack[MAC_ACK_LEN],
-                                 const uint8_t              answered[MAC_HDR_LEN],
-                                 uint32_t                   tail_us,
-                                 uint32_t                   looked_us) {
-    if (!judge(r, ack, MAC_ACK_LEN, answered, 0)) {
+enum radio_tx_result txrules_ack(uint8_t       channel,
+                                 const uint8_t ack[MAC_ACK_LEN],
+                                 const uint8_t answered[MAC_HDR_LEN],
+                                 uint32_t      tail_us,
+                                 uint32_t      looked_us) {
+    if (!judge(channel, ack, MAC_ACK_LEN, answered, 0)) {
         return RADIO_TX_REFUSED;
     }
 #if RADIO_PSA

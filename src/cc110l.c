@@ -48,9 +48,9 @@
  *     ACK_VERIFY_MAX_US before an Enhanced ACK;
  *   - no other transmission of ours is on the air;
  *   - the rules that hold for any chip have let the frame through
- *     (src/txrules.h): the transmit gate against those registers, the
- *     airtime, and in a RADIO_PSA build the pauses. An Enhanced ACK is judged
- *     and charged when it is prepared, any other frame in tx_begin();
+ *     (src/txrules.h): the transmit gate for the channel those registers
+ *     give (chip_channel()), the airtime, and in a RADIO_PSA build the pauses. An Enhanced ACK is
+ * judged and charged when it is prepared, any other frame in tx_begin();
  *   - in a RADIO_PSA build, a listen before the Enhanced ACK
  *     (cc110l_ack_fire_from_isr()).
  * The bytes that go into the TX FIFO are the driver's own copy of the
@@ -409,18 +409,27 @@ bool cc110l_read_rxfifo(uint8_t *dst, size_t n) {
 }
 
 /* --- Transmit (#17) ----------------------------------------------------------- */
-/* Always inlined: the interrupt's path to the ACK's STX must not gain a call. */
-static inline __attribute__((always_inline)) struct txgate_radio shadow_radio(void) {
-    struct txgate_radio r = {
-        .freq2   = shadow[CC_FREQ2],
-        .freq1   = shadow[CC_FREQ1],
-        .freq0   = shadow[CC_FREQ0],
-        .channr  = shadow[CC_CHANNR],
-        .mdmcfg1 = shadow[CC_MDMCFG1],
-        .mdmcfg0 = shadow[CC_MDMCFG0],
-        .fsctrl0 = shadow[CC_FSCTRL0],
-    };
-    return r;
+/* The channel these registers put the chip on: the tado plan's own base frequency
+ * and spacing (src/phy.h) and a channel number of the plan, or TXGATE_NO_CHANNEL.
+ * So a changed base, spacing or offset cannot pass for another channel. The
+ * carrier they program (cc110l.txt:3713-3736, 3869-3880):
+ *   fXOSC / 2^16 x FREQ + CHAN x fXOSC / 2^18 x (256 + CHANSPC_M) x 2^CHANSPC_E
+ *   + fXOSC / 2^14 x FREQOFF
+ * FREQOFF, the offset trim, may correct a crystal: at most MAX_TRIM units of
+ * 1.587 kHz, 50.8 kHz or 59 ppm at 865 MHz (docs/open-questions.md row 7); stock
+ * writes 0.
+ * Always inlined: the interrupt's path to the ACK's STX must not gain a call. */
+#define MAX_TRIM 32
+static inline __attribute__((always_inline)) uint8_t chip_channel(void) {
+    int trim = (int8_t)shadow[CC_FSCTRL0];
+    if (shadow[CC_FREQ2] != (uint8_t)(PHY_FREQ_WORD >> 16)
+        || shadow[CC_FREQ1] != (uint8_t)(PHY_FREQ_WORD >> 8)
+        || shadow[CC_FREQ0] != (uint8_t)PHY_FREQ_WORD || (shadow[CC_MDMCFG1] & 3u) != PHY_CHANSPC_E
+        || shadow[CC_MDMCFG0] != PHY_CHANSPC_M || trim > MAX_TRIM || trim < -MAX_TRIM
+        || shadow[CC_CHANNR] > PHY_MAX_CHANNEL) {
+        return TXGATE_NO_CHANNEL;
+    }
+    return shadow[CC_CHANNR];
 }
 
 /* The chip's carrier registers equal the full table last written. A
@@ -641,12 +650,10 @@ tx_begin(const uint8_t *frame, size_t len, const uint8_t *answered, unsigned fla
     /* The gate judges the registers last written; the chip must still hold
      * them now (it may have reset since). Two short burst reads, about
      * 30 us at 6 MHz [I]. */
-    struct txgate_radio  r     = shadow_radio();
-    bool                 holds = radio_tx_verify();
+    uint8_t              channel = radio_tx_verify() ? chip_channel() : TXGATE_NO_CHANNEL;
     struct txrules_pass  pass;
-    enum radio_tx_result verdict =
-        txrules_frame(holds ? &r : NULL, frame, len, answered, flags, &pass);
-    verified = false; /* used for this frame */
+    enum radio_tx_result verdict = txrules_frame(channel, frame, len, answered, flags, &pass);
+    verified                     = false; /* used for this frame */
     if (verdict != RADIO_TX_OK) {
         return verdict;
     }
@@ -813,10 +820,9 @@ enum radio_tx_result radio_ack_prepare(const uint8_t a[MAC_ACK_LEN],
     if (!pa_ok) {
         return RADIO_TX_NO_PA;
     }
-    struct txgate_radio  r = shadow_radio();
-    enum radio_tx_result v =
-        txrules_ack(verified && shadow_full ? &r : NULL, a, answered, ACK_DLG_TAIL_US, verified_us);
-    verified = false; /* used for this ACK */
+    uint8_t              channel = verified && shadow_full ? chip_channel() : TXGATE_NO_CHANNEL;
+    enum radio_tx_result v       = txrules_ack(channel, a, answered, ACK_DLG_TAIL_US, verified_us);
+    verified                     = false; /* used for this ACK */
     return v;
 }
 
@@ -1003,14 +1009,13 @@ enum cc110l_ack_fire cc110l_ack_fire_from_isr(void) {
     if (!RADIO_TX_ALLOWED || !tx_ack.prepared) {
         return CC_ACK_NONE;
     }
-    tx_ack.prepared       = false; /* at most once */
-    struct txgate_radio r = shadow_radio();
+    tx_ack.prepared = false; /* at most once */
     /* Not over a frame of ours that is still on the air: the chip cannot
      * report a received packet then, so that edge is not a packet's, and
      * the SFTX below would be dropped (see tx_begin()). */
     if (!shadow_full || !pa_ok || txrules_on_air() || !radio_cal_ok()
         || (uint32_t)(timebase_us() - tx_ack.verified_us) > ACK_VERIFY_MAX_US
-        || txgate_check_channel(&r) != TXGATE_OK) {
+        || !txrules_channel_holds(chip_channel())) {
         return CC_ACK_NONE;
     }
 #if RADIO_PSA

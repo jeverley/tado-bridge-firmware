@@ -87,7 +87,6 @@ enum zone_verdict {
     /* Set by the link layer after ZONE_ANSWER. */
     ZONE_QUEUED,     /* the answer is queued with the coordinator */
     ZONE_QUEUE_FULL, /* no job free: no answer, the device sends the push again */
-    ZONE_NOT_PEER,   /* channel-26 build only: not the named spare (src/txgate.h rule 6) */
     ZONE_BUILD_FAILED,
     /* Relay (#65 step 3), from zone_relay_build() after ZONE_NOT_OWN. */
     ZONE_RELAY,            /* forward it: the hop is built */
@@ -101,7 +100,6 @@ enum zone_verdict {
     ZONE_RELAYED,       /* queued with the coordinator as datagram answer_id */
     ZONE_RELAY_DUP,     /* a copy is still queued for the destination: not again */
     ZONE_RELAY_FULL,    /* no hop slot or no job free */
-    ZONE_RELAY_OFF,     /* channel-26 build: nothing is forwarded */
     ZONE_RELAY_AIRTIME, /* airtime over AIRTIME_ADMIT_HIGH_US: no new hop (#65 review L4) */
     ZONE_VERDICT_COUNT,
 };

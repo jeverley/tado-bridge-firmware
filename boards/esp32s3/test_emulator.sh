@@ -74,8 +74,8 @@ crypto=$here/../../vendor/mbedtls
 records() { # <name>
     local offset
     offset=$(sed -n 's/^radio,.* \(0x[0-9a-f]*\), *0x8000$/\1/p' "$here/partitions.csv")
-    cc -std=gnu11 -Wall -Wextra -Werror -DRADIO_TX_ALLOWED=0 -DRADIO_NET_CHANNEL=16 \
-        -DRADIO_ALLOW_CH26=0 -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
+    cc -std=gnu11 -Wall -Wextra -Werror -DRADIO_TX_ALLOWED=0 -DRADIO_NET_CHANNEL=26 \
+        -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
         -I"$src" -I"$crypto/include" -I"$here/../../tests/host" \
         "$here/devices/radio/pretend_records.c" "$src/store.c" "$crypto/library/platform_util.c" \
         -o "$out/pretend_records" \

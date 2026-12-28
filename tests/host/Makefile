@@ -42,14 +42,14 @@ BUILD = rm -f $@ $@.d; DEPENDENCIES_OUTPUT="$@.d $@" $(CC)
 TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_airtime test_cc110l test_cc110l_off test_store test_identity test_pair test_coap test_coordinator \
          test_mx25r test_mx25r_none test_flash_wipe test_button test_pair_led test_boot test_fwupd test_handoff test_pair_remote \
-         test_freqoff test_pair_found test_joiner_report test_pair_request test_txgate_ch26 test_cc110l_ch26 test_store_ch26 \
-         test_relay_ch26 test_session_req test_ws_ping test_report test_etag test_config_get \
+         test_freqoff test_pair_found test_joiner_report test_pair_request \
+         test_session_req test_ws_ping test_report test_etag test_config_get \
          test_cloud_guard test_members test_slots test_zone test_extui test_devlist \
-         test_manage test_fwupd_task test_uplink_hold test_heap_borrow test_link_ch26 test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
+         test_manage test_fwupd_task test_uplink_hold test_heap_borrow test_minute_slots test_log_fmt test_anchor_err test_csl_guard test_csl_steer test_txkind \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_listen_sx1262 test_wifi_form test_radio_rx
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_listen_sx1262 test_wifi_form test_radio_rx test_network
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -113,6 +113,7 @@ test_cloud_guard_SRCS := server/cloud_guard.c ../bridge/core/coap.c
 test_members_SRCS := ../bridge/core/members.c
 # Network record and counter log against a flash model with power cuts (#37).
 test_store_SRCS := store.c
+test_network_SRCS := network.c
 # Identity record (#21), as the provisioning tool writes it and the boot loads it.
 test_identity_SRCS := store.c
 # Server record (#93): host and CA checks, the record against a flash
@@ -186,36 +187,12 @@ test_cc110l_off_TX := 0
 # program is compiled as the tanoclo (default) build, SERVER_MODE_TADO=0,
 # unless test_<name>_MODE says 1 (tado).
 
-# The network channel (cmake option RADIO_NET_CHANNEL, default 16; stage
-# P7.1, src/txgate.h): every program is compiled for channel 16 unless
-# test_<name>_CH says otherwise. The _ch26 programs are the same test
-# sources (test_<name>_MAIN) compiled as the channel-26 build with its
-# opt-in RADIO_ALLOW_CH26=1 is; test_channel_build.sh checks that channel 26
-# without the opt-in, and the opt-in without channel 26, do not build.
-test_txgate_ch26_MAIN := test_txgate.c
-test_txgate_ch26_SRCS := $(test_txgate_SRCS)
-test_txgate_ch26_CH := 26
-test_cc110l_ch26_MAIN := test_cc110l.c
-test_cc110l_ch26_SRCS := $(test_cc110l_SRCS)
-test_cc110l_ch26_DEPS := $(test_cc110l_DEPS)
-test_cc110l_ch26_CH := 26
-test_store_ch26_MAIN := test_store.c
-test_store_ch26_SRCS := $(test_store_SRCS)
-test_store_ch26_CH := 26
-test_relay_ch26_MAIN := test_relay.c
-test_relay_ch26_SRCS := $(test_relay_SRCS)
-test_relay_ch26_CH := 26
-# The link layer as a channel-26 build compiles it (#65): no z/extui
-# request and no zone relay there; step 1's zone answer as before.
-# With the bridge framework here, without it on channel 26 and with PSA.
 test_link_MODEL := 1
-test_link_ch26_SRCS := $(test_link_SRCS)
 # The device list, the radio task's side and the net task's, each the real
 # one: what is kept by slot when a slot goes to another device.
 test_slots_SRCS  := $(test_link_SRCS) devlist.c store.c ../bridge/core/members.c
 test_slots_DEPS  := test_link.c
 test_slots_MODEL := 1
-test_link_ch26_CH := 26
 # Polite spectrum access (stage S4, #78-#85, src/psa.h): the listen's
 # verdict from RSSI samples against a pulsed carrier (src/cca.h), and the
 # programs whose code differs by access mode once more as a RADIO_PSA=1
@@ -334,12 +311,6 @@ test_listen_sx1262_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/b
 test_listen_sx1262_TX := 0
 test_wifi_form_SRCS := ../boards/esp32s3/main/wifi_form.c
 test_wifi_form_CFLAGS := -I$(ROOT)/boards/esp32s3/main
-# A channel-26 build needs a pairing target, the one device it may send
-# unicast to (src/txgate.h rule 6): the _ch26 programs get the stand-in
-# provision.h of provision/peer/ (a made-up target), as the firmware gets
-# the generated one. test_channel_build.sh checks the build without one.
-CH26_PROVISION := provision/peer
-
 .PHONY: all run
 all: run
 
@@ -482,8 +453,8 @@ SESSION_SRCS := $(addprefix $(SRC)/,server/session.c server/session_req.c server
     $(addprefix $(FW)/core/,coap.c relay.c manage.c members.c uplink_hold.c)
 $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) shim/FreeRTOS.h shim/task.h $(OUT)/platform_util.o | $(OUT)
 	$(BUILD) $(filter-out -std=% -Wconversion -Wno-sign-conversion -Wundef -Wshadow,$(CFLAGS)) -std=gnu11 -Ishim \
-	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 \
-	    -DRADIO_ALLOW_CH26=0 -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
+	    -I$(ROOT)/vendor/lwip/src/include -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=26 \
+	    -DRADIO_PSA=1 -DRADIO_FP_COALESCE=1 -DSERVER_MODE_NONE=0 \
 	    -DSERVER_MODE_TADO=$(if $(findstring tado,$*),1,0) -DBRIDGE_COORDINATOR=0 -DBRIDGE_MODEL=$(lastword $(subst _, ,$*)) -DSTATUS_PAGE=$(lastword $(subst _, ,$*)) \
 	    -ffunction-sections -Wl,--gc-sections $< $(SESSION_SRCS) $(OUT)/platform_util.o -o $@
 
@@ -608,7 +579,7 @@ COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
     update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
     boot/bootctl.c ../bridge/core/coap.c ../bridge/core/manage.c)
 $(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(TLS_OBJS) | $(OUT)
-	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 -DRADIO_TX_ALLOWED=1 \
+	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=26 -DRADIO_TX_ALLOWED=1 \
 	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
@@ -762,16 +733,14 @@ $(OUT)/test_msgq: test_msgq.c test.h $(SRC)/msgq.c $(SRC)/msgq.h | $(OUT)
 	$(BUILD) -std=gnu11 -O1 -g -Wall -Wextra -Werror -fsanitize=thread -pthread -I. -I$(SRC) $< $(SRC)/msgq.c -o $@
 
 .SECONDEXPANSION:
-$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h Makefile $(CH26_PROVISION)/provision.h $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(AES_OBJS) | $(OUT)
+$(OUT)/test_%: $$(or $$(test_$$*_MAIN),test_$$*.c) test.h Makefile $$(addprefix $(SRC)/,$$(test_$$*_SRCS)) $$(test_$$*_DEPS) $(AES_OBJS) | $(OUT)
 	$(BUILD) $(CFLAGS) $(test_$*_CFLAGS) -DRADIO_TX_ALLOWED=$(if $(test_$*_TX),$(test_$*_TX),1) \
-	    -DRADIO_NET_CHANNEL=$(or $(test_$*_CH),16) \
-	    -DRADIO_ALLOW_CH26=$(if $(filter 26,$(test_$*_CH)),1,0) \
+	    -DRADIO_NET_CHANNEL=26 \
 	    -DSERVER_MODE_TADO=$(or $(test_$*_MODE),0) -DSERVER_MODE_NONE=$(or $(test_$*_NONE),0) \
 	    -DBRIDGE_RECORDS=$(or $(test_$*_RECORDS),0) \
 	    -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=$(or $(test_$*_MODEL),0) -DSTATUS_PAGE=$(or $(test_$*_MODEL),0) \
-	    -DRADIO_PSA=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_PSA),$(RADIO_PSA))) \
-	    -DRADIO_FP_COALESCE=$(if $(filter 26,$(test_$*_CH)),0,$(or $(test_$*_FP),$(RADIO_FP_COALESCE))) \
-	    $(if $(filter 26,$(test_$*_CH)),-I$(CH26_PROVISION)) \
+	    -DRADIO_PSA=$(or $(test_$*_PSA),$(RADIO_PSA)) \
+	    -DRADIO_FP_COALESCE=$(or $(test_$*_FP),$(RADIO_FP_COALESCE)) \
 	    -DTEST_NAME='"test_$*"' \
 	    $< $(addprefix $(SRC)/,$(test_$*_SRCS)) $(AES_OBJS) -lm -o $@
 

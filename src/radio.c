@@ -57,8 +57,7 @@
  *
  * PAIRING (#19, #62, src/pair.h). The pair button (held 1 s, src/app.c),
  * or the server's POST d/I/<serial>/pair (#40, src/pair_remote.h, from the
- * net task), asks this task to open a window for any tado device (a
- * channel-26 build: for its named device only, PAIR_TARGET_EUI64): at a
+ * net task), asks this task to open a window for any tado device: at a
  * quiet moment it creates the network first if there has never been one,
  * then opens the window (PAIR_WINDOW_MS, 120 s, from the button; the
  * server's duration up to 120 s). Devices pair one exchange at a time.
@@ -421,12 +420,11 @@ static void minute_step(unsigned step) {
                 (unsigned long)snap.beacon_closed,
                 (unsigned long)snap.beacon_fail);
             LOG("pair: totals: requests answered %lu, not answered: another exchange on %lu, "
-                "device list full %lu, beacons of the exchange used %lu, not the named device %lu",
+                "device list full %lu, beacons of the exchange used %lu",
                 (unsigned long)ls->beacons_sent, /* answered: beacon on the air (#67 L2) */
                 (unsigned long)ps->req[PAIR_REQ_BUSY],
                 (unsigned long)ps->req[PAIR_REQ_FULL],
-                (unsigned long)ps->req[PAIR_REQ_LIMIT],
-                (unsigned long)ps->req[PAIR_REQ_NOT_TARGET]);
+                (unsigned long)ps->req[PAIR_REQ_LIMIT]);
             LOG("pair: totals: windows %lu, paired %lu, joiner frames %lu, RA pairs %lu (before "
                 "d/pair %lu), d/pair sent %lu delivered %lu failed %lu, beacons not built for "
                 "airtime %lu",
@@ -651,7 +649,7 @@ void radio_task_run(void) {
     devlist_flash_publish();
     gdo_irq_setup();
 
-    while (!radio_configure()) {
+    while (!radio_configure(network_channel())) {
         LOG("radio: bring-up failed; retrying in %u s", RETRY_PERIOD_MS / 1000);
         for (unsigned ms = 0; ms < RETRY_PERIOD_MS; ms += 100) {
             watchdog_checkin(WDG_RADIO);

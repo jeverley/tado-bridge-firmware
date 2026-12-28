@@ -13,22 +13,23 @@
 
 _Static_assert(RADIO_TX_ALLOWED == 0, "this program tests the switched-off driver");
 
-static const uint8_t own[8]    = {0x11, 0x22, 0x33, 0x44, 0x55, 0xC5, 0x1B, 0x00};
-static const uint8_t device[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
-static const uint8_t key_bytes[CCM_KEY_LEN] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
+static const uint8_t own[8]                 = {0x11, 0x22, 0x33, 0x44, 0x55, 0xC5, 0x1B, 0x00};
+static const uint8_t device[8]              = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
+static const uint8_t key_bytes[CCM_KEY_LEN] = {
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16};
 
 int main(void) {
     struct ccm_key key;
     ccm_set_key(&key, key_bytes);
 
     /* Everything in place that a transmission needs: the plan's table on the
-     * test channel, the output power, a calibration with lock, RX, our
+     * network's channel, the output power, a calibration with lock, RX, our
      * identity, a read-back. */
     uint8_t table[CC_NUM_CONFIG_REGS] = {0};
     table[CC_FREQ2]                   = 0x21;
     table[CC_FREQ1]                   = 0x32;
     table[CC_FREQ0]                   = 0x76;
-    table[CC_CHANNR]                  = TXGATE_TEST_CHANNEL;
+    table[CC_CHANNR]                  = TXGATE_NEW_CHANNEL;
     table[CC_MDMCFG1]                 = 0x22;
     table[CC_MDMCFG0]                 = 0xF8;
     table[CC_MCSM1]                   = 0x3F;
@@ -43,7 +44,7 @@ int main(void) {
     CHECK(radio_cal_ok());
     CHECK(cc110l_strobe(CC_SRX, NULL));
     txrules_set_identity(own);
-    txrules_set_pan(MAC_PAN_TADO);
+    txrules_set_net(TXGATE_NEW_CHANNEL, MAC_PAN_TADO);
     CHECK(radio_tx_verify());
 
     /* A wake-up frame and a Data frame of ours: refused as "disabled". */

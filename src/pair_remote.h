@@ -4,10 +4,8 @@
 /* A request to open or close the pairing window, from the net task to the
  * radio task: the hand-over, and what can become of it. With a server it is
  * the server's (src/server/pair_request.h, #40). src/radio_pair.c opens or
- * closes the window, with every guard of the button (test channel only, any
- * tado device or a channel-26 build's named device only, airtime budget,
- * identity), and its log uses the same texts. Hardware independent
- * (tests/host/test_pair_remote.c). */
+ * closes the window, with every guard of the button (airtime budget, identity), and its log uses
+ * the same texts. Hardware independent (tests/host/test_pair_remote.c). */
 
 #include "bridge_manage.h" /* enum bridge_pairing_result */
 

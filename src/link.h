@@ -167,19 +167,15 @@ uint32_t link_port_airtime_used_us(void);
 
 /* --- Pairing (#19, src/pair.h) ------------------------------------------------- */
 /* Radio task. Opens a pairing window to hand net_key, which must be the
- * key in use (link_set_key()), to any tado device (only NULL; #62) or to
- * the device whose wire EUI-64 is only (a channel-26 build's named
- * device), for window_ms (pair_open(): 1 ms to PAIR_WINDOW_MS). The
- * window's first Router Advertisement pair is due a second later. False if
- * the link has no identity or key, only is ours or not a node address, or
- * frames of the last window are still queued (link_pair_frames_queued()).
- * rnd: PAIR_RAND_LEN random bytes. The caller wipes its copies of net_key
- * and rnd afterwards. */
-bool link_pair_open(const uint8_t *only,
-                    const uint8_t  net_key[CCM_KEY_LEN],
-                    const uint8_t  rnd[PAIR_RAND_LEN],
-                    uint32_t       now_ms,
-                    uint32_t       window_ms);
+ * key in use (link_set_key()), to any tado device (#62), for window_ms (pair_open(): 1 ms to
+ * PAIR_WINDOW_MS). The window's first Router Advertisement pair is due a second later. False if the
+ * link has no identity or key, or frames of the last window are still queued
+ * (link_pair_frames_queued()). rnd: PAIR_RAND_LEN random bytes. The caller wipes its copies of
+ * net_key and rnd afterwards. */
+bool link_pair_open(const uint8_t net_key[CCM_KEY_LEN],
+                    const uint8_t rnd[PAIR_RAND_LEN],
+                    uint32_t      now_ms,
+                    uint32_t      window_ms);
 void link_pair_close(void);
 bool link_pair_active(uint32_t now_ms);
 /* Milliseconds until the open window closes by itself; 0 if closed. */

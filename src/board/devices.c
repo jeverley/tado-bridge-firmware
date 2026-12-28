@@ -9,6 +9,7 @@
 #include "link.h"
 #include "log.h"
 #include "members.h"
+#include "network.h"
 #include "pair_found.h"
 #include "pair_remote.h"
 #include "radio.h"
@@ -136,7 +137,7 @@ bool board_pairing_result_take(enum bridge_pairing_result *rc, uint32_t *secs) {
         return false;
     }
     if (*rc == BRIDGE_PAIRING_OPENED) {
-        LOG("pair: window open on channel %u, for %s", RADIO_CHANNEL, radio_pair_scope());
+        LOG("pair: window open on channel %u, for any tado device", network_channel());
     }
     return true;
 }

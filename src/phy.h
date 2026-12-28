@@ -16,11 +16,13 @@
  * CHANSPC_E = 2 and CHANSPC_M = 0xF8 (199.951 kHz), so channel n is at
  * 863.125 MHz + n x 199.951 kHz, n = 0..49. The register table in
  * src/radio_bringup.c stays a copy of the stock capture and is checked against
- * these at build time; the transmit gate refuses a carrier programmed with
- * any other base or spacing (src/txgate.c, TXGATE_OFF_PLAN). */
-#define PHY_FREQ_WORD 0x213276l
-#define PHY_CHANSPC_E 2u
-#define PHY_CHANSPC_M 0xF8u
+ * these at build time; the driver takes a carrier programmed with any
+ * other base or spacing for no channel at all (src/cc110l.c chip_channel()), and
+ * the transmit gate then lets nothing go (TXGATE_OFF_PLAN). */
+#define PHY_FREQ_WORD   0x213276l
+#define PHY_CHANSPC_E   2u
+#define PHY_CHANSPC_M   0xF8u
+#define PHY_MAX_CHANNEL 49u
 
 /* Carrier of channel ch in Hz, for the checks below:
  *   fXOSC / 2^16 x FREQ + ch x fXOSC / 2^18 x (256 + CHANSPC_M) x 2^CHANSPC_E
@@ -30,7 +32,7 @@
 _Static_assert(PHY_CARRIER_HZ(0) > 863124000ll && PHY_CARRIER_HZ(0) < 863126000ll,
                "channel plan base 863.125 MHz");
 _Static_assert(PHY_CARRIER_HZ(26) > 868322700ll && PHY_CARRIER_HZ(26) < 868324700ll,
-               "channel plan: channel 26, the protected channel, at 868.3237 MHz");
+               "channel plan: channel 26 at 868.3237 MHz");
 
 /* Bit rate, 49.988 kBaud (docs/radio.md "PHY": 49,987.79 bps;
  * src/radio_bringup.c checks MDMCFG4/MDMCFG3 against it): a byte takes

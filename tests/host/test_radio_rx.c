@@ -1,7 +1,6 @@
-/* Host test of the receiver, src/radio_rx.c and src/radio_cc110l_rx.c, compiled as the firmware builds
- * it, with the real driver (src/cc110l.c) on the simulated chip
- * (cc110l_model.h). Frames come in at the speed of the air, and the radio
- * task looks each millisecond unless it is held up.
+/* Host test of the receiver, src/radio_rx.c and src/radio_cc110l_rx.c, compiled as the firmware
+ * builds it, with the real driver (src/cc110l.c) on the simulated chip (cc110l_model.h). Frames
+ * come in at the speed of the air, and the radio task looks each millisecond unless it is held up.
  *   - A frame of every length is taken whole.
  *   - A task that is held up while a whole frame arrives, of any length
  *     around the size of the chip's FIFO: afterwards nothing seems to arrive
@@ -32,7 +31,8 @@ struct counters radio_minute, radio_total;
 static uint32_t bits;
 static bool     pin;
 
-BaseType_t xTaskNotifyFromISR(TaskHandle_t task, uint32_t b, eNotifyAction action, BaseType_t *woken) {
+BaseType_t
+xTaskNotifyFromISR(TaskHandle_t task, uint32_t b, eNotifyAction action, BaseType_t *woken) {
     bits |= b;
     return pdTRUE;
 }
@@ -63,12 +63,11 @@ void radio_reinit(void) {
 static uint32_t end_us;
 static bool     end_own;
 static int      freq;
-void beacon_answer(uint32_t fall_us, bool own_end) {
+void            beacon_answer(uint32_t fall_us, bool own_end) {
     end_us  = fall_us;
     end_own = own_end;
 }
-void radio_extui_log(void) {
-}
+void radio_extui_log(void) {}
 void freqoff_add(struct freqoff *f, int units) {
     freq = units;
 }
@@ -96,8 +95,7 @@ bool link_rx_from_network(enum link_rx r) {
 const struct zone_note *link_zone_note(void) {
     return NULL;
 }
-void zone_note_text(const struct zone_note *n, char *out, size_t cap) {
-}
+void zone_note_text(const struct zone_note *n, char *out, size_t cap) {}
 
 static uint64_t fell_us; /* when the pin fell last */
 static uint8_t  got[PKTLEN_MAX];
@@ -105,7 +103,8 @@ static size_t   got_len;
 static bool     got_crc_ok;
 static unsigned got_n;
 static bool     crc_good = true; /* of the frames on the air */
-enum link_rx    link_on_frame(const uint8_t *f, size_t len, bool crc_ok, uint64_t end_us_64, uint32_t ms) {
+enum link_rx
+link_on_frame(const uint8_t *f, size_t len, bool crc_ok, uint64_t end_us_64, uint32_t ms) {
     got_crc_ok = crc_ok;
     CHECK_EQ((uint32_t)end_us_64, (uint32_t)fell_us);
     CHECK(len <= sizeof got);
@@ -150,7 +149,8 @@ static void frame(unsigned len, bool held_up) {
             model_rx(i == 0          ? (uint8_t)len
                      : i <= len      ? frame_byte(len, i)
                      : i == len + 1u ? 0x20u
-                                     : crc_good ? 0x80u : 0u);
+                     : crc_good      ? 0x80u
+                                     : 0u);
             if (chip.st != M_RX) {
                 pin_set(false); /* an overflow (cc110l.txt:2916-2918) */
             }
@@ -257,7 +257,7 @@ static void test_said(void) {
 }
 
 /* --- Enhanced ACKs ------------------------------------------------------------------- */
-/* As the bring-up leaves the chip, on the test channel, long after we last sent. */
+/* As the bring-up leaves the chip, on our network's channel, long after we last sent. */
 static void start_answering(void) {
     static uint8_t table[CC_NUM_CONFIG_REGS];
     uint8_t        fs[3];
@@ -267,7 +267,7 @@ static void start_answering(void) {
     table[CC_FREQ2]    = 0x21;
     table[CC_FREQ1]    = 0x32;
     table[CC_FREQ0]    = 0x76;
-    table[CC_CHANNR]   = TXGATE_TEST_CHANNEL;
+    table[CC_CHANNR]   = TXGATE_NEW_CHANNEL;
     table[CC_MDMCFG1]  = 0x22;
     table[CC_MDMCFG0]  = 0xF8;
     table[CC_MCSM1]    = 0x3F;
@@ -278,6 +278,7 @@ static void start_answering(void) {
     CHECK_EQ(cc110l_calibrate(fs, &tries), CC_CAL_LOCKED);
     CHECK(cc110l_strobe(CC_SRX, NULL));
     txrules_set_identity(own);
+    txrules_set_net(TXGATE_NEW_CHANNEL, MAC_PAN_TADO);
     gdo_irq_enable(true);
     with_key = true;
 }

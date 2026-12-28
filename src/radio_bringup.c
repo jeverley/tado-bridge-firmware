@@ -18,20 +18,14 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-/* Also refused at run time by the transmit gate, whatever these say. The
- * protected channel only in a channel-26 build with the opt-in (P7.1,
- * src/txgate.h). */
-_Static_assert(RADIO_CHANNEL != TXGATE_PROTECTED_CHANNEL || TXGATE_NET_ON_PROTECTED,
-               "the bridge's channel is the protected one");
-_Static_assert(RADIO_CHANNEL == TXGATE_TEST_CHANNEL, "transmit only on the test channel for now");
-
 /* --- Register table ---------------------------------------------------------
  * The stock IB01 burst write 0x00..0x2E from the logic capture
  * (docs/radio.md "Stock CC110L register table", wiki
  * CC110-Register-Configuration.md:43-95), with four changes:
  *   IOCFG2  0x04 -> 0x07  GDO2 = packet received with CRC OK (src/radio.c, top)
  *   IOCFG0  0x01 -> 0x06  GDO0 = sync .. end of packet (src/radio.c, top)
- *   CHANNR  0x00/0x1A -> RADIO_CHANNEL (stock ends up on 26 = 0x1A)
+ *   CHANNR  0x00/0x1A -> the channel radio_configure() was given (stock ends
+ *           up on 26 = 0x1A)
  *   FSCTRL1 0x18 -> 0x06  IF 152 kHz, owner decision (docs/radio.md Conflicts)
  * IOCFG1 stays 0x2E: GDO1 is the SO pin and must be 3-state while CSn is
  * high, because the flash shares MISO (cc110l.txt:2891-2893, 2901). */
@@ -48,7 +42,7 @@ _Static_assert(RADIO_CHANNEL == TXGATE_TEST_CHANNEL, "transmit only on the test 
 #define MDMCFG0_VAL 0xF8u /* CHANSPC_M */
 #define DEVIATN_VAL 0x40u /* DEVIATION_E 6:4, DEVIATION_M 2:0 */
 
-static const uint8_t cc_config[CC_NUM_CONFIG_REGS] = {
+static uint8_t cc_config[CC_NUM_CONFIG_REGS] = {
     [CC_IOCFG2]   = 0x07,
     [CC_IOCFG1]   = 0x2E,
     [CC_IOCFG0]   = 0x06,
@@ -59,7 +53,7 @@ static const uint8_t cc_config[CC_NUM_CONFIG_REGS] = {
     [CC_PKTCTRL1] = 0x04,         /* APPEND_STATUS, no address check, no autoflush */
     [CC_PKTCTRL0] = PKTCTRL0_VAL, /* FIFO mode, CRC on, variable length, no whitening */
     [CC_ADDR]     = 0x00,
-    [CC_CHANNR]   = RADIO_CHANNEL,
+    [CC_CHANNR]   = 0, /* set by radio_configure() */
     [CC_FSCTRL1]  = FSCTRL1_VAL,
     [CC_FSCTRL0]  = 0x00,
     [CC_FREQ2]    = FREQ2_VAL,
@@ -105,7 +99,6 @@ static const uint8_t cc_config[CC_NUM_CONFIG_REGS] = {
  * time. CCA_MODE = 11 has no effect here: every frame is sent from IDLE. */
 _Static_assert(((MCSM1_VAL >> 2) & 3) == 3 && (MCSM1_VAL & 3) == 3, "MCSM1 must stay in RX");
 _Static_assert(((PKTCTRL0_VAL >> 4) & 3) == 0, "PKTCTRL0 FIFO mode (no serial or random TX mode)");
-_Static_assert(RADIO_CHANNEL <= 49, "channel plan 0-49 (docs/radio.md)");
 
 /* Frequency plan checks, all from the table above with fXOSC = 26 MHz
  * (PHY_FXOSC_HZ, src/phy.h):
@@ -127,12 +120,6 @@ _Static_assert(CARRIER_HZ(26) > 868322700ull && CARRIER_HZ(26) < 868324700ull,
                "ch 26 = 868.3237 MHz");
 _Static_assert(CARRIER_HZ(16) > 866323500ull && CARRIER_HZ(16) < 866325000ull,
                "ch 16 = 866.3242 MHz");
-_Static_assert(CARRIER_HZ(RADIO_CHANNEL) + TXGATE_MIN_DIST_HZ
-                       <= CARRIER_HZ(TXGATE_PROTECTED_CHANNEL)
-                   || CARRIER_HZ(RADIO_CHANNEL)
-                          >= CARRIER_HZ(TXGATE_PROTECTED_CHANNEL) + TXGATE_MIN_DIST_HZ
-                   || (TXGATE_NET_ON_PROTECTED && RADIO_CHANNEL == TXGATE_PROTECTED_CHANNEL),
-               "the bridge's channel is at least 999 kHz from the protected one");
 _Static_assert((FSCTRL1_VAL & 0x1Fu) * PHY_FXOSC_HZ / 1024u == 152343u,
                "IF 152 kHz with FSCTRL1 = 0x06");
 _Static_assert((256u + MDMCFG3_VAL) * (1ull << (MDMCFG4_VAL & 0xFu)) * PHY_FXOSC_HZ / (1ull << 28)
@@ -405,8 +392,8 @@ static bool radio_configure_steps(void) {
     }
     gdo_irq_enable(true);
     LOG("radio: RX on channel %u (%lu Hz), PATABLE %02x, transmitter %s",
-        RADIO_CHANNEL,
-        (unsigned long)CARRIER_HZ(RADIO_CHANNEL),
+        cc_config[CC_CHANNR],
+        (unsigned long)CARRIER_HZ(cc_config[CC_CHANNR]),
         RADIO_PA_LEVEL,
         !RADIO_TX_ALLOWED   ? "switched off (receive-only image)"
         : !radio_cal_ok()   ? "refused: no PLL lock"
@@ -418,7 +405,7 @@ static bool radio_configure_steps(void) {
 /* Reset, load and verify the table, calibrate, enter RX. On any failure the
  * chip is checked for a TX state and forced to IDLE before returning, with
  * the GDO interrupts left off. */
-bool radio_configure(void) {
+static bool configure(void) {
     if (radio_configure_steps()) {
         return true;
     }
@@ -426,11 +413,19 @@ bool radio_configure(void) {
     return false;
 }
 
-/* Runtime re-init: check and force IDLE first, then the full bring-up. */
+bool radio_configure(uint8_t channel) {
+    if (channel > PHY_MAX_CHANNEL) {
+        fw_panic("radio: no channel of the plan", __FILE__, __LINE__);
+    }
+    cc_config[CC_CHANNR] = channel;
+    return configure();
+}
+
+/* Runtime re-init, on the same channel: check and force IDLE first, then the full bring-up. */
 void radio_reinit(void) {
     COUNT(reinit);
     radio_force_idle();
-    (void)radio_configure();
+    (void)configure();
 }
 
 /* Every RECAL_PERIOD_MS, at a quiet moment: from RX to IDLE, calibrate,

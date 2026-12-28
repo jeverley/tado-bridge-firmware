@@ -4,13 +4,13 @@
 #include "link.h"
 
 #include "airtime.h"
+#include "coap.h"
 #include "csl.h"
 #include "drv_model.h"
 #include "extui.h"
 #include "icmp6.h"
 #include "lowpan.h"
 #include "pair.h"
-#include "coap.h"
 #include "pair_found.h"
 #include "relay.h"
 #include "txgate.h"
@@ -42,8 +42,8 @@ static uint8_t  dl_take_log[8][16];
 static unsigned dl_take_calls;
 #ifndef TEST_REAL_DEVLIST /* test_slots.c has src/devlist.c itself */
 /* The list itself: what it has heard, in order, 64 at most. */
-static uint8_t  dl_list[64][16];
-bool devlist_has(const uint8_t ipv6[16]) {
+static uint8_t dl_list[64][16];
+bool           devlist_has(const uint8_t ipv6[16]) {
     for (unsigned i = 0; i < dl_n; i++) {
         if (memcmp(dl_list[i], ipv6, 16) == 0) {
             return true;
@@ -132,10 +132,14 @@ static size_t   last_data_len;
 static uint8_t  bcast_log[64][MAC_FRAME_MAX];
 static size_t   bcast_log_len[64];
 static unsigned n_bcast_log;
-/* The test channel, as the driver's registers would give it. */
-static const struct txgate_radio radio = {0x21, 0x32, 0x76, TXGATE_TEST_CHANNEL, 0x22, 0xF8, 0};
 /* The PAN the driver's gate holds: the one given to link_set_key() (#43). */
 static uint16_t sim_pan = MAC_PAN_TADO;
+/* That gate, with the radio on our network's channel. */
+static enum txgate_verdict
+gate(uint16_t pan, const uint8_t *frame, size_t len, const uint8_t *answered, unsigned flags) {
+    struct txgate_net net = {.pan = pan, .channel = TXGATE_NEW_CHANNEL};
+    return txgate_check_frame(&net, net.channel, own, frame, len, answered, flags);
+}
 
 uint64_t csl_port_now(void) {
     return now_us;
@@ -201,17 +205,17 @@ static unsigned          n_rep;
 
 void csl_port_report(const struct csl_report *r) {
     if (n_rep < 256) {
-        rep_kind[n_rep] = link_tx_kind(r->id);
+        rep_kind[n_rep]  = link_tx_kind(r->id);
         rep_log[n_rep++] = *r;
     }
     link_on_report(r);
 }
 bool csl_port_send(const uint8_t *frame, size_t len, unsigned flags) {
     /* The same rules the driver applies. */
-    CHECK_EQ(txgate_check_frame(&radio, own, sim_pan, frame, len, NULL, flags), TXGATE_OK);
-    bool     cont  = false;
-    uint32_t extra = 0;
-    enum drv_result rule = drv_check(&drv, now_us, len, &cont, &extra);
+    CHECK_EQ(gate(sim_pan, frame, len, NULL, flags), TXGATE_OK);
+    bool            cont  = false;
+    uint32_t        extra = 0;
+    enum drv_result rule  = drv_check(&drv, now_us, len, &cont, &extra);
     CHECK_EQ(rule, DRV_OK);
     if (rule != DRV_OK) {
         return false;
@@ -352,12 +356,11 @@ static void test_pairing(uint32_t *now_ms) {
      * each frame against it). */
     sim_pan = 0x4E43u;
 
-    /* No key, no window; never one named for ourselves. */
+    /* No key, no window. */
     dl_n = 0;
     link_init(own);
-    CHECK(!link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(!link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     link_set_key(sim_pan, v_key.p, 2000, UINT32_MAX);
-    CHECK(!link_pair_open(own, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     CHECK(!link_pair_active(*now_ms));
 
     /* No window: a Beacon Request gets nothing. */
@@ -366,9 +369,9 @@ static void test_pairing(uint32_t *now_ms) {
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BEACON_REQ);
     CHECK(link_beacon(&bl, &ans) == NULL);
 
-    /* The window opens, for any device (#62: no device named); no
+    /* The window opens, for any device (#62); no
      * advertisement pair goes until a joiner asks (#75). */
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     CHECK(link_pair_active(*now_ms));
     n_bcast_log = 0;
     run_ms(now_ms, 3000);
@@ -414,7 +417,7 @@ static void test_pairing(uint32_t *now_ms) {
      * the transmit gate passes only as a pairing frame answering that
      * request. */
     ctr = link_counter();
-    n            = beacon_request(f, joiner, 0x7b);
+    n   = beacon_request(f, joiner, 0x7b);
     CHECK_EQ(link_on_frame(f, n, false, now_us, *now_ms), LINK_RX_BAD_CRC);
     CHECK(link_beacon(&bl, &ans) == NULL);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BEACON_ANSWER);
@@ -422,12 +425,11 @@ static void test_pairing(uint32_t *now_ms) {
     CHECK(b != NULL);
     CHECK_EQ(bl, PAIR_BEACON_LEN);
     if (b) {
-        CHECK_EQ(txgate_check_frame(&radio, own, sim_pan, b, bl, ans, TXGATE_PAIRING), TXGATE_OK);
-        CHECK(txgate_check_frame(&radio, own, sim_pan, b, bl, ans, 0) != TXGATE_OK);
-        CHECK(txgate_check_frame(&radio, own, sim_pan, b, bl, NULL, TXGATE_PAIRING) != TXGATE_OK);
+        CHECK_EQ(gate(sim_pan, b, bl, ans, TXGATE_PAIRING), TXGATE_OK);
+        CHECK(gate(sim_pan, b, bl, ans, 0) != TXGATE_OK);
+        CHECK(gate(sim_pan, b, bl, NULL, TXGATE_PAIRING) != TXGATE_OK);
         CHECK_EQ(b[3] | b[4] << 8, sim_pan);
-        CHECK(txgate_check_frame(&radio, own, MAC_PAN_TADO, b, bl, ans, TXGATE_PAIRING)
-              == TXGATE_BAD_PAN);
+        CHECK(gate(MAC_PAN_TADO, b, bl, ans, TXGATE_PAIRING) == TXGATE_BAD_PAN);
         CHECK_MEM(b + 5, joiner, 8);
         CHECK_MEM(b + 13, own, 3);
         size_t k = 0;
@@ -560,7 +562,7 @@ static void test_pairing(uint32_t *now_ms) {
      * no lone advertisement under the network key, which it cannot read
      * (#19 review M2). Nobody answers in this port, so the exchange fails
      * once its last d/pair failed. */
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     unsigned from = n_bcast_log;
     run_ms(now_ms, 3000); /* no pair at the opening (#75) */
     CHECK_EQ(count_pending_bcasts(from), 0);
@@ -620,13 +622,13 @@ static void test_pairing(uint32_t *now_ms) {
     /* One counter left: the beacon's (csl_take_seq_counter()). */
     link_set_key(sim_pan, v_key.p, link_counter(), link_counter() + 1u);
     CHECK(csl_enqueue_broadcast(other, sizeof other, 7, 0, CSL_KEY_NETWORK));
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     beacon_to(joiner, 0x30, *now_ms);
     n = mac_build_broadcast(&pk, f, sizeof f, false, 0x31, joiner, 0x31, rs, sizeof rs);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_PAIRING);
-    from            = n_bcast_log;
-    unsigned rep0   = 0;
-    n_rep           = 0; /* the log holds 256 */
+    from          = n_bcast_log;
+    unsigned rep0 = 0;
+    n_rep         = 0; /* the log holds 256 */
     run_ms(now_ms, 3000);
     CHECK_EQ(n_bcast_log - from, 0);
     CHECK_EQ(csl_broadcasts_queued(), 2); /* the pair, in place of the other */
@@ -652,7 +654,7 @@ static void test_pairing(uint32_t *now_ms) {
      * new window's pairing key (#19 review L3); the next window opens at
      * once. */
     CHECK(!link_pair_frames_queued());
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     run_ms(now_ms, 1500);
     beacon_to(joiner, 0x39, *now_ms);
     n = mac_build_broadcast(&pk, f, sizeof f, false, 40, joiner, 60, rs, sizeof rs);
@@ -667,7 +669,7 @@ static void test_pairing(uint32_t *now_ms) {
     CHECK_EQ(pair_stats()->dpair_failed, failed + 1);
     run_ms(now_ms, 3000);
     CHECK_EQ(n_data, nd);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     link_pair_close();
 
     /* No pair at the window's opening (#75), nor between exchanges. The
@@ -679,7 +681,7 @@ static void test_pairing(uint32_t *now_ms) {
     n = mac_build_broadcast(&key, f, sizeof f, false, 0x51, dev, 0x5001, rs, sizeof rs);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST); /* a device heard */
     run_ms(now_ms, 12000);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     pairs           = link_stats()->ra_pairs_queued;
     ras             = link_stats()->ra_queued;
     unsigned before = n_bcast;
@@ -706,13 +708,13 @@ static void test_pairing(uint32_t *now_ms) {
     uint8_t k[16];
     CHECK(link_net_key(k));
     CHECK_MEM(k, v_key.p, 16);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     link_set_key(sim_pan, v_key2.p, 1, UINT32_MAX);
     CHECK(!link_pair_active(*now_ms));
     CHECK(!pair_key()->set);
     CHECK(link_net_key(k));
     CHECK_MEM(k, v_key2.p, 16);
-    CHECK(link_pair_open(NULL, v_key2.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key2.p, rnd, *now_ms, PAIR_WINDOW_MS));
     link_clear_key();
     CHECK(!link_pair_active(*now_ms));
     memset(k, 0xee, sizeof k);
@@ -755,7 +757,7 @@ static unsigned reports_of(uint16_t id, unsigned from, struct csl_report *out, u
 static void test_ra_collapse(uint32_t *now_ms) {
     static uint8_t       f[MAC_FRAME_MAX];
     static const uint8_t rs[] = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
-    dl_n = 0;
+    dl_n                      = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 45000, 45000); /* nothing goes */
@@ -809,7 +811,7 @@ static void test_repair_anchor(uint32_t *now_ms) {
      * and its anchor stays. A stranger's request and the device's request
      * whose beacons were not sent, the device's uplink under the network
      * key. */
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     run_ms(now_ms, 3000); /* the window's first advertisement pair */
     size_t         n = beacon_request(f, stranger, 1), bl = 0;
     const uint8_t *ans;
@@ -863,14 +865,18 @@ static void test_repair_anchor(uint32_t *now_ms) {
     run_ms(now_ms, 3000);
     CHECK(!link_pair_frames_queued());
 
-    /* The other way in: a new window named for the device (a channel-26
-     * build's), and its first frame under the pairing key starts the
-     * exchange and drops the anchor. An anchor
+    /* The other way in: an exchange that ended without progress, and the same
+     * device's next frame under the pairing key, which starts another one and
+     * drops the anchor. An anchor
      * placed during the exchange (the d/pair's Enhanced ACK would) stays
      * when more of its pairing-key frames come: the exchange goes on, it
      * does not start again. */
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(pair_beacon_sent(joiner, *now_ms));
+    *now_ms += PAIR_EXCHANGE_IDLE_MS;
+    now_us += PAIR_EXCHANGE_IDLE_MS * 1000ull;
+    CHECK(!link_pair_engaged(*now_ms));
     csl_anchor_store(joiner, 100, now_us);
-    CHECK(link_pair_open(joiner, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     n = mac_build_broadcast(&pk, f, sizeof f, false, 5, joiner, 41, rs, sizeof rs);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_PAIRING);
     CHECK(link_pair_engaged(*now_ms));
@@ -935,7 +941,7 @@ static void test_several_joiners(uint32_t *now_ms) {
     dl_n_paired     = 0;
     dl_take_calls   = 0;
     uint32_t paired = pair_stats()->paired;
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     run_ms(now_ms, 3000);
 
     /* A: beacon, solicitation, d/pair. B asks meanwhile: not answered. */
@@ -1035,7 +1041,7 @@ static void test_dpair_list_full(uint32_t *now_ms) {
     link_init(own);
     link_set_key(sim_pan, v_key.p, 5000, UINT32_MAX);
     run_ms(now_ms, 2000);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     run_ms(now_ms, 3000);
     beacon_to(joiner, 1, *now_ms);
     dl_take       = false;
@@ -1271,17 +1277,29 @@ static void test_member_add(uint32_t *now_ms) {
  * the device's fragmented 2.05 with another node's endpoints is taken (not for the
  * server) and the PUT with ours follows in two fragments; its 2.04 ends
  * it. A non-member gets nothing. */
-static void dev_frames(const uint8_t *src, uint8_t seq, const uint8_t *coap, size_t n, uint32_t now_ms,
-                       enum link_rx want_last) {
+static void dev_frames(const uint8_t *src,
+                       uint8_t        seq,
+                       const uint8_t *coap,
+                       size_t         n,
+                       uint32_t       now_ms,
+                       enum link_rx   want_last) {
     static uint8_t dg[LOWPAN_PKT_MAX], f[MAC_FRAME_MAX];
-    size_t         dl    = lowpan_build_udp_ll(dg, sizeof dg, src, own, 5683, RELAY_PORT_BRIDGE, coap, n);
-    unsigned       count = lowpan_frag_count(dg, dl);
+    size_t   dl    = lowpan_build_udp_ll(dg, sizeof dg, src, own, 5683, RELAY_PORT_BRIDGE, coap, n);
+    unsigned count = lowpan_frag_count(dg, dl);
     CHECK(count >= 1u);
     for (unsigned i = 0; i < count; i++) {
         uint8_t body[LOWPAN_FRAME_MAX];
         size_t  bl = count == 1u ? dl : lowpan_frag_body(dg, dl, 0x4242, i, body);
-        size_t  fl = mac_build_data(&key, f, sizeof f, false, (uint8_t)(seq + i), own, src,
-                                    (uint32_t)(seq + i), count == 1u ? dg : body, bl);
+        size_t  fl = mac_build_data(&key,
+                                   f,
+                                   sizeof f,
+                                   false,
+                                   (uint8_t)(seq + i),
+                                   own,
+                                   src,
+                                   (uint32_t)(seq + i),
+                                   count == 1u ? dg : body,
+                                   bl);
         CHECK_EQ(link_on_frame(f, fl, true, now_us, now_ms),
                  i + 1u < count ? LINK_RX_HELD : want_last);
     }
@@ -1301,7 +1319,8 @@ static bool coap_sent(unsigned from, const uint8_t *dst, uint8_t *coap, size_t *
         const uint8_t *dg = d.dgram;
         size_t         dl = d.dgram_len;
         if (lowpan_is_fragment(dg, dl)
-            && lowpan_reasm_add(&ra, d.src, d.dgram, d.dgram_len, 0, &dg, &dl) != LOWPAN_REASM_DONE) {
+            && lowpan_reasm_add(&ra, d.src, d.dgram, d.dgram_len, 0, &dg, &dl)
+                   != LOWPAN_REASM_DONE) {
             continue;
         }
         struct lowpan_udp u;
@@ -1386,7 +1405,7 @@ static void test_extui_link(uint32_t *now_ms) {
     unsigned dlq = dl_calls;
     dev_frames(xdev, 0x70, a, w.len, *now_ms, LINK_RX_EXTUI);
     CHECK_EQ(link_uplink_peek(out, sizeof out), 0); /* not for the server */
-    CHECK_EQ(dl_calls, dlq + 1u);                  /* evidence for the device list */
+    CHECK_EQ(dl_calls, dlq + 1u);                   /* evidence for the device list */
     /* The write follows: two fragments, our endpoints. */
     n_data_log = 0;
     run_ms(now_ms, 3000);
@@ -1409,8 +1428,8 @@ static void test_extui_link(uint32_t *now_ms) {
     /* Nothing more for xdev; ndev, a member by that uplink, is read in its
      * turn: three tries of three MAC attempts (it never ACKs here), then
      * given up. */
-    n_data_log     = 0;
-    uint32_t gave  = extui_stats()->gave_up;
+    n_data_log    = 0;
+    uint32_t gave = extui_stats()->gave_up;
     run_ms(now_ms, 200000);
     CHECK(!coap_sent(0, xdev, coap, &cl));
     CHECK(coap_sent(0, ndev, coap, &cl));
@@ -1519,8 +1538,8 @@ static void test_zone_relay_link(uint32_t *now_ms) {
     list_add(ll + 8);
     relay_ipv6_from_wire(mb, ll);
     list_add(ll + 8);
-    sim_airtime_us    = AIRTIME_BUDGET_US;
-    sim_airtime_rx_us = 0; /* the hops' own gate (#65 review L4): open */
+    sim_airtime_us       = AIRTIME_BUDGET_US;
+    sim_airtime_rx_us    = 0; /* the hops' own gate (#65 review L4): open */
     struct link_stats s0 = *link_stats();
 
     /* A's push to B: forwarded, with the first hop id. */
@@ -1604,10 +1623,12 @@ static void test_zone_relay_link(uint32_t *now_ms) {
     run_ms(now_ms, 20000);
     uint32_t failed = link_stats()->zone_fwd_failed;
     for (unsigned i = 0; i < ZONE_HOPS_PER_DST + 1u; i++) {
-        n = ctx0_frame(f, ma, mb, (uint8_t)(0x30 + i), COAP_CON, COAP_PUT, (uint16_t)(0x7100 + i), 5683, 5683);
+        n = ctx0_frame(
+            f, ma, mb, (uint8_t)(0x30 + i), COAP_CON, COAP_PUT, (uint16_t)(0x7100 + i), 5683, 5683);
         CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
         CHECK(link_zone_note()
-              && link_zone_note()->verdict == (i < ZONE_HOPS_PER_DST ? ZONE_RELAYED : ZONE_RELAY_FULL));
+              && link_zone_note()->verdict
+                     == (i < ZONE_HOPS_PER_DST ? ZONE_RELAYED : ZONE_RELAY_FULL));
     }
     CHECK_EQ(link_stats()->zone_fwd_dropped, s0.zone_fwd_dropped + 1u);
     run_ms(now_ms, 120000);
@@ -1623,20 +1644,21 @@ static void test_zone_relay_link(uint32_t *now_ms) {
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_RELAYED);
 
     /* Airtime over AIRTIME_ADMIT_HIGH_US (27 s; half the budget until row
-     * 46): no new hop (#65 review L4), counted; at it, forwarded. A copy still queued stays a copy. */
+     * 46): no new hop (#65 review L4), counted; at it, forwarded. A copy still queued stays a copy.
+     */
     sim_airtime_rx_us = AIRTIME_ADMIT_HIGH_US + 1u;
-    n = ctx0_frame(f, ma, mb, 0x52, COAP_CON, COAP_PUT, 0x7200, 5683, 5683);
+    n                 = ctx0_frame(f, ma, mb, 0x52, COAP_CON, COAP_PUT, 0x7200, 5683, 5683);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_RELAY_DUP);
     uint32_t over = link_stats()->zone_fwd_airtime;
     unsigned jobs = csl_free_jobs();
-    n = ctx0_frame(f, mb, ma, 0x53, COAP_CON, COAP_PUT, 0x7300, 5683, 5683);
+    n             = ctx0_frame(f, mb, ma, 0x53, COAP_CON, COAP_PUT, 0x7300, 5683, 5683);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_RELAY_AIRTIME);
     CHECK_EQ(link_stats()->zone_fwd_airtime, over + 1u);
     CHECK_EQ(csl_free_jobs(), jobs);
     sim_airtime_rx_us = AIRTIME_ADMIT_HIGH_US;
-    n = ctx0_frame(f, mb, ma, 0x54, COAP_CON, COAP_PUT, 0x7300, 5683, 5683);
+    n                 = ctx0_frame(f, mb, ma, 0x54, COAP_CON, COAP_PUT, 0x7300, 5683, 5683);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
     CHECK(link_zone_note() && link_zone_note()->verdict == ZONE_RELAYED);
     CHECK_EQ(link_stats()->zone_fwd_airtime, over + 1u);
@@ -1653,8 +1675,8 @@ static void test_zone_relay_link(uint32_t *now_ms) {
  * the 65th device is read and the table is never full. */
 static void test_review65_link(uint32_t *now_ms) {
     static const uint8_t xdev[8] = {0x81, 0x82, 0x83, 0x84, 0x85, 0xC5, 0x1B, 0x00};
-    static uint8_t       f[MAC_FRAME_MAX], out[RELAY_MSG_MAX], copy[MAC_FRAME_MAX], msg[RELAY_MSG_MAX];
-    static uint8_t       coap[RELAY_COAP_MAX];
+    static uint8_t f[MAC_FRAME_MAX], out[RELAY_MSG_MAX], copy[MAC_FRAME_MAX], msg[RELAY_MSG_MAX];
+    static uint8_t coap[RELAY_COAP_MAX];
     dl_n = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
@@ -1755,7 +1777,7 @@ static void test_review65_link(uint32_t *now_ms) {
     dl_n = 0;
     link_init(own);
     link_set_key(sim_pan, v_key.p, 43000, UINT32_MAX);
-    auto_ack = NULL;
+    auto_ack       = NULL;
     uint8_t w64[8] = {0, 0x91, 0x92, 0x93, 0x94, 0xC5, 0x1B, 0x00};
     char    t[EXTUI_TEXT_MAX];
     for (unsigned i = 0; i < EXTUI_DEVICES; i++) { /* MEMBERS_MAX, src/link.c */
@@ -1770,18 +1792,18 @@ static void test_review65_link(uint32_t *now_ms) {
     }
     uint32_t full = extui_stats()->full, forgot = extui_stats()->forgotten;
     w64[0] = 0xEE;
-    dl = lowpan_build_udp_ll(dg, sizeof dg, w64, own, 40001, 5683, req, sizeof req);
-    n  = mac_build_data(&key, f, MAC_FRAME_MAX, false, 0x77, own, w64, 0x77, dg, dl);
+    dl     = lowpan_build_udp_ll(dg, sizeof dg, w64, own, 40001, 5683, req, sizeof req);
+    n      = mac_build_data(&key, f, MAC_FRAME_MAX, false, 0x77, own, w64, 0x77, dg, dl);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + 100u), LINK_RX_FORWARDED);
     link_uplink_pop();
     /* The full list takes no 65th: it is no member and is not read. */
     CHECK_EQ(extui_stats()->forgotten, forgot);
     CHECK_EQ(extui_stats()->full, full);
     /* A device that takes a removed one's slot: what was kept of that goes. */
-    w64[0]  = 7;
+    w64[0]    = 7;
     dl_gen[7] = true;
-    dl      = lowpan_build_udp_ll(dg, sizeof dg, w64, own, 40001, 5683, req, sizeof req);
-    n       = mac_build_data(&key, f, MAC_FRAME_MAX, false, 0x78, own, w64, 0x78, dg, dl);
+    dl        = lowpan_build_udp_ll(dg, sizeof dg, w64, own, 40001, 5683, req, sizeof req);
+    n         = mac_build_data(&key, f, MAC_FRAME_MAX, false, 0x78, own, w64, 0x78, dg, dl);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms + 200u), LINK_RX_FORWARDED);
     link_uplink_pop();
     CHECK_EQ(extui_stats()->forgotten, forgot + 1u);
@@ -1805,7 +1827,7 @@ static void test_ra_admission(uint32_t *now_ms) {
     static uint8_t       f[MAC_FRAME_MAX];
     static const uint8_t rs[]   = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
     static const uint8_t coap[] = {0x40, 0x01, 0x22, 0x33, 0xB1, 's'};
-    dl_n = 0;
+    dl_n                        = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 80000, UINT32_MAX);
@@ -1830,7 +1852,7 @@ static void test_ra_admission(uint32_t *now_ms) {
     }
     CHECK_EQ(n_bcast, b0 + 1u);
     CHECK(link_stats()->ra_queued >= 3u); /* queued, dropped for airtime, queued again */
-    run_ms(now_ms, 120000); /* past 960 s, plus a drop, a 10 s look and its train */
+    run_ms(now_ms, 120000);               /* past 960 s, plus a drop, a 10 s look and its train */
     CHECK_EQ(n_bcast, b0 + 2u);
     went = *now_ms;
 
@@ -1868,7 +1890,7 @@ static void test_pair_jobs_end_with_window(uint32_t *now_ms) {
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 90000, UINT32_MAX);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, 20000));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, 20000));
     run_ms(now_ms, 3000); /* the window's first pair */
     beacon_to(joiner, 0x41, *now_ms);
     size_t n = mac_build_broadcast(&pk, f, sizeof f, false, 41, joiner, 61, rs, sizeof rs);
@@ -1897,7 +1919,7 @@ static void test_pair_jobs_end_with_window(uint32_t *now_ms) {
     run_ms(now_ms, 20000);
     CHECK_EQ(n_data, nd);
     CHECK_EQ(n_bcast, nb);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, 20000));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, 20000));
     link_pair_close();
 }
 
@@ -1910,7 +1932,7 @@ static void test_tx_kinds(uint32_t *now_ms) {
     static const uint8_t rs[]  = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
     static const uint8_t req[] = {0x40, 0x03, 0x12, 0x40, 0xB1, 's'}; /* CON PUT */
     static const uint8_t ans[] = {0x60, 0x44, 0x12, 0x41};            /* ACK 2.04 */
-    dl_n = 0;
+    dl_n                       = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 70000, UINT32_MAX);
@@ -1969,7 +1991,8 @@ static size_t dgram_sent(const uint8_t *dst, uint8_t *out) {
         const uint8_t *dg = d.dgram;
         size_t         dl = d.dgram_len;
         if (lowpan_is_fragment(dg, dl)
-            && lowpan_reasm_add(&ra, d.src, d.dgram, d.dgram_len, 0, &dg, &dl) != LOWPAN_REASM_DONE) {
+            && lowpan_reasm_add(&ra, d.src, d.dgram, d.dgram_len, 0, &dg, &dl)
+                   != LOWPAN_REASM_DONE) {
             continue;
         }
         memcpy(out, dg, dl);
@@ -2027,8 +2050,8 @@ static size_t ns_pkt(uint8_t *p, const uint8_t *src, const uint8_t *target_wire)
     uint8_t s16[16], t16[16], g[16] = {0xFF, 0x02};
     ip_of(src, false, s16);
     ip_of(target_wire, false, t16);
-    g[11]    = 0x01;
-    g[12]    = 0xFF;
+    g[11] = 0x01;
+    g[12] = 0xFF;
     memcpy(g + 13, t16 + 13, 3);
     size_t i = 0;
     p[i++]   = 0x7B;
@@ -2102,7 +2125,7 @@ static unsigned drain_notes(char *last, size_t cap) {
 static void test_icmp_link(uint32_t *now_ms) {
     static uint8_t f[MAC_FRAME_MAX], p[MAC_FRAME_MAX];
     char           last[LINK_NOTE_MAX] = "";
-    dl_n = 0;
+    dl_n                               = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 95000, UINT32_MAX);
@@ -2111,15 +2134,16 @@ static void test_icmp_link(uint32_t *now_ms) {
 
     /* A device of our network (it holds the key) broadcasts the
      * solicitation: one advertisement, to it, on its next sample. */
-    size_t pl = ns_pkt(p, dev, own);
-    size_t n  = mac_build_broadcast(&key, f, sizeof f, false, 0x11, dev, 0x9001, p, pl);
+    size_t pl   = ns_pkt(p, dev, own);
+    size_t n    = mac_build_broadcast(&key, f, sizeof f, false, 0x11, dev, 0x9001, p, pl);
     n_data_log  = 0; /* the log holds 16 */
     unsigned nd = 0;
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
     CHECK_EQ(link_stats()->ns_own, 1);
     CHECK_EQ(link_stats()->na_queued, 1);
     CHECK_EQ(drain_notes(last, sizeof last), 1);
-    CHECK(strstr(last, "neighbor solicitation for our fe80:: address: advertisement queued") != NULL);
+    CHECK(strstr(last, "neighbor solicitation for our fe80:: address: advertisement queued")
+          != NULL);
     /* Asked again while it waits: no second copy. */
     n = mac_build_broadcast(&key, f, sizeof f, false, 0x12, dev, 0x9002, p, pl);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
@@ -2173,7 +2197,7 @@ static void test_icmp_link(uint32_t *now_ms) {
     e[5]          = (uint8_t)(c >> 8);
     e[6]          = (uint8_t)c;
     n             = mac_build_data(&key, f, sizeof f, false, 0x15, own, dev, 0x9005, e, sizeof e);
-    n_data_log = 0;
+    n_data_log    = 0;
     nd            = 0;
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_NOT_RELAYED);
     CHECK_EQ(link_stats()->echo_own, 1);
@@ -2196,8 +2220,8 @@ static void test_icmp_link(uint32_t *now_ms) {
      * under the pairing key without a window. Nothing queued, nothing
      * counted as ours. */
     uint32_t ns = link_stats()->ns_own, q = link_stats()->na_queued;
-    pl          = ns_pkt(p, dev, joiner);
-    n           = mac_build_broadcast(&key, f, sizeof f, false, 0x16, dev, 0x9006, p, pl);
+    pl = ns_pkt(p, dev, joiner);
+    n  = mac_build_broadcast(&key, f, sizeof f, false, 0x16, dev, 0x9006, p, pl);
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
     struct ccm_key wrong;
     ccm_set_key(&wrong, v_key2.p);
@@ -2217,7 +2241,7 @@ static void test_icmp_link(uint32_t *now_ms) {
      * window frame; a stranger's is not even tried. */
     uint8_t rnd[PAIR_RAND_LEN];
     memset(rnd, 0x33, sizeof rnd);
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     beacon_to(joiner, 0x50, *now_ms);
     pl = ns_pkt(p, joiner, own);
     n  = mac_build_broadcast(&pk, f, sizeof f, false, 0x19, stranger, 0x9009, p, pl);
@@ -2229,7 +2253,7 @@ static void test_icmp_link(uint32_t *now_ms) {
     drain_notes(last, sizeof last);
     CHECK(strstr(last, "pairing key: advertisement queued") != NULL);
     n_data_log = 0;
-    nd = 0;
+    nd         = 0;
     run_ms(now_ms, 2500);
     CHECK(n_data_log > nd);
     if (n_data_log > nd) {
@@ -2244,12 +2268,12 @@ static void test_icmp_link(uint32_t *now_ms) {
      * member yet and has no anchor, and the hour is between the 24 s and
      * the 27 s class: its advertisement still goes (27 s class during its
      * exchange), under the network key. */
-    CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
     beacon_to(joiner, 0x51, *now_ms);
     sim_csl_airtime_us = (AIRTIME_ADMIT_LOW_US + AIRTIME_ADMIT_HIGH_US) / 2u; /* 25.5 s */
-    n  = mac_build_broadcast(&key, f, sizeof f, false, 0x1B, joiner, 0x900B, p, pl);
-    n_data_log = 0;
-    nd = 0;
+    n                  = mac_build_broadcast(&key, f, sizeof f, false, 0x1B, joiner, 0x900B, p, pl);
+    n_data_log         = 0;
+    nd                 = 0;
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
     CHECK_EQ(link_stats()->na_queued, q + 2u);
     CHECK_EQ(csl_pairing_jobs(), 0);
@@ -2262,9 +2286,9 @@ static void test_icmp_link(uint32_t *now_ms) {
      * waits. */
     link_pair_close();
     run_ms(now_ms, 12000);
-    n  = mac_build_broadcast(&key, f, sizeof f, false, 0x1C, joiner, 0x900C, p, pl);
+    n          = mac_build_broadcast(&key, f, sizeof f, false, 0x1C, joiner, 0x900C, p, pl);
     n_data_log = 0;
-    nd = 0;
+    nd         = 0;
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
     run_ms(now_ms, 5000);
     CHECK_EQ(n_data_log, nd);
@@ -2281,7 +2305,7 @@ static void test_icmp_link(uint32_t *now_ms) {
  * solicitation, d/pair waits for the pair it asked for. */
 static void test_ra_before_dpair_link(uint32_t *now_ms) {
     static uint8_t       f[MAC_FRAME_MAX];
-    static const uint8_t rs[] = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
+    static const uint8_t rs[]                = {0x7B, 0x3B, 58, 0x02, 133, 0, 0, 0, 0, 0, 0, 0};
     char                 last[LINK_NOTE_MAX] = "";
     uint8_t              rnd[PAIR_RAND_LEN];
     memset(rnd, 0x21, sizeof rnd);
@@ -2292,7 +2316,7 @@ static void test_ra_before_dpair_link(uint32_t *now_ms) {
     link_set_key(sim_pan, v_key.p, 97000, UINT32_MAX);
     run_ms(now_ms, 2000);
     for (unsigned k = 0; k < 2u; k++) {
-        CHECK(link_pair_open(NULL, v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
+        CHECK(link_pair_open(v_key.p, rnd, *now_ms, PAIR_WINDOW_MS));
         n_rep = 0;
         /* None at the window's opening (#75); the 10 s hold-off after the
          * last advertisement passes. */
@@ -2357,11 +2381,11 @@ static size_t rs_pkt(uint8_t p[12], const uint8_t *src) {
  * the broadcast; three not taken in a row turn unicast off. */
 static void test_ra_unicast(uint32_t *now_ms) {
     static uint8_t       f[MAC_FRAME_MAX], p[16];
-    static const uint8_t coap[] = {0x40, 0x01, 0x22, 0x33, 0xB1, 's'};
-    static const uint8_t devb[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA6, 0xC5, 0x1B, 0x00};
-    static const uint8_t gw[4]   = {192, 168, 1, 1};
+    static const uint8_t coap[]              = {0x40, 0x01, 0x22, 0x33, 0xB1, 's'};
+    static const uint8_t devb[8]             = {0xA1, 0xA2, 0xA3, 0xA4, 0xA6, 0xC5, 0x1B, 0x00};
+    static const uint8_t gw[4]               = {192, 168, 1, 1};
     char                 last[LINK_NOTE_MAX] = "";
-    dl_n = 0;
+    dl_n                                     = 0;
     link_init(own);
     sim_pan = MAC_PAN_TADO;
     link_set_key(sim_pan, v_key.p, 99000, UINT32_MAX);
@@ -2444,8 +2468,8 @@ static void test_ra_unicast(uint32_t *now_ms) {
     CHECK_EQ(link_stats()->ra_uni_no_anchor, st.ra_uni_no_anchor + 1u);
     CHECK_EQ(n_bcast, b0 + 1u);
     csl_anchor_store(stranger, 200, now_us);
-    n = mac_build_broadcast(&key, f, sizeof f, false, 0x47, stranger, 0xB006, p,
-                            rs_pkt(p, stranger));
+    n = mac_build_broadcast(
+        &key, f, sizeof f, false, 0x47, stranger, 0xB006, p, rs_pkt(p, stranger));
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
     run_ms(now_ms, 12000);
     CHECK_EQ(link_stats()->ra_uni_queued, st.ra_uni_queued);
@@ -2480,7 +2504,7 @@ static void test_ra_unicast(uint32_t *now_ms) {
     auto_ack = NULL;
     st       = *link_stats();
     b0       = n_bcast;
-    n = mac_build_broadcast(&key, f, sizeof f, false, 0x4B, dev, 0xB00A, p, rs_pkt(p, dev));
+    n        = mac_build_broadcast(&key, f, sizeof f, false, 0x4B, dev, 0xB00A, p, rs_pkt(p, dev));
     CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
     run_ms(now_ms, 20000);
     CHECK_EQ(link_stats()->ra_uni_failed, st.ra_uni_failed + 1u);
@@ -2493,12 +2517,26 @@ static void test_ra_unicast(uint32_t *now_ms) {
     for (unsigned k = 0; k < 3u; k++) {
         csl_anchor_store(dev, 100, now_us);
         run_ms(now_ms, 12000);
-        n = mac_build_broadcast(&key, f, sizeof f, false, (uint8_t)(0x50 + 2 * k), dev,
-                                0xB010u + 2u * k, p, rs_pkt(p, dev));
+        n = mac_build_broadcast(&key,
+                                f,
+                                sizeof f,
+                                false,
+                                (uint8_t)(0x50 + 2 * k),
+                                dev,
+                                0xB010u + 2u * k,
+                                p,
+                                rs_pkt(p, dev));
         CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
         run_ms(now_ms, 4000);
-        n = mac_build_broadcast(&key, f, sizeof f, false, (uint8_t)(0x51 + 2 * k), dev,
-                                0xB011u + 2u * k, p, rs_pkt(p, dev));
+        n = mac_build_broadcast(&key,
+                                f,
+                                sizeof f,
+                                false,
+                                (uint8_t)(0x51 + 2 * k),
+                                dev,
+                                0xB011u + 2u * k,
+                                p,
+                                rs_pkt(p, dev));
         CHECK_EQ(link_on_frame(f, n, true, now_us, *now_ms), LINK_RX_BROADCAST);
         drain_notes(last, sizeof last); /* as the radio task does after each frame */
     }

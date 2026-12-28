@@ -2,13 +2,10 @@
  * (EN 300 220, docs/polite-access-plan.md, stage S4, #78-#87).
  *
  * RADIO_PSA comes from the build, never from here: the CMake option
- * RADIO_PSA (cmake/CMakeLists.txt, default ON, OFF for a channel-26 build;
- * owner decision 2026-12-16, #87, docs/README.md "Project decisions"),
- * passed to every application source as RADIO_PSA=0 or 1. From the
- * top-level Makefile: `make RADIO_PSA=0` builds the 1 % mode, and the
- * channel-26 default is 0.
- *   0: the 1 % duty cycle of band L (EN 300 220-2 V3.3.1 Table 4, band 47
- *      of Decision (EU) 2017/1483): 30 s per rolling hour (src/airtime.h),
+ * RADIO_PSA (cmake/CMakeLists.txt, default ON; owner decision 2026-12-16, #87, docs/README.md
+ * "Project decisions"), passed to every application source as RADIO_PSA=0 or 1. From the top-level
+ * Makefile: `make RADIO_PSA=0` builds the 1 % mode. 0: the 1 % duty cycle of band L (EN 300 220-2
+ * V3.3.1 Table 4, band 47 of Decision (EU) 2017/1483): 30 s per rolling hour (src/airtime.h),
  *      charged per frame. Dense listen (src/cca.h) and random deferral
  *      after a busy listen (src/csl.c) are on as well, and the gaps
  *      between our transmissions are counted, but nothing of the polite
@@ -22,22 +19,16 @@
  *      PSA_CCA_BUSY_DBM. The default since the owner decision of
  *      2026-12-16 (#87), although the plan's gates G2, G6 and G8 cannot be
  *      closed on this bench (docs/polite-access-plan.md "Gaps").
- * A channel-26 build cannot select 1: the protected channel's rules do not
- * change (CLAUDE.md hard rules). Checked here, in the Makefile and in
- * CMake. */
+ * The same on every channel a network may have (src/txgate.h). */
 #ifndef PSA_H
 #define PSA_H
 
-#include "txgate.h"
-
 #ifndef RADIO_PSA
 #error \
-    "RADIO_PSA comes from the build: CMake option, default ON, OFF for channel 26 (make RADIO_PSA=0 builds the 1 % mode)"
+    "RADIO_PSA comes from the build: CMake option, default ON (make RADIO_PSA=0 builds the 1 % mode)"
 #elif RADIO_PSA != 0 && RADIO_PSA != 1
 #error "RADIO_PSA must be 0 or 1"
 #endif
-_Static_assert(!(RADIO_PSA && TXGATE_NET_ON_PROTECTED),
-               "polite spectrum access is not for a channel-26 build (CLAUDE.md hard rules)");
 
 /* Listen threshold, dBm (G2, #84). 1 % mode: -85 dBm as before, about 19
  * dB above the CC110L's typical sensitivity (-104 dBm at 38.4 kBaud,

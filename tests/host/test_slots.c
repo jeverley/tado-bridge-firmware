@@ -101,7 +101,7 @@ static void joins(unsigned i) {
     for (unsigned k = 0; k < sizeof rnd; k++) {
         rnd[k] = (uint8_t)(k * 7u);
     }
-    CHECK(link_pair_open(NULL, v_key.p, rnd, now_ms, PAIR_WINDOW_MS));
+    CHECK(link_pair_open(v_key.p, rnd, now_ms, PAIR_WINDOW_MS));
     run_ms(&now_ms, 3000);
     seq++;
     beacon_to(w, seq, now_ms);
@@ -185,7 +185,7 @@ int main(void) {
     speaks(200);
     CHECK(is_neighbour(0));
     CHECK_EQ(members_neighbours(&nbr), 64);
-    bool to_new = false, to_old = false;
+    bool    to_new = false, to_old = false;
     uint8_t w0[8];
     wire_of(200, w);
     wire_of(0, w0);

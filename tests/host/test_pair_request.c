@@ -237,11 +237,11 @@ static void test_build_guards(void) {
     CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(open);
     CHECK_EQ(dur, 300);
-    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, false, &open, &dur), BRIDGE_PAIRING_RX_ONLY);
+    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, false, &open, &dur),
+             BRIDGE_PAIRING_RX_ONLY);
     CHECK(!open);
     CHECK_EQ(dur, 300);
     CHECK_EQ(pair_request_code(BRIDGE_PAIRING_RX_ONLY), COAP_CODE(5, 1));
-    CHECK_EQ(pair_request_code(BRIDGE_PAIRING_SELF_TARGET), COAP_CODE(5, 1));
     /* Wrong serial and malformed still win over the build's guards. */
     CHECK_EQ(check_bytes(req_300, sizeof req_300, "IB1234567891", false, &open, &dur),
              PAIR_REQUEST_NOT_OURS);
@@ -272,12 +272,14 @@ static void test_segment(void) {
 }
 
 static void test_codes(void) {
-    static const enum bridge_pairing_result ok[] = {
-        BRIDGE_PAIRING_OPENED, BRIDGE_PAIRING_WAS_OPEN, BRIDGE_PAIRING_CLOSED, BRIDGE_PAIRING_WAS_CLOSED};
+    static const enum bridge_pairing_result ok[] = {BRIDGE_PAIRING_OPENED,
+                                                    BRIDGE_PAIRING_WAS_OPEN,
+                                                    BRIDGE_PAIRING_CLOSED,
+                                                    BRIDGE_PAIRING_WAS_CLOSED};
     for (unsigned i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         CHECK_EQ(pair_request_code(ok[i]), COAP_CONTENT);
     }
-    for (unsigned rc = BRIDGE_PAIRING_SELF_TARGET; rc < BRIDGE_PAIRING_RESULT_COUNT; rc++) {
+    for (unsigned rc = BRIDGE_PAIRING_RX_ONLY; rc < BRIDGE_PAIRING_RESULT_COUNT; rc++) {
         uint8_t c = pair_request_code(rc);
         CHECK(c == COAP_UNAVAILABLE || c == COAP_CODE(5, 1));
     }
@@ -299,10 +301,10 @@ static struct pair_request_key key(uint16_t mid, const char *tok, uint32_t dur) 
 static void test_key(void) {
     /* Every copy of tanoclo's frame gives the same key, its Message ID,
      * token and duration. */
-    struct coap_msg        m;
+    struct coap_msg         m;
     struct pair_request_key a, b;
-    bool                   open;
-    uint32_t               dur;
+    bool                    open;
+    uint32_t                dur;
     CHECK(coap_parse(req_300, sizeof req_300, &m));
     CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     pair_request_key_of(&m, dur, &a);
@@ -347,8 +349,8 @@ static void test_key(void) {
 static void test_seen(void) {
     struct pair_request_seen s;
     memset(&s, 0, sizeof s);
-    enum bridge_pairing_result          rc;
-    uint32_t                     secs;
+    enum bridge_pairing_result    rc;
+    uint32_t                      secs;
     const struct pair_request_key op = key(0x7abc, "\x01\x02", 300);
     const struct pair_request_key cl = key(0x7abd, "\x03", 0);
     CHECK(!pair_request_seen_find(&s, &op, 0, &rc, &secs));
@@ -430,8 +432,8 @@ static void test_seen(void) {
 static void test_sort(void) {
     struct pair_request_seen s;
     memset(&s, 0, sizeof s);
-    enum bridge_pairing_result          rc   = BRIDGE_PAIRING_RESULT_COUNT;
-    uint32_t                     secs = 77;
+    enum bridge_pairing_result    rc   = BRIDGE_PAIRING_RESULT_COUNT;
+    uint32_t                      secs = 77;
     const struct pair_request_key op   = key(0x7abc, "\x01\x02", 300);
     const struct pair_request_key cl   = key(0x7abd, "\x03", 0);
 

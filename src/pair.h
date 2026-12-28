@@ -29,17 +29,13 @@
  *
  * Who is answered (#62, owner decisions 2026-12-10, CLAUDE.md "Hard
  * rules", docs/any-device-plan.md "Stage 2"):
- *   - Any window (pair_open() with only NULL): any tado device (EUI-64
- *     ending c5 1b 00 on the wire), as stock does. One exchange at a time:
+ *   - Any tado device (EUI-64 ending c5 1b 00 on the wire), as stock does. One exchange at a time:
  *     the beacon that starts an exchange makes its destination the
  *     window's joiner (pair_beacon_sent()), and until that exchange ends
  *     (paired, failed, or PAIR_EXCHANGE_IDLE_MS without progress) another
  *     device's request is not answered (PAIR_REQ_BUSY, not decrypted); it
  *     asks again 8 s later. So any number of devices pair in one window,
  *     one after another.
- *   - A named window (only set: the channel-26 build, src/txgate.h rule 6):
- *     that one device only, as before #62; any other address is ignored
- *     before anything is decrypted (PAIR_REQ_NOT_TARGET).
  *   - A device that is neither listed nor has room in the device list
  *     (src/devlist.h, 64 devices) gets no beacon (PAIR_REQ_FULL; the
  *     caller says, pair_check_request()'s room).
@@ -61,8 +57,8 @@
  * named device).
  *
  * The network key is held here only while the window is open and is wiped
- * when it closes, not when a device has paired. The channel (test channel
- * 16 only) is the transmit gate's business (src/txgate.h rule 5); every
+ * when it closes, not when a device has paired. Which channel is the
+ * transmit gate's business (src/txgate.h rule 1); every
  * frame of the window carries TXGATE_PAIRING. */
 #ifndef PAIR_H
 #define PAIR_H
@@ -179,16 +175,12 @@ void pair_init(void);
 
 /* Opens a window to hand over net_key, for window_ms (capped at
  * PAIR_WINDOW_MS; the pair button asks for PAIR_WINDOW_MS, the server's
- * remote trigger for its duration, #40): for any tado device if only is
- * NULL, else for the device whose wire EUI-64 is only (a channel-26
- * build's named device). rnd: PAIR_RAND_LEN random bytes. Replaces any
- * earlier window. False (and closed) if only is not a node address (tado
- * suffix c5 1b 00), window_ms is 0, or the key cannot be set. */
-bool pair_open(const uint8_t *only,
-               const uint8_t  net_key[CCM_KEY_LEN],
-               const uint8_t  rnd[PAIR_RAND_LEN],
-               uint32_t       now_ms,
-               uint32_t       window_ms);
+ * remote trigger for its duration, #40), for any tado device. rnd: PAIR_RAND_LEN random bytes.
+ * Replaces any earlier window. False (and closed) if window_ms is 0 or the key cannot be set. */
+bool pair_open(const uint8_t net_key[CCM_KEY_LEN],
+               const uint8_t rnd[PAIR_RAND_LEN],
+               uint32_t      now_ms,
+               uint32_t      window_ms);
 
 /* Closes the window: the pairing key schedule and the copy of the network
  * key are wiped. The joiner and the d/pair log are remembered
@@ -215,11 +207,11 @@ const struct ccm_key *pair_key(void);
 bool pair_net_key(uint8_t out[CCM_KEY_LEN]);
 
 /* The window is open and wire is the joiner of its current or last
- * exchange (a named window's device from the opening on): its frames are
+ * exchange: its frames are
  * tried under the pairing key. */
 bool pair_is_joiner(const uint8_t wire[MAC_EUI_LEN]);
 
-/* The joiner of the current or last exchange (or the named device) of the
+/* The joiner of the current or last exchange of the
  * current or last window: false if there was none. */
 bool pair_joiner(uint8_t wire[MAC_EUI_LEN]);
 
@@ -228,7 +220,6 @@ enum pair_req {
     PAIR_REQ_OK,             /* answer it */
     PAIR_REQ_CLOSED,         /* no window */
     PAIR_REQ_MALFORMED,      /* not a 27-byte Beacon Request to ff ff / ff ff from a tado node */
-    PAIR_REQ_NOT_TARGET,     /* named window, another device: ignored, not decrypted */
     PAIR_REQ_BUSY,           /* an exchange with another device goes on: not decrypted */
     PAIR_REQ_LIMIT,          /* PAIR_EX_BEACONS_MAX sent in this exchange */
     PAIR_REQ_MIC,            /* does not verify under the pairing key */
