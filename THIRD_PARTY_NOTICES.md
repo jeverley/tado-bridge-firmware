@@ -12,6 +12,8 @@ tado-bridge.bin and tado-bridge-boot.bin statically link the components below. T
 | HomeKit ADK | fb201f98f5fd | https://github.com/apple/HomeKitADK | Apache-2.0 | `LICENSES/Apache-2.0.txt` |
 | Ed25519 (in the HomeKit ADK) | as the ADK | https://github.com/msotoodeh/curve25519 | MIT | below |
 
+The ESP32-S3's image for the SX1262 radio (`docs/sx1262.md`) has Semtech's sx126x_driver 2.5.0 (`a10c5dfdf897`), https://github.com/Lora-net/sx126x_driver, BSD-3-Clause-Clear, `LICENSES/BSD-3-Clause-Clear.txt`. The IB01's images do not.
+
 ## mbedTLS
 
 Dual-licensed Apache-2.0 OR GPL-2.0-or-later; we use it under Apache-2.0. Copyright The Mbed TLS Contributors. The submodule has no NOTICE file. Only `library/` sources listed in `cmake/CMakeLists.txt` are built; `3rdparty/` is not.

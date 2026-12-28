@@ -115,17 +115,17 @@ endif()
 
 ################################################################################
 # Radio transmitter (owner decision 2026-11-17, docs/README.md "Project
-# decisions"): ON by default, so the committed build transmits on the test
-# channel, within the transmit gate (src/txgate.h), the airtime budget and
+# decisions"): ON by default, so the committed build transmits on its
+# network's channel, within the transmit gate (src/txgate.h), the airtime budget and
 # the PATABLE cap (src/cc110l.c). OFF builds a receive-only image: the
 # transmit functions refuse and STX, SFTX and the TX FIFO panic. Passed to
 # every source as RADIO_TX_ALLOWED=1 or 0; src/cc110l.h stops a build
 # without it. From the top-level Makefile: `make RADIO_TX_ALLOWED=0`.
-option(RADIO_TX_ALLOWED "Build the radio transmitter in (test channel only); OFF for a receive-only image" ON)
+option(RADIO_TX_ALLOWED "Build the radio transmitter in; OFF for a receive-only image" ON)
 string(TOUPPER "${RADIO_TX_ALLOWED}" tx_allowed)
 if(tx_allowed MATCHES "^(1|ON|TRUE|YES)$")
     set(RADIO_TX_ALLOWED_DEF 1)
-    message("Radio: transmitter ON (RADIO_TX_ALLOWED=1, test channel only)")
+    message("Radio: transmitter ON (RADIO_TX_ALLOWED=1)")
 elseif(tx_allowed MATCHES "^(0|OFF|FALSE|NO)$")
     set(RADIO_TX_ALLOWED_DEF 0)
     message("Radio: receive-only build (RADIO_TX_ALLOWED=0)")
@@ -134,68 +134,28 @@ else()
 endif()
 
 ################################################################################
-# Network channel (stage P7.1, docs/prototype-plan.md; src/txgate.h): the
-# one channel the image receives and transmits on, and the only one its
-# network record may hold. Default 16, the test channel (owner decision
-# 2026-11-17). It must be at least 5 channels from the protected channel 26
-# (docs/test-bench.md rule 2), or 26 itself with the second opt-in
-# RADIO_ALLOW_CH26=ON, so that no one-word slip builds a channel-26 image.
-# Channel 26 stays under the hard rule of CLAUDE.md; its P7.1 exception
-# (owner, 2026-11-20) allows a transmitter there only in an image built with
-# this opt-in, with a fw-reviewer "safe to flash" verdict for it, under the
-# abort rules of docs/bench-radio.md "P7.1 channel 26, plan". Checked again
-# in src/txgate.h. From the top-level
-# Makefile: `make RADIO_NET_CHANNEL=n` (and RADIO_ALLOW_CH26=1 for 26).
-# Before project(), so a refused value stops the configure at once.
-set(RADIO_NET_CHANNEL 16 CACHE STRING "Network channel 0-49 (default 16, the test channel)")
-option(RADIO_ALLOW_CH26 "Allow RADIO_NET_CHANNEL 26, the protected channel (stage P7.1 only)" OFF)
-string(TOUPPER "${RADIO_ALLOW_CH26}" allow26)
-if(allow26 MATCHES "^(1|ON|TRUE|YES)$")
-    set(RADIO_ALLOW_CH26_DEF 1)
-elseif(allow26 MATCHES "^(0|OFF|FALSE|NO)$")
-    set(RADIO_ALLOW_CH26_DEF 0)
-else()
-    message(FATAL_ERROR "RADIO_ALLOW_CH26 '${RADIO_ALLOW_CH26}' must be ON or OFF (1 or 0)")
+# The channel of a new network (src/txgate.h): 26 by default, as tado's own
+# bridge uses (fork owner, 2026-12-28; 16 before). A bridge that has a network
+# receives and transmits on that network's channel, the one in its record, whatever
+# is set here. 10 to 27: the channels that the bridge's limits on time on air are
+# made for. Checked again in src/txgate.h. From the top-level Makefile:
+# `make RADIO_NET_CHANNEL=n`. Before project(), so a refused value stops the
+# configure at once.
+set(RADIO_NET_CHANNEL 26 CACHE STRING "Channel of a new network, 10-27")
+if(NOT RADIO_NET_CHANNEL MATCHES "^[12][0-9]$" OR RADIO_NET_CHANNEL GREATER 27)
+    message(FATAL_ERROR "RADIO_NET_CHANNEL must be 10-27, the channels the limits on time on air are made for, not '${RADIO_NET_CHANNEL}'")
 endif()
-if(NOT RADIO_NET_CHANNEL MATCHES "^(0|[1-9][0-9]?)$" OR RADIO_NET_CHANNEL GREATER 49)
-    message(FATAL_ERROR "RADIO_NET_CHANNEL must be a channel of the plan, 0-49, not '${RADIO_NET_CHANNEL}'")
-endif()
-if(RADIO_NET_CHANNEL EQUAL 26)
-    if(NOT RADIO_ALLOW_CH26_DEF)
-        message(FATAL_ERROR "RADIO_NET_CHANNEL=26 is the protected channel, the owner's stock "
-            "tado network (CLAUDE.md hard rule, docs/test-bench.md \"The other tado network\"). "
-            "Only its P7.1 exception allows a transmitter there: an image built with "
-            "RADIO_ALLOW_CH26=ON as well, a fw-reviewer \"safe to flash\" verdict for it, and "
-            "the abort rules of docs/bench-radio.md \"P7.1 channel 26, plan\".")
-    endif()
-    message("Radio: network channel 26, THE PROTECTED CHANNEL (RADIO_ALLOW_CH26=ON, stage P7.1)")
-else()
-    if(RADIO_ALLOW_CH26_DEF)
-        message(FATAL_ERROR "RADIO_ALLOW_CH26=ON is for RADIO_NET_CHANNEL=26 only, not ${RADIO_NET_CHANNEL}")
-    endif()
-    math(EXPR ch_dist "${RADIO_NET_CHANNEL} - 26")
-    if(ch_dist GREATER -5 AND ch_dist LESS 5)
-        message(FATAL_ERROR "RADIO_NET_CHANNEL ${RADIO_NET_CHANNEL} is within 5 channels (1 MHz) of "
-            "the protected channel 26 (docs/test-bench.md rule 2)")
-    endif()
-    message("Radio: network channel ${RADIO_NET_CHANNEL}")
-endif()
+message("Radio: a new network is on channel ${RADIO_NET_CHANNEL}; one the bridge has keeps its own")
 
 ################################################################################
 # Radio access mode (stage S4, #80; docs/polite-access-plan.md, src/psa.h):
 # ON builds polite spectrum access, 90 s per hour with Toff 100 ms, Ton 1 s,
 # trains charged by span and a listen before the Enhanced ACK; OFF keeps the
 # 1 % duty cycle, 30 s per hour. ON by default (owner decision 2026-12-16,
-# #87), but OFF by default in a channel-26 build, and an explicit ON there is
-# refused (CLAUDE.md hard rules; checked again in src/psa.h). Passed to every
+# #87). Passed to every
 # application source as RADIO_PSA=0 or 1. From the top-level Makefile:
 # `make RADIO_PSA=0`.
-if(RADIO_NET_CHANNEL EQUAL 26)
-    set(radio_psa_default OFF)
-else()
-    set(radio_psa_default ON)
-endif()
-option(RADIO_PSA "Polite spectrum access (90 s/h, Toff, Ton, ACK listen) instead of the 1 % duty cycle" ${radio_psa_default})
+option(RADIO_PSA "Polite spectrum access (90 s/h, Toff, Ton, ACK listen) instead of the 1 % duty cycle" ON)
 string(TOUPPER "${RADIO_PSA}" psa_on)
 if(psa_on MATCHES "^(1|ON|TRUE|YES)$")
     set(RADIO_PSA_DEF 1)
@@ -203,9 +163,6 @@ elseif(psa_on MATCHES "^(0|OFF|FALSE|NO)$")
     set(RADIO_PSA_DEF 0)
 else()
     message(FATAL_ERROR "RADIO_PSA '${RADIO_PSA}' must be ON or OFF (1 or 0)")
-endif()
-if(RADIO_PSA_DEF AND RADIO_NET_CHANNEL EQUAL 26)
-    message(FATAL_ERROR "RADIO_PSA=ON is not for a channel-26 build: the protected channel's rules do not change (CLAUDE.md hard rules)")
 endif()
 if(RADIO_PSA_DEF)
     message("Radio: POLITE SPECTRUM ACCESS (RADIO_PSA=ON): 90 s per hour, Toff 100 ms, Ton 1 s, listen before the Enhanced ACK")
@@ -218,16 +175,9 @@ endif()
 # docs/polite-access-plan.md C4, src/csl.h): ON sends a device's next queued
 # frame right after its Enhanced ACK to a frame with Frame Pending, without a
 # wake-up train; OFF sends every frame behind a train. ON by default (owner
-# decision 2026-12-19, #76), but OFF by default in a channel-26 build, and an
-# explicit ON there is refused (CLAUDE.md hard rules; checked again in
-# src/csl.h). Passed to every application source as RADIO_FP_COALESCE=0 or 1.
+# decision 2026-12-19, #76). Passed to every application source as RADIO_FP_COALESCE=0 or 1.
 # From the top-level Makefile: `make RADIO_FP_COALESCE=0`.
-if(RADIO_NET_CHANNEL EQUAL 26)
-    set(radio_fp_default OFF)
-else()
-    set(radio_fp_default ON)
-endif()
-option(RADIO_FP_COALESCE "Frame Pending follow-ups: a device's next frame without a train" ${radio_fp_default})
+option(RADIO_FP_COALESCE "Frame Pending follow-ups: a device's next frame without a train" ON)
 string(TOUPPER "${RADIO_FP_COALESCE}" fp_on)
 if(fp_on MATCHES "^(1|ON|TRUE|YES)$")
     set(RADIO_FP_COALESCE_DEF 1)
@@ -236,9 +186,6 @@ elseif(fp_on MATCHES "^(0|OFF|FALSE|NO)$")
 else()
     message(FATAL_ERROR "RADIO_FP_COALESCE '${RADIO_FP_COALESCE}' must be ON or OFF (1 or 0)")
 endif()
-if(RADIO_FP_COALESCE_DEF AND RADIO_NET_CHANNEL EQUAL 26)
-    message(FATAL_ERROR "RADIO_FP_COALESCE=ON is not for a channel-26 build: the protected channel's behaviour does not change (CLAUDE.md hard rules)")
-endif()
 if(RADIO_FP_COALESCE_DEF)
     message("Radio: frame pending follow-ups on (RADIO_FP_COALESCE=ON)")
 else()
@@ -246,11 +193,11 @@ else()
 endif()
 
 ################################################################################
-# Provisioning (#15): the trust anchor for the server certificate and the
-# pairing target. Since #93 the tanoclo trust anchor is the server record's
-# CA (tools/server/provision.sh); SERVER_CA_PEM is used only when the flash
-# holds no record (bench builds), and the release image has none. Device values must not enter git (CLAUDE.md), so they
-# come from config/local.cmake, which is gitignored; template:
+# Provisioning (#15): the trust anchor for the server certificate. Since #93 the
+# tanoclo trust anchor is the server record's CA (tools/server/provision.sh);
+# SERVER_CA_PEM is used only when the flash holds no record (bench builds), and
+# the release image has none. Device values must not enter git (CLAUDE.md), so
+# they come from config/local.cmake, which is gitignored; template:
 # config/local.cmake.example. Written to <build>/generated/provision.h.
 # The bridge's serial and EUI-64 are no longer build values: since #21 they
 # come from the identity record in external flash (docs/design.md
@@ -282,38 +229,6 @@ if(DEFINED BRIDGE_SERIAL OR DEFINED BRIDGE_EUI64)
 endif()
 set(PROVISION "/* Generated by cmake/CMakeLists.txt from config/local.cmake. Do not commit. */\n")
 string(APPEND PROVISION "#ifndef PROVISION_H\n#define PROVISION_H\n")
-# Pairing (#19, #62): since #62 (owner decision 2026-12-10) a window of a
-# channel-16 build pairs any tado device, so PAIR_TARGET_EUI64 no longer
-# names anything there: it is ignored, with a warning, and the image is the
-# same with or without it. A channel-26 build (stage P7.1) pairs and sends
-# unicast to its named device only (src/txgate.h rule 6), so it needs the
-# name: its EUI-64 in stored order (00 1b c5 first, as the identity record
-# holds the bridge's own). The firmware refuses a name equal to its own
-# EUI-64 (pairing_open() in src/radio_pair.c). Device value: never into git
-# (CLAUDE.md, docs/test-bench.md rule 7).
-if(DEFINED PAIR_TARGET_EUI64)
-    string(TOLOWER "${PAIR_TARGET_EUI64}" peui)
-    string(REGEX REPLACE "[: -]" "" peui "${peui}")
-    if(NOT peui MATCHES "^001bc5[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]$")
-        message(FATAL_ERROR "PAIR_TARGET_EUI64 must be 8 bytes in hex starting 00 1b c5, in stored order (the Beacon Request's source bytes reversed)")
-    endif()
-    if(RADIO_NET_CHANNEL EQUAL 26)
-        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1, " peui "${peui}")
-        string(APPEND PROVISION "#define PROVISION_PAIR_EUI64 {${peui}}\n")
-        message("Provisioning: pairing target set (PAIR_TARGET_EUI64), channel-26 build: named device only")
-    else()
-        message(WARNING "PAIR_TARGET_EUI64 in config/local.cmake is ignored: a channel-${RADIO_NET_CHANNEL} "
-            "build pairs any tado device in a window (#62); the name is for channel-26 builds only. "
-            "Remove it from config/local.cmake to silence this.")
-    endif()
-endif()
-# A channel-26 build (stage P7.1) sends unicast to the pairing target only
-# (src/txgate.h rule 6): without one it is refused here, before project(),
-# and again by src/txgate.c and src/radio_pair.c (#error).
-if(RADIO_NET_CHANNEL EQUAL 26 AND NOT DEFINED PAIR_TARGET_EUI64)
-    message(FATAL_ERROR "RADIO_NET_CHANNEL=26 needs PAIR_TARGET_EUI64 in config/local.cmake: "
-        "a channel-26 image pairs and sends unicast to that named spare device only (src/txgate.h rule 6)")
-endif()
 # Tado mode pins tado's root CA (CN=tado RootCA, P-256, valid 2019-2039),
 # not the leaf (valid only to 2027-03-05) or the intermediate ("tado Ingress
 # IntermediateCA"), which the cloud sends itself (direct-cloud-plan.md,
@@ -622,6 +537,7 @@ add_executable(${BINARY}
     ../src/timebase.c
     ../src/spi1.c
     ../src/cc110l.c
+    ../src/txrules.c
     ../src/airtime.c
     ../src/cca.c
     ../src/mx25r.c
@@ -634,6 +550,8 @@ add_executable(${BINARY}
     ../src/network.c
     ../src/radio.c
     ../src/radio_bringup.c
+    ../src/radio_cc110l_rx.c
+    ../src/radio_cc110l_tx.c
     ../src/radio_csl.c
     ../src/radio_devlist.c
     ../src/radio_flash.c
@@ -922,7 +840,6 @@ target_compile_definitions(${BINARY} PRIVATE
     SERVER_MODE_NONE=${SERVER_MODE_NONE_DEF}
     RADIO_TX_ALLOWED=${RADIO_TX_ALLOWED_DEF}
     RADIO_NET_CHANNEL=${RADIO_NET_CHANNEL}
-    RADIO_ALLOW_CH26=${RADIO_ALLOW_CH26_DEF}
     RADIO_PSA=${RADIO_PSA_DEF}
     RADIO_FP_COALESCE=${RADIO_FP_COALESCE_DEF}
     FW_VERSION=${FW_VERSION}u
@@ -1006,7 +923,6 @@ target_include_directories(${BOOT} PRIVATE
 target_compile_definitions(${BOOT} PRIVATE
     ${MCU_FAMILY}
     RADIO_NET_CHANNEL=${RADIO_NET_CHANNEL}
-    RADIO_ALLOW_CH26=${RADIO_ALLOW_CH26_DEF}
     MBEDTLS_CONFIG_FILE="bl_mbedtls_config.h"
 )
 target_compile_options(${BOOT} PRIVATE

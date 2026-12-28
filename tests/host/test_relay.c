@@ -1,12 +1,9 @@
 /* Host tests for src/relay.c and src/msgq.c (#17): the WebSocket frame, the
  * uplink path (duplicates, reassembly, what is and is not relayed) and the
  * downlink path through the CSL coordinator, read back as a device would.
- * tests/host/Makefile builds it twice: test_relay for channel 16 and
- * test_relay_ch26 as the channel-26 build (stage P7.1), where downlinks go
- * to the build's pairing target only (src/txgate.h rule 6; the stand-in
- * provision/peer/provision.h names dev below). */
-#include "relay.h"
+ */
 #include "crc32.h"
+#include "relay.h"
 
 #include "csl.h"
 #include "drv_model.h"
@@ -23,13 +20,7 @@
 static struct ccm_key key;
 static struct relay   relay;
 static const uint8_t  own[8] = {0x10, 0x20, 0x30, 0x40, 0x50, 0xC5, 0x1B, 0x00};
-#if TXGATE_NET_ON_PROTECTED
-#include "provision.h"
-/* The pairing target of provision/peer/provision.h, wire order. */
-static const uint8_t dev[8] = {0x0b, 0xb1, 0xce, 0xfa, 0x07, 0xc5, 0x1b, 0x00};
-#else
-static const uint8_t dev[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
-#endif
+static const uint8_t  dev[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
 
 /* --- CSL port: every Data frame is acknowledged at once -------------------- */
 static uint64_t now_us = 1000000;
@@ -54,8 +45,7 @@ bool csl_port_seq_seed(uint8_t *seed) {
 uint32_t csl_port_airtime_used_us(void) {
     return 0; /* the coordinator's admission: tests/host/test_csl.c */
 }
-void csl_port_listen_begin(void) {
-}
+void csl_port_listen_begin(void) {}
 bool csl_port_listen_busy(void) {
     return false;
 }
@@ -131,7 +121,8 @@ static void drain(void) {
 }
 
 static void reset(const uint8_t *me) {
-    struct csl_config cfg = {.pan = MAC_PAN_TADO, .key = {&key, NULL}, .counter = 1, .counter_limit = UINT32_MAX};
+    struct csl_config cfg = {
+        .pan = MAC_PAN_TADO, .key = {&key, NULL}, .counter = 1, .counter_limit = UINT32_MAX};
     memcpy(cfg.own, me, 8);
     csl_init(&cfg);
     relay_init(&relay, me);
@@ -144,8 +135,8 @@ static void test_frame(void) {
     static const uint8_t a[8] = {0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0xC5, 0x1B, 0x00};
     uint8_t              ip[16], wire[8];
     relay_ipv6_from_wire(a, ip);
-    static const uint8_t want[16] = {0xFE, 0x80, 0, 0, 0,    0,    0,    0,
-                                     0x02, 0x1B, 0xC5, 0xA5, 0xA4, 0xA3, 0xA2, 0xA1};
+    static const uint8_t want[16] = {
+        0xFE, 0x80, 0, 0, 0, 0, 0, 0, 0x02, 0x1B, 0xC5, 0xA5, 0xA4, 0xA3, 0xA2, 0xA1};
     CHECK_MEM(ip, want, 16);
     CHECK(relay_wire_from_ipv6(ip, wire));
     CHECK_MEM(wire, a, 8);
@@ -186,8 +177,8 @@ static void test_frame(void) {
  * radio task would. */
 static uint8_t         up_frame[MAC_FRAME_MAX], up_body[MAC_FRAME_MAX];
 static struct mac_data up_d;
-static void make_uplink(const uint8_t *from, const uint8_t *to, uint8_t seq, const uint8_t *dg,
-                        size_t dl) {
+static void
+make_uplink(const uint8_t *from, const uint8_t *to, uint8_t seq, const uint8_t *dg, size_t dl) {
     size_t n = mac_build_data(&key, up_frame, sizeof up_frame, false, seq, to, from, 77, dg, dl);
     CHECK(n > 0);
     CHECK_EQ(mac_open_data(&key, up_frame, n, up_body, sizeof up_body, &up_d), MAC_OPEN_OK);
@@ -242,8 +233,8 @@ static void test_uplink(void) {
     unsigned fwd = 0, zone = 0;
     for (size_t i = 0; i < N(v_dgram); i++) {
         reset(v_dgram[i].l2dst.p);
-        make_uplink(v_dgram[i].l2src.p, v_dgram[i].l2dst.p, (uint8_t)i, v_dgram[i].pkt.p,
-                    v_dgram[i].pkt.n);
+        make_uplink(
+            v_dgram[i].l2src.p, v_dgram[i].l2dst.p, (uint8_t)i, v_dgram[i].pkt.p, v_dgram[i].pkt.n);
         enum relay_up r = relay_uplink(&relay, &up_d, 0, &up);
         if (v_dgram[i].link_local) {
             CHECK_EQ(r, RELAY_UP_FORWARD);
@@ -269,8 +260,8 @@ static void test_uplink(void) {
     make_uplink(dev, own, 2, junk, sizeof junk);
     CHECK_EQ(relay_uplink(&relay, &up_d, 0, &up), RELAY_UP_BAD);
     /* A link-local datagram for another node's address. */
-    uint8_t other[] = {0x7E, 0x31, 9, 9, 9, 9, 9, 9, 9, 9, 0xF0, 0x16, 0x33, 0x16, 0x33, 0, 0,
-                       0x40, 0x01, 0, 1};
+    uint8_t other[] = {0x7E, 0x31, 9,    9,    9, 9, 9,    9,    9, 9, 0xF0,
+                       0x16, 0x33, 0x16, 0x33, 0, 0, 0x40, 0x01, 0, 1};
     make_uplink(dev, own, 3, other, sizeof other);
     CHECK_EQ(relay_uplink(&relay, &up_d, 0, &up), RELAY_UP_NOT_OURS);
 
@@ -332,8 +323,8 @@ static void test_uplink_fragments(void) {
 }
 
 /* --- Downlink ----------------------------------------------------------------- */
-static size_t make_downlink(uint8_t *msg, const uint8_t *to, uint16_t port, const uint8_t *coap,
-                            size_t n) {
+static size_t
+make_downlink(uint8_t *msg, const uint8_t *to, uint16_t port, const uint8_t *coap, size_t n) {
     uint8_t ip[16];
     relay_ipv6_from_wire(to, ip);
     relay_frame_header(msg, ip, port, n);
@@ -509,29 +500,19 @@ static void test_downlink(void) {
     CHECK_EQ(n_data, 0);
 }
 
-/* Downlinks to any device but the pairing target: refused in the channel-26
- * build, nothing queued and nothing sent; queued as before in the
- * channel-16 build. */
-static void test_downlink_peer(void) {
+/* Downlinks to any device, whatever its address. */
+static void test_downlink_any(void) {
     static uint8_t msg[RELAY_MSG_MAX + 8], coap[64];
     memset(coap, 0x5A, sizeof coap);
     coap[0] = 0x44;
     coap[1] = 0x03; /* PUT */
-    enum relay_down other = TXGATE_NET_ON_PROTECTED ? RELAY_DOWN_NOT_PEER : RELAY_DOWN_QUEUED;
-
-#if TXGATE_NET_ON_PROTECTED
-    static const uint8_t stored[8] = PROVISION_PAIR_EUI64;
-    for (unsigned i = 0; i < 8; i++) {
-        CHECK_EQ(stored[i], dev[7 - i]);
-    }
-#endif
     reset(own);
     size_t n = make_downlink(msg, dev, 5683, coap, 40);
     CHECK_EQ(relay_downlink(&relay, msg, n), RELAY_DOWN_QUEUED);
     drain();
     CHECK_EQ(n_data, 1);
 
-    /* Any one bit of the target's address changed (a neighbour's), and an
+    /* Any one bit of that address changed, and an
      * unrelated device; a request and an answer, one frame and fragments. */
     static const size_t   lens[]   = {40, LOWPAN_FRAME_MAX - LOWPAN_LL_HDR_LEN + 1, RELAY_COAP_MAX};
     static const unsigned frames[] = {1, 2, 15}; /* as test_downlink */
@@ -551,12 +532,9 @@ static void test_downlink_peer(void) {
                 memset(big, 0x5A, sizeof big);
                 memcpy(big, coap, 4);
                 n = make_downlink(msg, to, 5683, big, lens[k]);
-                CHECK_EQ(relay_downlink(&relay, msg, n), other);
-                if (TXGATE_NET_ON_PROTECTED) {
-                    CHECK_EQ(csl_free_jobs(), CSL_JOB_POOL);
-                }
+                CHECK_EQ(relay_downlink(&relay, msg, n), RELAY_DOWN_QUEUED);
                 drain();
-                CHECK_EQ(n_data, TXGATE_NET_ON_PROTECTED ? 0u : frames[k]);
+                CHECK_EQ(n_data, frames[k]);
             }
         }
     }
@@ -564,9 +542,9 @@ static void test_downlink_peer(void) {
     reset(own);
     coap[1] = 0x03;
     n       = make_downlink(msg, stock, 5683, coap, 40);
-    CHECK_EQ(relay_downlink(&relay, msg, n), other);
+    CHECK_EQ(relay_downlink(&relay, msg, n), RELAY_DOWN_QUEUED);
     drain();
-    CHECK_EQ(n_data, TXGATE_NET_ON_PROTECTED ? 0u : 1u);
+    CHECK_EQ(n_data, 1u);
 }
 
 /* --- Message queue ------------------------------------------------------------ */
@@ -639,7 +617,7 @@ int main(void) {
     test_uplink();
     test_uplink_fragments();
     test_downlink();
-    test_downlink_peer();
+    test_downlink_any();
     test_msgq();
     return TEST_REPORT(TEST_NAME);
 }

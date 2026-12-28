@@ -254,7 +254,6 @@ enum note_kind {
     NOTE_ECHO,       /* a: as NOTE_NA */
     NOTE_ICMP_COPY,  /* a: the ICMPv6 type asked for */
     NOTE_ICMP_FULL,  /* a: as NOTE_ICMP_COPY */
-    NOTE_ICMP_PEER,  /* a: as NOTE_ICMP_COPY */
     NOTE_NS_INVALID, /* - */
     NOTE_ICMP_DONE,  /* a: 1 delivered */
     NOTE_RA_FIRST,   /* the advertisement pair before the d/pair (#88) */
@@ -302,7 +301,7 @@ static void bit_set(uint8_t *bits, unsigned i, bool on) {
     if (on) {
         bits[i / 8u] |= (uint8_t)(1u << (i % 8u));
     } else {
-        bits[i / 8u] &= (uint8_t)~(1u << (i % 8u));
+        bits[i / 8u] &= (uint8_t) ~(1u << (i % 8u));
     }
 }
 
@@ -480,9 +479,6 @@ bool link_note_next(char *out, size_t cap) {
             snprintf(
                 out, cap, "icmp: %s: NOT ANSWERED, no answer slot or job free", icmp_name(n.a));
             break;
-        case NOTE_ICMP_PEER:
-            snprintf(out, cap, "icmp: %s: not the named spare, no answer", icmp_name(n.a));
-            break;
         case NOTE_NS_INVALID:
             snprintf(out,
                      cap,
@@ -554,7 +550,7 @@ static void answer_id_used(void) {
  * answer is an ordinary downlink: queued with the coordinator, sent on the
  * device's next sample behind a wake-up train (a short one on an anchor,
  * admitted in the 27 s class then, src/csl.h), through the transmit gate.
- * Runs in frame_done(), after the frame's own Enhanced ACK: nothing here is
+ * Runs in radio_frame(), after the frame's own Enhanced ACK: nothing here is
  * on that path. The window's joiner gets its answer in the 27 s class
  * (CSL_JOB_HIGH) during its exchange: its 2.04 to d/pair waits for it. */
 static void icmp_in(const uint8_t  src[MAC_EUI_LEN],
@@ -586,12 +582,6 @@ static void icmp_in(const uint8_t  src[MAC_EUI_LEN],
     if (n == 0) {
         return; /* an echo across scopes, or too large for one frame */
     }
-#if TXGATE_NET_ON_PROTECTED
-    if (!txgate_unicast_allowed(src)) {
-        note(NOTE_ICMP_PEER, asked, 0);
-        return;
-    }
-#endif
     unsigned slot = ICMP_PEND;
     for (unsigned i = 0; i < ICMP_PEND; i++) {
         if (icmp_pend[i].used && (uint32_t)(now_ms - icmp_pend[i].queued_ms) >= ICMP_PEND_MS) {
@@ -678,7 +668,7 @@ static void solicit(uint32_t now_ms) {
 
 /* A Router Solicitation (pkt, len bytes) of src under the network key, in
  * a broadcast (l2_dst NULL) or a Data frame to us (#73, above ra_uni).
- * Runs in frame_done(), after the frame's Enhanced ACK. */
+ * Runs in radio_frame(), after the frame's Enhanced ACK. */
 static void member_solicits(const uint8_t  src[MAC_EUI_LEN],
                             const uint8_t *pkt,
                             size_t         len,
@@ -709,9 +699,6 @@ static void member_solicits(const uint8_t  src[MAC_EUI_LEN],
     uint8_t ll[16];
     relay_ipv6_from_wire(src, ll);
     bool member = devlist_has(ll), anchor = csl_anchor_known(src);
-#if TXGATE_NET_ON_PROTECTED
-    member = member && txgate_unicast_allowed(src);
-#endif
     /* Another device's unicast still queued or watched: this one gets the
      * broadcast, so that the first one's check is not lost. */
     bool busy = ra_uni.queued || ra_uni.watching;
@@ -799,17 +786,9 @@ static enum link_rx on_pairing(bool rs, uint32_t now_ms) {
  * answer just counted as such), from the port it was sent to, to the port
  * it came from, under the network key through the coordinator, the
  * transmit gate and the airtime budget, like every downlink. Runs in
- * frame_done(), after this frame's own Enhanced ACK. A channel-26 build
- * sends no z/extui request, so it never gets here; it sends nothing
- * either. */
+ * radio_frame(), after this frame's own Enhanced ACK. */
 static void
 extui_ack_send(const uint8_t src[MAC_EUI_LEN], const struct relay_uplink *up, uint16_t mid) {
-#if TXGATE_NET_ON_PROTECTED
-    (void)src;
-    (void)up;
-    (void)mid;
-    stats.extui_acks_dropped++;
-#else
     uint8_t ack[EXTUI_ACK_LEN];
     size_t  n = extui_build_ack(ack, sizeof ack, mid);
     if (n != 0
@@ -821,7 +800,6 @@ extui_ack_send(const uint8_t src[MAC_EUI_LEN], const struct relay_uplink *up, ui
     } else {
         stats.extui_acks_dropped++;
     }
-#endif
 }
 
 /* A context-0 datagram of a member for another member's own context-0
@@ -841,26 +819,20 @@ static void zone_forward(const struct mac_data *d, const struct relay_uplink *up
     }
     static uint8_t hop[LOWPAN_FRAME_MAX]; /* radio task only; off its stack */
     size_t         n = zone_relay_build(&zone_last,
-                                        up->dgram,
-                                        up->dgram_len,
-                                        d->src,
-                                        target,
-                                        src_member,
-                                        target_member,
-                                        hop,
-                                        sizeof hop);
+                                up->dgram,
+                                up->dgram_len,
+                                d->src,
+                                target,
+                                src_member,
+                                target_member,
+                                hop,
+                                sizeof hop);
     if (zone_last.verdict != ZONE_RELAY) {
         if (zone_last.verdict != ZONE_NOT_OWN) {
             stats.zone_fwd_refused++;
         }
         return;
     }
-#if TXGATE_NET_ON_PROTECTED
-    /* Channel-26 build: it keeps to its named spare and sends nothing new. */
-    (void)n;
-    zone_last.verdict = ZONE_RELAY_OFF;
-    stats.zone_fwd_refused++;
-#else
     unsigned slot = 0;
     switch (zone_hop_take(&hops, d->src, target, &zone_last, &slot)) {
         case ZONE_HOP_COPY:
@@ -890,12 +862,11 @@ static void zone_forward(const struct mac_data *d, const struct relay_uplink *up
     zone_last.verdict   = ZONE_RELAYED;
     zone_last.answer_id = id;
     stats.zone_fwd_queued++;
-#endif
 }
 
 /* A datagram of a device that is not relayed (#65, src/zone.h): described
  * for the log line, and a zone push to our own context-0 address answered
- * with an empty 2.04. Runs in frame_done() (src/radio_rx.c), after the
+ * with an empty 2.04. Runs in radio_frame() (src/radio_rx.c), after the
  * Enhanced ACK of this frame went out from the CRC-OK interrupt: nothing
  * here is on that path or delays it. The answer is an ordinary downlink:
  * queued with the coordinator, which sends it on the device's next sample
@@ -917,13 +888,6 @@ static void zone_datagram(const struct mac_data *d, const struct relay_uplink *u
     struct lowpan_udp u;
     if (lowpan_parse_udp(up->dgram, up->dgram_len, &u)) {
         (void)msgq_put(&push_q, ll, sizeof ll, u.payload, u.payload_len);
-    }
-#endif
-#if TXGATE_NET_ON_PROTECTED
-    /* Channel-26 build: the named spare only, as relay_downlink(). */
-    if (!txgate_unicast_allowed(d->src)) {
-        zone_last.verdict = ZONE_NOT_PEER;
-        return;
     }
 #endif
     uint8_t pkt[ZONE_ACK_MAX];
@@ -1080,7 +1044,7 @@ static enum link_rx on_broadcast(const uint8_t *frame, size_t len, uint32_t now_
 
 /* A Beacon Request: answered only inside a pairing window, for a device
  * the window takes now (src/pair.h: any tado device, one exchange at a
- * time; a channel-26 build's named device only) that the device list holds
+ * time) that the device list holds
  * or has room for (#62: a 65th device gets no beacon, so it never takes
  * the network key; devlist_room(), src/devlist.h), with the bridge's next
  * seq and frame counter (freedo docs/PROTOCOL.md:651-656). The beacon is
@@ -1325,7 +1289,7 @@ static void pair_downlink(uint32_t now_ms, uint32_t rnd) {
     uint8_t dg[LOWPAN_FRAME_MAX];
     size_t  dl = devlist_take(ip)
                      ? lowpan_build_udp_ll(
-                           dg, sizeof dg, own, target, RELAY_PORT_COAP, RELAY_PORT_COAP, coap, n)
+                          dg, sizeof dg, own, target, RELAY_PORT_COAP, RELAY_PORT_COAP, coap, n)
                      : 0u;
     bool    ok =
         dl != 0 && csl_enqueue_data(target, dg, dl, ID_DPAIR, CSL_JOB_PAIRING, CSL_KEY_PAIRING);
@@ -1341,14 +1305,8 @@ static void pair_downlink(uint32_t now_ms, uint32_t rnd) {
 
 /* The next z/extui request (#65 step 2, src/extui.h), at most every
  * EXTUI_POLL_MS: only to a member, outside a pairing exchange, with jobs to
- * spare and airtime well within the budget. Not in a channel-26 build:
- * that build keeps to its named spare and sends nothing new (src/txgate.h
- * rule 6). */
+ * spare and airtime well within the budget. */
 static void extui_poll(uint32_t now_ms, uint32_t rnd) {
-#if TXGATE_NET_ON_PROTECTED
-    (void)now_ms;
-    (void)rnd;
-#else
     static uint32_t extui_polled_ms;
     static bool     extui_polled;
     if (extui_polled && (uint32_t)(now_ms - extui_polled_ms) < EXTUI_POLL_MS) {
@@ -1375,7 +1333,6 @@ static void extui_poll(uint32_t now_ms, uint32_t rnd) {
                                        req.len,
                                        EXTUI_ID(req.slot, req.write));
     extui_queued(&req, rc == RELAY_DOWN_QUEUED ? EXTUI_Q_OK : EXTUI_Q_FAILED, now_ms);
-#endif
 }
 
 bool link_extui_log(char *out, size_t cap) {
@@ -1522,13 +1479,11 @@ void link_on_report(const struct csl_report *r) {
     }
 }
 
-bool link_pair_open(const uint8_t *only,
-                    const uint8_t  key[CCM_KEY_LEN],
-                    const uint8_t  rnd[PAIR_RAND_LEN],
-                    uint32_t       now_ms,
-                    uint32_t       window_ms) {
-    if (!link_ready() || (only && memcmp(only, own, MAC_EUI_LEN) == 0) || link_pair_frames_queued()
-        || !pair_open(only, key, rnd, now_ms, window_ms)) {
+bool link_pair_open(const uint8_t key[CCM_KEY_LEN],
+                    const uint8_t rnd[PAIR_RAND_LEN],
+                    uint32_t      now_ms,
+                    uint32_t      window_ms) {
+    if (!link_ready() || link_pair_frames_queued() || !pair_open(key, rnd, now_ms, window_ms)) {
         return false;
     }
     /* No advertisement pair now (#75, C6 of docs/polite-access-plan.md):

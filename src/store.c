@@ -35,7 +35,7 @@ static bool program_verified(uint32_t addr, const uint8_t *src, size_t n) {
         size_t k    = n < STORE_XFER_MAX ? n : STORE_XFER_MAX;
         k           = k < room ? k : room;
         bool ok     = store_port_program(addr, src, k) && store_port_read(addr, back, k)
-                      && memcmp(back, src, k) == 0;
+                  && memcmp(back, src, k) == 0;
         mbedtls_platform_zeroize(back, sizeof back);
         if (!ok) {
             return false;
@@ -82,8 +82,8 @@ static bool slot_read(uint32_t  addr,
     }
     size_t total = STORE_REC_HDR + len + 4u;
     bool   ok    = store_port_read(addr, rec, total) && le_get32(rec) == magic
-                   && le_get16(rec + 4) == version && le_get16(rec + 6) == len
-                   && le_get32(rec + STORE_REC_HDR + len) == store_crc32(rec, STORE_REC_HDR + len);
+              && le_get16(rec + 4) == version && le_get16(rec + 6) == len
+              && le_get32(rec + STORE_REC_HDR + len) == store_crc32(rec, STORE_REC_HDR + len);
     if (ok) {
         *seq = le_get32(rec + 8);
         memcpy(payload, rec + STORE_REC_HDR, len);
@@ -162,7 +162,7 @@ static bool slot_commit(uint32_t       target,
     uint8_t  scratch[STORE_REC_PAYLOAD];
     uint32_t seq = 0;
     ok           = slot_read(target, magic, version, scratch, len, &seq) && seq == newest + 1u
-                   && memcmp(scratch, payload, len) == 0;
+         && memcmp(scratch, payload, len) == 0;
     mbedtls_platform_zeroize(scratch, sizeof scratch);
     if (ok && written) {
         *written = seq;
@@ -383,9 +383,7 @@ _Static_assert(STORE_NET_LEN == 2u + 1u + 1u + CCM_KEY_LEN + 4u, "network payloa
 _Static_assert(STORE_NET_LEN <= STORE_REC_PAYLOAD, "network payload fits");
 
 bool store_net_allowed(const struct store_net *n) {
-    return n->channel == TXGATE_TEST_CHANNEL
-           && (n->channel != TXGATE_PROTECTED_CHANNEL || TXGATE_NET_ON_PROTECTED)
-           && mac_pan_usable(n->pan_id);
+    return txgate_channel_allowed(n->channel) && mac_pan_usable(n->pan_id);
 }
 
 bool store_net_load(struct store_net *out, uint32_t *seq) {
@@ -402,41 +400,6 @@ bool store_net_load(struct store_net *out, uint32_t *seq) {
         }
     }
     mbedtls_platform_zeroize(p, sizeof p);
-    return ok;
-}
-
-bool store_net_other_channel(uint8_t *channel, uint32_t *seq) {
-    /* Each slot either holds no record (no magic: never written, erased,
-     * or a write cut before its commit mark) or a valid one for a usable
-     * PAN on the plan; anything else (a damaged record, a read error)
-     * gives false, as store_net_probe() then counts it as a network that
-     * may still have devices. The newest must be on another channel. */
-    uint8_t  p[STORE_NET_LEN];
-    uint32_t newest = 0;
-    uint8_t  ch     = 0;
-    bool     ok = true, any = false;
-    for (unsigned i = 0; i < 2u && ok; i++) {
-        uint32_t addr = FLASH_NET_A + i * FLASH_SECTOR;
-        uint8_t  m[4];
-        uint32_t s = 0;
-        if (!store_port_read(addr, m, sizeof m)) {
-            ok = false;
-        } else if (le_get32(m) == STORE_NET_MAGIC) {
-            ok = slot_read(addr, STORE_NET_MAGIC, STORE_NET_VERSION, p, sizeof p, &s)
-                 && mac_pan_usable(le_get16(p)) && p[3] == 0 && p[2] <= TXGATE_MAX_CHANNEL;
-            if (ok && (!any || s > newest)) {
-                newest = s;
-                ch     = p[2];
-                any    = true;
-            }
-        }
-    }
-    mbedtls_platform_zeroize(p, sizeof p);
-    ok = ok && any && ch != TXGATE_TEST_CHANNEL;
-    if (ok) {
-        *channel = ch;
-        *seq     = newest;
-    }
     return ok;
 }
 
@@ -467,9 +430,9 @@ bool store_net_write(const struct store_net *n, uint32_t *seq) {
 bool store_net_commit(const struct store_net *n, struct store_net *out, uint32_t *seq) {
     uint32_t written = 0;
     bool     ok      = store_net_write(n, &written) && store_net_load(out, seq) && *seq == written
-                       && out->pan_id == n->pan_id && out->channel == n->channel
-                       && memcmp(out->key, n->key, CCM_KEY_LEN) == 0
-                       && out->counter_floor == n->counter_floor;
+              && out->pan_id == n->pan_id && out->channel == n->channel
+              && memcmp(out->key, n->key, CCM_KEY_LEN) == 0
+              && out->counter_floor == n->counter_floor;
     if (!ok) {
         mbedtls_platform_zeroize(out, sizeof *out);
     }
@@ -1116,7 +1079,7 @@ enum store_srv_result store_srv_load(struct store_srv *out, uint32_t *seq) {
          * again into *out: the only buffer of its size. */
         bool ok = srv_scan(vb && (!va || sb > sa) ? srv_slot[1] : srv_slot[0], &m, &s, out, NULL)
                   && store_srv_valid(out);
-        r       = ok ? STORE_SRV_OK : STORE_SRV_BAD;
+        r = ok ? STORE_SRV_OK : STORE_SRV_BAD;
     }
     if (r == STORE_SRV_OK) {
         *seq = s;

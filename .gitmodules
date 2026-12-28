@@ -13,3 +13,6 @@
 [submodule "vendor/HomeKitADK"]
 	path = vendor/HomeKitADK
 	url = https://github.com/apple/HomeKitADK
+[submodule "vendor/sx126x_driver"]
+	path = vendor/sx126x_driver
+	url = https://github.com/Lora-net/sx126x_driver

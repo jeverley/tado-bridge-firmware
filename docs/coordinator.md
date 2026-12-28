@@ -461,7 +461,7 @@ In the live home a wireless receiver is the controller of a room and switches th
 
 The cloud sends a document only when it changes, so each device's offset is changed in tado's app and back once. The bridge gives the receiver the thermostat's documents already. The record would show whether that is right.
 
-**Before it can run:** the live home is on channel 26, where the rules allow this firmware nothing yet (C5), and a tado image goes on with the debug probe and takes no update over the network afterwards. Both need the owner's decision, and the image a `fw-reviewer` verdict.
+**Before it can run:** the live home is on channel 26, where this firmware sends only with the owner's approval (C5), and a tado image goes on with the debug probe and takes no update over the network afterwards. Both need the owner's decision, and the image a `fw-reviewer` verdict.
 
 ## Updating the bridge
 
@@ -489,7 +489,7 @@ This changes the earlier decision that update images are not signed for this pat
 - **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a room.
 - **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.
 - **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be, before H8 takes hot water over.
-- **Channel 26 stays closed.** The rules here allow our firmware on channel 16 only, and the owner's live network is on 26. H6 runs with the spare valve on 16. Moving the live home is a separate decision.
+- **The live network's channel.** It is on 26, where our firmware sends near it only with the owner's approval. H6 runs with the spare valve on 16. A network adopted there keeps its channel, as the record decides it. Moving the live home is a separate decision.
 
 ## Stages
 

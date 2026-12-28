@@ -176,8 +176,8 @@ static size_t request(uint8_t       *out,
 }
 
 /* A request of the server's for the bridge itself. */
-static void server_asks(
-    uint8_t code, uint16_t mid, const char *path, const uint8_t *payload, size_t plen) {
+static void
+server_asks(uint8_t code, uint16_t mid, const char *path, const uint8_t *payload, size_t plen) {
     uint8_t c[256];
     server_frame(OWN, 5683, c, request(c, COAP_CON, code, mid, path, payload, plen));
 }
@@ -223,7 +223,8 @@ static void server_reacts(const struct sent *s) {
     }
 }
 
-bool ws_open(const ip_addr_t *ip, uint16_t port, const char *host, const char *path, ws_message_fn fn) {
+bool ws_open(
+    const ip_addr_t *ip, uint16_t port, const char *host, const char *path, ws_message_fn fn) {
     (void)ip;
     CHECK_EQ(port, 8443);
     CHECK(!strcmp(host, "server.test") && !strcmp(path, "/hw/v2"));
@@ -309,8 +310,7 @@ const char *server_cfg_host(void) {
 uint16_t server_cfg_port(void) {
     return 8443;
 }
-void server_cfg_ca_done(void) {
-}
+void                     server_cfg_ca_done(void) {}
 static struct store_etag etag;
 static unsigned          etag_sets, etag_clears;
 bool                     etag_get(struct store_etag *e) {
@@ -411,8 +411,8 @@ void radio_notify_link(void) {
 void radio_request_remote_pairing(void) {
     asked_pairing++;
 }
-const char *radio_pair_scope(void) {
-    return "any device";
+uint8_t network_channel(void) {
+    return 26;
 }
 bool radio_pairing_open(void) {
     return window_open;
@@ -722,7 +722,8 @@ static void case_server_unreachable(void) {
     CHECK(session_ready());
 }
 
-/* --- The relay --------------------------------------------------------------------------------- */
+/* --- The relay ---------------------------------------------------------------------------------
+ */
 static void case_relay(void) {
     device_sends(A, 0x100, "early"); /* no session yet */
     run(10);
@@ -868,7 +869,8 @@ static void case_cut_short(void) {
     CHECK(place(A, 1) == -1 && place(A, 2) == -1 && place(A, 3) >= 0);
 }
 
-/* --- A device pairs ------------------------------------------------------------------------------ */
+/* --- A device pairs ------------------------------------------------------------------------------
+ */
 static void case_join(void) {
     sign_in();
     ws.found = "2.03";
@@ -1084,7 +1086,8 @@ static void case_join_nine(void) {
     }
 }
 
-/* --- The server opens the pairing window ---------------------------------------------------------- */
+/* --- The server opens the pairing window
+ * ---------------------------------------------------------- */
 static const uint8_t SECS_60[6] = {PAIR_REQUEST_TAG_DUR, 4, 0, 0, 0, 60};
 static const uint8_t SECS_0[6]  = {PAIR_REQUEST_TAG_DUR, 4, 0, 0, 0, 0};
 
@@ -1243,7 +1246,8 @@ static void case_info(void) {
     id_state = IDENTITY_OK;
 }
 
-/* --- Requests for the bridge itself ----------------------------------------------------------------- */
+/* --- Requests for the bridge itself
+ * ----------------------------------------------------------------- */
 static void case_network_key(void) {
     const uint8_t *v;
     size_t         vl;
@@ -1307,7 +1311,8 @@ static void case_identify_and_others(void) {
     CHECK_EQ(answers(0x73), 0);
 }
 
-/* --- An update ------------------------------------------------------------------------------------------ */
+/* --- An update
+ * ------------------------------------------------------------------------------------------ */
 #if !SERVER_MODE_TADO
 /* The server's connection breaks, and the next one is up. */
 static void reconnect(void) {
@@ -1433,7 +1438,8 @@ static void case_update_two(void) {
 }
 #endif
 
-/* --- The bridge's own reports ----------------------------------------------------------------------------- */
+/* --- The bridge's own reports
+ * ----------------------------------------------------------------------------- */
 static void case_reports(void) {
     const uint8_t *v;
     size_t         vl;
@@ -1509,7 +1515,8 @@ static void case_config(void) {
     CHECK_EQ(etag_clears, 1);
 }
 
-/* --------------------------------------------------------------------------------------------------------------- */
+/* ---------------------------------------------------------------------------------------------------------------
+ */
 static const struct {
     const char *name;
     void (*run)(void);

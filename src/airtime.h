@@ -10,13 +10,14 @@
 
 /* Rolling airtime limit for the transmitter (#17, duty cycle).
  *
- * The test channel 16 (866.3242 MHz) lies in the 865-868 MHz SRD band:
+ * A network's channel, 10 to 27 (src/txgate.h), lies in the 865-868 MHz or the
+ * 868.0-868.6 MHz SRD band. The first (channel 16: 866.3242 MHz) is
  * Commission Implementing Decision (EU) 2017/1483, Annex, band 47: 25 mW
  * e.r.p. and a duty cycle of at most 1 %, unless "techniques to access
  * spectrum and mitigate interference" are used (checked 2026-12-15 [D],
  * docs/radio-runtime.md "Airtime"); band 47b (866.2-866.4 MHz) needs
- * Adaptive Power Control, which we do not have. Channel 26 is band 48,
- * also 1 %. The duty cycle is taken over one hour (EN 300 220 [I]): at
+ * Adaptive Power Control, which we do not have. The second (channel 26:
+ * 868.3237 MHz) is band 48, also 1 %. The duty cycle is taken over one hour (EN 300 220 [I]): at
  * most 36 s of transmission per hour. The bridge's listen-before-transmit
  * (docs/radio-runtime.md) is not the regulated LBT+AFA, so the 1 % limit is
  * the one that applies.
@@ -63,7 +64,7 @@
  * V3.3.1 Table 18; EN 300 220-1 V3.1.1 Table 48). 90 s hard, 10 s under it
  * as 30 s is 6 s under the 1 %; admission 84 s and 75 s, the last 6 s kept
  * for the Enhanced ACKs as in 1 % mode. Trains are charged by their span
- * (src/cc110l.c, G7). */
+ * (src/txrules.c, G7). */
 #define AIRTIME_BUDGET_US     90000000u /* 90 s; PSA allows 100 s */
 #define AIRTIME_ADMIT_HIGH_US 84000000u /* short anchored trains, pairing */
 #define AIRTIME_ADMIT_LOW_US  75000000u /* RAs outside pairing, unicast full trains */

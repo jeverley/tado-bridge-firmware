@@ -41,8 +41,10 @@ bool store_port_erase(uint32_t addr) {
 
 int main(int argc, char **argv) {
     memset(image, 0xFF, sizeof image);
-    struct store_id  id  = {.serial = PRETEND_SERIAL};
-    struct store_net net = {.pan_id = PRETEND_PAN, .channel = RADIO_NET_CHANNEL};
+    struct store_id id = {.serial = PRETEND_SERIAL};
+    /* Not the channel that a new network gets: the record is what decides. */
+    struct store_net net = {.pan_id = PRETEND_PAN, .channel = 16};
+    _Static_assert(RADIO_NET_CHANNEL != 16, "");
     memcpy(id.eui64, pretend_bridge, sizeof id.eui64);
     memcpy(net.key, pretend_key, sizeof net.key);
     uint32_t seq;

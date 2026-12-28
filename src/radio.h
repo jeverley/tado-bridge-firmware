@@ -1,8 +1,6 @@
 #ifndef RADIO_H
 #define RADIO_H
 
-#include "txgate.h"
-
 #include <stdbool.h>
 
 struct fwupd_op;
@@ -10,20 +8,12 @@ struct fwupd_op;
 /* Channel plan: f = 863.125 MHz + n x 199.951 kHz, n = 0..49 (docs/radio.md
  * "PHY", src/phy.h). */
 
-/* The bridge's channel: the test network's channel 16 (866.3242 MHz), owner
- * decision of 2026-11-17 (channel 10 before; docs/README.md "Project
- * decisions", src/txgate.h). The radio receives and, unless the image is
- * built receive-only (RADIO_TX_ALLOWED=0, src/cc110l.h), transmits there.
- * It is the build option RADIO_NET_CHANNEL (default 16; channel 26 only
- * with RADIO_ALLOW_CH26=1 as well, stage P7.1, src/txgate.h): fixed per
- * image, never retuned at run time.
- * The network record (#37, docs/design.md "Persistent storage") holds this
- * channel only: src/network.c asserts it, and a record for another channel
- * is not used: the image then sends nothing and keeps receiving. */
-#define RADIO_CHANNEL TXGATE_TEST_CHANNEL
-
-/* The protected channel, the owner's stock network: TXGATE_PROTECTED_CHANNEL
- * (src/txgate.h, rule 1). */
+/* The bridge receives, and unless the image is built receive-only
+ * (RADIO_TX_ALLOWED=0, src/txrules.h) sends, on one channel: its network's, from
+ * the network record, or before there is one the channel a new network would get
+ * (network_channel(), src/network.h). It is read once at start and the radio
+ * never goes to another by itself: a factory reset, the only thing that takes the
+ * record away, restarts the board. */
 
 /* Radio task body: flash ID at boot, CC110L reset and configuration, then
  * the link to the devices (#17): receive, Enhanced ACKs, the CSL coordinator
@@ -39,8 +29,7 @@ void radio_request_flash_check(void);
 void radio_notify_link(void);
 
 /* The pair button was held (src/app.c): open a pairing window (any tado
- * device, #62; a channel-26 build's named device only), or close the open
- * one (#19, src/pair.h). The
+ * device, #62), or close the open one (#19, src/pair.h). The
  * radio task does it at its next quiet moment and logs the outcome. Any
  * task. */
 void radio_request_pairing(void);
@@ -50,12 +39,6 @@ void radio_request_pairing(void);
  * on it at its next quiet moment (pairing_remote(), src/radio_pair.c) and
  * leaves the outcome for pair_remote_result(). Any task. */
 void radio_request_remote_pairing(void);
-
-/* Who a window of this image pairs, for log lines (#62): "any tado
- * device" in a channel-16 build, "the device named in the build only
- * (PAIR_TARGET_EUI64, channel-26 build)" in a channel-26 build, which
- * pairs only its named device (src/txgate.h rule 6). Any task. */
-const char *radio_pair_scope(void);
 
 /* A pairing window is open, as the radio task saw it on its last loop pass
  * (at most about 100 ms old). For the act report (#59). Any task. */

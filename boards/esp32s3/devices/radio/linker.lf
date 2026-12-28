@@ -5,11 +5,18 @@
 archive: libdevices.a
 entries:
     if BRIDGE_DEVICES_CC1101 = y:
+        bus (noflash)
         cc1101 (noflash)
         cc110l (noflash)
+        radio_cc110l_rx (noflash)
         radio_rx (noflash)
         airtime (noflash)
         cca (noflash)
         txgate (noflash)
+    elif BRIDGE_DEVICES_SX1262 = y:
+        bus (noflash)
+        wio_sx1262 (noflash)
+        sx1262 (noflash)
+        sx126x (noflash)
     else:
         * (default)

@@ -2,6 +2,8 @@
 
 Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a CC1101 radio to [`boards/esp32s3/`](../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens.
 
+**The radio is to become an SX1262** (fork owner, 2026-12-28): [`sx1262.md`](sx1262.md). What is said here about two cores, flash, PSRAM and the steps holds for it as well.
+
 **[D]** is from a datasheet, documentation or our code, **[V]** was checked, **[I]** is our own reasoning.
 
 ## In short
@@ -94,10 +96,12 @@ From freedo's measurements, for this board only:
 | Files | Lines | On the ESP32-S3 |
 | :--- | ---: | :--- |
 | Protocol: `mac`, `ccm`, `lowpan`, `csl`, `link`, `relay`, `pair`, `txgate`, `devlist`, `store` and 14 more in `src/` | 9,737 | As they are. All 24 build and run in the emulator **[V]** |
-| `cc110l.c`, the chip's driver with the transmit guard | 1,514 | Builds as it is **[V]**, and needs only an SPI and a clock underneath |
-| `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c`, `radio_bringup.c` | 2,957 | Shared. The pins, interrupts and critical sections are behind a small header that each board has, `radio_pins.h` |
+| `txrules.c`, what may be sent and when | 430 | Shared by every radio chip |
+| `cc110l.c`, the chip's driver with the transmit guard | 1,067 | Builds as it is **[V]**, and needs only an SPI and a clock underneath |
+| `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c` | 1,973 | Shared by every radio chip. They reach the chip through `radio_chip.h` |
+| `radio_bringup.c`, `radio_cc110l_rx.c`, `radio_cc110l_tx.c` | 1,015 | The CC110L's and CC1101's part, shared by both boards. The pins, interrupts and critical sections are behind a small header that each board has, `radio_pins.h` |
 | `board/devices.c` | 146 | Shared: what the radio gives the framework |
-| `radio_flash.c`, `spi1.c`, `timebase.c` | | The IB01's alone. This board has its own in `boards/esp32s3/devices/radio/`: `cc1101.c` (SPI and pins), `storage.c`, `support.c` (clock, log, watchdog) and `start.c`, about 500 lines |
+| `radio_flash.c`, `spi1.c`, `timebase.c` | | The IB01's alone. This board has its own in `boards/esp32s3/devices/radio/`: `bus.c` (SPI), `cc1101.c` (its signal pins), `storage.c`, `support.c` (clock, log, watchdog) and `start.c`, about 500 lines |
 
 **One copy, used where it is.** The ESP32-S3 build names the files in `src/`. A copy would mean fixing every fault twice. They can move to a folder of their own when the framework gets its own repository.
 
@@ -177,7 +181,7 @@ The fix changes the IB01's code too, so that needs a review before it is flashed
 | :--- | :--- | :--- | :--- |
 | 1 | **Share the code. Built 2026-12-23.** The small header, the queue fix, the ESP32-S3's SPI, clock and pins, and the radio's partition | Nothing | Done: the host tests pass, the IB01's answer path is the same instructions (`tools/ack-path-diff.sh`), and in the emulator the radio code receives frames from the tests' simulated chip and sends nothing |
 | 2 | **Listen only.** A build that cannot transmit (`RADIO_TX_ALLOWED=0`) | Board and CC1101 | The numbers below |
-| 3 | **Send test frames**, at low power on the test channel, 16 | A second receiver, and a safety review first | The other receiver reads them, and nothing is on another channel |
+| 3 | **Send test frames**, at low power, on channel 16 near a live network | A second receiver, and a safety review first | The other receiver reads them, and nothing is on another channel |
 | 4 | **Pair one spare device** | The review, and the bridge's address settled | It reports its temperature, and gets answers |
 | 5 | **Send commands** (`BRIDGE_SEND=1`) | A review of its own | |
 
@@ -206,4 +210,4 @@ The time to answer is measured without answering: everything runs up to the comm
 | 3 | **Which address does the bridge use?** The radio's addresses assume tado's own prefix, so the board cannot simply use its Wi-Fi address | For a test network, one made up under that prefix, as freedo does. To take over from an IB01, that bridge's own, with the IB01 switched off for good. Before step 4 |
 | 4 | How to see what we send, with no bench | A second CC1101 as receiver for step 3. It cannot show weak signals on other channels, which an SDR can |
 
-Unchanged: never on channel 26, never answer a frame that is not for us, the limits on time on air and power, and a safety review before anything that transmits. These rules are in the shared files, so the ESP32-S3 has them too.
+Unchanged: nothing that sends on channel 26 near a live network without the owner's approval, never answer a frame that is not for us, the limits on time on air and power, and a safety review before anything that transmits. These rules are in the shared files, so the ESP32-S3 has them too.

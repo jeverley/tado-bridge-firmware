@@ -333,7 +333,6 @@ static const char *const verdict_text[ZONE_VERDICT_COUNT] = {
     [ZONE_NOT_MEMBER]       = "NOT A MEMBER: no answer",
     [ZONE_QUEUED]           = "answer 2.04 queued as datagram",
     [ZONE_QUEUE_FULL]       = "ANSWER DROPPED, job pool full",
-    [ZONE_NOT_PEER]         = "not the named spare: no answer",
     [ZONE_BUILD_FAILED]     = "ANSWER NOT BUILT",
     [ZONE_RELAY]            = "forward due",
     [ZONE_RELAY_NOT_TADO]   = "for a node outside our network: not forwarded",
@@ -345,7 +344,6 @@ static const char *const verdict_text[ZONE_VERDICT_COUNT] = {
     [ZONE_RELAYED]          = "forwarded to a member as datagram",
     [ZONE_RELAY_DUP]        = "a copy is still queued for that member: not again",
     [ZONE_RELAY_FULL]       = "FORWARD DROPPED, hop table or job pool full",
-    [ZONE_RELAY_OFF]        = "channel-26 build: not forwarded",
     [ZONE_RELAY_AIRTIME]    = "OVER THE AIRTIME THRESHOLD: not forwarded",
 };
 

@@ -1,13 +1,13 @@
 # The bridge on an ESP32-S3
 
-A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only in Espressif's emulator. A CC1101 radio is built in on request and **only listens**, so no tado device can use it yet. Nothing here has run on a real board.
+A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only in Espressif's emulator. Every image has Wi-Fi and a radio, a CC1101 or an SX1262, which **only listens**, so no tado device can use it yet. Nothing here has run on a real board.
 
 | Part | State |
 | :--- | :--- |
 | Zones, devices, schedules | The same files as on the IB01, unchanged |
 | Storage | Works: a partition of its own, 272 KB, not encrypted (`partitions.csv`) |
 | Log, random numbers, locks, memory, restart | Written. Random numbers and locks are not proven by an emulator |
-| Radio | Off unless chosen, see "With a CC1101". The radio code is the IB01's own from `src/`, with this board's pins, clock and storage under it (`devices/radio/`). It receives in the emulator, on a pretend chip. The plan: [`docs/esp32-radio.md`](../../docs/esp32-radio.md) |
+| Radio | See "With a CC1101" and "With an SX1262". The CC1101's radio code is the IB01's own from `src/`, with this board's pins, clock and storage under it (`devices/radio/`). It receives in the emulator, on a pretend chip. The plan: [`docs/esp32-radio.md`](../../docs/esp32-radio.md) |
 | Pairing | Refused, as it would have to send |
 | Listener | On the config page the board can be set to listen to a home's own tado bridge instead, and to log what it hears. It sends nothing ([`docs/debug-log.md`](../../docs/debug-log.md)) |
 | Network | Wi-Fi by default (`main/network_wifi.c`), with its details from a phone. It is only built so far, as the emulator has no Wi-Fi: there an Ethernet of its own takes the place (`main/network_emulator.c`) |
@@ -27,11 +27,7 @@ Without a network the bridge goes on running its devices, and it keeps the time 
 
 Needs [ESP-IDF](https://github.com/espressif/esp-idf) v5.5.7 for the target `esp32s3`, with its environment loaded. Version 6 has another mbedTLS than this repository's code is written for.
 
-```sh
-cd boards/esp32s3
-idf.py set-target esp32s3
-idf.py build
-```
+Work in `boards/esp32s3`. There are two images, one for each radio, and both have Wi-Fi: "With a CC1101" and "With an SX1262" have the commands. A plain `idf.py build` makes the CC1101's for a board without PSRAM.
 
 ### Wi-Fi
 
@@ -62,7 +58,18 @@ Delete `build/cc1101` and `build/cc1101.sdkconfig` before you change the files. 
 
 **With the wrong files** the board restarts for ever with "Failed to init external RAM!" in its log: an image with PSRAM on a board without it, or for the other type. Flash the right image over USB. When in doubt take the one without PSRAM, which should run on all of these boards **[I]**.
 
-It receives on the test channel, 16, where a home's tado devices are not. As a listener it receives on 26, tado's own (`BRIDGE_LISTEN_CHANNEL`).
+It receives on its network's channel, or without one on 26, a new network's. As a listener it receives on 26, tado's own (`BRIDGE_LISTEN_CHANNEL`).
+
+### With an SX1262
+
+For Seeed's XIAO ESP32S3 & Wio-SX1262 kit ([`docs/sx1262.md`](../../docs/sx1262.md)). **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
+
+```sh
+idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
+    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.xiao_sx1262;sdkconfig.psram;sdkconfig.octal_psram" build
+```
+
+It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the kit's own (GPIO21), and its light GPIO48.
 
 ## Test in the emulator
 

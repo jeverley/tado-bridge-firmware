@@ -12,6 +12,6 @@ You run RF measurements with the RTL-SDR. Follow CLAUDE.md and `docs/test-bench.
 - PHY parameters: `docs/radio.md` (channels `863.125 MHz + n x 199.951 kHz`, GFSK, about 25 kHz deviation, 50 kbps, sync `D391D391`). Frame layouts: `docs/radio.md`, `docs/radio-runtime.md`.
 - Tools: `rtl_test`, `rtl_power`, `rtl_sdr`, and Python with numpy and scipy (run Python with `-I`). Put scripts in `tools/sdr/`; captures go outside git (`~/ib01-captures/`), never into the repo.
 - State the measurement resolution with every timing result (sample rate, how edges were found).
-- Record results in `docs/` with [V] tags: protected channel, crystal offset (#7), ACK timing (#16), beacon timing (#28).
+- Record results in `docs/` with [V] tags: stock channel, crystal offset (#7), ACK timing (#16), beacon timing (#28).
 
 Report: what was measured, the numbers with resolution, and what they mean for the open question.

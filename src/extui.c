@@ -270,7 +270,7 @@ struct ev {
 static struct {
     uint8_t own[8];
     /* Our two endpoints' text, made once (extui_init()), so that an answer
-     * taken in frame_done() needs no formatting. */
+     * taken in radio_frame() needs no formatting. */
     char               ep_s[EXTUI_ENDPOINT_MAX + 1u], ep_p[EXTUI_ENDPOINT_MAX + 1u];
     uint8_t            ep_sl, ep_pl;
     struct dev         dev[EXTUI_DEVICES];
@@ -567,7 +567,7 @@ bool extui_answer(
     }
     bool tok_ok = m.tkl == EXTUI_TOKEN_LEN && memcmp(m.token, k->tok, EXTUI_TOKEN_LEN) == 0;
     bool again  = m.type == COAP_CON && (m.code >> 5) >= 2u && k->con_seen && m.mid == k->con_mid
-                  && (uint32_t)(now_ms - k->con_ms) < EXTUI_CON_COPY_MS;
+                 && (uint32_t)(now_ms - k->con_ms) < EXTUI_CON_COPY_MS;
     /* An empty ACK carries no token (RFC 7252 4.1, fw-reviewer L1 of #65);
      * one with our token is taken as well. */
     bool empty    = m.code == 0 && m.tkl == 0;

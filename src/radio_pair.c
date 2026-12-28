@@ -6,7 +6,6 @@
 
 #include "radio_internal.h"
 
-#include "cc110l.h"
 #include "cca.h"
 #include "ccm.h"
 #include "csl.h"
@@ -17,7 +16,6 @@
 #include "pair.h"
 #include "pair_remote.h"
 #include "phy.h"
-#include "provision.h"
 #include "rng.h"
 #include "timebase.h"
 #include "txgate.h"
@@ -32,15 +30,14 @@
 #include <string.h>
 
 #include "board.h"
-#include "radio_pins.h"
 
 /* --- Pairing: the beacon answer (#19) -------------------------------------------
- * A joiner's Beacon Request has just been taken (frame_done()) and its
+ * A joiner's Beacon Request has just been taken (radio_frame()) and its
  * Enhanced Beacon built (link_beacon()); any tado device's inside a window
  * since #62, which changes nothing below: the path, the waits and the
  * deadline are those of the one named device before. Deadline: the beacon's preamble
  * starts 2.4-7.4 ms after the request ended (pair.h). The request's end is
- * gdo0_fall_us, stamped by the GDO0 interrupt within microseconds of the
+ * fall_us, stamped by the GDO0 interrupt within microseconds of the
  * edge, later by at most one SPI1 critical section (about 0.1 ms), which
  * only moves the beacon later. Steps:
  *   1. The stamp must be the request's own end (own_end: exactly one GDO0
@@ -60,8 +57,8 @@
  *   3. Too late (past PAIR_BEACON_TX_LATEST_US, e.g. this task was blocked
  *      by a flash program): no beacon.
  *   4. The window still open (link_pair_active(): a flag and a time
- *      compare, #62 review N1), then cc110l_tx_answer(): channel
- *      read-back, transmit gate (pairing flag, test channel, answers this
+ *      compare, #62 review N1), then radio_tx_answer(): channel
+ *      read-back, transmit gate (pairing flag, our channel, answers this
  *      request), airtime, SIDLE/SFRX/SFTX, 33 FIFO bytes, STX: about
  *      0.15 ms [I]. Then IDLE to TX 75.2 us (docs/datasheets/
  *      cc110l.txt:2542) to the first preamble bit.
@@ -98,13 +95,13 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         return;
     }
     board_led(LED_PAIRING, false);
-    uint32_t edges = gdo0_edges;
-    uint32_t el    = timebase_us() - fall_us;
-    bool     busy  = false;
+    uint32_t mark = radio_rx_mark();
+    uint32_t el   = timebase_us() - fall_us;
+    bool     busy = false;
 #if RADIO_PSA
     struct cca cca;
     bool       cca_on = false;
-    if (cc110l_toff_left_us() > 0u) {
+    if (txrules_toff_left_us() > 0u) {
         busy = true; /* within Toff of our last transmission (G4) */
     }
 #endif
@@ -114,7 +111,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
             break;
         }
 #endif
-        if (gdo0_edges != edges || radio_gdo0_is_high() || cc110l_tx_expected()
+        if (radio_rx_mark() != mark || radio_on_air() || txrules_on_air()
             || !csl_quiet_for(PAIR_BEACON_QUIET_US)) {
             busy = true;
             break;
@@ -122,13 +119,13 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         uint32_t left = PAIR_BEACON_TX_AT_US - el;
 #if RADIO_PSA
         if (el >= PAIR_BEACON_CCA_SETTLE_US) {
-            uint8_t raw = 0;
-            bool    ok  = cc110l_read_status_stable(CC_RSSI, &raw);
+            int  x2 = 0;
+            bool ok = radio_rssi_x2(&x2);
             if (!cca_on) {
                 cca_begin(&cca, timebase_us(), LBT_RSSI_BUSY_DBM);
                 cca_on = true;
             }
-            cca_sample(&cca, timebase_us(), ok, cca_rssi_x2(raw));
+            cca_sample(&cca, timebase_us(), ok, x2);
             if (!ok || cca.hit) {
                 busy = true;
                 break;
@@ -141,19 +138,18 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         el = timebase_us() - fall_us;
     }
     if (own_end && !busy) {
-        uint8_t raw = 0;
+        int x2 = 0;
 #if RADIO_PSA
-        bool ok = cc110l_read_status_stable(CC_RSSI, &raw);
+        bool ok = radio_rssi_x2(&x2);
         if (cca_on) {
-            cca_sample(&cca, timebase_us(), ok, cca_rssi_x2(raw));
+            cca_sample(&cca, timebase_us(), ok, x2);
         }
-        busy = gdo0_edges != edges || radio_gdo0_is_high() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
-               || !ok || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM || !cca_on
+        busy = radio_rx_mark() != mark || radio_on_air() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
+               || !ok || x2 >= 2 * LBT_RSSI_BUSY_DBM || !cca_on
                || cca_verdict(&cca, timebase_us()) != CCA_CLEAR;
 #else
-        busy = gdo0_edges != edges || radio_gdo0_is_high() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
-               || !cc110l_read_status_stable(CC_RSSI, &raw)
-               || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM;
+        busy = radio_rx_mark() != mark || radio_on_air() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
+               || !radio_rssi_x2(&x2) || x2 >= 2 * LBT_RSSI_BUSY_DBM;
 #endif
         el = timebase_us() - fall_us;
     }
@@ -201,7 +197,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
 /* Opening a pairing window (#19), for the pair button and for the
  * server's remote trigger (#40) alike, for window_ms (at most
  * PAIR_WINDOW_MS, src/pair.h): for any tado device (#62, owner decision
- * 2026-12-10), or in a channel-26 build for its named device only. Runs at
+ * 2026-12-10). Runs at
  * flash_quiet() (no packet arriving, no transaction set up), never inside
  * a window: creating a network blocks this task for up to about 0.8 s
  * (fw-reviewer items 1-3 of #19). A window therefore needs, all of them:
@@ -209,34 +205,8 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
  * read at boot, an identity, the radio up with PLL lock, no frame of the
  * last window still queued, and the owner's hand on the button or the
  * server's request. A receive-only build does not even compile the code
- * below: it holds no path to network_create() or link_pair_open(). Until
- * #62 a channel-16 build needed a device named in config/local.cmake
- * (PAIR_TARGET_EUI64) as well, and without one compiled nothing here;
- * since #62 CMake passes the name to channel-26 builds only, which cannot
- * be built without it (txgate.h rule 6). Returns BRIDGE_PAIRING_OPENED or why
- * not (src/pair_remote.h); logs only the creation of a network. */
-
-/* The one test for a device named in the build: radio_pair_scope() for
- * the boot banner (src/main.c) and the log lines, and the compile-time
- * switch of pairing_open(). Named means a channel-26 build, and a
- * channel-26 build is named (cmake/CMakeLists.txt "Pairing"). */
-#ifdef PROVISION_PAIR_EUI64
-#define PAIR_TARGET_NAMED 1
-#else
-#define PAIR_TARGET_NAMED 0
-#endif
-#if TXGATE_NET_ON_PROTECTED && !PAIR_TARGET_NAMED
-#error "a channel-26 build pairs its named device only: PAIR_TARGET_EUI64 in config/local.cmake"
-#endif
-#if !TXGATE_NET_ON_PROTECTED && PAIR_TARGET_NAMED
-#error "PROVISION_PAIR_EUI64 is for channel-26 builds only: channel-16 builds pair any device (#62)"
-#endif
-
-const char *radio_pair_scope(void) {
-    return PAIR_TARGET_NAMED ? "the device named in the build only (PAIR_TARGET_EUI64, channel-26 "
-                               "build)"
-                             : "any tado device";
-}
+ * below: it holds no path to network_create() or link_pair_open(). Returns BRIDGE_PAIRING_OPENED or
+ * why not (src/pair_remote.h); logs only the creation of a network. */
 
 /* The window's state as the radio task last saw it (link_pair_active()),
  * for the net task's PUT act report (#59, src/server/report.h): one byte, written
@@ -256,24 +226,10 @@ static enum bridge_pairing_result pairing_open(uint32_t window_ms) {
     (void)window_ms;
     return BRIDGE_PAIRING_RX_ONLY;
 #else
-    const uint8_t *only = NULL;
-#if PAIR_TARGET_NAMED
-    static const uint8_t eui[MAC_EUI_LEN] = PROVISION_PAIR_EUI64;
-    uint8_t              target[MAC_EUI_LEN];
-    for (unsigned i = 0; i < MAC_EUI_LEN; i++) {
-        target[i] = eui[MAC_EUI_LEN - 1u - i]; /* wire order, as link_start() */
-    }
-    only = target;
-#endif
     if (!flash_ready || !link_own()) {
         return !flash_ready ? BRIDGE_PAIRING_NO_FLASH : BRIDGE_PAIRING_NO_IDENTITY;
     }
-    /* A named device must not be the bridge itself (its EUI-64 from the
-     * identity record, #21); checked before any network is created. */
-    if (only && memcmp(only, link_own(), MAC_EUI_LEN) == 0) {
-        return BRIDGE_PAIRING_SELF_TARGET;
-    }
-    if (!gdo_irq_on || !cc110l_cal_ok()) {
+    if (!gdo_irq_on || !radio_cal_ok()) {
         return BRIDGE_PAIRING_RADIO;
     }
     if (link_pair_frames_queued()) {
@@ -285,20 +241,13 @@ static enum bridge_pairing_result pairing_open(uint32_t window_ms) {
         ok = network_key(key);
     } else if (network_absent()) {
         LOG("pair: no network yet: creating one on channel %u before the window opens",
-            RADIO_CHANNEL);
-        ok = network_create(RADIO_CHANNEL, key);
-    } else if (network_replaceable(NULL)) {
-        /* A record written by an image for another channel (stage P7.1,
-         * src/network.h): this pair request replaces it. */
-        LOG("pair: the network record is for another channel: a new network on channel %u "
-            "replaces it before the window opens",
-            RADIO_CHANNEL);
-        ok = network_create(RADIO_CHANNEL, key);
+            network_channel());
+        ok = network_create(key);
     } else {
         return BRIDGE_PAIRING_NETWORK;
     }
     ok = ok && rng_random(NULL, rnd, sizeof rnd) == 0
-         && link_pair_open(only, key, rnd, (uint32_t)xTaskGetTickCount(), window_ms);
+         && link_pair_open(key, rnd, (uint32_t)xTaskGetTickCount(), window_ms);
     mbedtls_platform_zeroize(key, sizeof key);
     mbedtls_platform_zeroize(rnd, sizeof rnd);
     return ok ? BRIDGE_PAIRING_OPENED : BRIDGE_PAIRING_OPEN_FAILED;
@@ -315,11 +264,10 @@ void pairing_trigger(uint32_t now_ms) {
     }
     enum bridge_pairing_result rc = pairing_open(PAIR_WINDOW_MS);
     if (rc == BRIDGE_PAIRING_OPENED) {
-        LOG("pair: window open for %u s on channel %u, for %s; LED flashing until a joiner is "
-            "found",
+        LOG("pair: window open for %u s on channel %u, for any tado device; LED flashing until a "
+            "joiner is found",
             PAIR_WINDOW_MS / 1000u,
-            RADIO_CHANNEL,
-            radio_pair_scope());
+            network_channel());
     } else if (rc == BRIDGE_PAIRING_QUEUED) {
         LOG("pair: frames of the last window still queued: no window; hold the button again in "
             "a few seconds");

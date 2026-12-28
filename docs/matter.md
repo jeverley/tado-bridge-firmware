@@ -695,7 +695,7 @@ Each step ends with its tests passing and new sizes in this file.
 | M6, **built and reviewed**, after M7 | Schedules | From the Matter Server app's page. The translation is also tested with random weeks, both ways |
 | M7, **done** | Security review and random bad messages | A separate reviewer, before anything is flashed |
 | Group messages, **built and reviewed** | One message to many rooms | With the official controller over real multicast, and by random bad messages |
-| M8 | A first run on a bridge | After the safety review, on channel 16 only |
+| M8 | A first run on a bridge | After the safety review, on channel 16 near a live network |
 
 **M1 passes if,** with full features added up again from what was measured, 4 KB of fixed memory, 2 KB of heap and 20 KB of flash stay free. It passes, and still does with everything built.
 

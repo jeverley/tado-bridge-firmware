@@ -2,6 +2,7 @@
  * on the simulated chip. Its loop never ends, so a test leaves it from vTaskDelay(). */
 #include "cc110l_chip.h"
 #include "log.h"
+#include "radio_cc110l.h"
 #include "radio_internal.h"
 #include "spi1.h"
 #include "test.h"
@@ -9,6 +10,7 @@
 #include <setjmp.h>
 #include <stdlib.h>
 
+#include "../../boards/esp32s3/listener/listen_queue.c"
 #include "../../boards/esp32s3/listener/listen_radio.c"
 
 static jmp_buf  out;
@@ -182,7 +184,7 @@ static void     go(unsigned ms, void (*what)(void)) {
     atomic_store(&lost, 0u);
     atomic_store(&receiving, false);
     if (setjmp(out) == 0) {
-        run(NULL);
+        listen_radio_run(NULL);
     }
 }
 static bool after(uint32_t ms, uint32_t of) { /* since the start of a run that lasts `of` */

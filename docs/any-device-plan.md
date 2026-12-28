@@ -12,6 +12,8 @@ Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TA
 
 ## Rules that do not change
 
+**Changed since (fork owner, 2026-12-28):** the channel rules below and in the next section were lifted from the code, and named-device pairing is gone (`README.md`, "Project decisions"; `test-bench.md`).
+
 - Never transmit on channel 26. The transmit gate (`src/txgate.h` rules 1-2) stays, and the default build stays `RADIO_NET_CHANNEL=16`, `RADIO_ALLOW_CH26=0`.
 - Never ACK a Data frame not addressed to our EUI-64 (Enhanced ACK rule, `txgate.h` rules 3-4).
 - Pair only on the test channel. A window opens only when the owner opens it (pair button 1 s, tanoclo, or the tado app through the cloud), lasts at most 120 s (owner, 2026-12-10; 600 s until then), and is logged.

@@ -6,110 +6,16 @@
 
 #include <string.h>
 
-#if TXGATE_NET_ON_PROTECTED
-/* Rule 6 (src/txgate.h): the one device a channel-26 build may send
- * unicast to, the build's pairing target, in stored order (00 1b c5
- * first; cmake/CMakeLists.txt "Pairing"). A channel-26 build without it
- * does not build, so that no such image can reach a stock device. */
-#include "provision.h"
-#ifndef PROVISION_PAIR_EUI64
-#error \
-    "a channel-26 build sends unicast to the named spare device only: PAIR_TARGET_EUI64 in config/local.cmake"
-#endif
-static const uint8_t peer_stored[MAC_EUI_LEN] = PROVISION_PAIR_EUI64;
+_Static_assert(TXGATE_MAX_CHANNEL <= PHY_MAX_CHANNEL, "a network's channel is one of the plan");
 
-bool txgate_unicast_allowed(const uint8_t wire[MAC_EUI_LEN]) {
-    for (unsigned i = 0; i < MAC_EUI_LEN; i++) {
-        if (wire[i] != peer_stored[MAC_EUI_LEN - 1u - i]) {
-            return false;
-        }
+enum txgate_verdict txgate_check_channel(const struct txgate_net *net, uint8_t channel) {
+    if (!txgate_channel_allowed(net->channel)) {
+        return TXGATE_NO_NETWORK;
     }
-    return true;
-}
-
-/* A wake-up frame's short address: the first two wire bytes swapped
- * (src/csl.c send_wake()), so the stored order's last two bytes; or ff ff,
- * the broadcast's train. */
-static bool wake_allowed(const uint8_t dst_short[2]) {
-    return (dst_short[0] == 0xFF && dst_short[1] == 0xFF)
-           || (dst_short[0] == peer_stored[MAC_EUI_LEN - 2u]
-               && dst_short[1] == peer_stored[MAC_EUI_LEN - 1u]);
-}
-#endif
-
-/* The tado channel plan as the stock register table programs it, and the
- * crystal: PHY_FREQ_WORD, PHY_CHANSPC_E, PHY_CHANSPC_M and PHY_FXOSC_HZ
- * (src/phy.h, which also checks it against 863.125 MHz and 868.3237 MHz). */
-
-/* Rules 1 and 2 cannot both hold for a test channel near the protected one.
- * The one exception is the channel-26 build with its opt-in
- * (TXGATE_NET_ON_PROTECTED, src/txgate.h): the protected channel itself,
- * never a neighbour of it. */
-_Static_assert(TXGATE_TEST_CHANNEL <= TXGATE_MAX_CHANNEL
-                   && (TXGATE_TEST_CHANNEL + TXGATE_MIN_CHANNEL_DIST <= TXGATE_PROTECTED_CHANNEL
-                       || TXGATE_TEST_CHANNEL >= TXGATE_PROTECTED_CHANNEL + TXGATE_MIN_CHANNEL_DIST
-                       || (TXGATE_NET_ON_PROTECTED
-                           && TXGATE_TEST_CHANNEL == TXGATE_PROTECTED_CHANNEL)),
-               "the test channel is at least 5 channels from the protected one");
-
-/* Carrier in units of fXOSC / 2^18 (99.2 Hz), which keeps every term whole:
- *   carrier = fXOSC / 2^16 x FREQ                           (cc110l.txt:3729-3736)
- *           + CHAN x fXOSC / 2^18 x (256 + CHANSPC_M) x 2^CHANSPC_E  (:3869-3880)
- *           + fXOSC / 2^14 x FREQOFF                         (:3713-3722) */
-static int64_t carrier_units(const struct txgate_radio *r) {
-    int64_t freq  = (int64_t)r->freq2 << 16 | (int64_t)r->freq1 << 8 | r->freq0;
-    int64_t space = (int64_t)(256 + r->mdmcfg0) << (r->mdmcfg1 & 3u);
-    return freq * 4 + (int64_t)r->channr * space + (int64_t)(int8_t)r->fsctrl0 * 16;
-}
-
-int64_t txgate_carrier_hz(const struct txgate_radio *r) {
-    return carrier_units(r) * PHY_FXOSC_HZ / 262144;
-}
-
-static int64_t protected_hz(void) {
-    static const struct txgate_radio p = {
-        .freq2   = (uint8_t)(PHY_FREQ_WORD >> 16),
-        .freq1   = (uint8_t)(PHY_FREQ_WORD >> 8),
-        .freq0   = (uint8_t)PHY_FREQ_WORD,
-        .channr  = TXGATE_PROTECTED_CHANNEL,
-        .mdmcfg1 = PHY_CHANSPC_E,
-        .mdmcfg0 = PHY_CHANSPC_M,
-    };
-    return txgate_carrier_hz(&p);
-}
-
-enum txgate_verdict txgate_check_channel(const struct txgate_radio *r) {
-    /* The distance in Hz first: it holds whatever the other registers say.
-     * In the channel-26 build (TXGATE_NET_ON_PROTECTED) a carrier near
-     * channel 26 goes on to the checks below instead, which pass it only
-     * with the plan's base and spacing, a trim within TXGATE_MAX_TRIM and
-     * CHANNR 26: channel 26's own carrier, never a neighbour's. */
-    int64_t d = txgate_carrier_hz(r) - protected_hz();
-    if (d < 0) {
-        d = -d;
-    }
-    if (d < TXGATE_MIN_DIST_HZ && !TXGATE_NET_ON_PROTECTED) {
-        return TXGATE_PROTECTED;
-    }
-    long freq = (long)r->freq2 << 16 | (long)r->freq1 << 8 | r->freq0;
-    int  trim = (int8_t)r->fsctrl0;
-    if (freq != PHY_FREQ_WORD || (r->mdmcfg1 & 3u) != PHY_CHANSPC_E || r->mdmcfg0 != PHY_CHANSPC_M
-        || trim > TXGATE_MAX_TRIM || trim < -TXGATE_MAX_TRIM) {
+    if (channel > PHY_MAX_CHANNEL) {
         return TXGATE_OFF_PLAN;
     }
-    if (r->channr > TXGATE_MAX_CHANNEL) {
-        return TXGATE_BAD_CHANNEL;
-    }
-    unsigned cd = r->channr > TXGATE_PROTECTED_CHANNEL ? r->channr - TXGATE_PROTECTED_CHANNEL
-                                                       : TXGATE_PROTECTED_CHANNEL - r->channr;
-    if (cd < TXGATE_MIN_CHANNEL_DIST
-        && !(TXGATE_NET_ON_PROTECTED && r->channr == TXGATE_PROTECTED_CHANNEL)) {
-        return TXGATE_PROTECTED;
-    }
-    if (r->channr != TXGATE_TEST_CHANNEL) {
-        return TXGATE_NOT_TEST_CHANNEL;
-    }
-    return TXGATE_OK;
+    return channel == net->channel ? TXGATE_OK : TXGATE_OTHER_CHANNEL;
 }
 
 /* Byte offsets in the frames checked below, after FCF(2) and seq (layouts:
@@ -132,14 +38,14 @@ static bool eui_set(const uint8_t own[8]) {
     return own && memcmp(own, zero, 8) != 0 && memcmp(own + 5, mac_eui_suffix, 3) == 0;
 }
 
-enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
-                                       const uint8_t              own[8],
-                                       uint16_t                   pan,
-                                       const uint8_t             *f,
-                                       size_t                     len,
-                                       const uint8_t             *answered,
-                                       unsigned                   flags) {
-    enum txgate_verdict v = txgate_check_channel(r);
+enum txgate_verdict txgate_check_frame(const struct txgate_net *net,
+                                       uint8_t                  channel,
+                                       const uint8_t            own[8],
+                                       const uint8_t           *f,
+                                       size_t                   len,
+                                       const uint8_t           *answered,
+                                       unsigned                 flags) {
+    enum txgate_verdict v = txgate_check_channel(net, channel);
     if (v != TXGATE_OK) {
         return v;
     }
@@ -148,12 +54,6 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
     }
     if (!f || len < 2 || len > MAC_FRAME_MAX) {
         return TXGATE_BAD_LENGTH;
-    }
-    /* Rule 5. With rule 2 in force the channel check above already implies
-     * it; it stays separate so that lifting rule 2 later cannot lift it. */
-    bool on_test = r->channr == TXGATE_TEST_CHANNEL;
-    if ((flags & TXGATE_PAIRING) && !on_test) {
-        return TXGATE_NOT_TEST_CHANNEL;
     }
 
     switch (mac_classify(f, len)) {
@@ -167,14 +67,9 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
             if (memcmp(again, f, MAC_WAKE_LEN) != 0) {
                 return TXGATE_MALFORMED;
             }
-            if (!mac_pan_usable(pan) || w.pan != pan) {
-                return TXGATE_BAD_PAN; /* rule 7 */
+            if (!mac_pan_usable(net->pan) || w.pan != net->pan) {
+                return TXGATE_BAD_PAN; /* rule 6 */
             }
-#if TXGATE_NET_ON_PROTECTED
-            if (!wake_allowed(w.dst_short)) {
-                return TXGATE_NOT_PEER;
-            }
-#endif
             return TXGATE_OK;
         }
 
@@ -189,11 +84,6 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
             if (memcmp(f + OFF_DST, own, MAC_EUI_LEN) == 0) {
                 return TXGATE_MALFORMED; /* a frame to ourselves */
             }
-#if TXGATE_NET_ON_PROTECTED
-            if (!txgate_unicast_allowed(f + OFF_DST)) {
-                return TXGATE_NOT_PEER;
-            }
-#endif
             return TXGATE_OK;
 
         case MAC_BROADCAST:
@@ -234,14 +124,13 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
              * sealed with the frame counter. Pairing only; the caller
              * checks that a window is open and takes this joiner now
              * (src/pair.c: any tado device since #62, one exchange at a
-             * time; a channel-26 build's named device only, also rule 6
-             * below). */
+             * time). */
             static const uint8_t bcast[4] = {0xFF, 0xFF, 0xFF, 0xFF};
             if (len != BEACON_LEN) {
                 return TXGATE_BAD_LENGTH;
             }
-            if (!(flags & TXGATE_PAIRING) || !on_test) {
-                return TXGATE_NOT_TEST_CHANNEL;
+            if (!(flags & TXGATE_PAIRING)) {
+                return TXGATE_NOT_PAIRING;
             }
             if (!answered) {
                 return TXGATE_NO_ANSWER;
@@ -250,8 +139,9 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
                 || memcmp(answered + BREQ_OFF_DST, bcast, sizeof bcast) != 0) {
                 return TXGATE_WRONG_ANSWER;
             }
-            if (!mac_pan_usable(pan) || (f[BEACON_OFF_PAN] | f[BEACON_OFF_PAN + 1] << 8) != pan) {
-                return TXGATE_BAD_PAN; /* rule 7 */
+            if (!mac_pan_usable(net->pan)
+                || (f[BEACON_OFF_PAN] | f[BEACON_OFF_PAN + 1] << 8) != net->pan) {
+                return TXGATE_BAD_PAN; /* rule 6 */
             }
             if (memcmp(f + BEACON_OFF_SRC, own, BEACON_SRC_CLEAR) != 0) {
                 return TXGATE_NOT_OUR_SRC;
@@ -260,11 +150,6 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
                 || memcmp(answered + BREQ_OFF_SRC, own, MAC_EUI_LEN) == 0) {
                 return TXGATE_WRONG_ANSWER;
             }
-#if TXGATE_NET_ON_PROTECTED
-            if (!txgate_unicast_allowed(f + BEACON_OFF_DST)) {
-                return TXGATE_NOT_PEER; /* a stock device's request: never answered */
-            }
-#endif
             return TXGATE_OK;
         }
 
@@ -275,23 +160,20 @@ enum txgate_verdict txgate_check_frame(const struct txgate_radio *r,
 
 const char *txgate_reason(enum txgate_verdict v) {
     static const char *const s[] = {
-        [TXGATE_OK]               = "ok",
-        [TXGATE_OFF_PLAN]         = "frequency registers off the channel plan",
-        [TXGATE_BAD_CHANNEL]      = "channel above 49",
-        [TXGATE_PROTECTED]        = "on or near the protected channel",
-        [TXGATE_NOT_TEST_CHANNEL] = "not on the test channel",
-        [TXGATE_NO_IDENTITY]      = "own EUI-64 not set",
-        [TXGATE_BAD_LENGTH]       = "bad frame length",
-        [TXGATE_BAD_CLASS]        = "frame class the bridge does not send",
-        [TXGATE_NOT_OUR_SRC]      = "source address is not ours",
-        [TXGATE_NO_ANSWER]        = "answer without the frame it answers",
-        [TXGATE_NOT_FOR_US]       = "answered frame is not addressed to us",
-        [TXGATE_WRONG_ANSWER]     = "does not match the answered frame",
-        [TXGATE_MALFORMED]        = "malformed frame",
-        [TXGATE_BAD_PAN]          = "PAN is not our network's",
-#if TXGATE_NET_ON_PROTECTED
-        [TXGATE_NOT_PEER] = "unicast to a device other than the named spare",
-#endif
+        [TXGATE_OK]            = "ok",
+        [TXGATE_OFF_PLAN]      = "the radio is on no channel of the plan",
+        [TXGATE_NO_NETWORK]    = "no network",
+        [TXGATE_OTHER_CHANNEL] = "not on our network's channel",
+        [TXGATE_NO_IDENTITY]   = "own EUI-64 not set",
+        [TXGATE_BAD_LENGTH]    = "bad frame length",
+        [TXGATE_BAD_CLASS]     = "frame class the bridge does not send",
+        [TXGATE_NOT_OUR_SRC]   = "source address is not ours",
+        [TXGATE_NO_ANSWER]     = "answer without the frame it answers",
+        [TXGATE_NOT_FOR_US]    = "answered frame is not addressed to us",
+        [TXGATE_WRONG_ANSWER]  = "does not match the answered frame",
+        [TXGATE_MALFORMED]     = "malformed frame",
+        [TXGATE_NOT_PAIRING]   = "a beacon outside pairing",
+        [TXGATE_BAD_PAN]       = "PAN is not our network's",
     };
     return (unsigned)v < sizeof s / sizeof s[0] && s[v] ? s[v] : "?";
 }

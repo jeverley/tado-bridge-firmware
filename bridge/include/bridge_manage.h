@@ -17,18 +17,17 @@
 
 /* --- Pairing window ---------------------------------------------------------------- */
 enum bridge_pairing_result {
-    BRIDGE_PAIRING_OPENED,      /* a window opened */
-    BRIDGE_PAIRING_WAS_OPEN,    /* a window was open already; left as it is */
-    BRIDGE_PAIRING_CLOSED,      /* the open window closed */
-    BRIDGE_PAIRING_WAS_CLOSED,  /* no window was open */
-    BRIDGE_PAIRING_RX_ONLY,     /* this image only receives (RADIO_TX_ALLOWED 0) */
-    BRIDGE_PAIRING_SELF_TARGET, /* a channel-26 build's named device is the bridge itself */
-    BRIDGE_PAIRING_NO_FLASH,    /* flash not ready at boot */
+    BRIDGE_PAIRING_OPENED,     /* a window opened */
+    BRIDGE_PAIRING_WAS_OPEN,   /* a window was open already; left as it is */
+    BRIDGE_PAIRING_CLOSED,     /* the open window closed */
+    BRIDGE_PAIRING_WAS_CLOSED, /* no window was open */
+    BRIDGE_PAIRING_RX_ONLY,    /* this image only receives (RADIO_TX_ALLOWED 0) */
+    BRIDGE_PAIRING_NO_FLASH,   /* flash not ready at boot */
     BRIDGE_PAIRING_NO_IDENTITY,
     BRIDGE_PAIRING_RADIO,       /* radio not ready to transmit */
     BRIDGE_PAIRING_QUEUED,      /* frames of the last window still queued */
     BRIDGE_PAIRING_NETWORK,     /* a network record exists but is not in use */
-    BRIDGE_PAIRING_OPEN_FAILED, /* key, random numbers or target refused */
+    BRIDGE_PAIRING_OPEN_FAILED, /* key or random numbers refused */
     BRIDGE_PAIRING_NO_RADIO,    /* the radio did not take it in time */
     BRIDGE_PAIRING_RESULT_COUNT,
 };

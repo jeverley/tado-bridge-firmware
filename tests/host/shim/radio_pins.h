@@ -1,6 +1,6 @@
 /* Host stand-in for the board's radio_pins.h (src/board/radio_pins.h): the pin
- * read of src/radio_csl.c and src/radio_rx.c, which the test program defines. It
- * calls the handler of src/radio_rx.c itself, so the interrupts need no set-up. */
+ * read of src/radio_cc110l_rx.c and _tx.c, which the test program defines. It
+ * calls the handler of src/radio_cc110l_rx.c itself, so the interrupts need no set-up. */
 #ifndef RADIO_PINS_H
 #define RADIO_PINS_H
 

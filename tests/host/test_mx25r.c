@@ -16,7 +16,7 @@
  *     frame, and during our ACK's airtime and margin (2 ms) after it;
  *   - a serve pass waits for a GDO edge or the next 1 ms tick, then pumps:
  *     a frame whose header is in and which has not ended gets its ACK
- *     prepared (ack_consider()), a frame that has ended is done.
+ *     prepared (radio_ack_consider()), a frame that has ended is done.
  * Checked for every frame that ends during flash work and needs an ACK:
  * the ACK was prepared before the frame ended. Checked for every flash
  * transaction (CS# low): it started on a quiet radio, and no frame ended
@@ -26,9 +26,9 @@
 #include "../../src/mx25r.c"
 
 #include "devlist.h"
-#include "server/etag.h"
 #include "fwupd.h"
 #include "mac.h"
+#include "server/etag.h"
 #include "store.h"
 #include "txgate.h"
 
@@ -536,7 +536,7 @@ static void test_store_traffic(void) {
     memset(mem, 0xFF, sizeof mem);
     radio_reset(true);
     traffic(now_ns, 400ull * 1000000000u);
-    struct store_net n = {.pan_id = MAC_PAN_TADO, .channel = TXGATE_TEST_CHANNEL};
+    struct store_net n = {.pan_id = MAC_PAN_TADO, .channel = TXGATE_NEW_CHANNEL};
     for (unsigned i = 0; i < CCM_KEY_LEN; i++) {
         n.key[i] = (uint8_t)(i + 1u);
     }

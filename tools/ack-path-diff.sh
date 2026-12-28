@@ -18,6 +18,11 @@
 #     e.g. a fault message) to the string or the 16 bytes found there;
 #     else its raw value (a peripheral register, a constant). So a load
 #     from another variable, register or text shows.
+# The linker calls a private symbol "name" or "name.lto_priv.0", depending on how it
+# split the program, so names are compared without that ending. If that leaves two symbols
+# that the path could mean, it is reported as a difference. Not seen: two variables
+# that have the same name without the ending too, as storm_edges of the radio and of
+# the Ethernet driver.
 # Exit 0 if all are the same.
 # Usage: tools/ack-path-diff.sh <base.elf> <new.elf>
 set -euo pipefail
@@ -112,6 +117,7 @@ trap 'rm -rf "$tmp"' EXIT
 symtab "$base" >"$tmp/base.sym"
 symtab "$new" >"$tmp/new.sym"
 fail=0
+plain() { sed -E 's/\.lto_priv\.[0-9]+//g'; }
 check() { # function, view, base text, new text
     if [[ $3 == "$4" ]]; then
         echo "$1 $2: $(grep -c . <<<"$3" || true), the same"
@@ -121,8 +127,29 @@ check() { # function, view, base text, new text
         fail=1
     fi
 }
-reach "$base" >"$tmp/base.fns"
-reach "$new" >"$tmp/new.fns"
+for i in base new; do
+    reach "${!i}" >"$tmp/$i.real"
+    plain <"$tmp/$i.real" | sort -u >"$tmp/$i.fns"
+    # Names of more than one symbol, at least one of them with the ending.
+    awk '{ print $3 }' "$tmp/$i.sym" | plain | sort | uniq -d >"$tmp/$i.dup"
+    awk '{ print $3 }' "$tmp/$i.sym" | { grep -E '\.lto_priv\.[0-9]' || true; } | plain | sort -u |
+        comm -12 - "$tmp/$i.dup" >"$tmp/$i.twice"
+    # A function that is called is on the path itself, so its code is compared: only
+    # two of one name on the path are a problem. What a literal points to is not.
+    {
+        plain <"$tmp/$i.real" | sort | uniq -d
+        while read -r f; do
+            dis "$f" "${!i}" | literals "$tmp/$i.sym" "${!i}" | plain | sed 's/+0x[0-9a-f]*$//' || true
+        done <"$tmp/$i.real" | sort -u | comm -12 - "$tmp/$i.twice"
+    } | sort -u >"$tmp/$i.unclear"
+    while read -r f; do
+        echo "$f: two symbols of the $i image have this name, so they cannot be told apart"
+        fail=1
+    done <"$tmp/$i.unclear"
+done
+real() { # image, function: its name in that image
+    grep -xE "${2//./\\.}(\.lto_priv\.[0-9]+)?" "$tmp/$1.real" | head -n 1 || true
+}
 for f in $(comm -23 "$tmp/base.fns" "$tmp/new.fns"); do
     echo "$f: on the ACK path of the base image only"
     fail=1
@@ -133,16 +160,16 @@ for f in $(comm -13 "$tmp/base.fns" "$tmp/new.fns"); do
 done
 echo "functions on the ACK path: $(sort -u "$tmp/base.fns" "$tmp/new.fns" | wc -l)"
 for f in $(sort -u "$tmp/base.fns" "$tmp/new.fns"); do
-    b="$(dis "$f" "$base" || true)"
-    n="$(dis "$f" "$new" || true)"
+    b="$(dis "$(real base "$f")" "$base" || true)"
+    n="$(dis "$(real new "$f")" "$new" || true)"
     if [[ -z $b || -z $n ]]; then
         echo "$f: not found in both images (inlining changed?)"
         fail=1
         continue
     fi
     check "$f" instructions "$(insns <<<"$b")" "$(insns <<<"$n")"
-    check "$f" calls "$(calls <<<"$b")" "$(calls <<<"$n")"
-    check "$f" literals "$(literals "$tmp/base.sym" "$base" <<<"$b")" \
-        "$(literals "$tmp/new.sym" "$new" <<<"$n")"
+    check "$f" calls "$(calls <<<"$b" | plain)" "$(calls <<<"$n" | plain)"
+    check "$f" literals "$(literals "$tmp/base.sym" "$base" <<<"$b" | plain)" \
+        "$(literals "$tmp/new.sym" "$new" <<<"$n" | plain)"
 done
 exit $fail

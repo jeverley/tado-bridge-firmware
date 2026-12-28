@@ -5,7 +5,6 @@
 #include "app.h"
 #include "board.h"
 #include "build_id.h"
-#include "cc110l.h"
 #include "clock.h"
 #include "faults.h"
 #include "image_desc.h"
@@ -15,6 +14,7 @@
 #include "server_mode.h"
 #include "spi1.h"
 #include "timebase.h"
+#include "txrules.h"
 #include "watchdog.h"
 
 #include "FreeRTOS.h"
@@ -49,22 +49,16 @@ int main(void) {
     faults_init();
     log_init();
     /* One log line holds 191 characters (src/log_fmt.h). The variant comes from
-     * the build's switches themselves (RADIO_TX_ALLOWED, the CMake option;
-     * radio_pair_scope(): a device named by PAIR_TARGET_EUI64 in a channel-26
-     * build only, #62),
+     * the build's switches themselves (RADIO_TX_ALLOWED, the CMake option),
      * not from this text; "fw" is the image descriptor's fw_version (the
      * FW_VERSION build option, src/image_desc.c). */
-    LOG("tado-bridge fw %lu: %s image (RADIO_TX_ALLOWED %d): radio link on channel %u, "
-        "transmitter %s; network from flash",
+    LOG("tado-bridge fw %lu: %s image (RADIO_TX_ALLOWED %d): radio link on the channel "
+        "of the network in flash, a new network on channel %u; transmitter %s",
         (unsigned long)image_desc.fw_version,
         RADIO_TX_ALLOWED ? "TRANSMIT" : "RECEIVE-ONLY",
         RADIO_TX_ALLOWED,
-        RADIO_CHANNEL,
-        RADIO_TX_ALLOWED ? "on, test channel only" : "switched off");
-#if TXGATE_NET_ON_PROTECTED
-    LOG("tado-bridge: CHANNEL 26 IMAGE (RADIO_NET_CHANNEL 26, RADIO_ALLOW_CH26 1): the protected "
-        "channel, next to the stock network (stage P7.1)");
-#endif
+        TXGATE_NEW_CHANNEL,
+        RADIO_TX_ALLOWED ? "on" : "switched off");
     /* The radio access mode (RADIO_PSA, src/psa.h, #80). */
 #if RADIO_PSA
     LOG("tado-bridge: radio access POLITE SPECTRUM ACCESS (RADIO_PSA 1): %lu s per hour, Toff "
@@ -87,10 +81,10 @@ int main(void) {
     LOG("tado-bridge: frame pending follow-ups: off (RADIO_FP_COALESCE 0): every frame behind "
         "a train");
 #endif
-    LOG("tado-bridge: pairing %s%s",
+    LOG("tado-bridge: pairing %s",
         !RADIO_TX_ALLOWED ? "off (receive-only image): the pair button opens no window"
-                          : "in a window the owner opens (button, server), for ",
-        !RADIO_TX_ALLOWED ? "" : radio_pair_scope());
+                          : "in a window the owner opens (button, server), for "
+                            "any tado device");
     LOG("tado-bridge: build %s%s (commit from %s)",
         build_id,
         build_id_dirty ? ", tree dirty" : "",

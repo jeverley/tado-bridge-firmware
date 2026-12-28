@@ -10,8 +10,7 @@
  * Changes for this project:
  * - C, no allocation; the CCM* is src/ccm.c through src/mac.c.
  * - Any tado device may join, one exchange at a time (#62, owner decision
- *   2026-12-10); a channel-26 build's window names its one device and
- *   answers no other (#19, docs/bench-radio.md). freedo records every
+ *   2026-12-10). freedo records every
  *   joiner and lets the operator pick one.
  * - The bridge is on its own: d/pair is sent by the window itself, a few
  *   seconds after the joiner has taken the beacon, not on an operator's
@@ -63,9 +62,9 @@ const uint8_t pair_static_key[CCM_KEY_LEN] = {
 #define MID_SPAN            0x2000u
 
 static struct {
-    bool           open, named, have_joiner;
+    bool           open, have_joiner;
     uint32_t       opened_ms, window_ms;
-    uint8_t        joiner[MAC_EUI_LEN]; /* the named device, or the current or last exchange's */
+    uint8_t        joiner[MAC_EUI_LEN]; /* the current or last exchange's */
     uint8_t        net_key[CCM_KEY_LEN];
     struct ccm_key key; /* the pairing key's schedule */
     uint8_t        seed[PAIR_SEED_LEN];
@@ -99,7 +98,6 @@ static struct pair_stats stats;
 
 void pair_init(void) {
     pair_close();
-    w.named       = false;
     w.have_joiner = false;
     w.dpair_n     = 0;
     w.in_flight   = false;
@@ -112,24 +110,18 @@ static bool node_address(const uint8_t wire[MAC_EUI_LEN]) {
     return memcmp(wire + 5, mac_eui_suffix, 3) == 0 && memcmp(wire, zero, 5) != 0;
 }
 
-bool pair_open(const uint8_t *only,
-               const uint8_t  net_key[CCM_KEY_LEN],
-               const uint8_t  rnd[PAIR_RAND_LEN],
-               uint32_t       now_ms,
-               uint32_t       window_ms) {
+bool pair_open(const uint8_t net_key[CCM_KEY_LEN],
+               const uint8_t rnd[PAIR_RAND_LEN],
+               uint32_t      now_ms,
+               uint32_t      window_ms) {
     pair_init();
-    if ((only && !node_address(only)) || window_ms == 0) {
+    if (window_ms == 0) {
         return false;
     }
     ccm_set_key(&w.key, pair_static_key);
     if (!w.key.set) {
         pair_close();
         return false;
-    }
-    if (only) {
-        memcpy(w.joiner, only, MAC_EUI_LEN);
-        w.named       = true;
-        w.have_joiner = true;
     }
     memcpy(w.net_key, net_key, CCM_KEY_LEN);
     memcpy(w.seed, rnd + 2, PAIR_SEED_LEN);
@@ -256,9 +248,6 @@ static enum pair_req check_request(const uint8_t *req, size_t len, bool room, ui
     /* The address first: nothing from a device that is not answered now
      * is decrypted. */
     bool same = w.have_joiner && memcmp(req + 7, w.joiner, MAC_EUI_LEN) == 0;
-    if (w.named && !same) {
-        return PAIR_REQ_NOT_TARGET;
-    }
     if (w.engaged && !same) {
         return PAIR_REQ_BUSY;
     }
@@ -316,7 +305,7 @@ bool pair_beacon_sent(const uint8_t dst[MAC_EUI_LEN], uint32_t now_ms) {
         return false;
     }
     bool same = w.have_joiner && memcmp(dst, w.joiner, MAC_EUI_LEN) == 0;
-    if ((w.named || w.engaged) && !same) {
+    if (w.engaged && !same) {
         return false; /* never: pair_check_request() refused its request */
     }
     memcpy(w.joiner, dst, MAC_EUI_LEN);

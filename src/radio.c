@@ -25,7 +25,7 @@
  * the end of the Data frame, also while the net task holds the CPU for a
  * P-256 step). Two contexts:
  *   1. This task, the highest-priority one, while the Data frame is still
- *      arriving: once its first 16 bytes are out of the FIFO, ack_consider()
+ *      arriving: once its first 16 bytes are out of the FIFO, radio_ack_consider()
  *      builds the ACK, has the chip's frequency registers read back, and
  *      hands the ACK to the driver, which checks it against the transmit
  *      gate. The hand-over is tied to this frame: it happens with the GDO
@@ -57,13 +57,12 @@
  *
  * PAIRING (#19, #62, src/pair.h). The pair button (held 1 s, src/app.c),
  * or the server's POST d/I/<serial>/pair (#40, src/pair_remote.h, from the
- * net task), asks this task to open a window for any tado device (a
- * channel-26 build: for its named device only, PAIR_TARGET_EUI64): at a
+ * net task), asks this task to open a window for any tado device: at a
  * quiet moment it creates the network first if there has never been one,
  * then opens the window (PAIR_WINDOW_MS, 120 s, from the button; the
  * server's duration up to 120 s). Devices pair one exchange at a time.
  * The Enhanced Beacon that answers a joiner's Beacon Request is built
- * while the request is taken (link_on_frame()) and sent from frame_done(),
+ * while the request is taken (link_on_frame()) and sent from radio_frame(),
  * before anything logs, PAIR_BEACON_TX_AT_US after the request's end edge
  * (see beacon_answer()). The pairing LED (PB8, owner spec 2026-11-17)
  * flashes while a window is open and waits for a joiner, flashes quickly
@@ -85,16 +84,18 @@
  *     record (#59), and the receiver served from inside flash work (#22).
  *     The IB01's: another board has its own.
  *   - src/radio_pair.c: pairing: the beacon answer and the pairing window.
- *   - src/radio_rx.c: receive: the GDO interrupts, the RX FIFO pump, the
- *     Enhanced ACK's task side, complete frames, the in-packet FREQEST
- *     sample, the wake-up train summary, and the log formatting helpers. */
+ *   - src/radio_rx.c: receive: the Enhanced ACK's task side, complete
+ *     frames, the wake-up train summary, and the log formatting helpers.
+ *   - src/radio_cc110l_rx.c and _tx.c, with src/radio_bringup.c the only ones
+ *     that know the chip (src/radio_chip.h): the GDO interrupts, the RX FIFO
+ *     pump and the in-packet FREQEST sample; waiting for a frame of ours to
+ *     leave the chip. */
 #include "radio.h"
 
 #include "radio_internal.h"
 
 #include "airtime.h"
 #include "anchor_err.h"
-#include "cc110l.h"
 #include "csl.h"
 #include "devlist.h"
 #include "extui.h"
@@ -131,7 +132,7 @@ bool         flash_ready;   /* flash_boot() succeeded: the records may be read a
 bool         radio_running; /* bring-up done, the task loop runs */
 
 bool radio_up(void) {
-    return radio_running && gdo_irq_on && cc110l_cal_ok();
+    return radio_running && gdo_irq_on && radio_cal_ok();
 }
 
 void radio_request_flash_check(void) {
@@ -313,7 +314,7 @@ static void minute_step(unsigned step) {
     if (step == 3) {
         LOG("link: airtime last hour %lu ms of %lu ms, queues waiting for it %u; 60 s: dropped "
             "for airtime %lu jobs, refused %lu frames, %lu acks; acks failed %lu (re-armed %lu)",
-            (unsigned long)(cc110l_airtime_used_us() / 1000u),
+            (unsigned long)(txrules_airtime_used_us() / 1000u),
             (unsigned long)(AIRTIME_BUDGET_US / 1000u),
             csl_airtime_waiting(),
             (unsigned long)snap.air_expired,
@@ -354,7 +355,7 @@ static void minute_step(unsigned step) {
         LOG("link: 60 s: within 100 ms of our last transmission: acks %lu; totals: frames that "
             "started a transmission %lu",
             (unsigned long)snap.ack_toff,
-            (unsigned long)cc110l_close_starts());
+            (unsigned long)txrules_close_starts());
 #endif
     }
     if (step == 4) {
@@ -419,12 +420,11 @@ static void minute_step(unsigned step) {
                 (unsigned long)snap.beacon_closed,
                 (unsigned long)snap.beacon_fail);
             LOG("pair: totals: requests answered %lu, not answered: another exchange on %lu, "
-                "device list full %lu, beacons of the exchange used %lu, not the named device %lu",
+                "device list full %lu, beacons of the exchange used %lu",
                 (unsigned long)ls->beacons_sent, /* answered: beacon on the air (#67 L2) */
                 (unsigned long)ps->req[PAIR_REQ_BUSY],
                 (unsigned long)ps->req[PAIR_REQ_FULL],
-                (unsigned long)ps->req[PAIR_REQ_LIMIT],
-                (unsigned long)ps->req[PAIR_REQ_NOT_TARGET]);
+                (unsigned long)ps->req[PAIR_REQ_LIMIT]);
             LOG("pair: totals: windows %lu, paired %lu, joiner frames %lu, RA pairs %lu (before "
                 "d/pair %lu), d/pair sent %lu delivered %lu failed %lu, beacons not built for "
                 "airtime %lu",
@@ -450,7 +450,7 @@ static void minute_step(unsigned step) {
     }
     if (step == 9) {
         /* Transmissions by kind (S2-2, #69). The Enhanced ACKs are charged
-         * when prepared (src/cc110l.c), so the prepared ones count. */
+         * when prepared (src/txrules.c), so the prepared ones count. */
         static char l1[TXKIND_LINE_MAX + 1u], l2[TXKIND_LINE_MAX + 1u];
         txkind_lines(&snap_tx,
                      snap.beacon_sent,
@@ -519,8 +519,8 @@ static void minute_step(unsigned step) {
         /* Frame Pending coalescing (#76, src/csl.h): pairs whose second
          * frame was due without a train, and what became of it; in a PSA
          * build also the follow-ups the driver sent within Toff as part of
-         * the dialogue (owner decision 2026-12-17, src/cc110l.h
-         * cc110l_followups_in_dialogue()). */
+         * the dialogue (owner decision 2026-12-17, src/txrules.h
+         * txrules_followups_in_dialogue()). */
         const struct csl_stats *cs = csl_stats();
 #if RADIO_PSA
         LOG("link: fp totals: pairs %lu, follow-ups acked without a train %lu, missed (fell "
@@ -533,7 +533,7 @@ static void minute_step(unsigned step) {
             (unsigned long)cs->fp_late,
             (unsigned long)cs->fp_chain_cut,
             (unsigned long)cs->fp_resealed,
-            (unsigned long)cc110l_followups_in_dialogue());
+            (unsigned long)txrules_followups_in_dialogue());
 #else
         LOG("link: fp totals: pairs %lu, follow-ups acked without a train %lu, missed (fell "
             "back) %lu: no ack %lu, busy %lu, late %lu; chain cut %lu, resealed %lu",
@@ -590,7 +590,7 @@ static void link_start(void) {
         }
         if (memcmp(own + 5, mac_eui_suffix, 3) == 0) {
             link_init(own);
-            cc110l_set_identity(own);
+            txrules_set_identity(own);
             LOG("link: identity set");
             return;
         }
@@ -604,7 +604,7 @@ static void link_start(void) {
 
 /* Airtime of the last hour, for the z/extui requests' gate (src/link.h). */
 uint32_t link_port_airtime_used_us(void) {
-    return cc110l_airtime_used_us();
+    return txrules_airtime_used_us();
 }
 
 /* The z/extui exchanges' log lines waiting (#65 step 2, src/extui.h):
@@ -649,7 +649,7 @@ void radio_task_run(void) {
     devlist_flash_publish();
     gdo_irq_setup();
 
-    while (!radio_configure()) {
+    while (!radio_configure(network_channel())) {
         LOG("radio: bring-up failed; retrying in %u s", RETRY_PERIOD_MS / 1000);
         for (unsigned ms = 0; ms < RETRY_PERIOD_MS; ms += 100) {
             watchdog_checkin(WDG_RADIO);
@@ -707,7 +707,7 @@ void radio_task_run(void) {
             /* The quick flash of the pairing LED (100 ms halves) needs a pass every 20 ms. */
             wait = 20;
         }
-        if (wait > 1 && (radio_rx.assembling || radio_rx.in_packet)) {
+        if (wait > 1 && radio_rx_open()) {
             wait = 1; /* a frame is arriving: pump the FIFO every tick */
         }
         if (pending_bits) {
@@ -725,7 +725,7 @@ void radio_task_run(void) {
         TickType_t now = xTaskGetTickCount();
         if (bits & NOTE_STORM) {
             COUNT(storm);
-            fe_sample.valid = false; /* edges during a storm are not packet edges (#28) */
+            radio_rx_storm(); /* edges during a storm are not packet edges (#28) */
             /* Re-init at once, but at most once per STORM_REINIT_MIN_MS; a
              * storm that comes straight back leaves the interrupts off until
              * the next health check re-initialises. */
@@ -753,8 +753,8 @@ void radio_task_run(void) {
         }
         /* The driver's age check runs on the 32-bit microsecond clock, which
          * wraps every 71 minutes; this one cannot be fooled by a wrap. */
-        if (now64() - cal_good_at > CC_CAL_MAX_AGE_US) {
-            cc110l_cal_expire();
+        if (now64() - cal_good_at > RADIO_CAL_MAX_AGE_US) {
+            radio_cal_expire();
         }
 
         /* Everything below can wait for a quiet moment. The flash work in
@@ -885,10 +885,10 @@ void radio_task_run(void) {
         }
 
         /* Retire a frame of ours that is over, so its airtime never looks
-         * current again after the 32-bit clock wraps (src/cc110l.c); the
+         * current again after the 32-bit clock wraps (src/txrules.c); the
          * same for the end of our last transmission (src/psa.h Toff). */
-        (void)cc110l_tx_expected();
-        (void)cc110l_toff_left_us();
+        (void)txrules_on_air();
+        (void)txrules_toff_left_us();
 
         /* Last radio access of every pass: a TX state that is not ours,
          * caused by any access above, is stopped now, not one pass later. */

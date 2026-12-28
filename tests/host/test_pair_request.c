@@ -237,11 +237,11 @@ static void test_build_guards(void) {
     CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     CHECK(open);
     CHECK_EQ(dur, 300);
-    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, false, &open, &dur), BRIDGE_PAIRING_RX_ONLY);
+    CHECK_EQ(check_bytes(req_300, sizeof req_300, SERIAL, false, &open, &dur),
+             BRIDGE_PAIRING_RX_ONLY);
     CHECK(!open);
     CHECK_EQ(dur, 300);
     CHECK_EQ(pair_request_code(BRIDGE_PAIRING_RX_ONLY), COAP_CODE(5, 1));
-    CHECK_EQ(pair_request_code(BRIDGE_PAIRING_SELF_TARGET), COAP_CODE(5, 1));
     /* Wrong serial and malformed still win over the build's guards. */
     CHECK_EQ(check_bytes(req_300, sizeof req_300, "IB1234567891", false, &open, &dur),
              PAIR_REQUEST_NOT_OURS);
@@ -272,12 +272,14 @@ static void test_segment(void) {
 }
 
 static void test_codes(void) {
-    static const enum bridge_pairing_result ok[] = {
-        BRIDGE_PAIRING_OPENED, BRIDGE_PAIRING_WAS_OPEN, BRIDGE_PAIRING_CLOSED, BRIDGE_PAIRING_WAS_CLOSED};
+    static const enum bridge_pairing_result ok[] = {BRIDGE_PAIRING_OPENED,
+                                                    BRIDGE_PAIRING_WAS_OPEN,
+                                                    BRIDGE_PAIRING_CLOSED,
+                                                    BRIDGE_PAIRING_WAS_CLOSED};
     for (unsigned i = 0; i < sizeof ok / sizeof ok[0]; i++) {
         CHECK_EQ(pair_request_code(ok[i]), COAP_CONTENT);
     }
-    for (unsigned rc = BRIDGE_PAIRING_SELF_TARGET; rc < BRIDGE_PAIRING_RESULT_COUNT; rc++) {
+    for (unsigned rc = BRIDGE_PAIRING_RX_ONLY; rc < BRIDGE_PAIRING_RESULT_COUNT; rc++) {
         uint8_t c = pair_request_code(rc);
         CHECK(c == COAP_UNAVAILABLE || c == COAP_CODE(5, 1));
     }

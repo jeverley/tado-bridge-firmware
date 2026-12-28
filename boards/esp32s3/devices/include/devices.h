@@ -2,7 +2,7 @@
 #define DEVICES_H
 
 /* The devices' side of the board interface. By the project's configuration it
- * is the radio, or nothing (no_radio.c), or for the emulator made-up devices
+ * is the radio, or a radio that only listens (no_radio.c), or for the emulator made-up devices
  * (pretend_devices.c) or the radio's code on a made-up chip (pretend_chip.c). */
 
 #include <stddef.h>

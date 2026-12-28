@@ -35,7 +35,7 @@ obj() {
     "$CC" -std=c11 -O1 -U_FORTIFY_SOURCE -D_FORTIFY_SOURCE=0 -c -I"$ROOT/src" -I"$ROOT/bridge/include" -I"$ROOT/src/boot" \
         -I"$ROOT/tests/host" \
         -I"$ROOT/vendor/mbedtls/include" -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
-        -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=16 -DRADIO_ALLOW_CH26=0 \
+        -DRADIO_TX_ALLOWED=1 -DRADIO_NET_CHANNEL=26 \
         -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=0 \
         "$c" -o "$T/$1.o"
     "$NM" -u "$T/$1.o" | awk '{print $NF}' | sort -u >"$T/$1.u"

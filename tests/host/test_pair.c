@@ -49,7 +49,7 @@ static void test_key_and_vectors(void) {
     CHECK_EQ(pair_build_beacon(out, MAC_PAN_TADO, 0x59, joiner, bridge, 13537), 0); /* closed */
 
     /* A window for any device (#62): no joiner until a beacon goes. */
-    CHECK(pair_open(NULL, net_key, rnd, 1000, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 1000, PAIR_WINDOW_MS));
     CHECK(pair_active(1000));
     CHECK(pair_key()->set);
     uint8_t j[8];
@@ -92,27 +92,12 @@ static void test_key_and_vectors(void) {
     CHECK_EQ(k[0], 0xee);           /* untouched */
     CHECK(!pair_is_joiner(joiner)); /* closed */
     CHECK(pair_joiner(j));          /* remembered for late answers */
-
-    /* A named window (channel-26 build): its device is the joiner from the
-     * opening on. */
-    CHECK(pair_open(joiner, net_key, rnd, 2000, PAIR_WINDOW_MS));
-    CHECK(pair_is_joiner(joiner));
-    CHECK(!pair_is_joiner(other));
-    pair_close();
 }
 
 static void test_requests_refused(void) {
     uint8_t r[27];
     pair_init();
-    /* Named window: the vector comes from joiner, not the named device;
-     * not decrypted, whatever the room. */
-    CHECK(pair_open(other, net_key, rnd, 0, PAIR_WINDOW_MS));
-    CHECK_EQ(pair_check_request(request, sizeof request, true, 10), PAIR_REQ_NOT_TARGET);
-    CHECK_EQ(pair_check_request(request, sizeof request, false, 10), PAIR_REQ_NOT_TARGET);
-    CHECK(!pair_beacon_sent(joiner, 10)); /* never to another device */
-    CHECK(!pair_engaged(10));
-
-    CHECK(pair_open(NULL, net_key, rnd, 0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 0, PAIR_WINDOW_MS));
     CHECK_EQ(pair_check_request(request, 26, true, 10), PAIR_REQ_MALFORMED);
     memcpy(r, request, 27);
     r[3] = 0xCD; /* PAN */
@@ -191,18 +176,9 @@ static void test_requests_refused(void) {
 
 static void test_window(void) {
     pair_init();
-    /* Not a node address. */
-    uint8_t bad[8];
-    memcpy(bad, joiner, 8);
-    bad[7] = 0x01;
-    CHECK(!pair_open(bad, net_key, rnd, 0, PAIR_WINDOW_MS));
-    CHECK(!pair_active(0));
-    static const uint8_t zero_head[8] = {0, 0, 0, 0, 0, 0xc5, 0x1b, 0x00};
-    CHECK(!pair_open(zero_head, net_key, rnd, 0, PAIR_WINDOW_MS));
-
     /* Expiry wipes the pairing key; the clock may wrap. */
     uint32_t t0 = 0xFFFFF000u;
-    CHECK(pair_open(NULL, net_key, rnd, t0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, t0, PAIR_WINDOW_MS));
     CHECK(pair_beacon_sent(joiner, t0));
     CHECK(pair_active(t0 + PAIR_WINDOW_MS - 1u));
     CHECK(pair_is_joiner(joiner));
@@ -214,27 +190,27 @@ static void test_window(void) {
 
     /* Window length (#40): the server's duration, capped at PAIR_WINDOW_MS;
      * 0 opens nothing. */
-    CHECK(!pair_open(NULL, net_key, rnd, t0, 0));
+    CHECK(!pair_open(net_key, rnd, t0, 0));
     CHECK(!pair_active(t0));
     CHECK_EQ(pair_left_ms(t0), 0);
-    CHECK(pair_open(NULL, net_key, rnd, t0, 100000u));
+    CHECK(pair_open(net_key, rnd, t0, 100000u));
     CHECK_EQ(pair_left_ms(t0), 100000);
     CHECK_EQ(pair_left_ms(t0 + 0x2000u), 100000 - 0x2000); /* across the wrap */
     CHECK(pair_active(t0 + 99999u));
     CHECK_EQ(pair_left_ms(t0 + 99999u), 1);
     CHECK(!pair_active(t0 + 100000u));
     CHECK(!pair_key()->set);
-    CHECK(pair_open(joiner, net_key, rnd, t0, 1u));
+    CHECK(pair_open(net_key, rnd, t0, 1u));
     CHECK(pair_active(t0));
     CHECK(!pair_active(t0 + 1u));
-    CHECK(pair_open(NULL, net_key, rnd, t0, PAIR_WINDOW_MS + 1u));
+    CHECK(pair_open(net_key, rnd, t0, PAIR_WINDOW_MS + 1u));
     CHECK_EQ(pair_left_ms(t0), PAIR_WINDOW_MS);
     /* tanoclo's 300 s and the old 600 s: capped at 120 s (#62). */
-    CHECK(pair_open(NULL, net_key, rnd, t0, 300000u));
+    CHECK(pair_open(net_key, rnd, t0, 300000u));
     CHECK_EQ(pair_left_ms(t0), 120000);
-    CHECK(pair_open(NULL, net_key, rnd, t0, 600000u));
+    CHECK(pair_open(net_key, rnd, t0, 600000u));
     CHECK_EQ(pair_left_ms(t0), 120000);
-    CHECK(pair_open(NULL, net_key, rnd, t0, UINT32_MAX));
+    CHECK(pair_open(net_key, rnd, t0, UINT32_MAX));
     CHECK_EQ(pair_left_ms(t0), PAIR_WINDOW_MS);
     CHECK(pair_active(t0 + PAIR_WINDOW_MS - 1u));
     CHECK(!pair_active(t0 + PAIR_WINDOW_MS));
@@ -243,7 +219,7 @@ static void test_window(void) {
      * PAIR_EX_RA_PAIRS_MAX per exchange, none between exchanges, none when
      * closed. */
     CHECK(!pair_take_ra_pair(0));
-    CHECK(pair_open(NULL, net_key, rnd, 0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 0, PAIR_WINDOW_MS));
     CHECK(!pair_ra_pair_wanted(1));
     CHECK(!pair_take_ra_pair(1));
     CHECK(!pair_take_ra_pair(2));
@@ -321,7 +297,7 @@ static void test_dpair(void) {
     for (unsigned i = 0; i < PAIR_RAND_LEN; i++) {
         rnd[i] = (uint8_t)(0x30 + i);
     }
-    CHECK(pair_open(NULL, net_key, rnd, 0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 0, PAIR_WINDOW_MS));
     CHECK_EQ(pair_dpair_due(c, sizeof c, 100000), 0); /* nobody heard */
     CHECK(!pair_note_joiner(100));                    /* no joiner yet: nothing to note */
 
@@ -405,7 +381,7 @@ static void test_dpair(void) {
     CHECK_EQ(pair_stats()->paired, paired + 1u);
 
     /* A new window forgets the old MIDs. */
-    CHECK(pair_open(NULL, net_key, rnd, 70000, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 70000, PAIR_WINDOW_MS));
     CHECK_EQ(pair_reply(joiner, m, ack(m, mid0, 0x44)), PAIR_REPLY_NONE);
     /* Closing the window stops d/pair. */
     pair_beacon_sent(joiner, 70000);
@@ -414,7 +390,7 @@ static void test_dpair(void) {
 
     /* The answers of the last PAIR_DPAIR_LOG datagrams are recognised; an
      * older one is not (relayed as any other message). */
-    CHECK(pair_open(NULL, net_key, rnd, 100000, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 100000, PAIR_WINDOW_MS));
     uint16_t first = 0;
     uint32_t t     = 100000;
     for (unsigned i = 0; i < PAIR_DPAIR_LOG + 1u; i++) {
@@ -444,7 +420,7 @@ static void test_exchange(void) {
     CHECK_EQ(PAIR_WINDOW_MS, 120000u);
     pair_init();
     uint32_t t0 = 0xFFFF0000u; /* the millisecond clock wraps inside the window */
-    CHECK(pair_open(NULL, net_key, rnd, t0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, t0, PAIR_WINDOW_MS));
     CHECK(!pair_engaged(t0));
 
     /* No advertisement pair at the window's opening (#75): only during an
@@ -529,7 +505,7 @@ static void test_exchange(void) {
     /* Exchange 4, in the next window: answered with an error: failed. */
     uint32_t failed = pair_stats()->ex_failed;
     t               = t0 + PAIR_WINDOW_MS + 1000u;
-    CHECK(pair_open(NULL, net_key, rnd, t, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, t, PAIR_WINDOW_MS));
     pair_note_joiner(t);
     CHECK(!pair_engaged(t)); /* a new window has no joiner yet */
     CHECK(pair_beacon_sent(joiner, t));
@@ -561,7 +537,8 @@ static void test_exchange(void) {
     pair_close();
 
     /* Closed during an exchange: the exchange ends with it. */
-    CHECK(pair_open(joiner, net_key, rnd, 0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, 0, PAIR_WINDOW_MS));
+    CHECK(pair_beacon_sent(joiner, 5));
     pair_note_joiner(10);
     CHECK(pair_engaged(10));
     pair_close();
@@ -577,7 +554,7 @@ static void test_several_joiners(void) {
     uint8_t c[64], m[8], r[27], j[8];
     pair_init();
     uint32_t t = 5000;
-    CHECK(pair_open(NULL, net_key, rnd, t, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, t, PAIR_WINDOW_MS));
     uint32_t paired = pair_stats()->paired, ex = pair_stats()->exchanges;
 
     /* A: beacon, Router Solicitation, d/pair. */
@@ -666,7 +643,7 @@ static void test_ra_before_dpair(void) {
     pair_init();
     uint32_t t0 = 5000u;
     CHECK(!pair_dpair_wants_ra(t0));
-    CHECK(pair_open(NULL, net_key, rnd, t0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, t0, PAIR_WINDOW_MS));
     CHECK(!pair_dpair_wants_ra(t0));
     CHECK(pair_beacon_sent(joiner, t0));
     CHECK(!pair_dpair_wants_ra(t0 + PAIR_DPAIR_FALLBACK_MS - 1u));
@@ -684,7 +661,7 @@ static void test_ra_before_dpair(void) {
     /* The joiner's solicitation came, but its pair could not be queued:
      * the pair goes before the d/pair it armed. Skipped: d/pair goes
      * without. */
-    CHECK(pair_open(NULL, net_key, rnd, t0, PAIR_WINDOW_MS));
+    CHECK(pair_open(net_key, rnd, t0, PAIR_WINDOW_MS));
     CHECK(pair_beacon_sent(joiner, t0));
     CHECK(!pair_note_joiner(t0)); /* its solicitation: d/pair 3 s later */
     CHECK(pair_dpair_wants_ra(t0 + PAIR_DPAIR_DELAY_MS));

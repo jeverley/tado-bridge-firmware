@@ -56,7 +56,8 @@ build_images() { # <source> <folder>: false if one does not build
 base_images() {
     local dir=$out/base-$base src=$out/base-src image name
     [[ -e $dir/done ]] && return 0
-    git diff --quiet "$base" -- vendor || { echo "vendor/ differs from $base" >&2; return 1; }
+    # A library that it did not have yet makes no difference to it.
+    git diff --quiet --diff-filter=a "$base" -- vendor || { echo "vendor/ differs from $base" >&2; return 1; }
     rm -rf "$src" "$dir"
     mkdir -p "$src" "$dir"
     git archive "$base" | tar -x -C "$src" || return 1

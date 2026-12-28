@@ -9,6 +9,7 @@
 #include "anchor_err.h"
 #include "freqoff.h"
 #include "psa.h"
+#include "radio_chip.h"
 
 #include "FreeRTOS.h"
 #include "task.h"
@@ -60,7 +61,7 @@ struct counters {
      * (sync word, a frame arriving or ours on the air), by a gap in the
      * samples or a failed read (src/cca.h), by a listen shorter than
      * CCA_MIN_US (begun late, src/radio_csl.c), or at the last sample before
-     * the first frame (CC_TX_CCA); frames the driver refused for Toff or
+     * the first frame (RADIO_TX_CCA); frames the driver refused for Toff or
      * Ton (PSA builds); Enhanced ACKs not prepared because our last
      * transmission ended less than PSA_TOFF_US before (PSA: refused; 1 %
      * mode: counted only, G4 data). */
@@ -71,7 +72,7 @@ struct counters {
      * Enhanced ACKs sent within Toff because they continue a dialogue; of
      * ack_toff, those refused because the dialogue would pass 4 s, and
      * those refused because our last transmission was not to their
-     * device (src/cc110l.h enum cc110l_ack_toff). */
+     * device (src/txrules.h enum txrules_ack_toff). */
     uint32_t ack_dlg, ack_dlg_long, ack_toff_other;
 #endif
     /* Enhanced Beacons (#19): sent, and not sent because the request's end
@@ -105,95 +106,13 @@ uint64_t now64(void);
 const char *half_db(char *b, size_t sz, int x2);
 /* x10 in tenths as text ("-1.3"); returns b. */
 const char *tenths(char *b, size_t sz, int32_t x10);
-/* An RSSI register or status byte in half dB. */
-int rssi_x2(uint8_t raw);
-
-/* --- GDO interrupts: src/radio_rx.c --------------------------------------------
- * Interrupt storm guard: more than STORM_MAX_EDGES edges within
- * STORM_WINDOW_US turn both GDO interrupts off (gdo_edge_from_isr()). */
-#define STORM_WINDOW_US 1000u
-#define STORM_MAX_EDGES 32u
-
-/* The GDO interrupts are on; cleared by the storm guard in the interrupt. */
-extern volatile bool gdo_irq_on;
-/* Every GDO0 edge, both directions, counted by the interrupt. */
-extern volatile uint32_t gdo0_edges;
-/* Enhanced ACK attempts of the interrupt that failed after the chip had
- * been made IDLE. */
-extern volatile uint32_t acks_failed;
-/* PSA builds: Enhanced ACKs the interrupt did not send after its listen
- * (src/cc110l.c ack_listen_from_isr(); busy, or past the deadline). */
-extern volatile uint32_t acks_cca_busy, acks_cca_late;
-
-void gdo_irq_setup(void);
-void gdo_irq_enable(bool on);
-
-/* --- Receive and Enhanced ACK, task side: src/radio_rx.c ------------------------- */
-#define PKTLEN_MAX 0x80u /* variable length: max length byte (cc110l.txt:3607-3612) */
-#define RX_BUF_MAX (1u + PKTLEN_MAX + 2u) /* length byte, payload, RSSI, CRC_OK */
-
-/* The frame being read out of the RX FIFO. */
-struct radio_rx {
-    uint8_t  buf[RX_BUF_MAX];
-    unsigned got, total;
-    bool     assembling;
-    uint32_t start_us;
-    /* A sync edge was seen and its frame is not complete yet: pump every
-     * tick (see the top of src/radio.c). Given up after RX_STALE_US. */
-    bool     in_packet;
-    uint32_t sync_us;
-    bool     ack_considered; /* ack_consider() has run for this frame */
-    /* gdo0_edges before the RXBYTES read that brought this frame's length
-     * byte: at frame_done() exactly one more edge (the frame's end) means
-     * gdo0_fall_us is this frame's end (#19, beacon_answer()). */
-    uint32_t edges_at_len;
-};
-extern struct radio_rx radio_rx;
-
-/* FREQEST and RSSI sampled while a packet is on the air (#11; why and how:
- * above sample_in_packet()). */
-struct fe_sample {
-    bool     valid;
-    uint8_t  fe, rssi;
-    uint32_t edges; /* gdo0_edges when sampled (after this packet's sync) */
-};
-extern struct fe_sample fe_sample;
-
-/* FREQEST of our own network's frames and the drift warning (#11,
- * src/freqoff.h): fed by frame_done() after the frame is handled, reported
+/* --- Receive: src/radio_rx.c ------------------------------------------------------ */
+/* The frequency error of our own network's frames and the drift warning (#11,
+ * src/freqoff.h): fed by radio_frame() after the frame is handled, reported
  * by the minute log. */
 extern struct freqoff radio_fo;
-
-/* A packet is arriving: a frame being read, a sync edge without its end
- * yet, or GDO0 high. */
-bool packet_arriving(void);
-/* Drop the frame being read and any prepared ACK, then SIDLE, SFRX, SRX. */
-bool rx_flush_and_arm(void);
-/* The receiver's share of a task loop pass; bits: the notifications just
- * taken. */
-void rx_service(uint32_t bits);
 /* Write the log line of the wake-up train in progress, if any. */
 void wake_flush(void);
-
-/* --- Bring-up, calibration, health: src/radio_bringup.c --------------------------- */
-/* Last calibration attempt, and last calibration with lock, on now64(). */
-extern uint64_t cal_at, cal_good_at;
-/* Recalibration period (#11), with its policy in the bring-up. */
-#define RECAL_PERIOD_MS 300000u
-
-/* Wait for MARCSTATE want; false on a timeout, or at once on a TX state. */
-bool wait_marcstate(uint8_t want, uint32_t timeout_us);
-/* One fresh status byte, then act on the driver's TX-state flag; false if
- * the chip was forced IDLE and the caller must re-initialise. */
-bool tx_watch(void);
-/* Reset, load and verify the table, calibrate, enter RX. */
-bool radio_configure(void);
-/* Runtime re-init: check and force IDLE first, then the full bring-up. */
-void radio_reinit(void);
-/* Calibrate from IDLE and go back to RX, at a quiet moment. */
-void radio_recalibrate(void);
-/* The chip still holds our configuration and receives. */
-void health_check(void);
 
 /* --- The coordinator's radio (src/csl.h "Port"): src/radio_csl.c --------------- */
 /* Listen before transmit by RSSI: the busy threshold, by access mode
@@ -213,7 +132,7 @@ void lbt_sample_rssi(void);
  * when a packet starts or ends (a GDO0 edge) or the listen is already
  * busy, so that the task loop can serve the receiver. */
 bool lbt_listen_spin(uint32_t us);
-/* One frame through the driver (cc110l_tx_start(), or cc110l_tx_answer()
+/* One frame through the driver (radio_tx_start(), or radio_tx_answer()
  * for a frame that answers answered); mark: the pairing LED goes on right
  * after the STX strobe, and *stx_us (if not NULL) is the time just after
  * it. */

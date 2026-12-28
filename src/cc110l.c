@@ -33,7 +33,7 @@
  * transmit.
  *
  * tx_permit is set only in the transmit functions at the end of this file
- * (tx_begin() for cc110l_tx_start() and cc110l_tx_answer(), cc110l_tx_feed(),
+ * (tx_begin() for radio_tx_start() and radio_tx_answer(), cc110l_tx_feed(),
  * cc110l_tx_abort() for its SFTX, and cc110l_ack_fire_from_isr()), and only
  * when RADIO_TX_ALLOWED is 1. STX is strobed in two places, tx_begin() and
  * cc110l_ack_fire_from_isr(), and only when all of this holds:
@@ -42,26 +42,17 @@
  *     reads back as set, before every frame and every ACK;
  *   - the synthesizer was calibrated after the last register write, the
  *     PLL locked (FSCAL1 != 0x3F), and that calibration is younger than
- *     CC_CAL_MAX_AGE_US (cc110l_calibrate(); #11);
+ *     RADIO_CAL_MAX_AGE_US (cc110l_calibrate(); #11);
  *   - the chip's own frequency registers have been read back and equal that
  *     table: before every frame the task sends, and at most
  *     ACK_VERIFY_MAX_US before an Enhanced ACK;
- *   - the transmit gate (src/txgate.c) has approved the frame against those
- *     registers: off the protected channel, on the test channel, our own
- *     source address, an ACK only as the answer to a frame addressed to us;
  *   - no other transmission of ours is on the air;
- *   - the frame's airtime fits in the rolling one-hour budget (airtime.h:
- *     30 s per hour against the band's 1 %; 90 s in a polite spectrum
- *     access build, RADIO_PSA=1, src/psa.h). Every frame is charged here,
- *     before it is keyed: an Enhanced ACK when it is prepared, any other
- *     frame in tx_begin();
- *   - in a RADIO_PSA build: PSA_TOFF_US since our last transmission ended,
- *     unless the frame continues a transmission (< PSA_TDISREGARD_US after
- *     our last frame, a train) within PSA_TON_US, or is an Enhanced ACK in
- *     a dialogue (cc110l_ack_prepare(), PSA_TON_DLG_US), or, in a
- *     RADIO_FP_COALESCE build, the Frame Pending follow-up in a dialogue
- *     (cc110l_tx_followup(), owner decision 2026-12-17); a listen before
- *     the Enhanced ACK (cc110l_ack_fire_from_isr()).
+ *   - the rules that hold for any chip have let the frame through
+ *     (src/txrules.h): the transmit gate for the channel those registers
+ *     give (chip_channel()), the airtime and, with RADIO_PSA, the pauses. An
+ *     Enhanced ACK is judged when it is prepared, any other frame in tx_begin();
+ *   - in a RADIO_PSA build, a listen before the Enhanced ACK
+ *     (cc110l_ack_fire_from_isr()).
  * The bytes that go into the TX FIFO are the driver's own copy of the
  * approved frame. */
 #include "cc110l.h"
@@ -70,9 +61,10 @@
 #include "cca.h"
 #include "log.h"
 #include "mac.h"
-#include "phy.h"
+#include "radio_chip.h"
 #include "spi1.h"
 #include "timebase.h"
+#include "txrules.h"
 
 #include "mbedtls/platform_util.h"
 
@@ -107,8 +99,8 @@ static uint8_t shadow[CC_NUM_CONFIG_REGS];
 static bool    shadow_full;
 
 /* A read-back of the chip's frequency registers that equalled the shadow
- * (cc110l_tx_verify_channel()), and when. Each one covers one frame: the
- * frame cc110l_tx_start() sends right after it, or the Enhanced ACK
+ * (radio_tx_verify()), and when. Each one covers one frame: the
+ * frame radio_tx_start() sends right after it, or the Enhanced ACK
  * prepared next. The GDO2 interrupt sends that ACK only while the read-back
  * is from the reception of the frame it answers: the ACK is prepared after
  * that frame's 16 header bytes, so at most 113 bytes (18 ms) before it
@@ -127,7 +119,7 @@ static uint32_t verified_us;
  * CAL_TRIES calibrations in a row did not lock, until the next reset: no
  * transmitter for the rest of that bring-up, whatever later calibrations
  * give. Transmitting needs pll_locked, no latch, and a calibration younger
- * than CC_CAL_MAX_AGE_US. */
+ * than RADIO_CAL_MAX_AGE_US. */
 #define CAL_TRIES      3u
 #define CAL_WAIT_US    750u  /* manual calibration 735 us, cc110l.txt Table 5-11 */
 #define CAL_TIMEOUT_US 5000u /* TEST0 0x09: 712 us at most, Table 5-12; wide margin */
@@ -218,144 +210,6 @@ static void guard_write(uint8_t addr, uint8_t val) {
     }
 }
 
-/* The prepared Enhanced ACK, as it goes into the TX FIFO: length byte,
- * frame. prepared is the hand-over to the GDO2 interrupt: the task writes
- * buf only while it is false, and only the task sets it. */
-static struct {
-    uint8_t       buf[1u + MAC_ACK_LEN];
-    uint32_t      verified_us; /* the read-back this ACK was prepared on */
-    volatile bool prepared;
-} ack;
-
-/* A transmission of our own is on the air from its STX (tx_start_us) for
- * tx_len_us. Written by the task (cc110l_tx_start()) and by the GDO2
- * interrupt (an Enhanced ACK).
- *
- * The time is kept as a start and a length, and compared as an unsigned
- * elapsed time: an end time compared as a signed difference reads "still
- * on the air" from 35.8 to 71.6 minutes after the frame if nobody looked in
- * between, which in a quiet network nobody does, and the TX-state watch
- * would then take a stray TX state for ours. The elapsed time can still
- * wrap after 71.6 minutes; tx_active is cleared once the frame is over, so
- * that needs no call for 71.6 minutes, and the radio task calls
- * cc110l_tx_expected() on every loop pass.
- *
- * Who may clear tx_active: the interrupt, which nothing preempts here, and
- * the task only while no ACK is prepared. Only a prepared ACK can make the
- * interrupt start a transmission, and only the task prepares one, so the
- * interrupt cannot set tx_active between the task's check and its store.
- * ack.prepared is read first for that reason. */
-static volatile bool     tx_active;
-static volatile uint32_t tx_start_us, tx_len_us;
-
-/* Time on air of a frame of n bytes, nominal (src/phy.h: the bytes around
- * the frame, 160 us per byte, IDLE to TX), plus a margin for the interrupt
- * and task that watch for it. Why this differs from the airtime charge:
- * src/phy.h, "Two estimates". */
-#define TX_MARGIN_US 2000u
-/* Always inlined, as it was before stage S4 had more callers: the
- * interrupt's path to the ACK's STX must not gain a call. */
-static inline __attribute__((always_inline)) void tx_expect(size_t n) {
-    tx_len_us =
-        (uint32_t)(PHY_FRAME_EXTRA_BYTES + n) * PHY_BYTE_US + PHY_IDLE_TO_TX_US + TX_MARGIN_US;
-    tx_start_us = timebase_us();
-    tx_active   = true;
-}
-
-bool cc110l_tx_expected(void) {
-    bool may_clear = !ack.prepared; /* read before tx_active, see above */
-    if (!tx_active) {
-        return false;
-    }
-    if ((uint32_t)(timebase_us() - tx_start_us) < tx_len_us) {
-        return true;
-    }
-    if (may_clear) {
-        tx_active = false;
-    }
-    return false;
-}
-
-/* --- Our transmissions and the gaps between them (src/psa.h, #80-#82) ------
- * The frame of ours on the air last is the one tx_expect() stamped:
- * tx_start_us and tx_len_us, written by the task (tx_begin()) and by the
- * GDO2 interrupt (an Enhanced ACK). It ends at most AIRTIME_FRAME_US(n)
- * after its stamp, which comes just before the STX: the charge rounds the
- * byte time and the IDLE-to-TX ramp up (src/airtime.h). n follows from
- * tx_len_us, which holds it exactly (tx_expect()).
- * sent_recent: such a frame exists and may have ended less than
- * PSA_TOFF_US ago. Set by the task when it starts a frame or prepares an
- * ACK (the only way the interrupt sends one), cleared by the task once
- * PSA_TOFF_US has passed (cc110l_toff_left_us(), every loop pass), only
- * while no ACK is prepared, as for tx_active above.
- * task_start_us: the stamp of the last frame the task started, to tell an
- * ACK of the interrupt from it; trans_start_us: the stamp of the first
- * frame of the transmission that frame belongs to (PSA, Ton). */
-static bool     sent_recent;
-static uint32_t task_start_us, trans_start_us;
-static uint32_t close_starts;
-
-struct emission {
-    uint32_t start_us, end_us;
-};
-
-/* The last frame on the air. Two reads of the stamp around the length's:
- * the interrupt writes the length first, then the stamp, and runs at most
- * once between two task instructions, so equal stamps mean a consistent
- * pair. */
-static struct emission last_emission(void) {
-    uint32_t s1, l;
-    do {
-        s1 = tx_start_us;
-        l  = tx_len_us;
-    } while (s1 != tx_start_us);
-    uint32_t        base = PHY_IDLE_TO_TX_US + TX_MARGIN_US + PHY_FRAME_EXTRA_BYTES * PHY_BYTE_US;
-    uint32_t        n    = l > base ? (l - base) / PHY_BYTE_US : 0u;
-    struct emission e    = {.start_us = s1, .end_us = s1 + (uint32_t)AIRTIME_FRAME_US(n)};
-    return e;
-}
-
-/* From the end of e to now, 0 while e may still be on the air (its end is
- * an upper bound, and cc110l_tx_done() can come before it, by at most the
- * charge's rounding). Signed, so an end more than 35.8 minutes back would
- * read as ahead; sent_recent is cleared long before that (every loop pass
- * of the radio task, at most 100 ms apart), and an end that reads as more
- * than PSA_TOFF_US ahead, which no frame of ours can have, counts as long
- * past. */
-static int32_t since_end(const struct emission *e, uint32_t now) {
-    int32_t d = (int32_t)(now - e->end_us);
-    return d < -(int32_t)PSA_TOFF_US ? INT32_MAX : d;
-}
-
-static uint32_t gap_since(const struct emission *e, uint32_t now) {
-    int32_t d = since_end(e, now);
-    return d < 0 ? 0u : (uint32_t)d;
-}
-
-uint32_t cc110l_toff_left_us(void) {
-    bool may_clear = !ack.prepared; /* read first, see tx_active */
-    if (!sent_recent) {
-        return 0;
-    }
-    struct emission e   = last_emission();
-    uint32_t        now = timebase_us();
-    int32_t         d   = since_end(&e, now);
-    if (d < 0) {
-        return PSA_TOFF_US + (uint32_t)-d; /* its charged end is still ahead */
-    }
-    if ((uint32_t)d < PSA_TOFF_US) {
-        return PSA_TOFF_US - (uint32_t)d;
-    }
-    if (may_clear) {
-        sent_recent = false;
-    }
-    return 0;
-}
-
-uint32_t cc110l_close_starts(void) {
-    return close_starts;
-}
-
 /* STATE TX (010), FSTXON (011) and TXFIFO_UNDERFLOW (111) can only follow a
  * transmit strobe (cc110l.txt:1381-1405). Outside a transmission of our own
  * they are flagged. A status byte of 0xFF (MISO stuck high mid-byte) also
@@ -364,7 +218,7 @@ uint32_t cc110l_close_starts(void) {
 static void note_status(uint8_t status) {
     uint8_t st = CC_STATE(status);
     if ((st == CC_STATE_TX || st == CC_STATE_FSTXON || st == CC_STATE_TXFIFO_UNF)
-        && !cc110l_tx_expected()) {
+        && !txrules_on_air()) {
         tx_state_seen = true;
     }
 }
@@ -386,27 +240,11 @@ static bool wait_so_low(uint32_t timeout_us) {
 }
 
 /* --- Transmit state (#17) ---------------------------------------------------- */
-static uint8_t  own_eui[MAC_EUI_LEN];
-static bool     own_set;
-static uint16_t net_pan = MAC_PAN_NONE; /* #43 */
-
 /* The frame being sent, as it goes into the TX FIFO: length byte, frame. */
 static struct {
     uint8_t  buf[1u + MAC_FRAME_MAX];
     uint16_t total, idx;
 } tx;
-
-static enum txgate_verdict last_verdict = TXGATE_NO_IDENTITY;
-
-/* Airtime charged in the last hour. Radio task only: cc110l_tx_start() and
- * cc110l_ack_prepare() charge it, the interrupt only sends an ACK that was
- * charged when it was prepared. An ACK prepared and then not sent stays
- * charged. */
-static struct airtime air;
-
-uint32_t cc110l_airtime_used_us(void) {
-    return airtime_used_us(&air, timebase_us());
-}
 
 /* The chip status byte that came back with an SIDLE header shows the state
  * the strobe found. From TX the chip needs a quarter bit to reach IDLE,
@@ -445,14 +283,14 @@ static void end(void) {
 
 bool cc110l_reset(void) {
     guard_header(CC_SRES);
-    shadow_full  = false; /* the chip is back at its reset values */
-    verified     = false;
-    pll_locked   = false;
-    cal_failed   = false; /* a new bring-up gets new tries */
-    pa_ok        = false; /* PATABLE is back at 0xC6 */
-    ack.prepared = false;
-    tx_active    = false;
-    tx.idx       = tx.total; /* nothing left to feed */
+    shadow_full     = false; /* the chip is back at its reset values */
+    verified        = false;
+    pll_locked      = false;
+    cal_failed      = false; /* a new bring-up gets new tries */
+    pa_ok           = false; /* PATABLE is back at 0xC6 */
+    tx_ack.prepared = false;
+    txrules_over();
+    tx.idx = tx.total; /* nothing left to feed */
     spi1_lock();
     /* CSn low, then high for at least 40 us (cc110l.txt:2403-2404). SCLK
      * idles low here (mode 0), not high as in the datasheet's power-up
@@ -571,30 +409,27 @@ bool cc110l_read_rxfifo(uint8_t *dst, size_t n) {
 }
 
 /* --- Transmit (#17) ----------------------------------------------------------- */
-void cc110l_set_identity(const uint8_t own[8]) {
-    memcpy(own_eui, own, MAC_EUI_LEN);
-    own_set = true;
-}
-
-void cc110l_set_pan(uint16_t pan) {
-    net_pan = pan;
-}
-
-enum txgate_verdict cc110l_tx_verdict(void) {
-    return last_verdict;
-}
-
-static struct txgate_radio shadow_radio(void) {
-    struct txgate_radio r = {
-        .freq2   = shadow[CC_FREQ2],
-        .freq1   = shadow[CC_FREQ1],
-        .freq0   = shadow[CC_FREQ0],
-        .channr  = shadow[CC_CHANNR],
-        .mdmcfg1 = shadow[CC_MDMCFG1],
-        .mdmcfg0 = shadow[CC_MDMCFG0],
-        .fsctrl0 = shadow[CC_FSCTRL0],
-    };
-    return r;
+/* The channel these registers put the chip on: the tado plan's own base frequency
+ * and spacing (src/phy.h) and a channel number of the plan, or TXGATE_NO_CHANNEL.
+ * So a changed base, spacing or offset cannot pass for another channel. The
+ * carrier they program (cc110l.txt:3713-3736, 3869-3880):
+ *   fXOSC / 2^16 x FREQ + CHAN x fXOSC / 2^18 x (256 + CHANSPC_M) x 2^CHANSPC_E
+ *   + fXOSC / 2^14 x FREQOFF
+ * FREQOFF, the offset trim, may correct a crystal: at most MAX_TRIM units of
+ * 1.587 kHz, 50.8 kHz or 59 ppm at 865 MHz (docs/open-questions.md row 7); stock
+ * writes 0.
+ * Always inlined: the interrupt's path to the ACK's STX must not gain a call. */
+#define MAX_TRIM 32
+static inline __attribute__((always_inline)) uint8_t chip_channel(void) {
+    int trim = (int8_t)shadow[CC_FSCTRL0];
+    if (shadow[CC_FREQ2] != (uint8_t)(PHY_FREQ_WORD >> 16)
+        || shadow[CC_FREQ1] != (uint8_t)(PHY_FREQ_WORD >> 8)
+        || shadow[CC_FREQ0] != (uint8_t)PHY_FREQ_WORD || (shadow[CC_MDMCFG1] & 3u) != PHY_CHANSPC_E
+        || shadow[CC_MDMCFG0] != PHY_CHANSPC_M || trim > MAX_TRIM || trim < -MAX_TRIM
+        || shadow[CC_CHANNR] > PHY_MAX_CHANNEL) {
+        return TXGATE_NO_CHANNEL;
+    }
+    return shadow[CC_CHANNR];
 }
 
 /* The chip's carrier registers equal the full table last written. A
@@ -616,7 +451,7 @@ static bool carrier_reads_back(void) {
     return true;
 }
 
-bool cc110l_tx_verify_channel(void) {
+bool radio_tx_verify(void) {
     verified = false;
     if (!carrier_reads_back() || !cc110l_pa_reads_back()) {
         return false;
@@ -627,11 +462,11 @@ bool cc110l_tx_verify_channel(void) {
 }
 
 /* Safe from any context: plain loads and one subtraction. */
-bool cc110l_cal_ok(void) {
-    return pll_locked && !cal_failed && (uint32_t)(timebase_us() - cal_us) <= CC_CAL_MAX_AGE_US;
+bool radio_cal_ok(void) {
+    return pll_locked && !cal_failed && (uint32_t)(timebase_us() - cal_us) <= RADIO_CAL_MAX_AGE_US;
 }
 
-void cc110l_cal_expire(void) {
+void radio_cal_expire(void) {
     pll_locked = false;
 }
 
@@ -763,16 +598,6 @@ _Static_assert(CC_CHANNR + 2u == CC_FSCTRL0 && CC_FSCTRL0 + 1u == CC_FREQ2
                    && CC_MDMCFG1 + 1u == CC_MDMCFG0,
                "the read-back bursts cover CHANNR, FSCTRL0, FREQ2-0, MDMCFG1-0");
 
-/* The gate's verdict on a frame, against the registers last written. */
-static enum txgate_verdict
-judge(const uint8_t *frame, size_t len, const uint8_t *answered, unsigned flags) {
-    struct txgate_radio r = shadow_radio();
-    if (!shadow_full) {
-        return TXGATE_OFF_PLAN;
-    }
-    return txgate_check_frame(&r, own_set ? own_eui : NULL, net_pan, frame, len, answered, flags);
-}
-
 /* One more header byte inside an open access. */
 static uint8_t more(uint8_t hdr) {
     guard_header(hdr);
@@ -797,197 +622,51 @@ static void tx_wipe(void) {
     mbedtls_platform_zeroize(tx.buf, sizeof tx.buf);
 }
 
-#if RADIO_PSA
-/* The dialogue our last transmission belongs to (src/psa.h PSA_TON_DLG_US,
- * owner decision 2026-12-16). Task context only: written by tx_begin()
- * after its STX and by cc110l_ack_prepare(); the interrupt never reads it.
- *   dlg_valid: our last transmission was to one device, dlg_peer: our
- *     unicast Data frame (the last frame of a train) or an Enhanced ACK,
- *     both with that device's EUI-64 at bytes 3-10 (src/mac.h). A
- *     broadcast, a wake-up frame without its Data frame, or a beacon
- *     belong to no dialogue.
- *   dlg_start_us: a time no later than the start of the dialogue's first
- *     frame, ours (its stamp, just before the STX) or the device's.
- * Holds for the last emission whenever that ended less than PSA_TOFF_US
- * ago, the only time it is read: every frame the task sends rewrites it;
- * an ACK prepared outside a dialogue rewrites it, and if that ACK is then
- * not sent, the last emission is one that ended PSA_TOFF_US or more ago,
- * so nothing reads it until the next emission rewrites it again.
- * ack_toff_why: what Toff did to the last cc110l_ack_prepare(). */
-static bool                 dlg_valid;
-static uint8_t              dlg_peer[MAC_EUI_LEN];
-static uint32_t             dlg_start_us;
-static enum cc110l_ack_toff ack_toff_why;
-
-enum cc110l_ack_toff cc110l_ack_toff(void) {
-    return ack_toff_why;
-}
-#endif
-
-#if RADIO_PSA && RADIO_FP_COALESCE
-/* The Frame Pending follow-up in a dialogue (src/cc110l.h
- * cc110l_tx_followup(), owner decision 2026-12-17, #76). Task context.
- *   dlg_fp: the last Data frame of ours in the dialogue (dlg_valid) carried
- *     Frame Pending; written with dlg_valid by tx_begin() after its STX,
- *     cleared by cc110l_ack_prepare() when its ACK opens a dialogue.
- *   dlg_followups: follow-ups sent within Toff under the dialogue reading.
- * CC_TX_FOLLOWUP: cc110l_tx_followup()'s mark on the flags it hands to
- * tx_begin(), which takes it off before the transmit gate sees them. */
-static bool     dlg_fp;
-static uint32_t dlg_followups;
-#define CC_TX_FOLLOWUP 0x8000u
-_Static_assert((TXGATE_PAIRING & CC_TX_FOLLOWUP) == 0u, "the mark is no gate flag");
-
-/* A follow-up Data frame to dst of len bytes, keyed by at_us, continues the
- * dialogue of our last transmission: the same device, after a Data frame of
- * ours with Frame Pending, and its end (at most PSA_SETUP_US from the
- * check to the STX, then its airtime charge, ramp included) within
- * PSA_TON_DLG_US of the dialogue's start. Read only while our last
- * transmission ended less than PSA_TOFF_US ago, when dlg_valid and
- * dlg_start_us hold for it (above); at_us is then less than PSA_TON_DLG_US
- * plus PSA_TOFF_US and a lead past dlg_start_us, far from a wrap, and a
- * difference that did wrap would read as far over the bound. */
-static bool followup_in_dialogue(const uint8_t dst[MAC_EUI_LEN], size_t len, uint32_t at_us) {
-    return dlg_valid && dlg_fp && memcmp(dlg_peer, dst, MAC_EUI_LEN) == 0
-           && (uint32_t)(at_us - dlg_start_us)
-                  <= PSA_TON_DLG_US - PSA_SETUP_US - AIRTIME_FRAME_US(len);
-}
-_Static_assert(PSA_SETUP_US + AIRTIME_FRAME_US(255u) < PSA_TON_DLG_US, "no wrap in the bound");
-
-uint32_t cc110l_followups_in_dialogue(void) {
-    return dlg_followups;
-}
-#endif
-
-/* The polite access rules for a frame of len bytes about to start at now
- * (src/psa.h, G4, G5, G7): CC_TX_OK and *extra_us, the gap since our last
- * frame to be charged with it (a continued transmission), or why not.
- * Also counts a new transmission that starts within PSA_TOFF_US of the
- * last one's end (close_starts, both modes; PSA mode refuses it).
- * *cont: the frame continues the transmission of the frame before. */
-static enum cc110l_tx_result
-psa_check(const struct emission *e, uint32_t now, size_t len, uint32_t *extra_us, bool *cont) {
-    *extra_us = 0;
-    *cont     = false;
-    if (!sent_recent) {
-        return CC_TX_OK;
-    }
-    uint32_t gap = gap_since(e, now);
-    /* A frame of the task less than Tdisregard after the task's own last
-     * frame continues its transmission (a wake-up train). After an
-     * Enhanced ACK of the interrupt (another stamp) it never does: the ACK
-     * is a transmission of its own. The gap is measured now, up to
-     * PSA_SETUP_US before the STX: kept that much under Tdisregard, so the
-     * gap on the air is under it too. A 1 % build counts with the
-     * Tdisregard it had (close_starts, data only). */
-    if (gap < PSA_TDISREGARD_US - (RADIO_PSA ? PSA_SETUP_US : 0u) && e->start_us == task_start_us) {
-        *cont = true;
-#if RADIO_PSA
-        if ((uint32_t)(now - trans_start_us) + AIRTIME_FRAME_US(len) > PSA_TON_US) {
-            return CC_TX_TON;
-        }
-        *extra_us = gap + PSA_SETUP_US;
-#else
-        (void)len;
-#endif
-        return CC_TX_OK;
-    }
-    if (gap < PSA_TOFF_US) {
-#if RADIO_PSA
-        return CC_TX_TOFF;
-#else
-        close_starts++;
-#endif
-    }
-    return CC_TX_OK;
-}
-
-/* cc110l_tx_start(), cc110l_tx_start_cca() and cc110l_tx_answer():
+/* radio_tx_start(), radio_tx_start_cca() and radio_tx_answer():
  * answered is the received frame's header that the frame answers (an
  * Enhanced Beacon), else NULL; cca: the listen's last RSSI sample first
- * (cc110l_tx_start_cca()). Inlined into each, so that the frames that need
+ * (radio_tx_start_cca()). Inlined into each, so that the frames that need
  * no sample carry no code for it. */
-static inline __attribute__((always_inline)) enum cc110l_tx_result
+static inline __attribute__((always_inline)) enum radio_tx_result
 tx_begin(const uint8_t *frame, size_t len, const uint8_t *answered, unsigned flags, bool cca) {
     if (!RADIO_TX_ALLOWED) {
-        return CC_TX_DISABLED;
+        return RADIO_TX_DISABLED;
     }
-#if RADIO_PSA && RADIO_FP_COALESCE
-    /* cc110l_tx_followup()'s frame (its mark off before the gate). */
-    bool followup = (flags & CC_TX_FOLLOWUP) != 0u;
-    bool fu_dlg   = false;
-    flags &= ~CC_TX_FOLLOWUP;
-#endif
     /* From here the interrupt sends nothing. If it has just sent an Enhanced
      * ACK, or an earlier frame has not been reported done, that frame is
      * still on the air: SIDLE would cut it, and SFTX is dropped until the
      * chip is IDLE (cc110l.txt:1449-1451; TX to IDLE takes a quarter bit,
      * Table 5-11), so its unsent bytes would lead this frame. */
-    cc110l_ack_cancel();
-    if (cc110l_tx_expected()) {
-        return CC_TX_BUSY;
+    radio_ack_cancel();
+    if (txrules_on_air()) {
+        return RADIO_TX_BUSY;
     }
-    /* The last frame of ours, stable now that the interrupt sends nothing.
-     * A 1 % build does not look at it for a frame that answers one (the
-     * Enhanced Beacon): its path to the STX stays as it was before S4. */
-    bool            rules = RADIO_PSA || answered == NULL;
-    struct emission last  = {0, 0};
-    if (rules) {
-        last = last_emission();
-    }
-    if (!cc110l_cal_ok()) {
-        return CC_TX_NO_LOCK;
+    if (!radio_cal_ok()) {
+        return RADIO_TX_NO_LOCK;
     }
     if (!pa_ok) {
-        return CC_TX_NO_PA;
+        return RADIO_TX_NO_PA;
     }
     /* The gate judges the registers last written; the chip must still hold
      * them now (it may have reset since). Two short burst reads, about
      * 30 us at 6 MHz [I]. */
-    if (!cc110l_tx_verify_channel()) {
-        last_verdict = TXGATE_OFF_PLAN;
-        return CC_TX_REFUSED;
-    }
-    verified     = false; /* used for this frame */
-    last_verdict = judge(frame, len, answered, flags);
-    if (last_verdict != TXGATE_OK) {
-        return CC_TX_REFUSED;
-    }
-    uint32_t extra = 0;
-    bool     cont  = false;
-    if (rules) {
-        enum cc110l_tx_result rule = psa_check(&last, timebase_us(), len, &extra, &cont);
-#if RADIO_PSA && RADIO_FP_COALESCE
-        /* The dialogue reading for the Frame Pending follow-up (owner
-         * decision 2026-12-17, src/cc110l.h cc110l_tx_followup()): a frame
-         * Toff refuses goes if it is cc110l_tx_followup()'s, a unicast
-         * Data frame not for pairing, and continues the dialogue with its
-         * destination (bytes 3-10, src/mac.h; the gate has just approved
-         * the frame). Nothing else changes: Ton (a new transmission of one
-         * frame), the listen's last sample and the charge below. */
-        if (rule == CC_TX_TOFF && followup && !(flags & TXGATE_PAIRING)) {
-            enum mac_class k = mac_classify(frame, len);
-            if ((k == MAC_DATA || k == MAC_DATA_PENDING)
-                && followup_in_dialogue(frame + 3, len, timebase_us())) {
-                fu_dlg = true;
-                rule   = CC_TX_OK;
-            }
-        }
-#endif
-        if (rule != CC_TX_OK) {
-            return rule;
-        }
+    uint8_t              channel = radio_tx_verify() ? chip_channel() : TXGATE_NO_CHANNEL;
+    struct txrules_pass  pass;
+    enum radio_tx_result verdict = txrules_frame(channel, frame, len, answered, flags, &pass);
+    verified                     = false; /* used for this frame */
+    if (verdict != RADIO_TX_OK) {
+        return verdict;
     }
     if (cca) {
         /* The listen's last sample (src/cca.h): read stable, as every
          * status register (cc110l.txt:1436-1441); a failed read is busy. */
         uint8_t raw = 0;
         if (!cc110l_read_status_stable(CC_RSSI, &raw) || cca_rssi_x2(raw) >= 2 * PSA_CCA_BUSY_DBM) {
-            return CC_TX_CCA;
+            return RADIO_TX_CCA;
         }
     }
-    if (!airtime_charge(&air, timebase_us(), AIRTIME_FRAME_US(len) + extra)) {
-        return CC_TX_DUTY;
+    if (!txrules_charge(len, &pass)) {
+        return RADIO_TX_DUTY;
     }
     tx.buf[0] = (uint8_t)len;
     memcpy(tx.buf + 1, frame, len);
@@ -1004,7 +683,7 @@ tx_begin(const uint8_t *frame, size_t len, const uint8_t *answered, unsigned fla
     bool    ok     = begin(CC_SIDLE, &status);
     bool    stuck  = ok && state_blocks_flush(status);
     if (stuck) {
-        /* A transmit state nobody expected (cc110l_tx_expected() was false
+        /* A transmit state nobody expected (txrules_on_air() was false
          * above). Nothing more goes to the chip here; the caller aborts and
          * re-arms as for any failed transmission. */
         end();
@@ -1016,7 +695,7 @@ tx_begin(const uint8_t *frame, size_t len, const uint8_t *answered, unsigned fla
         ok = txfifo_write(tx.buf, first);
     }
     if (ok) {
-        tx_expect(len);
+        txrules_starts(len);
         ok = begin(CC_STX, NULL);
         if (ok) {
             end();
@@ -1024,82 +703,39 @@ tx_begin(const uint8_t *frame, size_t len, const uint8_t *answered, unsigned fla
     }
     tx_permit = false;
     if (!ok) {
-        tx_active = false;
-        tx.idx    = tx.total; /* nothing to feed */
+        txrules_over();
+        tx.idx = tx.total; /* nothing to feed */
         tx_wipe();
-        return stuck ? CC_TX_STATE : CC_TX_SPI;
+        return stuck ? RADIO_TX_STATE : RADIO_TX_SPI;
     }
     tx.idx = (uint16_t)first;
-    /* After the STX: the frame's stamp (tx_expect()) and its transmission. */
-    task_start_us = tx_start_us;
-    if (!cont) {
-        trans_start_us = tx_start_us;
-    }
-#if RADIO_PSA
-    /* The dialogue (dlg_valid): a unicast Data frame opens one with its
-     * destination, from the start of its transmission (a train's first
-     * wake-up). A new transmission of the task always starts PSA_TOFF_US
-     * or more after our last one (psa_check()), so it never continues an
-     * earlier dialogue; the one exception is the Frame Pending follow-up
-     * that the dialogue let go (fu_dlg, RADIO_FP_COALESCE builds), which
-     * continues it. Anything else belongs to none. */
-    {
-        enum mac_class k = mac_classify(tx.buf + 1, len);
-        dlg_valid        = k == MAC_DATA || k == MAC_DATA_PENDING;
-#if RADIO_FP_COALESCE
-        /* A follow-up let go by the dialogue continues it: the same device
-         * (followup_in_dialogue()), the same start. */
-        bool opens = dlg_valid && !fu_dlg;
-        dlg_fp     = k == MAC_DATA_PENDING;
-        if (fu_dlg) {
-            dlg_followups++;
-        }
-#else
-        bool opens = dlg_valid;
-#endif
-        if (opens) {
-            memcpy(dlg_peer, tx.buf + 1 + 3, MAC_EUI_LEN);
-            dlg_start_us = trans_start_us;
-        }
-    }
-#endif
-    sent_recent = true;
-    return CC_TX_OK;
+    txrules_sent(tx.buf + 1, len, &pass);
+    return RADIO_TX_OK;
 }
 
-enum cc110l_tx_result cc110l_tx_start(const uint8_t *frame, size_t len, unsigned flags) {
+enum radio_tx_result radio_tx_start(const uint8_t *frame, size_t len, unsigned flags) {
     return tx_begin(frame, len, NULL, flags, false);
 }
 
-enum cc110l_tx_result cc110l_tx_start_cca(const uint8_t *frame, size_t len, unsigned flags) {
+enum radio_tx_result radio_tx_start_cca(const uint8_t *frame, size_t len, unsigned flags) {
     return tx_begin(frame, len, NULL, flags, true);
 }
 
 #if RADIO_PSA && RADIO_FP_COALESCE
-enum cc110l_tx_result cc110l_tx_followup(const uint8_t *frame, size_t len, unsigned flags) {
-    return tx_begin(frame, len, NULL, flags | CC_TX_FOLLOWUP, true);
-}
-
-uint32_t
-cc110l_followup_toff_left_us(const uint8_t dst[MAC_EUI_LEN], size_t len, uint32_t lead_us) {
-    uint32_t left = cc110l_toff_left_us();
-    if (left != 0u
-        && followup_in_dialogue(dst, len, timebase_us() + lead_us + CC110L_FOLLOWUP_SLACK_US)) {
-        return 0u;
-    }
-    return left;
+enum radio_tx_result radio_tx_followup(const uint8_t *frame, size_t len, unsigned flags) {
+    return tx_begin(frame, len, NULL, flags | TXRULES_FOLLOWUP, true);
 }
 #endif
 
-enum cc110l_tx_result cc110l_tx_answer(const uint8_t *frame,
-                                       size_t         len,
-                                       const uint8_t  answered[MAC_HDR_LEN],
-                                       unsigned       flags) {
+enum radio_tx_result radio_tx_answer(const uint8_t *frame,
+                                     size_t         len,
+                                     const uint8_t  answered[MAC_HDR_LEN],
+                                     unsigned       flags) {
     if (!answered) {
         if (RADIO_TX_ALLOWED) {
-            last_verdict = TXGATE_NO_ANSWER;
+            txrules_refuse(TXGATE_NO_ANSWER);
         }
-        return RADIO_TX_ALLOWED ? CC_TX_REFUSED : CC_TX_DISABLED;
+        return RADIO_TX_ALLOWED ? RADIO_TX_REFUSED : RADIO_TX_DISABLED;
     }
     return tx_begin(frame, len, answered, flags, false);
 }
@@ -1129,7 +765,7 @@ bool cc110l_tx_feed(size_t *left) {
 }
 
 void cc110l_tx_done(void) {
-    tx_active = false;
+    txrules_over();
     tx_wipe();
 }
 
@@ -1150,7 +786,7 @@ void cc110l_tx_abort(void) {
     }
     uint8_t m         = 0;
     bool    underflow = cc110l_read_status_stable(CC_MARCSTATE, &m)
-                        && (m & CC_MARC_STATE_MASK) == CC_MARC_TXFIFO_UNF;
+                     && (m & CC_MARC_STATE_MASK) == CC_MARC_TXFIFO_UNF;
     if (!underflow) {
         (void)cc110l_strobe(CC_SIDLE, NULL);
         delay_us(TX_TO_IDLE_US);
@@ -1160,111 +796,38 @@ void cc110l_tx_abort(void) {
         end();
     }
     tx_permit = false;
-    tx_active = false;
-    tx.idx    = tx.total;
+    txrules_over();
+    tx.idx = tx.total;
     tx_wipe();
 }
 
-#if RADIO_PSA
-/* From cc110l_ack_prepare() to the end of the ACK it prepares, at most: the
+/* From radio_ack_prepare() to the end of the ACK it prepares, at most: the
  * interrupt sends it only while the read-back before the prepare is at
  * most ACK_VERIFY_MAX_US old, its listen ends by ACK_CCA_DEADLINE_US (600
  * us, below) with about 70 us of SPI to the STX, then the ACK's airtime
  * (ramp included). 1 ms covers the listen and the SPI. */
 #define ACK_DLG_TAIL_US (ACK_VERIFY_MAX_US + 1000u + AIRTIME_FRAME_US(MAC_ACK_LEN))
-#endif
 
-enum cc110l_tx_result cc110l_ack_prepare(const uint8_t a[MAC_ACK_LEN],
-                                         const uint8_t answered[MAC_HDR_LEN]) {
+enum radio_tx_result radio_ack_prepare(const uint8_t a[MAC_ACK_LEN],
+                                       const uint8_t answered[MAC_HDR_LEN]) {
     if (!RADIO_TX_ALLOWED) {
-        return CC_TX_DISABLED;
+        return RADIO_TX_DISABLED;
     }
-    ack.prepared = false;
-    if (!cc110l_cal_ok()) {
-        return CC_TX_NO_LOCK;
+    tx_ack.prepared = false;
+    if (!radio_cal_ok()) {
+        return RADIO_TX_NO_LOCK;
     }
     if (!pa_ok) {
-        return CC_TX_NO_PA;
+        return RADIO_TX_NO_PA;
     }
-    if (!verified) {
-        last_verdict = TXGATE_OFF_PLAN;
-        return CC_TX_REFUSED;
-    }
-    verified     = false; /* used for this ACK */
-    last_verdict = judge(a, MAC_ACK_LEN, answered, 0);
-    if (last_verdict != TXGATE_OK) {
-        return CC_TX_REFUSED;
-    }
-#if RADIO_PSA
-    /* An Enhanced ACK is a transmission of its own (src/psa.h): less than
-     * PSA_TOFF_US after our last one ended (G4) it goes only if it
-     * continues a dialogue with the device it answers (dlg_valid, owner
-     * decision 2026-12-16): our last transmission was to that device (the
-     * gate has just checked that the ACK's destination, bytes 3-10, is the
-     * answered frame's source), and the dialogue ends within
-     * PSA_TON_DLG_US of its start, the ACK's end bounded by
-     * ACK_DLG_TAIL_US from now. Otherwise refused, and the device sends
-     * its frame again. The caller runs this with the GDO interrupts
-     * masked: the stamp is stable. Nothing can be sent between here and
-     * the interrupt's STX but this ACK (tx_begin() cancels it), so the gap
-     * only grows. A few compares and one 8-byte memcmp, task context: the
-     * interrupt's path to the STX is unchanged. In 1 % mode the radio task
-     * counts such ACKs instead, before its critical section
-     * (src/radio_rx.c ack_consider()). */
-    bool in_dlg  = false;
-    ack_toff_why = CC_ACK_TOFF_NONE;
-    if (sent_recent) {
-        struct emission e   = last_emission();
-        uint32_t        now = timebase_us();
-        if (cc110l_tx_expected()) {
-            ack_toff_why = CC_ACK_TOFF_OTHER; /* ours on the air: no frame can be arriving */
-            return CC_TX_TOFF;
-        }
-        if (gap_since(&e, now) < PSA_TOFF_US) {
-            if (!dlg_valid || memcmp(dlg_peer, a + 3, MAC_EUI_LEN) != 0) {
-                ack_toff_why = CC_ACK_TOFF_OTHER;
-                return CC_TX_TOFF;
-            }
-            if ((uint32_t)(now - dlg_start_us) > PSA_TON_DLG_US - ACK_DLG_TAIL_US) {
-                ack_toff_why = CC_ACK_TOFF_LONG;
-                return CC_TX_TOFF;
-            }
-            in_dlg = true;
-        }
-    }
-#endif
-    if (!airtime_charge(&air, timebase_us(), AIRTIME_FRAME_US(MAC_ACK_LEN))) {
-        return CC_TX_DUTY;
-    }
-#if RADIO_PSA
-    /* Outside a dialogue this ACK opens one, with the device's frame: that
-     * frame is still arriving (src/radio_rx.c ack_consider()), so it began
-     * less than a longest frame's airtime ago (the length byte is at most
-     * 255; PKTLEN allows 128). */
-    if (in_dlg) {
-        ack_toff_why = CC_ACK_TOFF_DIALOGUE;
-    } else {
-        dlg_valid = true;
-#if RADIO_FP_COALESCE
-        dlg_fp = false; /* no Data frame of ours in it yet */
-#endif
-        memcpy(dlg_peer, a + 3, MAC_EUI_LEN);
-        dlg_start_us = timebase_us() - AIRTIME_FRAME_US(255u);
-    }
-#endif
-    ack.buf[0] = MAC_ACK_LEN;
-    memcpy(ack.buf + 1, a, MAC_ACK_LEN);
-    ack.verified_us = verified_us;
-    /* The interrupt reads buf and verified_us once it sees prepared: they
-     * must be in memory before that store, not merely earlier in the source. */
-    __asm volatile("" ::: "memory");
-    ack.prepared = true;
-    sent_recent  = true; /* it may go out: from now on its end counts */
-    return CC_TX_OK;
+    uint8_t              channel = verified && shadow_full ? chip_channel() : TXGATE_NO_CHANNEL;
+    enum radio_tx_result v       = txrules_ack(channel, a, answered, ACK_DLG_TAIL_US, verified_us);
+    verified                     = false; /* used for this ACK */
+    return v;
 }
 
-void cc110l_ack_cancel(void) {
-    ack.prepared = false;
+void radio_ack_cancel(void) {
+    tx_ack.prepared = false;
 }
 
 /* From the interrupt, after a failed STX access: the chip is IDLE (the first
@@ -1341,7 +904,7 @@ static bool rx_back_from_isr(void) {
  * The interrupt runs about 0.56 ms instead of 0.07 ms for such an ACK:
  * the radio task, the net task and the ENC28J60 interrupt (EXTI2, same
  * priority) wait that long; no interrupt above priority 5 is enabled
- * (src/radio_rx.c, src/enc28j60.c). The GDO0 end-of-frame interrupt
+ * (src/radio_cc110l_rx.c, src/enc28j60.c). The GDO0 end-of-frame interrupt
  * (EXTI0, same priority, position 6 against EXTI1's 7, rm0383.txt:
  * 10799-10800) runs first when both are pending, so the frame's end stamp
  * (gdo0_fall_us) is on time when GDO0 falls no later than GDO2 rises.
@@ -1443,17 +1006,16 @@ enum cc110l_ack_fire cc110l_ack_fire_from_isr(void) {
 #if RADIO_PSA
     uint32_t t0 = timebase_us();
 #endif
-    if (!RADIO_TX_ALLOWED || !ack.prepared) {
+    if (!RADIO_TX_ALLOWED || !tx_ack.prepared) {
         return CC_ACK_NONE;
     }
-    ack.prepared          = false; /* at most once */
-    struct txgate_radio r = shadow_radio();
+    tx_ack.prepared = false; /* at most once */
     /* Not over a frame of ours that is still on the air: the chip cannot
      * report a received packet then, so that edge is not a packet's, and
      * the SFTX below would be dropped (see tx_begin()). */
-    if (!shadow_full || !pa_ok || cc110l_tx_expected() || !cc110l_cal_ok()
-        || (uint32_t)(timebase_us() - ack.verified_us) > ACK_VERIFY_MAX_US
-        || txgate_check_channel(&r) != TXGATE_OK) {
+    if (!shadow_full || !pa_ok || txrules_on_air() || !radio_cal_ok()
+        || (uint32_t)(timebase_us() - tx_ack.verified_us) > ACK_VERIFY_MAX_US
+        || !txrules_channel_holds(chip_channel())) {
         return CC_ACK_NONE;
     }
 #if RADIO_PSA
@@ -1488,14 +1050,14 @@ enum cc110l_ack_fire cc110l_ack_fire_from_isr(void) {
     }
     (void)more(CC_SFTX);
     (void)more(ADDR_FIFO | HDR_BURST);
-    for (size_t i = 0; i < sizeof ack.buf; i++) {
-        (void)spi1_xfer(ack.buf[i]);
+    for (size_t i = 0; i < sizeof tx_ack.buf; i++) {
+        (void)spi1_xfer(tx_ack.buf[i]);
     }
     spi1_deselect_from_isr(SPI1_DEV_RADIO);
 
     if (spi1_select_from_isr(SPI1_DEV_RADIO)) {
         if (wait_so_low(ISR_RDY_TIMEOUT_US)) {
-            tx_expect(MAC_ACK_LEN);
+            txrules_starts(MAC_ACK_LEN);
             (void)more(CC_STX);
             spi1_deselect_from_isr(SPI1_DEV_RADIO);
             res = CC_ACK_SENT;

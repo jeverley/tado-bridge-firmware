@@ -126,11 +126,11 @@ make
 This builds the bootloader and the application into `build/`. Check these lines in the output:
 
 ```
-Radio: transmitter ON (RADIO_TX_ALLOWED=1, test channel only)
-Radio: network channel 16
+Radio: transmitter ON (RADIO_TX_ALLOWED=1)
+Radio: a new network is on channel 26; one the bridge has keeps its own
 ```
 
-The defaults are channel 16, polite spectrum access and the transmitter on; other options (receive-only, channel, server mode) are in `docs/build.md`.
+The defaults are channel 26 for a new network, polite spectrum access and the transmitter on; other options (receive-only, channel, server mode) are in `docs/build.md`.
 
 ## 5. Flash
 
@@ -217,7 +217,7 @@ If successful, the cloud LED should remain lit. You can now use MQTT to connect 
 ## 8. Pair devices
 
 - Open a pairing window: hold the bridge button for 1 s, or use the tanoclo web interface. The window lasts 120 s.
-- In the window the bridge answers any tado device that asks to join, on channel 16. Stock tado uses channel 26, this avoids any interference and simpler RF sniffing.
+- In the window the bridge answers any tado device that asks to join, on its network's channel: 26 for a new network, as tado's own bridge uses, or the channel it has already. The prebuilt images of the original project up to now use 16. Have no other tado device searching at that time, as it could join too.
 - The devices of the stock network are not taken over: re-pair each one.
 - The bridge keeps up to 64 devices. Its factory reset button erases the network and the device list but keeps the identity; the devices must then be paired again. It also erases the keys of Apple Home or Matter apps, whichever image kept them; a HomeKit image keeps its setup code. With the bridge's model (`BRIDGE_MODEL=1`) it also erases the zones, and with no server their schedules and the time zone. Only an image with no server can reach the schedules: reset before you change to another image, or they stay in the flash.
 

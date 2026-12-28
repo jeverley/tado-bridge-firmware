@@ -101,6 +101,7 @@ static struct {
     uint8_t (*rssi_at)(uint64_t now_us);
     unsigned rssi_reads;
     uint64_t rssi_last_us; /* model time of the last RSSI read */
+    uint8_t  freqest;      /* the FREQEST status register, a value the test sets */
 } chip;
 
 /* Microseconds, 64 bits so that a test can look at hours of airtime; the
@@ -133,16 +134,12 @@ static void model_init(void) {
 }
 
 static int64_t model_carrier_hz(void) {
-    struct txgate_radio r = {
-        .freq2   = chip.reg[CC_FREQ2],
-        .freq1   = chip.reg[CC_FREQ1],
-        .freq0   = chip.reg[CC_FREQ0],
-        .channr  = chip.reg[CC_CHANNR],
-        .mdmcfg1 = chip.reg[CC_MDMCFG1],
-        .mdmcfg0 = chip.reg[CC_MDMCFG0],
-        .fsctrl0 = chip.reg[CC_FSCTRL0],
-    };
-    return txgate_carrier_hz(&r);
+    /* cc110l.txt:3713-3736 and 3869-3880, in units of fXOSC / 2^18. */
+    int64_t freq  = chip.reg[CC_FREQ2] << 16 | chip.reg[CC_FREQ1] << 8 | chip.reg[CC_FREQ0];
+    int64_t space = (int64_t)(256 + chip.reg[CC_MDMCFG0]) << (chip.reg[CC_MDMCFG1] & 3u);
+    int64_t units =
+        freq * 4 + chip.reg[CC_CHANNR] * space + (int64_t)(int8_t)chip.reg[CC_FSCTRL0] * 16;
+    return units * 26000000 / 262144;
 }
 
 /* Move up to n bytes from the TX FIFO onto the air. The frame is complete
@@ -278,9 +275,11 @@ static uint8_t model_status_byte(void) {
 }
 
 static uint8_t model_status_reg(uint8_t addr) {
-    static const uint8_t marc[] = {
-        [M_IDLE] = CC_MARC_IDLE, [M_RX] = CC_MARC_RX, [M_TX] = CC_MARC_TX, [M_UNDERFLOW] = CC_MARC_TXFIFO_UNF,
-        [M_RX_OVERFLOW] = CC_MARC_RXFIFO_OVF};
+    static const uint8_t marc[] = {[M_IDLE]        = CC_MARC_IDLE,
+                                   [M_RX]          = CC_MARC_RX,
+                                   [M_TX]          = CC_MARC_TX,
+                                   [M_UNDERFLOW]   = CC_MARC_TXFIFO_UNF,
+                                   [M_RX_OVERFLOW] = CC_MARC_RXFIFO_OVF};
     switch (addr) {
         case CC_MARCSTATE:
             return marc[chip.st];
@@ -290,6 +289,8 @@ static uint8_t model_status_reg(uint8_t addr) {
             return (uint8_t)(chip.rxn | (chip.st == M_RX_OVERFLOW ? CC_RXBYTES_OVERFLOW : 0u));
         case CC_VERSION:
             return 0x17;
+        case CC_FREQEST:
+            return chip.freqest;
         case CC_RSSI:
             chip.rssi_reads++;
             chip.rssi_last_us = model_now_us;

@@ -74,8 +74,8 @@ crypto=$here/../../vendor/mbedtls
 records() { # <name>
     local offset
     offset=$(sed -n 's/^radio,.* \(0x[0-9a-f]*\), *0x8000$/\1/p' "$here/partitions.csv")
-    cc -std=gnu11 -Wall -Wextra -Werror -DRADIO_TX_ALLOWED=0 -DRADIO_NET_CHANNEL=16 \
-        -DRADIO_ALLOW_CH26=0 -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
+    cc -std=gnu11 -Wall -Wextra -Werror -DRADIO_TX_ALLOWED=0 -DRADIO_NET_CHANNEL=26 \
+        -DMBEDTLS_CONFIG_FILE='"mbedtls_host_config.h"' \
         -I"$src" -I"$crypto/include" -I"$here/../../tests/host" \
         "$here/devices/radio/pretend_records.c" "$src/store.c" "$crypto/library/platform_util.c" \
         -o "$out/pretend_records" \
@@ -214,7 +214,8 @@ for log in listen_1.log listen_2.log; do
     want $log "listener: receives on channel 26, and has no way to send"
     want $log "network: channel 26, transmit commands 0, bytes to send 0, misuse 0, bytes lost 0"
 done
-want listen_3.log "radio: RX on channel 16"
+# It has no network, so it is on the channel of a new one.
+want listen_3.log "radio: RX on channel 26"
 grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
 want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0,"heard_s":'
 want listen_status.txt '"listening":true'

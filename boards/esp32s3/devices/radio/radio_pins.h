@@ -1,6 +1,6 @@
 /* The radio's two signal pins, their interrupts and a critical section that
  * holds them off, for the shared radio code: the functions of the IB01's header
- * of this name (src/board/radio_pins.h). In cc1101.c, or for the emulator in
+ * of this name (src/board/radio_pins.h). In cc1101.c and bus.c, or for the emulator in
  * pretend_chip.c. Both handlers run on the radio task's core. */
 #ifndef RADIO_PINS_H
 #define RADIO_PINS_H
@@ -13,7 +13,7 @@
 /* The core that has only the radio: its task and its interrupt. */
 #define RADIO_CORE 1
 
-/* src/radio_rx.c: GDO0, both edges, and GDO2, rising edge. */
+/* src/radio_cc110l_rx.c: GDO0, both edges, and GDO2, rising edge. */
 #define RADIO_GDO0_ISR radio_gdo0_isr
 #define RADIO_GDO2_ISR radio_gdo2_isr
 void RADIO_GDO0_ISR(void);

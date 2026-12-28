@@ -237,7 +237,7 @@ A local protocol can write schedules only with no server (`bridge.md`, "Schedule
 | H7 | Schedules, in steps H7a to H7c (`schedules.md`): the bridge runs the week, the devices' copy, the companion integration (`companion.md`) | Week set from the companion integration, kept with the bridge off |
 | H8 | Hot water and the devices of step 1 with no server | The owner's setup runs with no server |
 
-Every stage keeps the hard rules of `CLAUDE.md`: channel 16 for the test network, no transmit on channel 26, a `fw-reviewer` verdict before anything that transmits is flashed. Stages H1 to H4 talk to tado's cloud, which needs the owner's go-ahead as in `direct-cloud-plan.md:24` **[D]**.
+Every stage keeps the hard rules of `CLAUDE.md`: channel 16 for tests near a live network, no transmit on 26 there without the owner's approval, a `fw-reviewer` verdict before anything that transmits is flashed. Stages H1 to H4 talk to tado's cloud, which needs the owner's go-ahead as in `direct-cloud-plan.md:24` **[D]**.
 
 ## Open questions
 
