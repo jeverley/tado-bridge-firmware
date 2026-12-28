@@ -34,7 +34,7 @@
 #define CHANNEL     CONFIG_BRIDGE_LISTEN_CHANNEL
 #define STACK_BYTES 6144u
 #define PRIORITY    (configMAX_PRIORITIES - 3) /* as the radio's own */
-#if CONFIG_SPIRAM
+#ifdef CONFIG_SPIRAM
 #define QUEUE_BYTES (64u * 1024u) /* some seconds, while a page or the flash is busy */
 #else
 #define QUEUE_BYTES (16u * 1024u) /* about 100 frames: Wi-Fi needs the rest of the memory */
