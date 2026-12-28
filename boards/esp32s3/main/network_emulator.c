@@ -1,9 +1,33 @@
 /* The emulator's Ethernet in place of Wi-Fi, which it does not have
  * (network.h). No real chip has this device. */
 #include "network.h"
+#include "settings.h"
 
 #include "esp_eth.h"
 #include "esp_netif.h"
+#include "sdkconfig.h"
+
+#include <string.h>
+
+/* The form is on the Ethernet then, and what it takes is only kept. */
+bool network_setup_is_needed(void) {
+#if CONFIG_BRIDGE_SETUP_FIRST
+    struct wifi_details d;
+    return !settings_wifi_get(&d);
+#else
+    return false;
+#endif
+}
+esp_err_t network_setup_link_start(void) {
+    return network_link_start();
+}
+bool network_setup_found_get(unsigned i, char out[33]) {
+    static const char *const NAMES[] = {"A home", "\"><script>"};
+    if (i < 2u) {
+        strcpy(out, NAMES[i]);
+    }
+    return i < 2u;
+}
 
 esp_err_t network_link_start(void) {
     const esp_netif_config_t nc    = ESP_NETIF_DEFAULT_ETH();

@@ -4,6 +4,7 @@
 
 #include "bridge_apps.h"
 #include "bridge_internal.h"
+#include "bridge_listener.h"
 #include "coordinator/schedule.h"
 #include "messaging/exchange.h"
 #include "model/device.h"
@@ -11,10 +12,19 @@
 #include "storage/kvs.h"
 #include "storage/snapshot.h"
 
-static const struct bridge_apps *protocol;
+static const struct bridge_apps     *protocol;
+static const struct bridge_listener *board_listener;
 
 void bridge_apps_set(const struct bridge_apps *apps) {
     protocol = apps;
+}
+
+void bridge_listener_set(const struct bridge_listener *listener) {
+    board_listener = listener;
+}
+
+const struct bridge_listener *bridge_listener_get(void) {
+    return board_listener;
 }
 
 const struct bridge_apps *bridge_apps_get(void) {

@@ -40,7 +40,7 @@ flowchart LR
 | State | Meaning |
 | :--- | :--- |
 | Updating | It has not read the last change yet (`bridge_device_is_due()`). This clears by itself, within minutes or at its next hourly look |
-| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Say how it is connected to the boiler" |
+| Needs something | What is missing, and who gives it (`bridge_device_needs_get()`): "Boiler connection not set" |
 | Not heard for some hours | The bridge has heard nothing from it for 90 minutes, or since it started (`BRIDGE_REACH_QUIET`). It says what to check: the batteries, or the power of a receiver. The hot water's card says so too if it is what switches the tank |
 | Battery low | It said so itself |
 
@@ -50,14 +50,14 @@ Targets and modes stay with HomeKit and Matter.
 
 One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a room rule is not valid: an eighth device in a room, or a second wall thermostat or sensor. There is no preview and no warning, as the states above and the list of rooms show what follows.
 
-**The page asks "Are you sure?" before four changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks before four changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
-| Remove a device | It has to be paired again to come back. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
+| Remove a device | It has to be paired to use it again. For a Zone Controller also: reset it or switch it off, or the boiler may stay on |
 | Move or remove the last device of a room | The room goes, and its schedule too |
 | Say that there is no hot water tank any more | Its schedule goes too |
-| Remove an app | It has to be paired again to come back |
+| Remove an app | It has to be paired to use it again |
 
 The framework has no function for this. The page knows it from what it lists: the controllers, and how many devices a room has.
 
@@ -75,6 +75,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `GET /api/home` | All rooms and devices with their settings and states | Yes |
 | `GET /api/schedules`, `GET /api/schedule/3` | The schedules, and one room's week ([`schedule-page.md`](schedule-page.md)) | Yes |
 | `POST /api/change` | One change from the list below | Yes |
+| `GET /api/listener`, `GET /api/log`, `GET /api/log/1234` | The state of the listener, the last lines of its log, and its lines from a place on. The header `X-Log-At` says where the text begins, which is another place if that one is gone. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
 
 | Change | With | Function |
 | :--- | :--- | :--- |
@@ -92,6 +93,8 @@ The page is one user of these. A script or Home Assistant could be another.
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its room, or none | `bridge_hot_water_control_set()` |
 | `app_window` | `open`, for a new code, or `close` | The protocol's (`bridge_apps.h`) |
 | `app_remove` | The app's `id` | The protocol's |
+| `listen` | `yes` or `no`: listens to another tado bridge in place of running a home, after a restart. Only on a board that can | The board's (`bridge_listener.h`) |
+| `listen_forget` | Nothing. Forgets the key of the network it listens to | The board's |
 | `schedule_set` and others, `time_zone` | [`schedule-page.md`](schedule-page.md) has them | |
 
 - **Answers are JSON,** made in small pieces as they are sent. A change is sent as a few lines of text, which are easy to read in little memory.
@@ -100,7 +103,7 @@ The page is one user of these. A script or Home Assistant could be another.
 
 ### How to ask
 
-Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, with the key or, to ask for one, `none`.
+Each request that needs the key, and those to unlock, have the header `X-Config-Key`, with the key or, to ask for one, `none`.
 
 | Answer | Code | When |
 | :--- | :--- | :--- |
@@ -122,6 +125,7 @@ Each request but `GET /` and `GET /api/status` has the header `X-Config-Key`, wi
 | `due` | Devices that have not read the last change yet |
 | `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
 | `saved` | All changes are in flash |
+| `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening` |
 
 ### The home
 
@@ -184,16 +188,16 @@ stateDiagram-v2
 | Against | How |
 | :--- | :--- |
 | Anyone on the home network | The home and each change need the key. The bridge checks it, not only the page |
-| A website open in the owner's browser | All requests but the page itself and `GET /api/status` need a header of our own, which a browser lets another site send only if the bridge agrees. It never does |
-| A website that points its own name at the bridge | The bridge gives the home and takes changes only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20` and never by a name from the router |
+| A website open in the owner's browser | All requests but the page itself, `GET /api/status` and the listener's three need a header of our own, which a browser lets another site send only if the bridge agrees. It never does. The listener's can be sent, but the browser does not let the site read the answer |
+| A website that points its own name at the bridge | The bridge gives the home and the listener's log, and takes changes, only if it is called by an IPv4 address and not by a name. A name is what such a website needs. So the page is opened as `http://192.168.1.20` and never by a name from the router |
 | A room name with code in it | Names are shown as text, never as part of the page |
-| Being kept busy | One connection at a time with a time limit, at the lowest priority |
+| Being kept busy | One connection at a time with a time limit, at the lowest priority. On the ESP32 that is 20 s without progress and 300 s in all, for the listener's log |
 
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
 
 **What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
 
-**Names stay private.** Room names and serials show only once the page is unlocked. What shows before that has none, as anyone on the network can read it.
+**Names stay private.** Room names and serials show only once the page is unlocked. What shows before that has none, as anyone on the network can read it. **The one exception is the listener's log,** which is open to all of the home network while the board listens (fork owner, 2026-12-27).
 
 ## How it is built
 
@@ -205,11 +209,15 @@ stateDiagram-v2
 
 - **It is no option.** An image with no server always has it, as nothing else there sets up rooms. `STATUS_PAGE=1` is refused in one. The ESP32 image has no server, so it has it too.
 - **The page is one fixed file in flash,** `bridge/config/config.html`, which `config_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
+- **The colours are tado's** (fork owner, 2026-12-27): the yellow `#FFBE00` of its help centre, the charcoal `#2C2E2E` of its website and the greys and warning colour of both (`support.tado.com/en`, `www.tado.com/gb-en`, read on 2026-12-27) **[D]**. Yellow is never the colour of text on white, which nobody could read. No tado logo or name is used as the page's own.
+- **The words are plain and formal:** short statements such as "Battery low." and "Update pending.", with what to do next. No chat, and one name for each thing (fork owner, 2026-12-27).
 - **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button. Its Matter apps are made up. `tests/host/matter/build.sh` builds it with the real ones, for which it needs a tap interface (`build.md`).
 - **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
+- **What the page reads again and again goes over one connection** (fork owner, 2026-12-27): the state, the home, and the listener's state and log. It gives way to the next browser whenever nothing is on its way, is not kept after an answer if another browser waits, and is closed after 6 seconds without a request. The browser is told 4, so that it stops using it first.
+- **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash, 38 KB of it the page, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 49 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 

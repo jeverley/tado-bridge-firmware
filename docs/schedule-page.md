@@ -18,12 +18,12 @@ Design, 2026-12-25. **Built,** and tried in a browser on a computer over the rea
 
 | The room | The card says | Offers |
 | :--- | :--- | :--- |
-| Has no schedule | "No schedule. It stays as it is set." | Add a schedule |
-| Follows it | "On schedule, 21 °C now." | Edit |
-| Was changed by hand | "Changed by hand to 19 °C. The schedule says 21 °C." | Follow the schedule again, Edit |
-| Has not told its state yet | "Waiting to hear from its devices." | Edit |
+| Has no schedule | "No schedule. The current setting is kept." | Add a schedule |
+| Follows it | "On schedule: 21 °C." | Edit |
+| Was changed by hand | "Manual: 19 °C. Scheduled: 21 °C." | Resume schedule, Edit |
+| Has not told its state yet | "Waiting for data from its devices." | Edit |
 
-The hot water comes last, and only if a device switches it. With "No hot water tank" or "No hot water control" there is no card. Its "Follow the schedule again" is the only one there is: Apple Home and Matter show it as a switch, which has no such button.
+The hot water comes last, and only if a device switches it. With "No hot water tank" or "No hot water control" there is no card. Its "Resume schedule" is the only one there is: Apple Home and Matter show it as a switch, which has no such button.
 
 **One week.** It opens in place of the list:
 
@@ -43,11 +43,11 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 
 ## The time zone
 
-Without one the bridge refuses a schedule, so that no home heats an hour out. So the tab first says "Your time zone is Europe/London. Is that where the bridge is?" and offers "Use it".
+Without one the bridge refuses a schedule, so that no home heats an hour out. So the tab first says "Set the time zone of the bridge to use schedules" and then offers the browser's own.
 
 - **The browser works out the rule.** The bridge needs the form `GMT0BST,M3.5.0/1,M10.5.0`. The page finds when the clock changes in the next six years and makes the rule from that. Tried for the 418 places that a browser on a computer knows, by the bridge's own code against the time zone database: none gave a wrong time, and 7 gave no rule **[V host]**. The seven are Cairo, Gaza, Godthab, Hebron, Jerusalem, Santiago and Scoresbysund.
 - **For those,** or for a bridge in another place, the page has a field to type the rule in.
-- **The bridge's own time shows at the top of the tab,** such as "The bridge's time is 14:05, Friday", with a button to change the time zone. That is the easiest check that it is right.
+- **The bridge's own time shows at the top of the tab,** such as "Bridge time: Friday 14:05", with a button to change the time zone. That is the easiest check that it is right.
 
 ## The hot water
 

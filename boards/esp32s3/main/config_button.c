@@ -2,6 +2,7 @@
  * each, or none (Kconfig.projbuild). */
 #include "config_page.h"
 #include "network.h"
+#include "settings.h"
 
 #include "../../../src/button.h"
 
@@ -11,8 +12,9 @@
 #define BUTTON CONFIG_BRIDGE_CONFIG_BUTTON
 #define LIGHT  CONFIG_BRIDGE_CONFIG_LIGHT
 
-#define POLL_MS 10u
-#define HOLD_MS 1000u /* a longer press is none, as on the IB01 */
+#define POLL_MS  10u
+#define HOLD_MS  1000u /* a longer press is none, as on the IB01 */
+#define SETUP_MS 5000u /* this long opens the Wi-Fi setup */
 
 static struct button button;
 
@@ -32,10 +34,25 @@ void config_button_start(void) {
 void config_button_poll(uint32_t now_ms) {
 #if BUTTON >= 0
     static bool     held;
-    static uint32_t last_ms;
+    static uint32_t last_ms, down_ms;
+    static bool     was_down, restarts;
+    static uint32_t restart_from_ms;
+    if (restarts) {
+        settings_restart(now_ms, restart_from_ms);
+        return;
+    }
     if (now_ms - last_ms >= POLL_MS) {
-        last_ms           = now_ms;
-        const unsigned ev = button_poll(&button, gpio_get_level(BUTTON) == 0, HOLD_MS / POLL_MS);
+        last_ms             = now_ms;
+        const bool     down = gpio_get_level(BUTTON) == 0;
+        const unsigned ev   = button_poll(&button, down, HOLD_MS / POLL_MS);
+        /* Once it is let go, as the BOOT button held at a start can start the loader instead. */
+        if (was_down && !down && now_ms - down_ms >= SETUP_MS) {
+            settings_setup_ask();
+            restarts        = true;
+            restart_from_ms = now_ms;
+        }
+        down_ms  = was_down ? down_ms : now_ms;
+        was_down = down;
         if (button_is_short(ev, &held)) {
             config_page_press();
         }

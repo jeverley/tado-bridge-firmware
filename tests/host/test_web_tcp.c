@@ -5,6 +5,7 @@
 #include "web/web_tcp.h"
 #if SERVER_MODE_NONE
 #include "bridge.h"
+#include "bridge_listener.h"
 #include "config/config_change.h"
 #include "config/config_home.h"
 #include "config/config_status.h"
@@ -79,6 +80,12 @@ const char *config_schedule_read(uint8_t room, uint8_t *week, size_t *n) {
 }
 size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
     return 0;
+}
+size_t config_listener_text(char *out) {
+    return 0 * (size_t)out[0];
+}
+const struct bridge_listener *bridge_listener_get(void) {
+    return NULL;
 }
 size_t config_status_text(char *out) {
     return (size_t)snprintf(out, PAGE_PIECE_MAX, "how it is\n");
@@ -228,7 +235,7 @@ static void test_page(void) {
         CHECK(a.up);
         c_ask(&a, "GET / HTTP/1.1\r\n");
         c_ask(&a, "\r\n");
-        turn(8000); /* much less than the 20 s that an answer may take */
+        turn(10000); /* much less than the 20 s that an answer may take */
         CHECK(a.end && !a.lost);
         page_check(a.text, a.n);
         c_close(&a);
@@ -264,7 +271,7 @@ static void test_slow(void) {
     c_close(&a);
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(8000);
+    turn(10000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -293,7 +300,7 @@ static void test_gives_way(u8_t prio) {
     /* And with room again it answers. */
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(8000);
+    turn(10000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -322,7 +329,7 @@ static void test_config(void) {
     config_page_press();
     ask("GET /api/home", key);
     CHECK(strstr(a.text, "piece 000") != NULL && strstr(a.text, "piece 079") != NULL);
-    CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 310u);
+    CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 317u);
     /* A change, its text in a packet of its own, is made once. */
     char text[200];
     snprintf(text, sizeof text, "POST /api/change HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
@@ -335,6 +342,79 @@ static void test_config(void) {
     turn(2000);
     CHECK(a.end && changes == 1u && strstr(a.text, "{\"result\":\"ok\",\"room\":7}") != NULL);
     c_close(&a);
+}
+
+/* Requests one after another on one connection. */
+static void test_kept(void) {
+    static const char GET[] = "GET /api/status HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: none\r\n\r\n";
+    static const char ANSWER_END[] = "\r\n\r\n00a\r\nhow it is\n\r\n0\r\n\r\n";
+    c_open(&a);
+    for (unsigned i = 0; i < 40u; i++) {
+        a.n = 0;
+        memset(a.text, 0, 1000);
+        if (i % 2u) {
+            c_ask(&a, GET);
+        } else { /* in two packets */
+            char half[21] = {0};
+            memcpy(half, GET, 20);
+            c_ask(&a, half);
+            turn(100);
+            c_ask(&a, GET + 20);
+        }
+        turn(1000);
+        CHECK(!a.end && !a.lost && strstr(a.text, ANSWER_END) != NULL);
+        CHECK(strstr(strstr(a.text, "HTTP/1.1") + 1, "HTTP/1.1") == NULL);
+        turn(i == 20u ? 4500 : 500);
+    }
+    /* With nothing on its way it gives way at once, and in order. */
+    c_open(&b);
+    CHECK(a.end && !a.lost && b.up && !b.lost);
+    c_ask(&b, "GET / HTTP/1.1\r\n\r\n");
+    turn(10000);
+    CHECK(b.end && !b.lost);
+    page_check(b.text, b.n);
+    c_close(&a);
+    c_close(&b);
+    /* While it asks it does not. */
+    c_open(&a);
+    c_ask(&a, GET);
+    turn(1000);
+    c_ask(&a, "GET /api/st");
+    turn(100);
+    c_open(&b);
+    CHECK(b.lost && !a.lost && !a.end);
+    turn(21000);
+    CHECK(a.lost); /* and has no longer than any other */
+    c_close(&a);
+    /* Another was sent away in between: it is not kept after this answer. */
+    c_open(&a);
+    c_ask(&a, GET);
+    turn(1000);
+    c_ask(&a, "GET /api/st");
+    turn(100);
+    c_open(&b);
+    CHECK(b.lost && !a.end);
+    c_ask(&a, GET + 11);
+    turn(1000);
+    CHECK(a.end && !a.lost);
+    c_close(&a);
+    /* Left alone it is closed. */
+    c_open(&a);
+    c_ask(&a, GET);
+    turn(5000);
+    CHECK(!a.end && !a.lost);
+    turn(2500);
+    CHECK(a.end && !a.lost);
+    c_close(&a);
+    /* A client that closed its side has its answer and no more. */
+    c_open(&a);
+    CHECK(tcp_write(a.pcb, GET, sizeof GET - 1u, TCP_WRITE_FLAG_COPY) == ERR_OK);
+    CHECK(tcp_shutdown(a.pcb, 0, 1) == ERR_OK);
+    turn(1000);
+    CHECK(a.end && !a.lost && strstr(a.text, "how it is") != NULL);
+    c_close(&a);
+    turn(150000);
+    CHECK(tcp_active_pcbs == NULL);
 }
 #endif
 
@@ -354,6 +434,7 @@ int main(void) {
     test_slow();
 #if SERVER_MODE_NONE
     test_config();
+    test_kept();
 #endif
     test_gives_way(TCP_PRIO_NORMAL);
     test_gives_way(LOCAL_TCP_PRIO);

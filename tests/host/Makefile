@@ -49,7 +49,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_wifi_form
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -310,6 +310,18 @@ test_txkind_SRCS := txkind.c
 # Neighbor Advertisement and Echo Reply to a device (#88), and the check
 # of a Router Solicitation for a unicast advertisement (#73).
 test_icmp6_SRCS := icmp6.c lowpan.c
+# The listener for the ESP32-S3 (docs/debug-log.md): lines from made-up frames.
+LISTENER := ../boards/esp32s3/listener/core
+test_listen_SRCS := $(LISTENER)/listen.c $(LISTENER)/log_ring.c ../bridge/core/coap.c lowpan.c pair.c mac.c ccm.c
+test_listen_CFLAGS := -I$(ROOT)/boards/esp32s3/listener/core
+# The listener's receiver, as the ESP32-S3 builds it: it cannot send.
+test_listen_radio_SRCS := cc110l.c radio_bringup.c txgate.c mac.c ccm.c airtime.c cca.c
+test_listen_radio_DEPS := cc110l_chip.h
+test_listen_radio_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
+    -Wno-unused-parameter
+test_listen_radio_TX := 0
+test_wifi_form_SRCS := ../boards/esp32s3/main/wifi_form.c
+test_wifi_form_CFLAGS := -I$(ROOT)/boards/esp32s3/main
 # A channel-26 build needs a pairing target, the one device it may send
 # unicast to (src/txgate.h rule 6): the _ch26 programs get the stand-in
 # provision.h of provision/peer/ (a made-up target), as the firmware gets
@@ -363,7 +375,7 @@ PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_
 # such as run-test_store. All of them run even if one fails. The slow ones come first,
 # so that none is left alone at the end.
 SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
-    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation
+    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page
 # These run as four programs each, which share the test that takes them longest.
 PARTS   := 0 1 2 3
 IN_PARTS := test_boot test_matter_attacks
@@ -397,7 +409,7 @@ run-test_upload_tool: $(OUT)/test_fwupd
 	@./test_upload_tool.sh $< $(OUT)/upload-tool
 run-test_direct_tool: $(OUT)/test_coord_update
 	@./test_direct_tool.sh $< $(OUT)/direct-tool
-run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_server_mode: run-test_%: | $(OUT)
+run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_server_mode: run-test_%: | $(OUT)
 	@./test_$*.sh $(OUT)/$(subst _,-,$*)
 
 .PHONY: identity-tool server-tool

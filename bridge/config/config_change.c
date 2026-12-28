@@ -2,6 +2,7 @@
 
 #include "bridge.h"
 #include "bridge_apps.h"
+#include "bridge_listener.h"
 
 #include <string.h>
 
@@ -92,6 +93,8 @@ enum what {
     SCHEDULE_UNTIL_CHANGED,
     SCHEDULE_FOLLOW,
     TIME_ZONE,
+    LISTEN,
+    LISTEN_FORGET,
 };
 
 /* What each is made with: r a room's number, d a device, D a device or "none", s a name, y "yes" or
@@ -119,6 +122,8 @@ static const struct {
     [SCHEDULE_UNTIL_CHANGED] = {"schedule_until_changed", "ry"},
     [SCHEDULE_FOLLOW]        = {"schedule_follow", "r"},
     [TIME_ZONE]              = {"time_zone", "s"},
+    [LISTEN]                 = {"listen", "y"},
+    [LISTEN_FORGET]          = {"listen_forget", ""},
 };
 #define CHANGES_N (sizeof CHANGES / sizeof CHANGES[0])
 
@@ -205,6 +210,18 @@ static enum bridge_rc app_remove(uint16_t id) {
     return apps != NULL ? apps->remove(id) : BRIDGE_NOT_HERE;
 }
 
+/* What is not saved yet would go with the restart. */
+static enum bridge_rc listen(bool on) {
+    const struct bridge_listener *l = bridge_listener_get();
+    return l == NULL ? BRIDGE_NOT_HERE : on && !bridge_is_saved() ? BRIDGE_BUSY : l->is_on_set(on);
+}
+
+/* While it listens it runs no home, so nothing of one can be changed. */
+static bool is_only_listening(enum what what) {
+    const struct bridge_listener *l = bridge_listener_get();
+    return what != LISTEN && what != LISTEN_FORGET && l != NULL && l->is_on();
+}
+
 /* The framework says only that it was not sent. */
 static enum bridge_rc follow(uint8_t zone) {
     bool                 until;
@@ -253,6 +270,11 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
             return bridge_schedule_until_changed_set(zone, w->yes);
         case SCHEDULE_FOLLOW:
             return follow(zone);
+        case LISTEN:
+            return listen(w->yes);
+        case LISTEN_FORGET:
+            return bridge_listener_get() != NULL ? bridge_listener_get()->key_forget()
+                                                 : BRIDGE_NOT_HERE;
         case TIME_ZONE:
             return bridge_time_zone_set(w->name, now_ms);
         default:
@@ -290,6 +312,10 @@ bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) 
         return false; /* more than it takes */
     }
     out->room = 0;
+    if (is_only_listening((enum what)i)) {
+        out->word = "listening";
+        return true;
+    }
     const enum bridge_rc rc =
         w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->room);
     out->word = config_change_word(rc);

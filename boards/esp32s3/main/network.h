@@ -9,6 +9,7 @@
 
 #include "esp_err.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* From the bridge's task, once and then every pass. */
@@ -20,6 +21,14 @@ void network_poll(uint32_t now_ms);
 esp_err_t network_link_start(void);
 void      network_link_poll(uint32_t now_ms);
 
+/* The setup, in place of the home network until the next start: a link that a phone can reach, and
+ * setup_page.c on it, which takes the Wi-Fi details. */
+bool      network_setup_is_needed(void); /* there are none */
+esp_err_t network_setup_link_start(void);
+bool      network_setup_found_get(unsigned i, char out[33]); /* the networks around, by name */
+esp_err_t setup_page_start(void);
+bool      setup_page_is_saved(void);
+
 /* time_client.c: asks a time server and gives the framework its answer. */
 void time_client_start(void);
 void time_client_poll(uint32_t now_ms);
@@ -28,7 +37,7 @@ void time_client_ask(void); /* now, as there is a network. From any task */
 /* web_socket.c: the config page on port 80. */
 void web_socket_poll(uint32_t now_ms);
 
-/* config_button.c: the config page's button and light. */
+/* config_button.c: the config page's button and light. Held for 5 s, the button opens the setup. */
 void config_button_start(void);
 void config_button_poll(uint32_t now_ms);
 

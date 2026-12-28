@@ -7,6 +7,7 @@
  *   hand       someone changes the first room at its device
  *   tank       someone switches the hot water at its device
  *   boiler     the boiler has a tank and takes 60 C at most
+ *   listen     it listens to another bridge in place of its own home; again, and it stops
  *   deaf       the devices stop reading what they are told; again, and they go on
  * Built by matter/build.sh its apps are the real ones: Matter runs on the tap interface in the second
  * argument, and "app" does nothing. */
@@ -23,6 +24,7 @@ int zone_random_main(int argc, char **argv);
 #undef command_schedule_write
 
 #include "bridge_apps.h"
+#include "bridge_listener.h"
 #include "config_page.h"
 #include "coordinator/schedule.h"
 #include "coordinator/utc_clock.h"
@@ -84,6 +86,43 @@ static enum bridge_rc apps_remove(uint16_t id) {
 }
 static const struct bridge_apps protocol = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
 #endif
+
+/* A made-up listener, on with the line "listen". It hears a message each second. */
+static bool     listening;
+static char     heard_log[1u << 20];
+static uint64_t heard_n;
+static uint32_t heard_lines, heard_ms;
+static bool     listener_is_on(void) {
+    return listening;
+}
+static enum bridge_rc listener_set(bool on) {
+    listening = on;
+    return BRIDGE_OK;
+}
+static enum bridge_rc listener_forget(void) {
+    return BRIDGE_OK;
+}
+static void listener_status(struct bridge_listener_status *s) {
+    *s = (struct bridge_listener_status){.key = heard_lines > 3u ? BRIDGE_LISTENER_KEY_IN_USE : BRIDGE_LISTENER_KEY_NONE,
+                                         .is_receiving = true, .has_heard = true, .heard_s = 3, .messages = heard_lines, .repeats = 7};
+}
+static void listener_range(bool all, uint64_t *from, uint64_t *to) {
+    *from = all || heard_n < 8000u ? 0 : heard_n - 8000u;
+    *to   = heard_n;
+}
+static size_t listener_read(uint64_t *at, char *text, size_t cap) {
+    const size_t n = heard_n - *at < cap ? (size_t)(heard_n - *at) : cap;
+    memcpy(text, heard_log + *at, n);
+    *at += n;
+    return n;
+}
+static void listener_poll(void) {
+    if (listening && ms() - heard_ms > 1000u && heard_n < sizeof heard_log - 200u) {
+        heard_ms = ms();
+        heard_n += (uint64_t)sprintf(heard_log + heard_n, "2026-12-27 14:02:11.40  valve-3f21 > bridge  CON PUT d/VA0123456789/sen  mid=%04x tok=07  0162=0b3a 0135=0200\n", ++heard_lines);
+    }
+}
+static const struct bridge_listener listener = {listener_is_on, listener_set, listener_forget, listener_status, listener_range, listener_read};
 
 /* The device answers at once that it has it. */
 static bool confirmed(bool ok) {
@@ -166,10 +205,11 @@ static uint32_t ms(void) {
     return (uint32_t)(t.tv_sec * 1000 + t.tv_nsec / 1000000);
 }
 
+static int kept = -1; /* open for the next request */
 static void serve(int s) {
     struct config_page_request r = {0};
     uint8_t                   b[512];
-    char                      piece[PAGE_PIECE_MAX];
+    char                      piece[PAGE_OUT_MAX];
     unsigned                  at = 0;
     ssize_t                   n;
     size_t                    k;
@@ -179,6 +219,10 @@ static void serve(int s) {
         if (config_page_input(&r, b, (size_t)n)) {
             while ((k = config_page_next(&r, &at, piece)) != 0
                    && send(s, piece, k, MSG_NOSIGNAL) == (ssize_t)k) {
+            }
+            if (config_page_keeps(&r)) {
+                kept = s;
+                return;
             }
             break;
         }
@@ -210,18 +254,20 @@ int main(int argc, char **argv) {
 #else
     bridge_apps_set(&protocol);
 #endif
+    bridge_listener_set(&listener);
     printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
     fflush(stdout);
     for (;;) {
-        struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}, {.fd = -1, .events = POLLIN}};
+        struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}, {.fd = -1, .events = POLLIN}, {.fd = kept, .events = POLLIN}};
 #if MATTER
         p[2].fd = tap;
-        (void)poll(p, 3, matter_wait());
+        (void)poll(p, 4, matter_wait());
         matter_step();
 #else
-        (void)poll(p, 2, 100);
+        (void)poll(p, 4, 100);
 #endif
         config_page_poll(ms());
+        listener_poll();
         if (p[1].revents) {
             if (fgets(line, sizeof line, stdin) == NULL) {
                 return t_failed != 0;
@@ -245,6 +291,8 @@ int main(int argc, char **argv) {
             } else if (strcmp(line, "boiler\n") == 0) {
                 number(FIRST_WALL, 0x03, "h/7/hvac/config", 0x0471, 6000);
                 number(FIRST_WALL, 0x03, "h/7/hvac/config", 0x046C, 1);
+            } else if (strcmp(line, "listen\n") == 0) {
+                listening = !listening;
             } else if (strcmp(line, "deaf\n") == 0) {
                 deaf = !deaf;
             } else {
@@ -252,7 +300,16 @@ int main(int argc, char **argv) {
                 config_page_poll(ms());
             }
         }
+        if (p[3].revents) {
+            const int s = kept;
+            kept        = -1;
+            serve(s);
+        }
         if (p[0].revents) {
+            if (kept >= 0) {
+                close(kept);
+                kept = -1;
+            }
             serve(accept(l, NULL, NULL));
         }
         for (uint8_t d = 1; d < DEVICES; d++) {

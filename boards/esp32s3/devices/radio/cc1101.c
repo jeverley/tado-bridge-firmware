@@ -192,6 +192,14 @@ static void on_edge(void *arg) {
     }
 }
 
+/* Without PSRAM the interrupt waits while the flash is written, as what it calls can be there. A
+ * frame can be lost then, and no answer is late, as such an image cannot send (start.c). */
+#if CONFIG_SPIRAM_XIP_FROM_PSRAM
+#define DURING_FLASH ESP_INTR_FLAG_IRAM
+#else
+#define DURING_FLASH 0
+#endif
+
 /* Called by the radio task, so that the interrupt is on its core. Level 3, the
  * highest that may wake a task. */
 void radio_gdo_irqs_setup(void) {
@@ -203,7 +211,6 @@ void radio_gdo_irqs_setup(void) {
     ESP_ERROR_CHECK(gpio_set_intr_type(PIN_GDO0, GPIO_INTR_ANYEDGE));
     ESP_ERROR_CHECK(gpio_set_intr_type(PIN_GDO2, GPIO_INTR_POSEDGE));
     gpio_isr_handle_t h;
-    ESP_ERROR_CHECK(
-        gpio_isr_register(on_edge, NULL, ESP_INTR_FLAG_LEVEL3 | ESP_INTR_FLAG_IRAM, &h));
+    ESP_ERROR_CHECK(gpio_isr_register(on_edge, NULL, ESP_INTR_FLAG_LEVEL3 | DURING_FLASH, &h));
     configASSERT(esp_intr_get_cpu(h) == RADIO_CORE);
 }

@@ -1,0 +1,4 @@
+# After sdkconfig.cc1101, for a board with PSRAM: the listener's log is larger, and the program runs
+# from there, so that a write to the flash does not hold up the radio.
+CONFIG_SPIRAM=y
+CONFIG_SPIRAM_XIP_FROM_PSRAM=y

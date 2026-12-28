@@ -10,12 +10,14 @@
 #include <errno.h>
 #include <string.h>
 
-#define TAG        "web"
-#define PORT       80u
-#define PAGE_MS    20000u /* for the request and the whole answer */
-#define PAGE_CHUNK 400u
-#define AGAIN_MS   10000u /* until the port is tried again */
-_Static_assert(PAGE_CHUNK >= PAGE_PIECE_MAX, "a piece always fits");
+#define TAG         "web"
+#define PORT        80u
+#define PAGE_MS     20000u  /* for the request, and for the client to take some more */
+#define PAGE_MAX_MS 300000u /* for all of it: the listener's log can be 4 MB */
+#define PAGE_CHUNK  400u
+#define CHUNKS      16u    /* in one pass */
+#define AGAIN_MS    10000u /* until the port is tried again */
+_Static_assert(PAGE_CHUNK >= PAGE_OUT_MAX, "a piece always fits");
 
 static int listener = -1;
 
@@ -23,10 +25,11 @@ static struct {
     int                        s; /* -1: no client */
     struct config_page_request req;
     unsigned                   at; /* the next piece */
-    uint32_t                   since_ms;
+    uint32_t                   since_ms, moved_ms;
     size_t                     n, sent; /* of b */
     char                       b[PAGE_CHUNK];
     bool                       heard, asked, end;
+    bool                       kept; /* open since an earlier request */
 } page = {.s = -1};
 
 static bool would_wait(void) {
@@ -58,6 +61,13 @@ static void open_port(uint32_t now_ms) {
     }
 }
 
+static void begin(int s, uint32_t now_ms, bool kept) {
+    memset(&page, 0, sizeof page);
+    page.s        = s;
+    page.since_ms = page.moved_ms = now_ms;
+    page.kept                     = kept;
+}
+
 static void finish(void) {
     close(page.s);
     page.s = -1;
@@ -75,21 +85,21 @@ static bool receive(void) {
         return page.asked; /* it may close its side once it asked */
     }
     page.heard = true;
-    page.asked = page.asked || config_page_input(&page.req, b, (size_t)n);
+    page.asked = config_page_input(&page.req, b, (size_t)n);
     return true;
 }
 
 static void fill(void) {
     page.n = page.sent = 0;
-    while (!page.end && sizeof page.b - page.n >= PAGE_PIECE_MAX) {
+    while (!page.end && sizeof page.b - page.n >= PAGE_OUT_MAX) {
         const size_t k = config_page_next(&page.req, &page.at, page.b + page.n);
         page.n += k;
         page.end = k == 0;
     }
 }
 
-/* False if it failed or all is sent. */
-static bool send_some(void) {
+/* False if it failed or all is sent. *moved: the client took some. */
+static bool send_some(bool *moved) {
     if (page.sent == page.n) {
         if (page.end) {
             return false;
@@ -104,7 +114,17 @@ static bool send_some(void) {
         return would_wait();
     }
     page.sent += (size_t)k;
+    *moved = true;
     return true;
+}
+
+/* Another client is at the door. One that asks again and again must not keep it out. */
+static bool other_waits(void) {
+    fd_set         set;
+    struct timeval none = {0};
+    FD_ZERO(&set);
+    FD_SET(listener, &set);
+    return select(listener + 1, &set, NULL, NULL, &none) > 0;
 }
 
 void web_socket_poll(uint32_t now_ms) {
@@ -116,21 +136,35 @@ void web_socket_poll(uint32_t now_ms) {
         finish();
     }
     if (page.s < 0 || !page.heard) {
-        /* One that said nothing yet gives way, as a browser may open one to spare. */
+        /* One that said nothing yet gives way, as a browser may open one to spare. So does one that
+         * is kept open and has nothing on its way. */
         const int s = accept(listener, NULL, NULL);
         if (s >= 0) {
             if (page.s >= 0) {
                 finish();
             }
-            memset(&page, 0, sizeof page);
-            page.s        = s;
-            page.since_ms = now_ms;
+            const int on = 1; /* the header and what follows it go out at once */
+            (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+            begin(s, now_ms, false);
         }
     }
     if (page.s < 0) {
         return;
     }
-    if (now_ms - page.since_ms >= PAGE_MS || (page.asked && !send_some())) {
+    const uint32_t wait_ms = page.kept && !page.heard ? PAGE_KEEP_MS : PAGE_MS;
+    bool goes_on = now_ms - page.moved_ms < wait_ms && now_ms - page.since_ms < PAGE_MAX_MS;
+    bool moved   = page.asked;
+    for (unsigned i = 0; i < CHUNKS && goes_on && moved; i++) {
+        moved   = false;
+        goes_on = send_some(&moved);
+        if (moved) {
+            page.moved_ms = now_ms;
+        }
+    }
+    if (!goes_on && page.end && page.sent == page.n && config_page_keeps(&page.req)
+        && !other_waits()) {
+        begin(page.s, now_ms, true);
+    } else if (!goes_on) {
         finish();
     }
 }

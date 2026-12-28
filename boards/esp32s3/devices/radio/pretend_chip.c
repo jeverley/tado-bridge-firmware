@@ -7,10 +7,12 @@
 
 #include "board_interface.h"
 #include "bridge.h"
+#include "bridge_listener.h"
 #include "bridge_manage.h"
 #include "ccm.h"
 #include "coap.h"
 #include "link.h"
+#include "listener.h"
 #include "log.h"
 #include "lowpan.h"
 #include "mac.h"
@@ -119,7 +121,7 @@ static unsigned      lost; /* bytes that found the chip's buffer full, or it not
 
 static void byte_in(uint8_t b) {
     radio_critical_enter();
-    if (chip.st == M_RX && chip.rxn < sizeof chip.rxf) {
+    if (chip.st == M_RX && chip.rxn < CC_FIFO_SIZE) {
         chip.rxf[chip.rxn++] = b;
     } else {
         lost++;
@@ -128,7 +130,7 @@ static void byte_in(uint8_t b) {
 }
 
 /* One frame at the real speed, 160 us a byte, in steps of a tick; then a pause. */
-static void send(const uint8_t *mac, size_t len, bool crc_ok, unsigned pause_ms) {
+void pretend_send(const uint8_t *mac, size_t len, bool crc_ok, unsigned pause_ms) {
     gdo0 = true;
     raise_edge(&gdo0_edge);
     byte_in((uint8_t)len);
@@ -183,6 +185,15 @@ static void air(void *arg) {
         esp_intr_alloc(ETS_INTERNAL_SW1_INTR_SOURCE, ESP_INTR_FLAG_LEVEL3, on_edge, NULL, NULL));
     ccm_set_key(&key, pretend_key);
     ccm_set_key(&other, zeros);
+    if (bridge_listener_get()->is_on()) {
+        /* Another bridge's network on another channel. The interrupts stay off then. */
+        while (!listen_radio_is_receiving()) {
+            vTaskDelay(pdMS_TO_TICKS(100));
+        }
+        pretend_network_play();
+        all_sent = true;
+        vTaskDelete(NULL);
+    }
     uint8_t bridge[8];
     for (unsigned i = 0; i < 8u; i++) {
         bridge[i] = pretend_bridge[7u - i];
@@ -197,22 +208,22 @@ static void air(void *arg) {
     const uint8_t t[2] = {2153u >> 8, 2153u & 0xFFu}; /* 21.53 C */
     configASSERT(tlv_put(body, sizeof body, &n, 0x012D, t, sizeof t));
     size_t len = data_frame(f, &key, bridge, 1, sensor, body, n);
-    send(f, len, true, 200);
-    send(f, len, true, 200);  /* it had no answer, so again */
-    send(f, len, false, 200); /* and once spoilt */
+    pretend_send(f, len, true, 200);
+    pretend_send(f, len, true, 200);  /* it had no answer, so again */
+    pretend_send(f, len, false, 200); /* and once spoilt */
     len = data_frame(f, &key, stranger, 2, sensor, body, n);
-    send(f, len, true, 200);
+    pretend_send(f, len, true, 200);
     len = data_frame(f, &other, bridge, 3, sensor, body, n);
-    send(f, len, true, 200);
+    pretend_send(f, len, true, 200);
     for (unsigned i = 0; i < 10u; i++) { /* a device being woken, not by us */
         mac_build_wakeup(f, PRETEND_PAN, 4, stranger, (uint16_t)(100u - 10u * i));
-        send(f, MAC_WAKE_LEN, true, 4);
+        pretend_send(f, MAC_WAKE_LEN, true, 4);
     }
     const uint8_t closed[1] = {0}; /* the valve's opening */
     n                       = 0;
     configASSERT(tlv_put(body, sizeof body, &n, 0x40A0, closed, sizeof closed));
     len = data_frame(f, &key, bridge, 5, zone, body, n);
-    send(f, len, true, 1000);
+    pretend_send(f, len, true, 1000);
     all_sent = true;
     vTaskDelete(NULL);
 }
@@ -224,6 +235,16 @@ void radio_gdo_irqs_setup(void) {
     configASSERT(ok == pdPASS);
 }
 
+void pretend_chip_sent_log(const char *who) {
+    LOG("%s: channel %u, transmit commands %u, bytes to send %u, misuse %u, bytes lost %u",
+        who,
+        chip.reg[CC_CHANNR],
+        chip.stx_count,
+        chip.tx_fifo_writes,
+        chip.misuse + chip.forbidden,
+        lost);
+}
+
 /* --- What became of it ------------------------------------------------------------------ */
 void pretend_chip_poll(void) {
     static uint32_t            ticket;
@@ -232,6 +253,10 @@ void pretend_chip_poll(void) {
     enum bridge_pairing_result rc;
     uint32_t                   secs;
     if (done || !all_sent) {
+        return;
+    }
+    if (bridge_listener_get()->is_on()) {
+        done = pretend_network_poll();
         return;
     }
     /* What the last frame said passes through other tasks, which can take a while on a busy
@@ -261,10 +286,7 @@ void pretend_chip_poll(void) {
         (unsigned long)s->rx[LINK_RX_MIC_FAIL],
         lost);
     LOG("air: pairing refused %d", (int)(rc == BRIDGE_PAIRING_RX_ONLY));
-    LOG("air: transmit commands %u, bytes to send %u, misuse %u",
-        chip.stx_count,
-        chip.tx_fifo_writes,
-        chip.misuse + chip.forbidden);
+    pretend_chip_sent_log("air");
     LOG("air: device 0 is %s, in zone %u",
         d->kind == BRIDGE_KIND_VALVE ? "a valve" : "not known",
         (unsigned)d->zone);

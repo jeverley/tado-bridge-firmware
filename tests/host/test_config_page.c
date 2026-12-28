@@ -2,6 +2,7 @@
  * have, and the list of a made-up home. */
 #include "bridge.h"
 #include "bridge_apps.h"
+#include "bridge_listener.h"
 #include "bridge_manage.h"
 #include "config/config_lock.h"
 #include "config_page.h"
@@ -206,6 +207,41 @@ const struct bridge_apps *bridge_apps_get(void) {
     static const struct bridge_apps A = {"Matter", apps_window, apps_open, apps_close, apps_at, apps_remove};
     return has_apps ? &A : NULL;
 }
+/* A made-up listener, whose log is the letters by their place in it. */
+static bool     has_listener, is_listening;
+static uint64_t log_begin, log_end;
+static bool     listener_is_on(void) {
+    return is_listening;
+}
+static enum bridge_rc listener_set(bool on) {
+    return made_is("listen %u", on);
+}
+static enum bridge_rc listener_forget(void) {
+    return made_is("forget");
+}
+static bool has_heard;
+static void listener_status(struct bridge_listener_status *s) {
+    memset(s, 0xFF, sizeof *s); /* the longest numbers */
+    s->key          = BRIDGE_LISTENER_KEY_WRAPPED;
+    s->is_receiving = false;
+    s->has_heard    = has_heard;
+}
+static void listener_range(bool all, uint64_t *from, uint64_t *to) {
+    *from = all ? log_begin : log_end - 1000u;
+    *to   = log_end;
+}
+static size_t listener_read(uint64_t *at, char *out, size_t cap) {
+    size_t n = 0;
+    *at      = *at < log_begin ? log_begin : *at;
+    while (n < cap && *at < log_end) {
+        out[n++] = (char)('a' + (*at)++ % 26u);
+    }
+    return n;
+}
+const struct bridge_listener *bridge_listener_get(void) {
+    static const struct bridge_listener L = {listener_is_on, listener_set, listener_forget, listener_status, listener_range, listener_read};
+    return has_listener ? &L : NULL;
+}
 enum bridge_rc bridge_zone_create(const char *name, uint8_t dev, uint8_t *zone) {
     *zone = 12;
     return made_is("create %s %u", name, dev);
@@ -352,6 +388,25 @@ static void test_lock_rests(void) {
 /* --- Requests ------------------------------------------------------------------------ */
 static char answer[65536];
 
+/* The pieces with their lengths become the body again. */
+static bool keeps;
+static void unchunk(void) {
+    char *from = strstr(answer, "\r\n\r\n");
+    CHECK(from != NULL);
+    char    *to = from += 4;
+    unsigned n;
+    do {
+        char *end;
+        n = (unsigned)strtoul(from, &end, 16);
+        CHECK(end == from + (n != 0 ? 3 : 1) && memcmp(end, "\r\n", 2) == 0 && memcmp(end + 2 + n, "\r\n", 2) == 0);
+        memmove(to, end + 2, n);
+        to += n;
+        from = end + 4 + n;
+    } while (n != 0);
+    CHECK(*from == '\0');
+    *to = '\0';
+}
+
 /* Taken in one by one byte or whole, as `step`. */
 static const char *ask_in(const char *text, size_t step) {
     struct config_page_request r = {0};
@@ -364,7 +419,7 @@ static const char *ask_in(const char *text, size_t step) {
     CHECK(done && made[0] == '\0');
     unsigned at = 0;
     size_t   len = 0, k;
-    char     piece[PAGE_PIECE_MAX], again[PAGE_PIECE_MAX];
+    char     piece[PAGE_OUT_MAX], again[PAGE_OUT_MAX];
     do {
         unsigned same = at;
         k             = config_page_next(&r, &same, again);
@@ -374,6 +429,14 @@ static const char *ask_in(const char *text, size_t step) {
         len += k;
     } while (k != 0);
     answer[len] = '\0';
+    CHECK_EQ(config_page_next(&r, &at, piece), 0);
+    keeps = config_page_keeps(&r);
+    CHECK((strstr(answer, "Transfer-Encoding: chunked\r\nKeep-Alive: timeout=4\r\n") != NULL) == keeps);
+    CHECK((strstr(answer, "Connection: close\r\n") == NULL) == keeps);
+    if (keeps) {
+        unchunk();
+        CHECK(config_page_input(&r, (const uint8_t *)"G", 1) && !config_page_keeps(&r)); /* too early */
+    }
     return answer;
 }
 static const char *ask(const char *what, const char *host, const char *key) {
@@ -923,6 +986,159 @@ static void test_changes(void) {
     ask("POST /api/lock", HOST, change_key);
 }
 
+/* The listener's part: open to anyone, but only while it listens and by an address. */
+static const char *body(void) {
+    return strstr(answer, "\r\n\r\n") + 4;
+}
+/* Which connections stay open: only for what the page itself reads. */
+static void test_keeps(void) {
+#define GETS "GET /api/status HTTP/1.1\r\n"
+#define OURS "Host: " HOST "\r\nX-Config-Key: none\r\n"
+    static const struct {
+        const char *text;
+        bool        keeps;
+    } ALL[] = {
+        {GETS OURS "\r\n", true},
+        {GETS OURS "Connection: keep-alive\r\n\r\n", true},
+        {GETS OURS "Connection: close\r\n\r\n", false},
+        {GETS OURS "connection: Close\r\n\r\n", false},
+        {"GET /api/status HTTP/1.0\r\n" OURS "\r\n", false},
+        {"GET /api/status \r\n" OURS "\r\n", false},
+        {GETS "Host: " HOST "\r\n\r\n", false}, /* from another website */
+        {GETS "Host: evil.example\r\nX-Config-Key: none\r\n\r\n", false},
+        {GETS OURS "X-Config-Key: none\r\n\r\n", false},
+        {GETS OURS "Transfer-Encoding: chunked\r\n\r\n", false},
+        {GETS OURS "Content-Length: 0\r\n\r\n", false},
+        {GETS OURS "Content-Length: 4\r\n\r\nGET ", false},
+        {GETS OURS "Content-Length: 9999\r\n\r\n", false},
+        {"GET / HTTP/1.1\r\n" OURS "\r\n", false},
+        {"GET /other HTTP/1.1\r\n" OURS "\r\n", false},
+        {"POST /api/lock HTTP/1.1\r\n" OURS "\r\n", false},
+        {"POST /api/unlock HTTP/1.1\r\n" OURS "\r\n", false},
+    };
+    for (unsigned i = 0; i < sizeof ALL / sizeof ALL[0]; i++) {
+        ask_in(ALL[i].text, 1);
+        CHECK_EQ(keeps, ALL[i].keeps);
+        ask_in(ALL[i].text, strlen(ALL[i].text));
+        CHECK_EQ(keeps, ALL[i].keeps);
+    }
+    /* A second request in the first one's body, or right behind it, is never answered. */
+    static const char *const TWO[] = {
+        GETS OURS "\r\n" GETS OURS "\r\n",
+        "POST /other HTTP/1.1\r\nHost: " HOST "\r\n\r\nPOST /api/unlock HTTP/1.1\r\n" OURS "\r\n",
+    };
+    for (unsigned i = 0; i < 2u; i++) {
+        struct config_page_request r = {0};
+        unsigned                   at = 0, heads = 0;
+        char                       piece[PAGE_OUT_MAX];
+        size_t                     n;
+        CHECK(config_page_input(&r, (const uint8_t *)TWO[i], strlen(TWO[i])));
+        while ((n = config_page_next(&r, &at, piece)) != 0) {
+            if (n > 8u && memcmp(piece, "HTTP/1.1", 8) == 0) {
+                heads++;
+                CHECK(strstr(piece, "Connection: close\r\n") != NULL);
+            }
+        }
+        CHECK(heads == 1u && !config_page_keeps(&r));
+    }
+    step(2u * LOCK_UNLOCKED_MS); /* nobody waits any more */
+}
+
+static void test_listener(void) {
+    static const char *const OPEN[] = {"GET /api/listener", "GET /api/log", "GET /api/log/0"};
+    log_begin = 1ull << 40, log_end = log_begin + 20000u;
+    for (unsigned on = 0; on < 2u; on++) {
+        has_listener = on != 0; /* none, and one that is off */
+        for (unsigned i = 0; i < 3u; i++) {
+            CHECK(strcmp(ask(OPEN[i], HOST, "none"), NOT_THERE) == 0);
+        }
+        CHECK((strstr(status(), "\"listening\":false}") != NULL) == has_listener);
+    }
+    is_listening = true;
+    CHECK(strstr(status(), "\"listening\":true}"));
+    for (unsigned i = 0; i < 3u; i++) {
+        ask(OPEN[i], "evil.example", "none");
+        CHECK(has("403") && strlen(body()) == 0);
+    }
+    ask(OPEN[0], HOST, "none");
+    CHECK(has("200 OK") && has("{\"key\":\"wrapped\",\"receiving\":false,\"messages\":4294967295,") && has("\"lost\":4294967295}\n"));
+    has_heard = true;
+    ask(OPEN[0], HOST, "none");
+    CHECK(has("\"lost\":4294967295,\"heard_s\":4294967295}\n"));
+    has_heard = false;
+    ask(OPEN[1], HOST, "none");
+    CHECK(has("200 OK") && has("text/plain") && has("nosniff"));
+    CHECK(has("X-Log-At: 1099511646776\r\n"));
+    CHECK_EQ(strlen(body()), 1000);
+    CHECK_EQ(body()[0], 'a' + (int)((log_end - 1000u) % 26u));
+    ask(OPEN[2], HOST, "none");
+    CHECK(has("X-Log-At: 1099511627776\r\n") && strlen(body()) == 20000u);
+    for (unsigned i = 0; i < 20000u; i++) {
+        CHECK(body()[i] == 'a' + (int)((log_begin + i) % 26u));
+    }
+    /* From a place on, at the end nothing, and all of it from one that is not there. */
+    ask("GET /api/log/1099511647000", HOST, "none");
+    CHECK(has("X-Log-At: 1099511647000\r\n") && strlen(body()) == 776u);
+    ask("GET /api/log/1099511647776", HOST, "none");
+    CHECK(has("X-Log-At: 1099511647776\r\n") && strlen(body()) == 0);
+    ask("GET /api/log/1099511647777", HOST, "none");
+    CHECK(has("X-Log-At: 1099511627776\r\n") && strlen(body()) == 20000u);
+    static const char *const BAD[] = {"GET /api/log/", "GET /api/log/x", "GET /api/log/1x", "GET /api/log/1234567890123456789", "GET /log.txt"};
+    for (unsigned i = 0; i < 5u; i++) {
+        CHECK(strcmp(ask(BAD[i], HOST, "none"), NOT_THERE) == 0);
+    }
+    /* While it is sent lines come, and it ends all the same. If those that are next go, it ends there. */
+    struct config_page_request r  = {0};
+    unsigned                   at = 0;
+    char                       piece[PAGE_PIECE_MAX];
+    static const char          GET[] = "GET /api/log/0 HTTP/1.1\r\nHost: " HOST "\r\n\r\n";
+    const uint64_t             end   = log_end;
+    uint64_t                   next  = log_begin;
+    size_t                     n;
+    CHECK(config_page_input(&r, (const uint8_t *)GET, sizeof GET - 1u));
+    CHECK(config_page_next(&r, &at, piece) != 0);
+    while ((n = config_page_next(&r, &at, piece)) != 0) {
+        for (size_t i = 0; i < n; i++) {
+            CHECK(piece[i] == 'a' + (int)(next++ % 26u));
+        }
+        log_begin += 200u, log_end += 500u;
+    }
+    CHECK_EQ(next, end);
+    memset(&r, 0, sizeof r);
+    at   = 0;
+    next = log_begin;
+    CHECK(config_page_input(&r, (const uint8_t *)GET, sizeof GET - 1u));
+    CHECK(config_page_next(&r, &at, piece) != 0);
+    while ((n = config_page_next(&r, &at, piece)) != 0) {
+        next += n;
+        log_begin += 500u, log_end += 500u;
+    }
+    CHECK(next > log_begin - 1000u && next < log_begin);
+
+    /* What it is set to needs the button. Meanwhile nothing else can be changed. */
+    ask("POST /api/unlock", HOST, "none");
+    key_take(change_key);
+    CHECK(change("listen\nno")[0] == '\0' && has("403"));
+    CHECK(change("listen_forget")[0] == '\0' && has("403"));
+    config_page_press();
+    step(10);
+    CHECK(strcmp(change("listen\nno"), "listen 0") == 0 && has("\"ok\""));
+    CHECK(strcmp(change("listen_forget"), "forget") == 0 && has("\"ok\""));
+    CHECK(change("room_name\n3\nLounge")[0] == '\0' && has("409") && has("{\"result\":\"listening\"}"));
+    CHECK(change("listen")[0] == '\0' && has("not_a_change"));
+    CHECK(change("listen\non")[0] == '\0' && has("not_a_change"));
+    CHECK(change("listen_forget\n")[0] == '\0' && has("not_a_change"));
+    is_listening = false;
+    saved        = false; /* it would be lost with the restart */
+    CHECK(change("listen\nyes")[0] == '\0' && has("busy"));
+    saved = true;
+    CHECK(strcmp(change("listen\nyes"), "listen 1") == 0 && has("\"ok\""));
+    has_listener = false;
+    CHECK(change("listen\nyes")[0] == '\0' && has("not_here"));
+    CHECK(change("listen_forget")[0] == '\0' && has("not_here"));
+    ask("POST /api/lock", HOST, change_key);
+}
+
 int main(void) {
     test_lock();
     test_lock_ends();
@@ -934,5 +1150,7 @@ int main(void) {
     test_full();
     test_schedules();
     test_changes();
+    test_keeps();
+    test_listener();
     return TEST_REPORT("test_config_page");
 }

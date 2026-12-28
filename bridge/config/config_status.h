@@ -8,4 +8,7 @@
 /* Into out (PAGE_PIECE_MAX bytes). Returns its length. */
 size_t config_status_text(char *out);
 
+/* How the listener is doing. Only with one that is on. */
+size_t config_listener_text(char *out);
+
 #endif

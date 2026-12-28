@@ -19,7 +19,8 @@ menu "Bridge"
         depends on BRIDGE_NETWORK_WIFI
         default ""
         help
-            Of a 2.4 GHz network. Empty: the bridge runs with no network.
+            Of a 2.4 GHz network. Better left empty: a phone then gives it to
+            the board (README.md, "Wi-Fi"), and what it gave goes before this.
 
     config BRIDGE_WIFI_PASSWORD
         string "Wi-Fi password"
@@ -28,6 +29,11 @@ menu "Bridge"
         help
             Kept in sdkconfig, which is never committed, and in the image: do
             not share either. With a password, only WPA2 or later is used.
+
+    config BRIDGE_SETUP_FIRST
+        bool "Ask for Wi-Fi details on the emulator's Ethernet"
+        depends on BRIDGE_NETWORK_EMULATOR
+        default n
 
     config BRIDGE_TIME_SERVER
         string "Time server"
@@ -45,7 +51,7 @@ menu "Bridge"
         default 0
         help
             Unlocks the page for the browser that asks (docs/config-page.md). It
-            joins the pin to ground. 0 is the BOOT button that most development
+            joins the pin to ground. Held for 5 s it opens the Wi-Fi setup. 0 is the BOOT button that most development
             boards have. -1: none, and the page stays locked.
 
     config BRIDGE_CONFIG_LIGHT

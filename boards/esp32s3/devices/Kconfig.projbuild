@@ -9,11 +9,10 @@ menu "Bridge's devices"
 
         config BRIDGE_DEVICES_CC1101
             bool "A CC1101 radio, listening only"
-            depends on SPIRAM_XIP_FROM_PSRAM
             help
-                Never run on a real board yet (docs/esp32-radio.md). The program
-                has to run from PSRAM, or a write to the flash would hold up the
-                radio: see sdkconfig.cc1101.
+                Never run on a real board yet (docs/esp32-radio.md). Without
+                PSRAM a write to the flash holds up the radio, so that frames
+                can be lost then: see sdkconfig.psram.
 
         config BRIDGE_DEVICES_PRETEND
             bool "Pretend devices, for the emulator"
@@ -28,5 +27,21 @@ menu "Bridge's devices"
                 The chip of the host tests in place of a CC1101, with made-up
                 frames on its air. For test_emulator.sh.
     endchoice
+
+    config BRIDGE_LISTEN_CHANNEL
+        int "The channel to listen on"
+        depends on BRIDGE_DEVICES_CC1101 || BRIDGE_DEVICES_PRETEND_CHIP
+        range 0 49
+        default 26
+        help
+            For the listener (docs/debug-log.md), which is turned on and off on
+            the config page and sends nothing. tado's own bridges use 26.
+
+    config BRIDGE_LISTEN_FIRST
+        bool "Listen until told otherwise"
+        depends on BRIDGE_DEVICES_CC1101 || BRIDGE_DEVICES_PRETEND_CHIP
+        default n
+        help
+            The board starts as a listener, if nobody has chosen on the page yet.
 
 endmenu

@@ -27,15 +27,22 @@
 
 /* What answers a request: the config page with no server, else the status page. */
 #if SERVER_MODE_NONE
-#define PIECE_MAX PAGE_PIECE_MAX
+#define PIECE_MAX PAGE_OUT_MAX
 typedef struct config_page_request request_t;
 #define request_input config_page_input
 #define request_next  config_page_next
+#define request_keeps config_page_keeps
+#define KEEP_MS       PAGE_KEEP_MS
 #else
 #define PIECE_MAX     STATUS_PAGE_LINE_MAX
 typedef struct status_page_request request_t;
 #define request_input status_page_input
-static size_t                      request_next(request_t *r, unsigned *at, char *out) {
+#define KEEP_MS       PAGE_MS
+static bool                        request_keeps(const request_t *r) {
+    (void)r;
+    return false;
+}
+static size_t request_next(request_t *r, unsigned *at, char *out) {
     if (*at == 0) {
         *at = 1;
         return (size_t)snprintf(out, PIECE_MAX, "%s", status_page_header(r));
@@ -54,16 +61,21 @@ static struct {
     unsigned        at; /* the next piece */
     uint32_t        since_ms;
     bool            used, timed, heard, asked, gone;
+    bool            kept;   /* open since an earlier request */
+    bool            shut;   /* the client closed its side */
+    bool            wanted; /* by another client, so it is not kept after this answer */
 } page;
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
     (void)arg;
     if (p == NULL) {
+        page.shut = true;
         page.gone = page.gone || !page.asked; /* a client may close its side once it asked */
         return ERR_OK;
     }
     page.heard = true;
-    for (const struct pbuf *q = p; q && err == ERR_OK && !page.asked; q = q->next) {
+    for (const struct pbuf *q = p; q && err == ERR_OK && (!page.asked || SERVER_MODE_NONE);
+         q                    = q->next) {
         page.asked = request_input(&page.req, q->payload, q->len);
     }
     tcp_recved(pcb, p->tot_len);
@@ -76,6 +88,14 @@ static void on_err(void *arg, err_t err) {
     (void)err;
     page.pcb  = NULL; /* already freed by lwIP */
     page.gone = true;
+}
+
+/* For the next request on the same connection. */
+static void keep_page(void) {
+    struct tcp_pcb *pcb = page.pcb;
+    memset(&page, 0, sizeof page);
+    page.pcb  = pcb;
+    page.used = page.kept = true;
 }
 
 static void close_page(bool abort) {
@@ -94,12 +114,14 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     if (err != ERR_OK || pcb == NULL) {
         return ERR_VAL;
     }
-    /* One at a time. One that said nothing yet gives way, as a browser may open one to spare. */
+    /* One at a time. One that said nothing yet gives way, as a browser may open one to spare. So
+     * does one that is kept open and has nothing on its way. */
     if (page.used && (page.heard || page.gone)) {
+        page.wanted = true;
         tcp_abort(pcb);
         return ERR_ABRT;
     }
-    close_page(true);
+    close_page(!page.kept); /* what a kept one was sent must still arrive */
     page.used = true;
     page.pcb  = pcb;
     tcp_nagle_disable(pcb); /* else the second piece waits for the first, send_some() */
@@ -166,9 +188,14 @@ void web_poll(uint32_t now_ms) {
         page.timed    = true;
         page.since_ms = now_ms;
     }
-    if (page.gone || now_ms - page.since_ms >= PAGE_MS) {
-        close_page(true);
+    const bool idle = page.kept && !page.heard;
+    if (page.gone || now_ms - page.since_ms >= (idle ? KEEP_MS : PAGE_MS)) {
+        close_page(!idle);
     } else if (page.asked && send_some()) {
-        close_page(false);
+        if (request_keeps(&page.req) && !page.shut && !page.wanted) {
+            keep_page();
+        } else {
+            close_page(false);
+        }
     }
 }
