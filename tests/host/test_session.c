@@ -432,7 +432,7 @@ static void lists(const uint8_t ipv6[16]) {
 static void device_sends(const uint8_t ipv6[16], uint16_t mid, const char *path) {
     lists(ipv6);
     uint8_t *f = up.msg[(up.first + up.n) % 64u];
-    size_t n = request(f + HDR, COAP_CON, COAP_POST, mid, path, (const uint8_t *)"\x01\x02\x03", 3);
+    size_t   n = request(f + HDR, COAP_CON, COAP_POST, mid, path, (const uint8_t *)"\x01\x02\x03", 3);
     relay_frame_header(f, ipv6, 5683, n);
     up.len[(up.first + up.n) % 64u] = HDR + n;
     up.n++;
@@ -487,9 +487,9 @@ void fwupd_info(struct fwupd_info *out) {
 size_t fwupd_status_text(char *buf, size_t cap) {
     return (size_t)snprintf(buf, cap, "run 0123 boot none");
 }
-const struct fwimg_desc image_desc                  = {.fw_version = 7};
-const char              build_id[BUILD_ID_LEN + 1u] = "abcdef0";
-uint32_t                watchdog_reset_csr(void) {
+const struct fwimg_desc image_desc = {.fw_version = 7};
+const char build_id[BUILD_ID_LEN + 1u] = "abcdef0";
+uint32_t   watchdog_reset_csr(void) {
     return WDG_CSR_SFTRSTF;
 }
 static bool     led[LED_COUNT];
@@ -1460,7 +1460,7 @@ static void case_reports(void) {
     CHECK(nth("d/" SERIAL "/sen", 0) != NULL);
     CHECK(nth("d/" SERIAL "/err", 0) != NULL);
     /* The config it knows is asked for by its tag, and kept on 2.03. */
-    const struct sent *c   = nth("d/" SERIAL "/config", 0);
+    const struct sent *c = nth("d/" SERIAL "/config", 0);
     size_t             pos = 0;
     unsigned           num = 0;
     CHECK(c != NULL && coap_next_option(&c->m, &pos, &num, &v, &vl));

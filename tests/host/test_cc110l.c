@@ -62,7 +62,7 @@ static bool psa_verify(void) {
 }
 #define radio_tx_start(f, n, fl)     psa_tx_start(f, n, fl)
 #define radio_tx_answer(f, n, a, fl) psa_tx_answer(f, n, a, fl)
-#define radio_tx_verify()            psa_verify()
+#define radio_tx_verify()    psa_verify()
 #endif
 
 static const uint8_t own[8]                 = {0x11, 0x22, 0x33, 0x44, 0x55, 0xC5, 0x1B, 0x00};
@@ -1146,7 +1146,7 @@ static void test_power(void) {
     unsigned accepted = 0;
     for (unsigned v = 0; v < 256; v++) {
         unsigned writes = chip.pa_writes, bytes = chip.spi_bytes;
-        bool     ok = cc110l_set_pa((uint8_t)v);
+        bool     ok     = cc110l_set_pa((uint8_t)v);
         CHECK_EQ(ok, documented_low(v));
         if (ok) {
             accepted++;
@@ -1330,7 +1330,7 @@ static void test_duty(void) {
     check_clean();
 }
 
-/* --- Random use: whatever the caller does, the chip only sends on channel 16 -------- */
+/* --- Random use: whatever the caller does, the chip only sends on our channel ------- */
 static uint32_t rnd_state = 0x1234567u;
 
 static uint32_t rnd(void) {
@@ -1446,7 +1446,7 @@ emitted(const uint8_t *f, size_t len, bool is_ack, uint32_t prep_us, size_t answ
         emit_n--;
     }
     CHECK(emit_n < EMIT_MAX);
-    unsigned i   = (emit_head + emit_n++) % EMIT_MAX;
+    unsigned i  = (emit_head + emit_n++) % EMIT_MAX;
     emit[i].t    = model_now_us;
     emit[i].cost = AIRTIME_FRAME_US(len);
     emit_sum += emit[i].cost;
@@ -1545,7 +1545,7 @@ static void test_random(void) {
                 bool                 on_plan = chip_on_channel();
                 bool                 busy    = txrules_on_air();
                 enum radio_tx_result r       = (radio_tx_start)(f, n, 0);
-                started                      = r == RADIO_TX_OK;
+                started                       = r == RADIO_TX_OK;
                 CHECK(!started || (legit && on_plan && !busy));
                 duty += r == RADIO_TX_DUTY;
                 if (started) {
@@ -1627,7 +1627,7 @@ static void test_random(void) {
            psa_new,
            psa_dlg);
 #else
-    CHECK(duty > 1000);                             /* the budget ran out, more than once */
+    CHECK(duty > 1000);                       /* the budget ran out, more than once */
     CHECK(emit_max > AIRTIME_BUDGET_US - 1000000u); /* and was used up to its end */
 #endif
     printf("test_cc110l random: %u sent, %u refused (%u for airtime), max %llu us keyed in an "
@@ -1679,9 +1679,9 @@ static void test_final_cca(void) {
     toff_pass();
 
     /* At the threshold: busy, nothing touched, nothing charged. */
-    chip.rssi       = RSSI_RAW(PSA_CCA_BUSY_DBM);
-    unsigned writes = chip.tx_fifo_writes;
-    uint32_t used   = txrules_airtime_used_us();
+    chip.rssi           = RSSI_RAW(PSA_CCA_BUSY_DBM);
+    unsigned writes     = chip.tx_fifo_writes;
+    uint32_t used       = txrules_airtime_used_us();
     CHECK_EQ((radio_tx_start_cca)(w, sizeof w, 0), RADIO_TX_CCA);
     CHECK_EQ(chip.stx_count, 1);
     CHECK_EQ(chip.tx_fifo_writes, writes);
@@ -1722,7 +1722,7 @@ static void test_psa_rules(void) {
     uint32_t first = tx_start_us;
     finish_frame();
     CHECK_EQ(txrules_airtime_used_us() - u0, AIRTIME_FRAME_US(MAC_WAKE_LEN));
-    unsigned             train = 1;
+    unsigned train = 1;
     enum radio_tx_result r;
     for (;;) {
         if (chip.stx_count >= MODEL_MAX_STX) {
@@ -1822,17 +1822,17 @@ static void test_psa_rules(void) {
  * after the dialogue still holds back every other transmission. A 1 %
  * build sends every one of these ACKs (Toff is only counted there). */
 #if RADIO_PSA
-#define DLG_EXPECT(r_psa, why_psa)                      \
-    do {                                                \
-        CHECK((radio_tx_verify)());                     \
-        CHECK_EQ(radio_ack_prepare(ackf, up), (r_psa)); \
-        CHECK_EQ(txrules_ack_toff(), (why_psa));        \
+#define DLG_EXPECT(r_psa, why_psa)                                     \
+    do {                                                               \
+        CHECK((radio_tx_verify)());                           \
+        CHECK_EQ(radio_ack_prepare(ackf, up), (r_psa));               \
+        CHECK_EQ(txrules_ack_toff(), (why_psa));                        \
     } while (0)
 #else
-#define DLG_EXPECT(r_psa, why_psa)                          \
-    do {                                                    \
-        CHECK((radio_tx_verify)());                         \
-        CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK); \
+#define DLG_EXPECT(r_psa, why_psa)                                     \
+    do {                                                               \
+        CHECK((radio_tx_verify)());                           \
+        CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);              \
     } while (0)
 #endif
 /* The prepared ACK goes out (the interrupt, its listen in a PSA build). */
@@ -1853,7 +1853,7 @@ static uint32_t dlg_chain(
     for (unsigned i = 0; i < 400u; i++) {
         *sent = i;
         delay_us(step_us);
-        uint32_t t = timebase_us();
+        uint32_t              t = timebase_us();
         CHECK((radio_tx_verify)());
         enum radio_tx_result r = radio_ack_prepare(ackf, up);
         if (r != RADIO_TX_OK) {
@@ -2243,7 +2243,7 @@ static void test_ack_listen(void) {
     CHECK((radio_tx_verify)());
     CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     unsigned reads = chip.rssi_reads, bytes = chip.spi_bytes;
-    uint64_t t0 = model_now_us;
+    uint64_t t0    = model_now_us;
     (void)bytes;
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     CHECK_EQ(chip.stx_count, 1);
@@ -2265,10 +2265,10 @@ static void test_ack_listen(void) {
     toff_pass();
     CHECK((radio_tx_verify)());
     CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
-    chip.rxn        = 5;
-    unsigned writes = chip.tx_fifo_writes;
-    ch_busy_from    = model_now_us + ACK_CCA_SETTLE_US + 100u;
-    ch_busy_to      = ch_busy_from + 60u;
+    chip.rxn         = 5;
+    unsigned writes  = chip.tx_fifo_writes;
+    ch_busy_from     = model_now_us + ACK_CCA_SETTLE_US + 100u;
+    ch_busy_to       = ch_busy_from + 60u;
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_BUSY);
     CHECK_EQ(chip.st, M_RX);
     CHECK_EQ(chip.rxn, 5);
@@ -2294,7 +2294,7 @@ static void test_ack_listen(void) {
     CHECK((radio_tx_verify)());
     CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     ch_busy_from = ch_busy_to = 0;
-    ch_slow_at                = model_now_us + ACK_CCA_SETTLE_US + ACK_CCA_LISTEN_US - 30u;
+    ch_slow_at   = model_now_us + ACK_CCA_SETTLE_US + ACK_CCA_LISTEN_US - 30u;
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_BUSY);
     CHECK(ACK_CCA_SETTLE_US + ACK_CCA_LISTEN_US + CCA_GAP_MAX_US <= ACK_CCA_DEADLINE_US);
     CHECK_EQ(chip.st, M_RX);

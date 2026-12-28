@@ -57,7 +57,7 @@ bool csl_port_send_cca_busy(void) {
  * Toff and Ton refusals, which none of these tests should meet. Test Toff
  * itself: tests/host/test_csl.c. */
 static struct drv_model drv;
-uint64_t                csl_port_tx_free_at(void) {
+uint64_t csl_port_tx_free_at(void) {
 #if !RADIO_PSA
     CHECK(!"csl_port_tx_free_at() in a 1 % build");
 #endif
@@ -269,7 +269,7 @@ static void test_uplink(void) {
     for (unsigned i = 0; i < 3 * RELAY_PEERS; i++) {
         uint8_t e[8];
         memcpy(e, dev, 8);
-        e[1]     = (uint8_t)i;
+        e[1]   = (uint8_t)i;
         size_t l = lowpan_build_udp_ll(dg, sizeof dg, e, own, 1, 5683, coap, sizeof coap);
         make_uplink(e, own, 1, dg, l);
         CHECK_EQ(relay_uplink(&relay, &up_d, 100 + i, &up), RELAY_UP_FORWARD);
@@ -284,7 +284,7 @@ static void test_uplink(void) {
          * the third's place went to it, and first is known all the same. */
         static const uint8_t add[5] = {0, RELAY_PEERS, 0, 1, 0};
         static const uint8_t seq[5] = {2, 1, 2, 1, 2};
-        e[1]                        = (uint8_t)(first + add[k]);
+        e[1]     = (uint8_t)(first + add[k]);
         size_t l = lowpan_build_udp_ll(dg, sizeof dg, e, own, 1, 5683, coap, sizeof coap);
         make_uplink(e, own, seq[k], dg, l);
         CHECK_EQ(relay_uplink(&relay, &up_d, 1000 + k, &up),
@@ -421,7 +421,7 @@ static void test_downlink(void) {
     /* The largest message there is: 15 frames. As many as the pool holds
      * are queued whole; the next does not fit: nothing of it is queued. */
     reset(own);
-    n            = make_downlink(msg, dev, 5683, coap, RELAY_COAP_MAX);
+    n = make_downlink(msg, dev, 5683, coap, RELAY_COAP_MAX);
     unsigned fit = CSL_JOB_POOL / 15u;
     CHECK(fit >= 1u);
     for (unsigned i = 0; i < fit; i++) {

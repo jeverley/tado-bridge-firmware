@@ -54,7 +54,7 @@ Experimental. Keep a way to control the heating by hand.
 **Tested on a real bridge, in v0.1.0.** One IB01, on a test network of its own, by the original project (details and evidence: [`docs/status.md`](docs/status.md), [`docs/README.md`](docs/README.md)). The code of most of this has changed since, and has not been tested on a bridge again:
 
 - A TLS and WebSocket session to tanoclo.
-- Pairing any tado device on the network's channel (26 for a new network, as stock), opened by the bridge button or by the server. The window lasts 120 s.
+- Pairing any tado device on channel 16, opened by the bridge button or by the server. The window lasts 120 s.
 - Downlinks to devices with CSL wake trains.
 - Polite spectrum access (listen before talk, transmit-on and transmit-off limits) with an airtime budget; a mode with a plain 1 % duty cycle is a build option.
 - Frame Pending follow-ups.

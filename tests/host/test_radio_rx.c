@@ -63,7 +63,7 @@ void radio_reinit(void) {
 static uint32_t end_us;
 static bool     end_own;
 static int      freq;
-void            beacon_answer(uint32_t fall_us, bool own_end) {
+void beacon_answer(uint32_t fall_us, bool own_end) {
     end_us  = fall_us;
     end_own = own_end;
 }

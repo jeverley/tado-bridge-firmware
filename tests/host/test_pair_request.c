@@ -301,10 +301,10 @@ static struct pair_request_key key(uint16_t mid, const char *tok, uint32_t dur) 
 static void test_key(void) {
     /* Every copy of tanoclo's frame gives the same key, its Message ID,
      * token and duration. */
-    struct coap_msg         m;
+    struct coap_msg        m;
     struct pair_request_key a, b;
-    bool                    open;
-    uint32_t                dur;
+    bool                   open;
+    uint32_t               dur;
     CHECK(coap_parse(req_300, sizeof req_300, &m));
     CHECK_EQ(pair_request_check(&m, SERIAL, true, &open, &dur), PAIR_REQUEST_FORWARD);
     pair_request_key_of(&m, dur, &a);
@@ -349,8 +349,8 @@ static void test_key(void) {
 static void test_seen(void) {
     struct pair_request_seen s;
     memset(&s, 0, sizeof s);
-    enum bridge_pairing_result    rc;
-    uint32_t                      secs;
+    enum bridge_pairing_result          rc;
+    uint32_t                     secs;
     const struct pair_request_key op = key(0x7abc, "\x01\x02", 300);
     const struct pair_request_key cl = key(0x7abd, "\x03", 0);
     CHECK(!pair_request_seen_find(&s, &op, 0, &rc, &secs));
@@ -432,8 +432,8 @@ static void test_seen(void) {
 static void test_sort(void) {
     struct pair_request_seen s;
     memset(&s, 0, sizeof s);
-    enum bridge_pairing_result    rc   = BRIDGE_PAIRING_RESULT_COUNT;
-    uint32_t                      secs = 77;
+    enum bridge_pairing_result          rc   = BRIDGE_PAIRING_RESULT_COUNT;
+    uint32_t                     secs = 77;
     const struct pair_request_key op   = key(0x7abc, "\x01\x02", 300);
     const struct pair_request_key cl   = key(0x7abd, "\x03", 0);
 

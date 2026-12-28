@@ -20,6 +20,7 @@ Nothing in this section has run on a real bridge or board.
 
 ### Changed
 
+- **A new network is on channel 26, as tado's own, and no longer on 16.** A bridge that has a network keeps its channel. After a factory reset the next pairing makes a new network, on 26. Beside another tado network build with `RADIO_NET_CHANNEL=16` (10 to 27 are allowed) before that. The bridge sends on its network's channel only. Gone are `RADIO_ALLOW_CH26` and builds that pair one named device only.
 - The device list record is version 3, with a mark for removed devices and each device's tado serial. An earlier image does not read it: after going back to one, its list starts empty and fills again as devices are heard.
 - The stored settings can hold a longer value. An earlier image refuses all of them, HomeKit's pairings included, once the rooms set up with no server take more than 512 bytes. It also refuses the zone controllers' settings if one has no highest water temperature.
 - The relay keeps a checksum of each device's last message in place of a copy, which saves 6 KB of RAM.

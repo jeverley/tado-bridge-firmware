@@ -185,7 +185,7 @@ int main(void) {
     speaks(200);
     CHECK(is_neighbour(0));
     CHECK_EQ(members_neighbours(&nbr), 64);
-    bool    to_new = false, to_old = false;
+    bool to_new = false, to_old = false;
     uint8_t w0[8];
     wire_of(200, w);
     wire_of(0, w0);

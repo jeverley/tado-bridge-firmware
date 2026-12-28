@@ -49,7 +49,8 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_listen_sx1262 test_wifi_form test_radio_rx test_network
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_listen_sx1262 test_wifi_form test_radio_rx test_network \
+         test_cc110l_duty test_link_duty test_relay_duty
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -273,6 +274,16 @@ test_cc110l_nofp_psa_SRCS := $(test_cc110l_SRCS)
 test_cc110l_nofp_psa_DEPS := $(test_cc110l_DEPS)
 test_cc110l_nofp_psa_PSA := 1
 test_cc110l_nofp_psa_FP := 0
+# The driver, link and relay of the 1 % build without follow-ups, whatever this run's mode.
+define DUTY
+test_$(1)_duty_MAIN := test_$(1).c
+test_$(1)_duty_SRCS := $$(test_$(1)_SRCS)
+test_$(1)_duty_DEPS := $$(test_$(1)_DEPS)
+test_$(1)_duty_CFLAGS := $$(test_$(1)_CFLAGS)
+test_$(1)_duty_PSA := 0
+test_$(1)_duty_FP := 0
+endef
+$(foreach t,cc110l link relay,$(eval $(call DUTY,$(t))))
 # The framework's key-value store: the module is included
 # whole by the test, so it lists only what kvs.c links against: the
 # bridge's storage port (src/board/storage.c) over the store's fake flash.

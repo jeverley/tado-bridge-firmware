@@ -1112,8 +1112,6 @@ static void test_factory_reset_failing(void) {
     }
 }
 
-/* A record written around the policy, as an image built for that channel
- * writes it (raw payload: pan, channel, 0, key, floor). */
 /* A record written straight into the model (test_record_trace()). */
 static void plant_rec(uint32_t addr, uint32_t magic, uint16_t version, uint16_t len, uint32_t seq) {
     uint8_t r[STORE_REC_HDR + STORE_REC_PAYLOAD + 4u];

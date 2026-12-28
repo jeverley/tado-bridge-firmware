@@ -2,10 +2,12 @@
  * (EN 300 220, docs/polite-access-plan.md, stage S4, #78-#87).
  *
  * RADIO_PSA comes from the build, never from here: the CMake option
- * RADIO_PSA (cmake/CMakeLists.txt, default ON; owner decision 2026-12-16, #87, docs/README.md
- * "Project decisions"), passed to every application source as RADIO_PSA=0 or 1. From the top-level
- * Makefile: `make RADIO_PSA=0` builds the 1 % mode. 0: the 1 % duty cycle of band L (EN 300 220-2
- * V3.3.1 Table 4, band 47 of Decision (EU) 2017/1483): 30 s per rolling hour (src/airtime.h),
+ * RADIO_PSA (cmake/CMakeLists.txt, default ON; owner decision 2026-12-16,
+ * #87, docs/README.md "Project decisions"), passed to every application
+ * source as RADIO_PSA=0 or 1. From the top-level Makefile:
+ * `make RADIO_PSA=0` builds the 1 % mode.
+ *   0: the 1 % duty cycle of band L (EN 300 220-2 V3.3.1 Table 4, band 47 of
+ *      Decision (EU) 2017/1483): 30 s per rolling hour (src/airtime.h),
  *      charged per frame. Dense listen (src/cca.h) and random deferral
  *      after a busy listen (src/csl.c) are on as well, and the gaps
  *      between our transmissions are counted, but nothing of the polite

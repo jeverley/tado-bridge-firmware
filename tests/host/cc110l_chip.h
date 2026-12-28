@@ -48,10 +48,10 @@ enum model_state { M_IDLE, M_RX, M_TX, M_UNDERFLOW, M_RX_OVERFLOW };
 #define MODEL_MAX_STX       64u
 
 struct model_stx {
-    uint64_t at_us;      /* model time of the strobe */
-    int64_t  carrier_hz; /* from the chip's registers at the strobe */
-    uint8_t  pa;         /* PATABLE[0] at the strobe */
-    uint8_t  air[257];   /* length byte and frame, as they left the FIFO */
+    uint64_t at_us;              /* model time of the strobe */
+    int64_t  carrier_hz;         /* from the chip's registers at the strobe */
+    uint8_t  pa;                 /* PATABLE[0] at the strobe */
+    uint8_t  air[257]; /* length byte and frame, as they left the FIFO */
     unsigned air_n;
 };
 
@@ -69,7 +69,7 @@ static struct {
 
     uint64_t strobes_dropped_until; /* after SIDLE */
     bool     dropping;
-    bool     lie_once;  /* the next status byte reports TX, whatever the state */
+    bool     lie_once; /* the next status byte reports TX, whatever the state */
     bool     lie_sidle; /* the same, for the next SIDLE header's status byte only */
     unsigned selects;   /* chip selects so far, task and interrupt */
 
@@ -83,15 +83,15 @@ static struct {
     struct model_stx stx[MODEL_MAX_STX];
     unsigned         stx_count;
     unsigned         spi_bytes;
-    unsigned         misuse;         /* SFTX/SFRX in a wrong state, FIFO overrun, xfer without CS */
-    unsigned         forbidden;      /* SFSTXON, SXOFF, SPWD, PATABLE burst: never, in any build */
+    unsigned         misuse;        /* SFTX/SFRX in a wrong state, FIFO overrun, xfer without CS */
+    unsigned         forbidden;     /* SFSTXON, SXOFF, SPWD, PATABLE burst: never, in any build */
     unsigned         tx_fifo_writes; /* bytes written to the TX FIFO */
-    unsigned         dropped;        /* strobes dropped after SIDLE */
-    unsigned         frames_cut;     /* SIDLE while a frame was on the air */
-    unsigned         rx_overflows;   /* times a byte found the RX FIFO full */
-    unsigned         scal_count;     /* calibrations run (SCAL in IDLE) */
-    unsigned         pa_writes;      /* PATABLE[0] writes */
-    unsigned         cal_fail_left;  /* this many calibrations end without lock */
+    unsigned         dropped;       /* strobes dropped after SIDLE */
+    unsigned         frames_cut;    /* SIDLE while a frame was on the air */
+    unsigned         rx_overflows;  /* times a byte found the RX FIFO full */
+    unsigned         scal_count;    /* calibrations run (SCAL in IDLE) */
+    unsigned         pa_writes;     /* PATABLE[0] writes */
+    unsigned         cal_fail_left; /* this many calibrations end without lock */
     bool             locked;
 
     /* The RSSI status register (polite access, #78, #83): rssi, or what
@@ -341,9 +341,9 @@ static uint8_t model_xfer(uint8_t out) {
             chip.lie_sidle = false;
             status         = (uint8_t)(2u << 4); /* TX */
         }
-        chip.addr  = out & 0x3Fu;
-        chip.read  = (out & 0x80u) != 0;
-        chip.burst = (out & 0x40u) != 0;
+        chip.addr      = out & 0x3Fu;
+        chip.read      = (out & 0x80u) != 0;
+        chip.burst     = (out & 0x40u) != 0;
         if (chip.addr >= 0x30 && chip.addr <= 0x3D && !chip.burst) {
             model_strobe(chip.addr);
             return status; /* the next byte is a header again */

@@ -918,8 +918,8 @@ static void test_update_ops_traffic(void) {
 bool fwupd_port_op(struct fwupd_op *op) {
     return fwupd_op_run(op);
 }
-void  fwupd_port_lock(void) {}
-void  fwupd_port_unlock(void) {}
+void fwupd_port_lock(void) {}
+void fwupd_port_unlock(void) {}
 void *fwupd_port_borrow(size_t n) {
     (void)n;
     return NULL;
