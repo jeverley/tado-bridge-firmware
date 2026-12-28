@@ -30,6 +30,7 @@ Nothing in this section has run on a real bridge or board.
 ### Fixed
 
 - A server that accepts the connection but never finishes the TLS handshake no longer holds the bridge's session until a restart: after 30 s the bridge closes the connection and tries again.
+- The bridge no longer goes deaf until a restart when its radio chip hangs with a full receive buffer.
 
 ## [0.1.0] - 2026-12-20
 
