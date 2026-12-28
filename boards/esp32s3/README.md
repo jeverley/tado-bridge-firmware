@@ -60,6 +60,8 @@ idf.py -B build/cc1101 -DSDKCONFIG=build/cc1101.sdkconfig \
 
 Delete `build/cc1101` and `build/cc1101.sdkconfig` before you change the files. **Without PSRAM** the listener's log is 32 KB instead of up to 4 MB, so keep the page open, and a frame can be lost while the board saves something. It is for listening only: an image that may send does not build without PSRAM.
 
+**With the wrong files** the board restarts for ever with "Failed to init external RAM!" in its log: an image with PSRAM on a board without it, or for the other type. Flash the right image over USB. When in doubt take the one without PSRAM, which should run on all of these boards **[I]**.
+
 It receives on the test channel, 16, where a home's tado devices are not. As a listener it receives on 26, tado's own (`BRIDGE_LISTEN_CHANNEL`).
 
 ## Test in the emulator

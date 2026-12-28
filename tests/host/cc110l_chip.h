@@ -4,7 +4,7 @@
  *
  * The model keeps what matters for "can this firmware key the transmitter,
  * and with what": the configuration registers, the two FIFOs, the states
- * IDLE, RX, TX and TXFIFO_UNDERFLOW, and the strobes. Every STX is logged
+ * IDLE, RX, TX, TXFIFO_UNDERFLOW and RXFIFO_OVERFLOW, and the strobes. Every STX is logged
  * with the carrier the chip's OWN registers give at that moment and the
  * bytes that then leave the TX FIFO. Datasheet behaviour the driver has to
  * respect is modelled as the datasheet states it (docs/datasheets/
@@ -12,8 +12,12 @@
  *   - a strobe that follows SIDLE before IDLE is reached is dropped
  *     (:1449-1451); RX to IDLE is immediate, TX to IDLE takes a quarter bit,
  *     5 us at 50 kBaud (Table 5-11);
- *   - SFTX only in IDLE or TXFIFO_UNDERFLOW, SFRX only in IDLE (:3252-3257);
- *     in any other state the model counts a misuse;
+ *   - SFTX only in IDLE or TXFIFO_UNDERFLOW, SFRX only in IDLE or
+ *     RXFIFO_OVERFLOW (:3252-3257); in any other state the model counts a
+ *     misuse;
+ *   - a byte that arrives in a full RX FIFO ends the reception, and RXBYTES
+ *     then has bit 7 set (:4545-4548). SIDLE leaves that state, as the
+ *     firmware's flush expects [I];
  *   - only SFTX leaves TXFIFO_UNDERFLOW (:1944-1945);
  *   - after a frame the chip returns to RX (MCSM1 TXOFF_MODE, as the
  *     firmware's table sets it);
@@ -24,7 +28,7 @@
  *   - the RSSI status register: a level the test sets, constant or as a
  *     function of time.
  * Not modelled: timing of the air interface (the test moves bytes out of
- * the TX FIFO itself), the duration of a calibration, RX. */
+ * the TX FIFO itself, and into the RX FIFO), the duration of a calibration. */
 #ifndef CC110L_CHIP_H
 #define CC110L_CHIP_H
 
@@ -35,7 +39,7 @@
 #include <stdint.h>
 #include <string.h>
 
-enum model_state { M_IDLE, M_RX, M_TX, M_UNDERFLOW };
+enum model_state { M_IDLE, M_RX, M_TX, M_UNDERFLOW, M_RX_OVERFLOW };
 
 #define MODEL_TX_TO_IDLE_US 5u
 #define MODEL_MAX_STX       64u
@@ -80,6 +84,7 @@ static struct {
     unsigned         tx_fifo_writes; /* bytes written to the TX FIFO */
     unsigned         dropped;       /* strobes dropped after SIDLE */
     unsigned         frames_cut;    /* SIDLE while a frame was on the air */
+    unsigned         rx_overflows;  /* times the RX FIFO was full */
     unsigned         scal_count;    /* calibrations run (SCAL in IDLE) */
     unsigned         pa_writes;     /* PATABLE[0] writes */
     unsigned         cal_fail_left; /* this many calibrations end without lock */
@@ -157,6 +162,19 @@ __attribute__((unused)) static void model_air(unsigned n) {
     }
 }
 
+/* A byte from the air into the RX FIFO. */
+__attribute__((unused)) static void model_rx(uint8_t b) {
+    if (chip.st != M_RX) {
+        return;
+    }
+    if (chip.rxn == sizeof chip.rxf) {
+        chip.st = M_RX_OVERFLOW;
+        chip.rx_overflows++;
+        return;
+    }
+    chip.rxf[chip.rxn++] = b;
+}
+
 static void model_strobe(uint8_t s) {
     if (chip.dropping && model_now_us < chip.strobes_dropped_until) {
         if (s != CC_SIDLE) {
@@ -175,7 +193,7 @@ static void model_strobe(uint8_t s) {
                 chip.st                    = M_IDLE;
                 chip.dropping              = true;
                 chip.strobes_dropped_until = model_now_us + MODEL_TX_TO_IDLE_US;
-            } else if (chip.st == M_RX) {
+            } else if (chip.st == M_RX || chip.st == M_RX_OVERFLOW) {
                 chip.st = M_IDLE;
             } else if (chip.st == M_UNDERFLOW) {
                 /* No way to IDLE from here: what follows is dropped. */
@@ -192,8 +210,9 @@ static void model_strobe(uint8_t s) {
             }
             break;
         case CC_SFRX:
-            if (chip.st == M_IDLE) {
+            if (chip.st == M_IDLE || chip.st == M_RX_OVERFLOW) {
                 chip.rxn = 0;
+                chip.st  = M_IDLE;
             } else {
                 chip.misuse++;
             }
@@ -241,7 +260,8 @@ static void model_strobe(uint8_t s) {
 }
 
 static uint8_t model_status_byte(void) {
-    static const uint8_t state[] = {[M_IDLE] = 0, [M_RX] = 1, [M_TX] = 2, [M_UNDERFLOW] = 7};
+    static const uint8_t state[] = {
+        [M_IDLE] = 0, [M_RX] = 1, [M_TX] = 2, [M_UNDERFLOW] = 7, [M_RX_OVERFLOW] = 6};
     if (chip.lie_once) {
         chip.lie_once = false;
         return (uint8_t)(state[M_TX] << 4);
@@ -251,14 +271,15 @@ static uint8_t model_status_byte(void) {
 
 static uint8_t model_status_reg(uint8_t addr) {
     static const uint8_t marc[] = {
-        [M_IDLE] = CC_MARC_IDLE, [M_RX] = CC_MARC_RX, [M_TX] = CC_MARC_TX, [M_UNDERFLOW] = CC_MARC_TXFIFO_UNF};
+        [M_IDLE] = CC_MARC_IDLE, [M_RX] = CC_MARC_RX, [M_TX] = CC_MARC_TX, [M_UNDERFLOW] = CC_MARC_TXFIFO_UNF,
+        [M_RX_OVERFLOW] = CC_MARC_RXFIFO_OVF};
     switch (addr) {
         case CC_MARCSTATE:
             return marc[chip.st];
         case CC_TXBYTES:
             return (uint8_t)(chip.txn | (chip.st == M_UNDERFLOW ? 0x80u : 0u));
         case CC_RXBYTES:
-            return (uint8_t)chip.rxn;
+            return (uint8_t)(chip.rxn | (chip.st == M_RX_OVERFLOW ? CC_RXBYTES_OVERFLOW : 0u));
         case CC_VERSION:
             return 0x17;
         case CC_RSSI:

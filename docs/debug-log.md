@@ -67,7 +67,7 @@ One line for each message, as the page shows and saves it (made-up values):
 - **What is sent again whole** within a minute is left out, and a frame that the radio repeats.
 - **The page goes on from where it was,** at once after new lines and else every second, over one connection ([`config-page.md`](config-page.md), "How it is built"). It keeps all that it has heard. So it can have more than the bridge, and says where something is missing. It also takes what the bridge has from before the page was opened.
 - **Messages with nothing for us,** such as wake-up signals and advertisements, are only counted.
-- **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A board with 2 MB of PSRAM keeps 1 MB or less. A restart empties it, so download it before you leave a test.
+- **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A board with 2 MB of PSRAM keeps 1 MB or less, and one without PSRAM 32 KB. A restart empties it, so download it before you leave a test.
 
 ### What is hidden
 
@@ -102,7 +102,7 @@ The state is: listening or not, the key (none, wrapped, found, or found and in u
 | No code that answers | What answers, pairs and wakes devices is the radio's task (`src/radio.c`). In its place runs a small receiver (`listener/listen_radio.c`), which calls nothing that sends |
 | Transmitter | `RADIO_TX_ALLOWED=0` in every image of this board: the driver then has no way to turn it on (`src/cc110l.c`), and the start code refuses any other build (`devices/radio/start.c`) **[D]** |
 | Channel | The image stays one for the test channel, 16. Only the receiver is tuned to `BRIDGE_LISTEN_CHANNEL`, 26 by default. So even an image that may send one day refuses to on 26 (`src/txgate.h`) **[D]** |
-| A wrong bit on the wires | One can turn an allowed command into "send" (`src/radio.c`, "TX-state watch") **[D]**. The chip is looked at after every use, and at least every 0.1 s: a wrong "send" ends within 10 ms on the simulated chip (`tests/host/test_listen_radio.c`), and the board restarts. The power is set to the lowest, -30 dBm |
+| A wrong bit on the wires | One can turn an allowed command into "send" (`src/radio.c`, "TX-state watch") **[D]**. The chip is looked at after every use, and at least every 0.1 s: a wrong "send" ends within 10 ms on the simulated chip (`tests/host/test_listen_radio.c`), and the board restarts. Without PSRAM the time of a write to the flash comes on top, if one falls into it: with 100 ms, within 110 ms. The power is set to the lowest, -30 dBm |
 | Before a real board | A `fw-reviewer` verdict, as for every image that is near a live tado network |
 
 **No shared radio code changed for it,** so the IB01's images are not touched.
@@ -266,7 +266,8 @@ The values are made up. Which images have it:
 | :--- | ---: | :--- |
 | IB01, no server | about 20 KB, 4 KB of it a reserve **[D]** | 8 KB as a start **[I]** |
 | IB01, no server, HomeKit | about 7.5 KB, 4 KB of it a reserve **[D]** | None at first |
-| ESP32-S3 | PSRAM | 1 MB **[I]** |
+| ESP32-S3 | PSRAM | Up to 4 MB |
+| ESP32-S3 without PSRAM | To be seen on a board, which logs it | 32 KB |
 
 - **The oldest entries go first,** and the page says how far back the log goes.
 - **Entries are kept short,** as numbers, and become text when they are read. 8 KB may hold some 150 messages **[I]**. To be counted with the messages of the tests before the size is settled.

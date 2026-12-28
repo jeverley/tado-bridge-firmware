@@ -33,12 +33,33 @@ static void look(void) {
 static uint8_t  flip;
 static uint64_t flip_us;
 static bool     flipped;
-uint8_t         spi1_xfer(uint8_t o) {
-    if (flip != 0 && !flipped && model_now_us > flip_us && !chip.in_data && o == flip) {
-        flipped = true;
-        o       = 0x35;
+
+/* The flash is written, once, from pause_at on: the task stands still wherever it is, and the
+ * chip and the air go on. */
+static uint64_t pause_at, pause_us;
+static void (*air_goes_on)(void);
+static void time_goes_on(void) {
+    if (pause_us != 0 && model_now_us >= pause_at) {
+        model_now_us += pause_us;
+        pause_us = 0;
     }
-    return model_xfer(o);
+    if (air_goes_on != NULL) {
+        air_goes_on();
+    }
+}
+
+uint8_t spi1_xfer(uint8_t o) {
+    time_goes_on();
+    if (flip != 0 && !flipped && model_now_us > flip_us && !chip.in_data && o == flip) {
+        flipped  = true;
+        o        = 0x35;
+        pause_at = model_now_us; /* the worst moment, if there is a pause */
+    }
+    const uint8_t back = model_xfer(o);
+    if (air_goes_on != NULL) {
+        air_goes_on(); /* before the next byte of the air, it sees that the chip left RX */
+    }
+    return back;
 }
 void spi1_read(uint8_t *d, size_t n) {
     while (n--) {
@@ -83,7 +104,9 @@ int esp_task_wdt_add(void *t) {
 int esp_task_wdt_reset(void) {
     return 0;
 }
-void log_printf(const char *f, ...) {
+static bool set_up_again; /* the log says so */
+void        log_printf(const char *f, ...) {
+    set_up_again = set_up_again || strstr(f, "lost its settings") != NULL;
 }
 void fw_panic(const char *what, const char *file, int line) {
     look();
@@ -113,6 +136,7 @@ bool        radio_gdo0_is_high(void) {
 void vTaskDelay(TickType_t t) {
     look();
     model_now_us += 1000u * t;
+    time_goes_on();
     if (happens != NULL) {
         happens();
     }
@@ -126,10 +150,14 @@ BaseType_t xTaskCreatePinnedToCore(void (*f)(void *), const char *n, uint32_t s,
 RingbufHandle_t xRingbufferCreate(size_t n, int type) {
     return &got;
 }
-BaseType_t xRingbufferSend(RingbufHandle_t h, const void *p, size_t n, TickType_t wait) {
+static void (*frame_came)(void);
+BaseType_t  xRingbufferSend(RingbufHandle_t h, const void *p, size_t n, TickType_t wait) {
     CHECK(n <= sizeof got);
     memcpy(&got, p, n);
     frames_in++;
+    if (frame_came != NULL) {
+        frame_came();
+    }
     return pdTRUE;
 }
 void *xRingbufferReceive(RingbufHandle_t h, size_t *n, TickType_t wait) {
@@ -189,22 +217,25 @@ static void bad_length(void) {
         chip.rxn = 2;
     }
 }
-static void test_wrong_bit(void) {
+static void test_wrong_bit(unsigned pause_ms) {
     unsigned tried = 0;
     for (unsigned h = 1; h < 256u; h++) {
         flip = (uint8_t)h;
         for (unsigned ms = 0; ms < 12000u; ms += ms < 100u ? 7u : 1931u) {
             flip_us = model_now_us + 3600u * 1000000ull + 1000ull * ms;
+            pause_at = UINT64_MAX; /* until the wrong bit */
+            pause_us = 1000ull * pause_ms;
             go(ms + 11000u, bad_length);
             if (!flipped) {
                 break; /* it uses no such header */
             }
             tried++;
-            CHECK(tx_longest < 10000u); /* a calibration alone waits 6 ms */
+            CHECK(tx_longest < 10000u + 1000u * pause_ms); /* a calibration alone waits 6 ms */
             CHECK(chip.st != M_TX && chip.st != M_UNDERFLOW);
         }
     }
-    flip = 0;
+    flip     = 0;
+    pause_us = 0;
     CHECK(tried > 100u);
 }
 
@@ -248,6 +279,96 @@ static void test_frames(void) {
     CHECK_EQ(atomic_load(&lost), 1);
 }
 
+/* Frames of all lengths, one after the other at the speed of the air, while the flash is written.
+ * What was on its way then may be lost, and is counted, or the log has that the chip was set up
+ * again: so if the pause comes just before the look at its settings. What is handed over is whole
+ * and comes once, and soon all is received again. */
+#define BYTE_US 160u /* 50 kbit/s */
+#define GAP     30u  /* bytes' time between two frames */
+static struct {
+    uint64_t next_us, due_from_us;
+    unsigned seq, at, len, last; /* last: the newest that was handed over */
+    bool     heard, is_due, due[512];
+    unsigned due_n, due_came;
+} s;
+static uint8_t stream_byte(unsigned seq, unsigned at) {
+    return at == 1u ? (uint8_t)(seq >> 8) : at == 2u ? (uint8_t)seq : (uint8_t)(seq * 31u + at);
+}
+static unsigned stream_len(unsigned seq) {
+    return 8u + seq * 37u % 120u;
+}
+static void stream(void) {
+    if (chip.st != M_RX) {
+        s.heard = false; /* the rest of this one passes by */
+    }
+    for (; s.next_us <= model_now_us; s.next_us += BYTE_US) {
+        if (s.at == 0) {
+            s.len    = stream_len(s.seq);
+            s.heard  = chip.st == M_RX;
+            s.is_due = s.next_us > s.due_from_us && s.next_us + 60000u < end_us;
+            CHECK(s.seq < 512u);
+            s.due[s.seq % 512u] = s.is_due;
+            s.due_n += s.is_due;
+        }
+        if (s.heard && s.at < s.len + 3u) {
+            model_rx(s.at == 0            ? (uint8_t)s.len
+                     : s.at == s.len + 2u ? 0x80u
+                                          : stream_byte(s.seq, s.at));
+            s.heard = chip.st == M_RX;
+        }
+        if (++s.at == s.len + 3u + GAP) {
+            s.at = 0;
+            s.seq++;
+        }
+    }
+    pin = s.heard && s.at != 0 && s.at < s.len + 3u;
+}
+static void stream_came(void) {
+    const unsigned seq = (unsigned)got.b[0] << 8 | got.b[1];
+    CHECK(seq > s.last && seq <= s.seq);
+    CHECK_EQ(got.len, stream_len(seq));
+    CHECK(got.crc_ok);
+    for (unsigned i = 1; i <= got.len; i++) {
+        CHECK_EQ(got.b[i - 1u], stream_byte(seq, i));
+    }
+    s.last = seq;
+    s.due_came += s.due[seq % 512u];
+}
+static void test_flash_pause(void) {
+    static const unsigned pauses_ms[] = {1, 5, 9, 11, 21, 39, 41, 100, 400};
+    /* Also around the look at the chip's settings, each 10 s. */
+    static const unsigned from_ms[] = {200, CHECK_MS - 5u};
+    unsigned              overflows = 0, no_overflow = 0;
+    frame_came = stream_came;
+    for (unsigned p = 0; p < sizeof pauses_ms / sizeof *pauses_ms; p++) {
+        for (unsigned f = 0; f < 2u; f++) {
+            for (unsigned i = 0; i < 100u; i++) {
+                const uint64_t start = model_now_us + 3600u * 1000000ull;
+                memset(&s, 0, sizeof s);
+                set_up_again  = false;
+                pause_at      = start + 1000ull * from_ms[f] + 977ull * i;
+                pause_us      = 1000ull * pauses_ms[p];
+                s.due_from_us = pause_at + pause_us + 100000u;
+                s.next_us     = pause_at - 150000u;
+                s.seq         = 1u + i;
+                air_goes_on   = stream;
+                go(from_ms[f] + 1500u, NULL);
+                air_goes_on = NULL;
+                CHECK(atomic_load(&receiving));
+                CHECK_EQ(panics + chip.stx_count + chip.misuse + chip.forbidden, 0);
+                CHECK(s.due_n > 10u);
+                CHECK_EQ(s.due_came, s.due_n);
+                CHECK(chip.rx_overflows == 0 || atomic_load(&lost) != 0 || set_up_again);
+                overflows += chip.rx_overflows;
+                no_overflow += chip.rx_overflows == 0;
+            }
+        }
+    }
+    frame_came = NULL;
+    CHECK(overflows > 500u);
+    CHECK(no_overflow > 500u);
+}
+
 /* The chip starts again by itself, also with a pin that then stays high. */
 static bool did_reset;
 static void resets(void) {
@@ -280,6 +401,8 @@ int main(void) {
     test_frames();
     test_reset();
     test_no_lock();
-    test_wrong_bit();
+    test_flash_pause();
+    test_wrong_bit(0);
+    test_wrong_bit(100);
     return TEST_REPORT("test_listen_radio");
 }

@@ -153,7 +153,7 @@ Normally the ESP32-S3 stops **both** cores from running code out of flash while 
 
 **Recommended: run the program from PSRAM.** ESP-IDF copies it there at the start (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), and flash work then no longer stops the cores **[D]**. This is why a board that sends needs PSRAM. Step 2 measures that it holds.
 
-**A board without PSRAM can listen** (fork owner, 2026-12-28), as a frame lost during flash work does no harm there. The radio's interrupt then waits for the flash, and `devices/radio/start.c` refuses to build an image that may send. The linker counts 168 KB of internal memory free before the start **[D]**; the listener takes 48 KB of it for its queue and log. What Wi-Fi leaves is to be seen on a real board, and the listener logs it.
+**A board without PSRAM can listen** (fork owner, 2026-12-28), as a frame lost during flash work does no harm there. The radio's interrupt then waits for the flash, and `devices/radio/start.c` refuses to build an image that may send. The listener takes 48 KB of the internal memory for its queue and log. What is left with Wi-Fi is to be seen on a real board: the "memory:" line in its log, each minute (`main/main.c`). The listener's own figure at the start is from before Wi-Fi.
 
 To send without PSRAM, flash work would have to wait for quiet moments and pause for frames, as on the IB01. That is known to work, but it is the most delicate part of the radio code.
 
