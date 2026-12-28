@@ -34,15 +34,19 @@
 #define CHANNEL     CONFIG_BRIDGE_LISTEN_CHANNEL
 #define STACK_BYTES 6144u
 #define PRIORITY    (configMAX_PRIORITIES - 3) /* as the radio's own */
-#define QUEUE_BYTES (64u * 1024u)              /* some seconds, while a page or the flash is busy */
-#define LOOK_MS     20u   /* for a frame that began and ended between two looks */
-#define STALE_MS    40u   /* a frame takes 21 at most */
-#define STUCK_MS    1000u /* no traffic keeps the pin high for so long */
-#define WATCH_MS    100u  /* while it does not receive */
-#define PA_LOWEST   0x03u /* -30 dBm (cc110l.txt, Table 5-15); nothing is ever sent */
-#define CHECK_MS    10000u
-#define RETRY_MS    5000u
-#define REGS        (CC_MCSM0 + 1u) /* those that the chip never changes itself */
+#if CONFIG_SPIRAM
+#define QUEUE_BYTES (64u * 1024u) /* some seconds, while a page or the flash is busy */
+#else
+#define QUEUE_BYTES (16u * 1024u) /* about 100 frames: Wi-Fi needs the rest of the memory */
+#endif
+#define LOOK_MS   20u   /* for a frame that began and ended between two looks */
+#define STALE_MS  40u   /* a frame takes 21 at most */
+#define STUCK_MS  1000u /* no traffic keeps the pin high for so long */
+#define WATCH_MS  100u  /* while it does not receive */
+#define PA_LOWEST 0x03u /* -30 dBm (cc110l.txt, Table 5-15); nothing is ever sent */
+#define CHECK_MS  10000u
+#define RETRY_MS  5000u
+#define REGS      (CC_MCSM0 + 1u) /* those that the chip never changes itself */
 
 static RingbufHandle_t queue;
 static atomic_uint     lost;

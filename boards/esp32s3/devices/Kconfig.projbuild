@@ -9,11 +9,10 @@ menu "Bridge's devices"
 
         config BRIDGE_DEVICES_CC1101
             bool "A CC1101 radio, listening only"
-            depends on SPIRAM_XIP_FROM_PSRAM
             help
-                Never run on a real board yet (docs/esp32-radio.md). The program
-                has to run from PSRAM, or a write to the flash would hold up the
-                radio: see sdkconfig.cc1101.
+                Never run on a real board yet (docs/esp32-radio.md). Without
+                PSRAM a write to the flash holds up the radio, so that frames
+                can be lost then: see sdkconfig.psram.
 
         config BRIDGE_DEVICES_PRETEND
             bool "Pretend devices, for the emulator"

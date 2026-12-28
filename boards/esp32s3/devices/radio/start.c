@@ -24,6 +24,10 @@
 #error "this board only listens until its transmitting has had a safety review"
 #endif
 
+#if RADIO_TX_ALLOWED && CONFIG_BRIDGE_DEVICES_CC1101 && !CONFIG_SPIRAM_XIP_FROM_PSRAM
+#error "to answer in time the program has to run from PSRAM (docs/esp32-radio.md, Flash)"
+#endif
+
 #define STACK_BYTES 8192u
 /* Above all else on its core but ESP-IDF's own, which run for flash work. */
 #define PRIORITY (configMAX_PRIORITIES - 3)

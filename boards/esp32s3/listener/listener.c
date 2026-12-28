@@ -219,6 +219,9 @@ bool listener_start(void) {
     ESP_LOGI(
         TAG, "on, with %u KB for its log and %s key", (unsigned)(n / 1024u), has_key ? "a" : "no");
     listen_radio_start();
+    ESP_LOGI(TAG,
+             "%u KB of internal memory left",
+             (unsigned)(heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT) / 1024u));
     return true;
 }
 

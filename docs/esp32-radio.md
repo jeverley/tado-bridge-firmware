@@ -62,7 +62,7 @@ flowchart TB
 
 | Part | Choice | Why |
 | :--- | :--- | :--- |
-| Board | ESP32-S3 with 8 MB of flash or more **and PSRAM** (extra memory, "R2" or "R8" in the name, such as N8R2 or N16R8) | The program can then run from PSRAM, see "Flash" |
+| Board | ESP32-S3 with 8 MB of flash or more, best **with PSRAM** (extra memory, "R2" or "R8" in the name, such as N8R2 or N16R8) | The program can then run from PSRAM, see "Flash". Without it the board can only listen |
 | Radio | CC1101 module for **868 MHz**, 26 MHz crystal, with both GDO pins brought out | 433 MHz modules look the same, but their antenna matching is for another band. Our register values are for 26 MHz |
 | Antenna | One for 868 MHz, always connected | |
 | Second CC1101 and any ESP32 | From step 3 on | It listens to what the bridge sends. An SDR receiver does this better |
@@ -151,9 +151,11 @@ If it is late once, no harm is done: the device sends again.
 
 Normally the ESP32-S3 stops **both** cores from running code out of flash while it erases or writes. Only interrupts in internal RAM go on **[D]**. An erase takes tens of milliseconds or more, and the radio chip holds just 10 ms of a frame. So a write at the wrong moment would lose frames.
 
-**Recommended: run the program from PSRAM.** ESP-IDF copies it there at the start (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), and flash work then no longer stops the cores **[D]**. This is why the board needs PSRAM. Step 2 measures that it holds.
+**Recommended: run the program from PSRAM.** ESP-IDF copies it there at the start (`CONFIG_SPIRAM_XIP_FROM_PSRAM`), and flash work then no longer stops the cores **[D]**. This is why a board that sends needs PSRAM. Step 2 measures that it holds.
 
-Without PSRAM, flash work would have to wait for quiet moments and pause for frames, as on the IB01. That is known to work, but it is the most delicate part of the radio code.
+**A board without PSRAM can listen** (fork owner, 2026-12-28), as a frame lost during flash work does no harm there. The radio's interrupt then waits for the flash, and `devices/radio/start.c` refuses to build an image that may send. The linker counts 168 KB of internal memory free before the start **[D]**; the listener takes 48 KB of it for its queue and log. What Wi-Fi leaves is to be seen on a real board, and the listener logs it.
+
+To send without PSRAM, flash work would have to wait for quiet moments and pause for frames, as on the IB01. That is known to work, but it is the most delicate part of the radio code.
 
 **The radio's own records** have a partition beside the framework's: the bridge's identity, the network's key, the message counter and the device list, 8 units of 4 KB. The counter matters most: a number used twice with the same key breaks the encryption. So the records keep their format and their tested code (`store.c`), with three new functions underneath. As on the IB01, the firmware refuses to write the identity. As on the IB01, the network key is readable by whoever holds the board.
 
@@ -199,7 +201,7 @@ The time to answer is measured without answering: everything runs up to the comm
 
 | # | Question | Recommendation |
 | :--- | :--- | :--- |
-| 1 | PSRAM required? | Yes. It costs little and removes the hardest part |
+| 1 | PSRAM required? | To send, yes: it costs little and removes the hardest part. To listen, no (built 2026-12-28) |
 | 2 | One copy of the radio code? | Yes, shared from `src/` |
 | 3 | **Which address does the bridge use?** The radio's addresses assume tado's own prefix, so the board cannot simply use its Wi-Fi address | For a test network, one made up under that prefix, as freedo does. To take over from an IB01, that bridge's own, with the IB01 switched off for good. Before step 4 |
 | 4 | How to see what we send, with no bench | A second CC1101 as receiver for step 3. It cannot show weak signals on other channels, which an SDR can |

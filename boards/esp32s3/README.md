@@ -45,12 +45,20 @@ idf.py build
 
 ### With a CC1101
 
-The parts and the wiring are in [`docs/esp32-radio.md`](../../docs/esp32-radio.md#parts-and-wiring). The board needs PSRAM. Leave out the last file for a board with "R2" in its name, keep it for "R8".
+The parts and the wiring are in [`docs/esp32-radio.md`](../../docs/esp32-radio.md#parts-and-wiring). Any ESP32-S3 with 8 MB of flash will do. The files to name depend on its PSRAM, by the letters in the board's name:
+
+| Board | Files after `sdkconfig.defaults` |
+| :--- | :--- |
+| "R8", such as N16R8 | `sdkconfig.cc1101;sdkconfig.psram;sdkconfig.octal_psram` |
+| "R2", such as N8R2 | `sdkconfig.cc1101;sdkconfig.psram` |
+| No "R", such as N8 | `sdkconfig.cc1101` |
 
 ```sh
 idf.py -B build/cc1101 -DSDKCONFIG=build/cc1101.sdkconfig \
-    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.cc1101;sdkconfig.octal_psram" build
+    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.cc1101;sdkconfig.psram;sdkconfig.octal_psram" build
 ```
+
+Delete `build/cc1101` and `build/cc1101.sdkconfig` before you change the files. **Without PSRAM** the listener's log is 32 KB instead of up to 4 MB, so keep the page open, and a frame can be lost while the board saves something. It is for listening only: an image that may send does not build without PSRAM.
 
 It receives on the test channel, 16, where a home's tado devices are not. As a listener it receives on 26, tado's own (`BRIDGE_LISTEN_CHANNEL`).
 
