@@ -1,5 +1,6 @@
-/* Host tests of the coordinator's port, src/radio_csl.c (#90), compiled as
- * the firmware builds it, against a model of the driver (the rules of
+/* Host tests of the coordinator's port, src/radio_csl.c (#90), with the
+ * chip's waiting for a sent frame, src/radio_cc110l_tx.c, compiled as
+ * the firmware builds them, against a model of the driver (the rules of
  * src/cc110l.c for frames of ours, tests/host/drv_model.h) and a virtual
  * clock that moves on at every read, as the bridge's does. The PSA Toff
  * livelock of 2026-12-16 (bench cea6704, fixed in 5b066f3) was in this
@@ -19,6 +20,7 @@
  *     frames go out within a bounded number of steps, our trains are kept
  *     Toff apart without a refusal. With the port of before 5b066f3 every
  *     listen is put off for ever. */
+#include "radio_cc110l.h"
 #include "radio_internal.h"
 
 #include "anchor_err.h"
@@ -70,6 +72,9 @@ static unsigned flushes, leds, checkins, reports, logs;
 bool packet_arriving(void) {
     return pkt_arriving;
 }
+uint32_t radio_rx_mark(void) {
+    return gdo0_edges;
+}
 bool rx_flush_and_arm(void) {
     flushes++;
     return true;
@@ -113,6 +118,7 @@ static enum cc110l_tx_result force = CC_TX_OK; /* a refusal of the checks before
 static bool     task_active;                   /* the task's frame, until cc110l_tx_done() */
 static uint64_t task_end;                      /* its end on the air */
 static bool     rssi_busy, rssi_fail, verify_fail;
+static int      marc = -1; /* the chip's state while a frame should be out, if not CC_MARC_TX */
 static unsigned starts, starts_cca, aborts, dones, frames_out;
 static unsigned toff_asks; /* cc110l_toff_left_us() and the follow-up's */
 static uint32_t air_us;
@@ -219,7 +225,7 @@ bool cc110l_read_status_stable(uint8_t addr, uint8_t *val) {
         return true;
     }
     if (addr == CC_MARCSTATE) {
-        *val = clk < task_end ? CC_MARC_TX : CC_MARC_RX;
+        *val = clk >= task_end ? CC_MARC_RX : marc >= 0 ? (uint8_t)marc : CC_MARC_TX;
         return true;
     }
     if (addr == CC_TXBYTES) {
@@ -284,7 +290,7 @@ static void reset_world(void) {
     rssi_busy = rssi_fail = verify_fail = pkt_arriving = false;
     gdo_irq_on                                         = true;
     creep_us                                           = 0;
-    starts = starts_cca = aborts = dones = frames_out = toff_asks = 0;
+    starts = starts_cca = aborts = flushes = dones = frames_out = toff_asks = 0;
     air_us                                            = 0;
     memset(&radio_minute, 0, sizeof radio_minute);
     memset(&radio_total, 0, sizeof radio_total);
@@ -388,6 +394,22 @@ static void test_send(void) {
         CHECK_EQ(radio_minute.tx_frames + radio_minute.tx_fail, 0);
         CHECK_EQ(aborts + flushes, 0);
     }
+
+    /* A failure after the chip was touched: false and counted as failed, and the
+     * chip is stopped and receives again. Found by the driver (0, 1), or while
+     * the frame goes out (2, 3). */
+    for (unsigned i = 0; i < 4u; i++) {
+        reset_world();
+        force = i == 0 ? CC_TX_STATE : i == 1u ? CC_TX_SPI : CC_TX_OK;
+        marc  = i == 2u ? CC_MARC_IDLE : i == 3u ? CC_MARC_TXFIFO_UNF : -1;
+        CHECK(!csl_port_send(w, n, CSL_SEND_CCA));
+        CHECK_EQ(radio_minute.tx_fail, 1);
+        CHECK_EQ(radio_minute.tx_frames + radio_minute.tx_refused, 0);
+        CHECK_EQ(aborts, 1);
+        CHECK_EQ(flushes, 1);
+        CHECK_EQ(dones, 0);
+    }
+    marc = -1;
 
     /* The driver's own rules. A frame 6 ms after the last one (past
      * Tdisregard) is a new transmission inside Toff: refused in a PSA

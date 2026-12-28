@@ -25,7 +25,7 @@
  * the end of the Data frame, also while the net task holds the CPU for a
  * P-256 step). Two contexts:
  *   1. This task, the highest-priority one, while the Data frame is still
- *      arriving: once its first 16 bytes are out of the FIFO, ack_consider()
+ *      arriving: once its first 16 bytes are out of the FIFO, radio_ack_consider()
  *      builds the ACK, has the chip's frequency registers read back, and
  *      hands the ACK to the driver, which checks it against the transmit
  *      gate. The hand-over is tied to this frame: it happens with the GDO
@@ -63,7 +63,7 @@
  * then opens the window (PAIR_WINDOW_MS, 120 s, from the button; the
  * server's duration up to 120 s). Devices pair one exchange at a time.
  * The Enhanced Beacon that answers a joiner's Beacon Request is built
- * while the request is taken (link_on_frame()) and sent from frame_done(),
+ * while the request is taken (link_on_frame()) and sent from radio_frame(),
  * before anything logs, PAIR_BEACON_TX_AT_US after the request's end edge
  * (see beacon_answer()). The pairing LED (PB8, owner spec 2026-11-17)
  * flashes while a window is open and waits for a joiner, flashes quickly
@@ -85,9 +85,12 @@
  *     record (#59), and the receiver served from inside flash work (#22).
  *     The IB01's: another board has its own.
  *   - src/radio_pair.c: pairing: the beacon answer and the pairing window.
- *   - src/radio_rx.c: receive: the GDO interrupts, the RX FIFO pump, the
- *     Enhanced ACK's task side, complete frames, the in-packet FREQEST
- *     sample, the wake-up train summary, and the log formatting helpers. */
+ *   - src/radio_rx.c: receive: the Enhanced ACK's task side, complete
+ *     frames, the wake-up train summary, and the log formatting helpers.
+ *   - src/radio_cc110l_rx.c and _tx.c, with src/radio_bringup.c the only ones
+ *     that know the chip (src/radio_chip.h): the GDO interrupts, the RX FIFO
+ *     pump and the in-packet FREQEST sample; waiting for a frame of ours to
+ *     leave the chip. */
 #include "radio.h"
 
 #include "radio_internal.h"
@@ -707,7 +710,7 @@ void radio_task_run(void) {
             /* The quick flash of the pairing LED (100 ms halves) needs a pass every 20 ms. */
             wait = 20;
         }
-        if (wait > 1 && (radio_rx.assembling || radio_rx.in_packet)) {
+        if (wait > 1 && radio_rx_open()) {
             wait = 1; /* a frame is arriving: pump the FIFO every tick */
         }
         if (pending_bits) {
@@ -725,7 +728,7 @@ void radio_task_run(void) {
         TickType_t now = xTaskGetTickCount();
         if (bits & NOTE_STORM) {
             COUNT(storm);
-            fe_sample.valid = false; /* edges during a storm are not packet edges (#28) */
+            radio_rx_storm(); /* edges during a storm are not packet edges (#28) */
             /* Re-init at once, but at most once per STORM_REINIT_MIN_MS; a
              * storm that comes straight back leaves the interrupts off until
              * the next health check re-initialises. */

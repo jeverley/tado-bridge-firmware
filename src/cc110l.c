@@ -1150,7 +1150,7 @@ void cc110l_tx_abort(void) {
     }
     uint8_t m         = 0;
     bool    underflow = cc110l_read_status_stable(CC_MARCSTATE, &m)
-                        && (m & CC_MARC_STATE_MASK) == CC_MARC_TXFIFO_UNF;
+                     && (m & CC_MARC_STATE_MASK) == CC_MARC_TXFIFO_UNF;
     if (!underflow) {
         (void)cc110l_strobe(CC_SIDLE, NULL);
         delay_us(TX_TO_IDLE_US);
@@ -1210,7 +1210,7 @@ enum cc110l_tx_result cc110l_ack_prepare(const uint8_t a[MAC_ACK_LEN],
      * only grows. A few compares and one 8-byte memcmp, task context: the
      * interrupt's path to the STX is unchanged. In 1 % mode the radio task
      * counts such ACKs instead, before its critical section
-     * (src/radio_rx.c ack_consider()). */
+     * (src/radio_rx.c radio_ack_consider()). */
     bool in_dlg  = false;
     ack_toff_why = CC_ACK_TOFF_NONE;
     if (sent_recent) {
@@ -1238,7 +1238,7 @@ enum cc110l_tx_result cc110l_ack_prepare(const uint8_t a[MAC_ACK_LEN],
     }
 #if RADIO_PSA
     /* Outside a dialogue this ACK opens one, with the device's frame: that
-     * frame is still arriving (src/radio_rx.c ack_consider()), so it began
+     * frame is still arriving (src/radio_rx.c radio_ack_consider()), so it began
      * less than a longest frame's airtime ago (the length byte is at most
      * 255; PKTLEN allows 128). */
     if (in_dlg) {
@@ -1341,7 +1341,7 @@ static bool rx_back_from_isr(void) {
  * The interrupt runs about 0.56 ms instead of 0.07 ms for such an ACK:
  * the radio task, the net task and the ENC28J60 interrupt (EXTI2, same
  * priority) wait that long; no interrupt above priority 5 is enabled
- * (src/radio_rx.c, src/enc28j60.c). The GDO0 end-of-frame interrupt
+ * (src/radio_cc110l_rx.c, src/enc28j60.c). The GDO0 end-of-frame interrupt
  * (EXTI0, same priority, position 6 against EXTI1's 7, rm0383.txt:
  * 10799-10800) runs first when both are pending, so the frame's end stamp
  * (gdo0_fall_us) is on time when GDO0 falls no later than GDO2 rises.

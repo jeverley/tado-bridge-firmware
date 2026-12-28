@@ -13,7 +13,7 @@
 /* The core that has only the radio: its task and its interrupt. */
 #define RADIO_CORE 1
 
-/* src/radio_rx.c: GDO0, both edges, and GDO2, rising edge. */
+/* src/radio_cc110l_rx.c: GDO0, both edges, and GDO2, rising edge. */
 #define RADIO_GDO0_ISR radio_gdo0_isr
 #define RADIO_GDO2_ISR radio_gdo2_isr
 void RADIO_GDO0_ISR(void);

@@ -302,7 +302,7 @@ static void bit_set(uint8_t *bits, unsigned i, bool on) {
     if (on) {
         bits[i / 8u] |= (uint8_t)(1u << (i % 8u));
     } else {
-        bits[i / 8u] &= (uint8_t)~(1u << (i % 8u));
+        bits[i / 8u] &= (uint8_t) ~(1u << (i % 8u));
     }
 }
 
@@ -554,7 +554,7 @@ static void answer_id_used(void) {
  * answer is an ordinary downlink: queued with the coordinator, sent on the
  * device's next sample behind a wake-up train (a short one on an anchor,
  * admitted in the 27 s class then, src/csl.h), through the transmit gate.
- * Runs in frame_done(), after the frame's own Enhanced ACK: nothing here is
+ * Runs in radio_frame(), after the frame's own Enhanced ACK: nothing here is
  * on that path. The window's joiner gets its answer in the 27 s class
  * (CSL_JOB_HIGH) during its exchange: its 2.04 to d/pair waits for it. */
 static void icmp_in(const uint8_t  src[MAC_EUI_LEN],
@@ -678,7 +678,7 @@ static void solicit(uint32_t now_ms) {
 
 /* A Router Solicitation (pkt, len bytes) of src under the network key, in
  * a broadcast (l2_dst NULL) or a Data frame to us (#73, above ra_uni).
- * Runs in frame_done(), after the frame's Enhanced ACK. */
+ * Runs in radio_frame(), after the frame's Enhanced ACK. */
 static void member_solicits(const uint8_t  src[MAC_EUI_LEN],
                             const uint8_t *pkt,
                             size_t         len,
@@ -799,7 +799,7 @@ static enum link_rx on_pairing(bool rs, uint32_t now_ms) {
  * answer just counted as such), from the port it was sent to, to the port
  * it came from, under the network key through the coordinator, the
  * transmit gate and the airtime budget, like every downlink. Runs in
- * frame_done(), after this frame's own Enhanced ACK. A channel-26 build
+ * radio_frame(), after this frame's own Enhanced ACK. A channel-26 build
  * sends no z/extui request, so it never gets here; it sends nothing
  * either. */
 static void
@@ -841,14 +841,14 @@ static void zone_forward(const struct mac_data *d, const struct relay_uplink *up
     }
     static uint8_t hop[LOWPAN_FRAME_MAX]; /* radio task only; off its stack */
     size_t         n = zone_relay_build(&zone_last,
-                                        up->dgram,
-                                        up->dgram_len,
-                                        d->src,
-                                        target,
-                                        src_member,
-                                        target_member,
-                                        hop,
-                                        sizeof hop);
+                                up->dgram,
+                                up->dgram_len,
+                                d->src,
+                                target,
+                                src_member,
+                                target_member,
+                                hop,
+                                sizeof hop);
     if (zone_last.verdict != ZONE_RELAY) {
         if (zone_last.verdict != ZONE_NOT_OWN) {
             stats.zone_fwd_refused++;
@@ -895,7 +895,7 @@ static void zone_forward(const struct mac_data *d, const struct relay_uplink *up
 
 /* A datagram of a device that is not relayed (#65, src/zone.h): described
  * for the log line, and a zone push to our own context-0 address answered
- * with an empty 2.04. Runs in frame_done() (src/radio_rx.c), after the
+ * with an empty 2.04. Runs in radio_frame() (src/radio_rx.c), after the
  * Enhanced ACK of this frame went out from the CRC-OK interrupt: nothing
  * here is on that path or delays it. The answer is an ordinary downlink:
  * queued with the coordinator, which sends it on the device's next sample
@@ -1325,7 +1325,7 @@ static void pair_downlink(uint32_t now_ms, uint32_t rnd) {
     uint8_t dg[LOWPAN_FRAME_MAX];
     size_t  dl = devlist_take(ip)
                      ? lowpan_build_udp_ll(
-                           dg, sizeof dg, own, target, RELAY_PORT_COAP, RELAY_PORT_COAP, coap, n)
+                          dg, sizeof dg, own, target, RELAY_PORT_COAP, RELAY_PORT_COAP, coap, n)
                      : 0u;
     bool    ok =
         dl != 0 && csl_enqueue_data(target, dg, dl, ID_DPAIR, CSL_JOB_PAIRING, CSL_KEY_PAIRING);

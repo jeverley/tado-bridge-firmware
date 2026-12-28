@@ -8,6 +8,7 @@
  * shares, src/radio_internal.h. */
 #include "radio.h"
 
+#include "radio_cc110l.h"
 #include "radio_internal.h"
 
 #include "cc110l.h"
@@ -62,7 +63,7 @@ bool flash_boot(void) {
 }
 
 void flash_check(void) {
-    bool     in_frame = radio_rx.assembling || radio_gdo0_is_high();
+    bool     in_frame = radio_rx.assembling || radio_on_air();
     uint32_t id       = mx25r_read_id();
     if (id == MX25R_JEDEC_ID) {
         COUNT(flash_ok);
@@ -331,12 +332,11 @@ void flash_minute_log(const struct counters *snap, unsigned step) {
  * (mx25r1635f.txt:3337-3341), and frames keep coming. The driver therefore calls back here: between
  * its status polls, and instead of starting a bus transaction while a frame arrives or a frame of
  * ours is on the air. A pass here is the receiver's part of a task loop pass: the FIFO is pumped
- * every tick from the sync edge on, so ack_consider() prepares the Enhanced ACK as in the loop, and
- * complete frames are handled (frame_done(): link, beacon answer, log).
- * Not here: the coordinator (csl_step(), so no transaction starts during
- * flash work), the quiet-moment work, and the notifications for it, which
- * stay in pending_bits for the loop. A flash access made from here would
- * nest: there is none, and `serving` stops the nesting anyway. */
+ * every tick from the sync edge on, so radio_ack_consider() prepares the Enhanced ACK as in the
+ * loop, and complete frames are handled (radio_frame(): link, beacon answer, log). Not here: the
+ * coordinator (csl_step(), so no transaction starts during flash work), the quiet-moment work, and
+ * the notifications for it, which stay in pending_bits for the loop. A flash access made from here
+ * would nest: there is none, and `serving` stops the nesting anyway. */
 static bool serving;
 
 bool mx25r_port_radio_busy(void) {

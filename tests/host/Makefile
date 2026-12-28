@@ -240,7 +240,7 @@ test_link_psa_PSA := 1
 # stand-ins of shim/ for the kernel and the pins.
 # Its C is built for the target without -Wconversion (cmake/CMakeLists.txt
 # adds it for C++ only), so not here either: test_<name>_CFLAGS.
-test_radio_csl_SRCS := radio_csl.c csl.c cca.c anchor_err.c txgate.c mac.c ccm.c
+test_radio_csl_SRCS := radio_csl.c radio_cc110l_tx.c csl.c cca.c anchor_err.c txgate.c mac.c ccm.c
 test_radio_csl_DEPS := shim/FreeRTOS.h shim/task.h shim/radio_pins.h
 test_radio_csl_CFLAGS := -Ishim -Wno-conversion
 test_radio_csl_psa_MAIN := test_radio_csl.c
@@ -250,7 +250,7 @@ test_radio_csl_psa_CFLAGS := $(test_radio_csl_CFLAGS)
 test_radio_csl_psa_PSA := 1
 # The receiver as the firmware builds it, with the real driver on the
 # simulated chip; the program includes src/cc110l.c.
-test_radio_rx_SRCS := radio_rx.c txgate.c mac.c ccm.c airtime.c cca.c
+test_radio_rx_SRCS := radio_rx.c radio_cc110l_rx.c txgate.c mac.c ccm.c airtime.c cca.c
 test_radio_rx_DEPS := $(SRC)/cc110l.c cc110l_model.h cc110l_chip.h shim/FreeRTOS.h shim/task.h shim/radio_pins.h
 test_radio_rx_CFLAGS := -Ishim -Wno-conversion -Wno-unused-parameter
 # Frame Pending coalescing (#76, src/csl.h): the coordinator's tests once

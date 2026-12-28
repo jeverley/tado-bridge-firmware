@@ -101,6 +101,7 @@ static struct {
     uint8_t (*rssi_at)(uint64_t now_us);
     unsigned rssi_reads;
     uint64_t rssi_last_us; /* model time of the last RSSI read */
+    uint8_t  freqest;      /* the FREQEST status register, a value the test sets */
 } chip;
 
 /* Microseconds, 64 bits so that a test can look at hours of airtime; the
@@ -290,6 +291,8 @@ static uint8_t model_status_reg(uint8_t addr) {
             return (uint8_t)(chip.rxn | (chip.st == M_RX_OVERFLOW ? CC_RXBYTES_OVERFLOW : 0u));
         case CC_VERSION:
             return 0x17;
+        case CC_FREQEST:
+            return chip.freqest;
         case CC_RSSI:
             chip.rssi_reads++;
             chip.rssi_last_us = model_now_us;

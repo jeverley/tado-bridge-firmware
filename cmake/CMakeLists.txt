@@ -634,6 +634,8 @@ add_executable(${BINARY}
     ../src/network.c
     ../src/radio.c
     ../src/radio_bringup.c
+    ../src/radio_cc110l_rx.c
+    ../src/radio_cc110l_tx.c
     ../src/radio_csl.c
     ../src/radio_devlist.c
     ../src/radio_flash.c

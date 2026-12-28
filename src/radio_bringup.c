@@ -7,6 +7,8 @@
 
 #include "radio_internal.h"
 
+#include "radio_cc110l.h"
+
 #include "cc110l.h"
 #include "log.h"
 #include "phy.h"

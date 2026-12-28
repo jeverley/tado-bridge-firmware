@@ -7,7 +7,8 @@ if(CONFIG_BRIDGE_DEVICES_CC1101 OR CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
     set(shared
         airtime anchor_err ccm cca cc110l csl devlist extui freqoff icmp6 identity link
         lowpan mac msgq network pair pair_found pair_led pair_remote radio radio_bringup
-        radio_csl radio_devlist radio_pair radio_rx relay store txgate txkind zone board/devices)
+        radio_cc110l_rx radio_cc110l_tx radio_csl radio_devlist radio_pair radio_rx relay store txgate
+        txkind zone board/devices)
     list(TRANSFORM shared PREPEND ${src}/)
     list(TRANSFORM shared APPEND .c)
     set(listener ${CMAKE_CURRENT_LIST_DIR}/../listener)

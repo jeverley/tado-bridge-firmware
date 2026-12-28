@@ -7,6 +7,7 @@ entries:
     if BRIDGE_DEVICES_CC1101 = y:
         cc1101 (noflash)
         cc110l (noflash)
+        radio_cc110l_rx (noflash)
         radio_rx (noflash)
         airtime (noflash)
         cca (noflash)

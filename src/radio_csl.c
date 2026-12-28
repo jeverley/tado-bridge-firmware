@@ -22,7 +22,6 @@
 #include <stdint.h>
 
 #include "board.h"
-#include "radio_pins.h"
 
 /* --- The coordinator's radio (src/csl.h "Port") ------------------------------- */
 uint64_t csl_port_now(void) {
@@ -59,19 +58,9 @@ bool csl_port_seq_seed(uint8_t *seed) {
     return false;
 }
 
-#define TX_TIMEOUT_US 100000u /* freedo TX_TMO_MS; the longest frame is 22 ms on the air */
-
-/* A transmission failed part way: stop it, empty both FIFOs, receive again. */
-static bool tx_failed(void) {
-    COUNT(tx_fail);
-    cc110l_tx_abort();
-    rx_flush_and_arm();
-    return false;
-}
-
 /* Sleep until a GDO edge or the next tick. Edges of our own frame are not
  * the receiver's business; anything else is kept for the task loop. */
-static void tx_wait_tick(void) {
+void tx_wait_tick(void) {
     uint32_t bits = 0;
     (void)xTaskNotifyWait(0, UINT32_MAX, &bits, 1);
     pending_bits |= bits & ~(NOTE_GDO0 | NOTE_SYNC | NOTE_CRCOK);
@@ -164,52 +153,10 @@ bool send_frame(const uint8_t *frame,
         }
         return false;
     }
-    /* cc110l_tx_start() emptied the RX FIFO. */
-    radio_rx.assembling = false;
-    radio_rx.in_packet  = false;
-    fe_sample.valid     = false;
-    if (r != CC_TX_OK) {
-        return tx_failed();
+    if (!radio_tx_finish(r == CC_TX_OK)) {
+        return false;
     }
-    /* Feed a frame longer than the FIFO, then wait for the packet to leave
-     * the chip: out of TX and TX_END with an empty TX FIFO. MCSM1 returns
-     * the chip to RX, so it never shows IDLE (freedo .ino:608-625). */
-    uint32_t t0 = timebase_us();
-    for (;;) {
-        size_t left = 0;
-        if (!cc110l_tx_feed(&left)) {
-            return tx_failed();
-        }
-        if (left == 0) {
-            uint8_t m = 0, tb = 0xFF;
-            if (cc110l_read_status_stable(CC_MARCSTATE, &m)
-                && cc110l_read_status_stable(CC_TXBYTES, &tb)) {
-                m &= 0x1F;
-                if (m == CC_MARC_TXFIFO_UNF || m == CC_MARC_IDLE) {
-                    return tx_failed(); /* IDLE: the chip lost its configuration */
-                }
-                if (m != CC_MARC_TX && m != CC_MARC_TX_END && (tb & 0x7Fu) == 0) {
-                    break;
-                }
-            }
-        }
-        if ((uint32_t)(timebase_us() - t0) > TX_TIMEOUT_US) {
-            return tx_failed();
-        }
-        tx_wait_tick();
-    }
-    /* The frame is out and the chip is on its way back to RX. Without this
-     * the next frame of a train would wait out the margin of this one, and
-     * its rendezvous count would be 2 ms old when it goes out. */
-    cc110l_tx_done();
     COUNT(tx_frames);
-    if (radio_gdo0_is_high()) {
-        /* A sync word already: its edge went to tx_wait_tick(), which
-         * drops the edges of our own frame. Pump every tick as for any
-         * other packet. */
-        radio_rx.in_packet = true;
-        radio_rx.sync_us   = timebase_us();
-    }
     return true;
 }
 
@@ -296,14 +243,13 @@ static bool on_air_now(void) {
 }
 
 void lbt_sample_rssi(void) {
-    uint8_t raw = 0;
-    bool    ok  = cc110l_read_status_stable(CC_RSSI, &raw);
+    int  x2 = 0;
+    bool ok = radio_rssi_x2(&x2);
     if (!ok) {
         COUNT(spi_err);
     }
-    cca_sample(&lbt_cca, timebase_us(), ok, cca_rssi_x2(raw));
+    cca_sample(&lbt_cca, timebase_us(), ok, x2);
     if (ok) {
-        int x2 = rssi_x2(raw);
         if (!lbt_rssi_seen || x2 > lbt_rssi_max_x2) {
             lbt_rssi_max_x2 = x2;
             lbt_rssi_seen   = true;
@@ -313,7 +259,7 @@ void lbt_sample_rssi(void) {
 
 void csl_port_listen_begin(void) {
     COUNT(lbt_listens);
-    lbt_edges     = gdo0_edges;
+    lbt_edges     = radio_rx_mark();
     lbt_listening = true;
     lbt_busy      = on_air_now() || !cc110l_tx_verify_channel();
     cca_begin(&lbt_cca, timebase_us(), LBT_RSSI_BUSY_DBM);
@@ -326,7 +272,7 @@ bool lbt_listen_spin(uint32_t us) {
         us = CSL_LBT_LISTEN_US + 1000u; /* never longer than a listen */
     }
     for (;;) {
-        if (lbt_busy || lbt_cca.hit || lbt_cca.read_failed || gdo0_edges != lbt_edges
+        if (lbt_busy || lbt_cca.hit || lbt_cca.read_failed || radio_rx_mark() != lbt_edges
             || on_air_now()) {
             return false; /* busy already: the loop serves the receiver */
         }
@@ -344,7 +290,7 @@ bool csl_port_listen_busy(void) {
     lbt_sample_rssi();
     lbt_listening        = false;
     enum cca_verdict v   = cca_verdict(&lbt_cca, timebase_us());
-    bool             pkt = lbt_busy || gdo0_edges != lbt_edges || on_air_now();
+    bool             pkt = lbt_busy || radio_rx_mark() != lbt_edges || on_air_now();
     /* One cause per busy listen: RSSI first (as before S4), then a packet
      * (whose listen the task stopped sampling to serve the receiver, so
      * it has gaps too), then a listen too short, then a gap or a failed

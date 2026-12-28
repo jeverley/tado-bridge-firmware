@@ -2,6 +2,7 @@
  * on the simulated chip. Its loop never ends, so a test leaves it from vTaskDelay(). */
 #include "cc110l_chip.h"
 #include "log.h"
+#include "radio_cc110l.h"
 #include "radio_internal.h"
 #include "spi1.h"
 #include "test.h"

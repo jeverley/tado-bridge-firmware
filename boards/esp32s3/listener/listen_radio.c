@@ -13,6 +13,7 @@
 #include "cc110l.h"
 #include "log.h"
 #include "radio.h"
+#include "radio_cc110l.h"
 #include "radio_internal.h"
 #include "radio_pins.h"
 #include "spi1.h"
@@ -126,7 +127,7 @@ static void hand_over(void) {
 }
 
 /* What the chip has. Never its last byte while a frame still arrives: one that is read as the next
- * is written comes twice (cc110l.txt:2593-2597; as rx_pump(), src/radio_rx.c). */
+ * is written comes twice (cc110l.txt:2593-2597; as rx_pump(), src/radio_cc110l_rx.c). */
 static void take(void) {
     if (in.got != 0 && now_ms() - in.since_ms > STALE_MS) {
         atomic_fetch_add(&lost, 1u);

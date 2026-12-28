@@ -32,15 +32,14 @@
 #include <string.h>
 
 #include "board.h"
-#include "radio_pins.h"
 
 /* --- Pairing: the beacon answer (#19) -------------------------------------------
- * A joiner's Beacon Request has just been taken (frame_done()) and its
+ * A joiner's Beacon Request has just been taken (radio_frame()) and its
  * Enhanced Beacon built (link_beacon()); any tado device's inside a window
  * since #62, which changes nothing below: the path, the waits and the
  * deadline are those of the one named device before. Deadline: the beacon's preamble
  * starts 2.4-7.4 ms after the request ended (pair.h). The request's end is
- * gdo0_fall_us, stamped by the GDO0 interrupt within microseconds of the
+ * fall_us, stamped by the GDO0 interrupt within microseconds of the
  * edge, later by at most one SPI1 critical section (about 0.1 ms), which
  * only moves the beacon later. Steps:
  *   1. The stamp must be the request's own end (own_end: exactly one GDO0
@@ -98,9 +97,9 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         return;
     }
     board_led(LED_PAIRING, false);
-    uint32_t edges = gdo0_edges;
-    uint32_t el    = timebase_us() - fall_us;
-    bool     busy  = false;
+    uint32_t mark = radio_rx_mark();
+    uint32_t el   = timebase_us() - fall_us;
+    bool     busy = false;
 #if RADIO_PSA
     struct cca cca;
     bool       cca_on = false;
@@ -114,7 +113,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
             break;
         }
 #endif
-        if (gdo0_edges != edges || radio_gdo0_is_high() || cc110l_tx_expected()
+        if (radio_rx_mark() != mark || radio_on_air() || cc110l_tx_expected()
             || !csl_quiet_for(PAIR_BEACON_QUIET_US)) {
             busy = true;
             break;
@@ -122,13 +121,13 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         uint32_t left = PAIR_BEACON_TX_AT_US - el;
 #if RADIO_PSA
         if (el >= PAIR_BEACON_CCA_SETTLE_US) {
-            uint8_t raw = 0;
-            bool    ok  = cc110l_read_status_stable(CC_RSSI, &raw);
+            int  x2 = 0;
+            bool ok = radio_rssi_x2(&x2);
             if (!cca_on) {
                 cca_begin(&cca, timebase_us(), LBT_RSSI_BUSY_DBM);
                 cca_on = true;
             }
-            cca_sample(&cca, timebase_us(), ok, cca_rssi_x2(raw));
+            cca_sample(&cca, timebase_us(), ok, x2);
             if (!ok || cca.hit) {
                 busy = true;
                 break;
@@ -141,19 +140,18 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
         el = timebase_us() - fall_us;
     }
     if (own_end && !busy) {
-        uint8_t raw = 0;
+        int x2 = 0;
 #if RADIO_PSA
-        bool ok = cc110l_read_status_stable(CC_RSSI, &raw);
+        bool ok = radio_rssi_x2(&x2);
         if (cca_on) {
-            cca_sample(&cca, timebase_us(), ok, cca_rssi_x2(raw));
+            cca_sample(&cca, timebase_us(), ok, x2);
         }
-        busy = gdo0_edges != edges || radio_gdo0_is_high() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
-               || !ok || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM || !cca_on
+        busy = radio_rx_mark() != mark || radio_on_air() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
+               || !ok || x2 >= 2 * LBT_RSSI_BUSY_DBM || !cca_on
                || cca_verdict(&cca, timebase_us()) != CCA_CLEAR;
 #else
-        busy = gdo0_edges != edges || radio_gdo0_is_high() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
-               || !cc110l_read_status_stable(CC_RSSI, &raw)
-               || rssi_x2(raw) >= 2 * LBT_RSSI_BUSY_DBM;
+        busy = radio_rx_mark() != mark || radio_on_air() || !csl_quiet_for(PAIR_BEACON_QUIET_US)
+               || !radio_rssi_x2(&x2) || x2 >= 2 * LBT_RSSI_BUSY_DBM;
 #endif
         el = timebase_us() - fall_us;
     }

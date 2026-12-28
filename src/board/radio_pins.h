@@ -20,7 +20,7 @@
 
 #define RADIO_PINS_INLINE __attribute__((always_inline)) static inline
 
-/* The names of src/radio_rx.c's two handlers: GDO0, both edges, and GDO2,
+/* The names of src/radio_cc110l_rx.c's two handlers: GDO0, both edges, and GDO2,
  * rising edge. Here the vector table's. Both run at one priority, so neither
  * interrupts the other. */
 #define RADIO_GDO0_ISR exti0_isr
