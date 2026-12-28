@@ -49,9 +49,8 @@
  *   - no other transmission of ours is on the air;
  *   - the rules that hold for any chip have let the frame through
  *     (src/txrules.h): the transmit gate for the channel those registers
- *     give (chip_channel()), the airtime, and in a RADIO_PSA build the
- *     pauses. An Enhanced ACK is judged and charged when it is prepared, any
- *     other frame in tx_begin();
+ *     give (chip_channel()), the airtime and, with RADIO_PSA, the pauses. An
+ *     Enhanced ACK is judged when it is prepared, any other frame in tx_begin();
  *   - in a RADIO_PSA build, a listen before the Enhanced ACK
  *     (cc110l_ack_fire_from_isr()).
  * The bytes that go into the TX FIFO are the driver's own copy of the
