@@ -73,11 +73,11 @@ _Static_assert(!(RADIO_PSA && TXGATE_NET_ON_PROTECTED),
  *     or our ACK to it), it ended less than PSA_TOFF_US before, and the
  *     dialogue, from the start of its first frame (ours or the device's)
  *     to the end of this ACK, stays within PSA_TON_DLG_US
- *     (src/cc110l.c cc110l_ack_prepare()). Owner decision 2026-12-17
+ *     (src/txrules.c txrules_ack()). Owner decision 2026-12-17
  *     (#76): in a RADIO_FP_COALESCE build the Frame Pending follow-up Data
  *     frame to the device that has just ACKed our Frame Pending frame is
  *     part of the same dialogue, under the same 4 s bound
- *     (src/cc110l.h cc110l_tx_followup()). Every other transmission keeps
+ *     (src/radio_chip.h radio_tx_followup()). Every other transmission keeps
  *     PSA_TOFF_US after our last one, dialogue ACK included. V3.3.1 does
  *     not define "dialogue"; a lab could take the strict reading
  *     (docs/polite-access-plan.md, Decisions item 2).
@@ -95,7 +95,7 @@ _Static_assert(!(RADIO_PSA && TXGATE_NET_ON_PROTECTED),
 #define PSA_TON_US        1000000u
 #define PSA_TON_PLAN_US   990000u
 #define PSA_TDISREGARD_US 5000u
-/* Span charging (G7, src/cc110l.c psa_check()): a frame that continues a
+/* Span charging (G7, src/txrules.c polite()): a frame that continues a
  * transmission is charged its airtime plus the gap since the frame before,
  * measured from the driver's check, plus PSA_SETUP_US for the time from
  * that check to its STX: the airtime charge, a copy of up to 129 bytes,

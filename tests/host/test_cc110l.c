@@ -16,6 +16,7 @@
  * (tests/host/Makefile). In that one every STX must be on channel 26's own
  * carrier, and its neighbours stay refused. */
 #include "../../src/cc110l.c"
+#include "../../src/txrules.c"
 
 #include "cc110l_model.h"
 #include "test.h"
@@ -40,37 +41,37 @@ _Static_assert(RADIO_TX_ALLOWED == 1, "this program tests the driver with the tr
 #if RADIO_PSA
 /* In a PSA build (src/psa.h) the scripted tests let Toff pass before each
  * new frame, ACK read-back or beacon unless a frame of ours is still on the
- * air (those tests look at CC_TX_BUSY), so that each one is a transmission
+ * air (those tests look at RADIO_TX_BUSY), so that each one is a transmission
  * of its own and the guard is what they test. The calls in parentheses,
- * (cc110l_tx_start)(...), bypass this: test_psa(), test_duty() and
+ * (radio_tx_start)(...), bypass this: test_psa(), test_duty() and
  * test_random() test the polite access rules themselves. */
 static void psa_wait_toff(void) {
-    if (!cc110l_tx_expected()) {
-        uint32_t left = cc110l_toff_left_us();
+    if (!txrules_on_air()) {
+        uint32_t left = txrules_toff_left_us();
         if (left) {
             delay_us(left);
         }
     }
 }
-static enum cc110l_tx_result psa_tx_start(const uint8_t *f, size_t n, unsigned fl) {
+static enum radio_tx_result psa_tx_start(const uint8_t *f, size_t n, unsigned fl) {
     psa_wait_toff();
-    return (cc110l_tx_start)(f, n, fl);
+    return (radio_tx_start)(f, n, fl);
 }
-static enum cc110l_tx_result
+static enum radio_tx_result
 psa_tx_answer(const uint8_t *f, size_t n, const uint8_t *a, unsigned fl) {
     psa_wait_toff();
-    return (cc110l_tx_answer)(f, n, a, fl);
+    return (radio_tx_answer)(f, n, a, fl);
 }
 static bool psa_verify(void) {
-    while (cc110l_tx_expected()) {
+    while (txrules_on_air()) {
         delay_us(1000u); /* an ACK of ours still on the air */
     }
     psa_wait_toff();
-    return (cc110l_tx_verify_channel)();
+    return (radio_tx_verify)();
 }
-#define cc110l_tx_start(f, n, fl)     psa_tx_start(f, n, fl)
-#define cc110l_tx_answer(f, n, a, fl) psa_tx_answer(f, n, a, fl)
-#define cc110l_tx_verify_channel()    psa_verify()
+#define radio_tx_start(f, n, fl)     psa_tx_start(f, n, fl)
+#define radio_tx_answer(f, n, a, fl) psa_tx_answer(f, n, a, fl)
+#define radio_tx_verify()    psa_verify()
 #endif
 
 static const uint8_t own[8]     = {0x11, 0x22, 0x33, 0x44, 0x55, 0xC5, 0x1B, 0x00};
@@ -183,29 +184,29 @@ static void test_preconditions(void) {
 
     /* Driver state at boot: no table written, no calibration. */
     model_init();
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_NO_LOCK);
-    CHECK(!cc110l_tx_verify_channel());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_NO_LOCK);
+    CHECK(!radio_tx_verify());
     CHECK_EQ(chip.stx_count, 0);
     CHECK_EQ(chip.tx_fifo_writes, 0);
 
     /* Table on the test channel, but no identity yet. */
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NO_IDENTITY);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NO_IDENTITY);
     CHECK_EQ(chip.stx_count, 0);
     CHECK_EQ(chip.tx_fifo_writes, 0);
 
     /* A partial table after a reset is not a table: even the calibration
      * fails on it, since the carrier registers cannot be checked. */
-    cc110l_set_identity(own);
-    cc110l_set_pan(MAC_PAN_TADO);
+    txrules_set_identity(own);
+    txrules_set_pan(MAC_PAN_TADO);
     CHECK(cc110l_reset());
     CHECK(cc110l_write_burst(CC_CHANNR, table + CC_CHANNR, 6));
     uint8_t  fs[3];
     unsigned tries;
     CHECK_EQ(cc110l_calibrate(fs, &tries), CC_CAL_ERROR);
     CHECK(cc110l_strobe(CC_SRX, NULL));
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_NO_LOCK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_NO_LOCK);
     CHECK_EQ(chip.stx_count, 0);
     check_clean();
 }
@@ -219,28 +220,28 @@ static void test_send(void) {
     bring_up(TXGATE_TEST_CHANNEL);
     /* Our network's PAN (#43, rule 7): without one, and for another PAN,
      * no wake-up frame goes out and the chip is not keyed. */
-    cc110l_set_pan(MAC_PAN_NONE);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_BAD_PAN);
-    cc110l_set_pan(0x4E43u);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_BAD_PAN);
+    txrules_set_pan(MAC_PAN_NONE);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_BAD_PAN);
+    txrules_set_pan(0x4E43u);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_BAD_PAN);
     CHECK_EQ(chip.stx_count, 0);
-    cc110l_set_pan(MAC_PAN_TADO);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    txrules_set_pan(MAC_PAN_TADO);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     CHECK_EQ(chip.st, M_TX);
-    CHECK(cc110l_tx_expected());
+    CHECK(txrules_on_air());
     size_t left = 99;
     CHECK(cc110l_tx_feed(&left));
     CHECK_EQ(left, 0);
     finish_frame();
     sent_is(0, f, n);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
 
     /* A Data frame of ours. */
     n = data_frame(f, device, own, 20);
     CHECK(n > 0);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     sent_is(1, f, n);
     check_clean();
@@ -253,12 +254,12 @@ static void test_busy(void) {
 
     model_init();
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
 
     /* A second frame while the first is on the air: refused, and the chip
      * is not touched (SIDLE would cut the first frame). */
     unsigned bytes = chip.spi_bytes;
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_BUSY);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_BUSY);
     CHECK_EQ(chip.spi_bytes, bytes);
     CHECK_EQ(chip.frames_cut, 0);
     CHECK_EQ(chip.stx_count, 1);
@@ -267,20 +268,20 @@ static void test_busy(void) {
      * margin still holds the next frame back... */
     model_air(300);
     CHECK_EQ(chip.st, M_RX);
-    CHECK(cc110l_tx_expected());
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_BUSY);
+    CHECK(txrules_on_air());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_BUSY);
     /* ...until cc110l_tx_done(): a wake-up train sends its frames back to
      * back, not 2 ms apart. */
     cc110l_tx_done();
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     CHECK_EQ(chip.stx_count, 2);
 
     /* Without the report the margin runs out by itself: airtime of the 12
      * bytes plus preamble, sync, length and CRC, IDLE to TX, 2 ms. */
     model_air(300);
     delay_us((11u + 12u) * 160u + 75u + 2000u);
-    CHECK(!cc110l_tx_expected());
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK(!txrules_on_air());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.frames_cut, 0);
     check_clean();
@@ -294,12 +295,12 @@ static void test_channels(void) {
     model_init();
     for (unsigned ch = 0; ch < 256; ch++) {
         bring_up(ch);
-        enum cc110l_tx_result r = cc110l_tx_start(f, n, 0);
+        enum radio_tx_result r = radio_tx_start(f, n, 0);
         if (ch == TXGATE_TEST_CHANNEL) {
-            CHECK_EQ(r, CC_TX_OK);
+            CHECK_EQ(r, RADIO_TX_OK);
             finish_frame();
         } else {
-            CHECK_EQ(r, CC_TX_REFUSED);
+            CHECK_EQ(r, RADIO_TX_REFUSED);
             CHECK_EQ(chip.st, M_RX);
         }
     }
@@ -313,8 +314,8 @@ static void test_channels(void) {
 #else
     bring_up(TXGATE_PROTECTED_CHANNEL);
 #endif
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_PROTECTED);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_PROTECTED);
 
     /* "Channel 16" moved onto 868.3 MHz by the base frequency: 10 channels
      * of 199.951 kHz are 0x13B0 FREQ units up. Refused in every build: as
@@ -324,8 +325,8 @@ static void test_channels(void) {
     table[CC_FREQ0] = 0x26;
     bring_up_table();
     CHECK(dist(model_carrier_hz(), CH26_HZ) <= 1);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NET_ON_PROTECTED ? TXGATE_OFF_PLAN : TXGATE_PROTECTED);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NET_ON_PROTECTED ? TXGATE_OFF_PLAN : TXGATE_PROTECTED);
     CHECK_EQ(chip.stx_count, 1);
     check_clean();
 }
@@ -340,16 +341,16 @@ static void test_chip_changed(void) {
     model_init();
     bring_up(TXGATE_TEST_CHANNEL);
     model_chip_reset();
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
     CHECK_EQ(chip.stx_count, 0);
     CHECK_EQ(chip.tx_fifo_writes, 0);
     /* Refused until the table has been written again, even if the chip
      * reads right by then. */
     memcpy(chip.reg, table, sizeof table);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK(!cc110l_tx_verify_channel());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK(!radio_tx_verify());
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx_count, 1);
 
@@ -361,10 +362,10 @@ static void test_chip_changed(void) {
         for (unsigned bit = 0; bit < 8; bit++) {
             bring_up(TXGATE_TEST_CHANNEL);
             unsigned before = chip.stx_count;
-            CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+            CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
             finish_frame();
             chip.reg[regs[i]] ^= (uint8_t)(1u << bit);
-            CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
+            CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
             CHECK_EQ(chip.stx_count, before + 1u);
         }
     }
@@ -374,12 +375,12 @@ static void test_chip_changed(void) {
     bring_up(TXGATE_TEST_CHANNEL);
     unsigned before          = chip.stx_count;
     chip.reg[CC_CHANNR]      = OTHER_CH;
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
     uint8_t ackf[MAC_ACK_LEN], up[MAC_FRAME_MAX];
     CHECK(data_frame(up, own, device, 10) > 0);
     CHECK(mac_ack_for_data(ackf, up, own, 0));
-    CHECK(!cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_REFUSED);
+    CHECK(!radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_REFUSED);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     CHECK_EQ(chip.stx_count, before);
     check_clean();
@@ -394,19 +395,19 @@ static void test_frames(void) {
 
     /* Somebody else's source address. */
     size_t n = data_frame(f, device, another, 20);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NOT_OUR_SRC);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NOT_OUR_SRC);
 
     /* An Enhanced ACK through the frame path: there is no frame it answers. */
     uint8_t ackf[MAC_ACK_LEN], up[MAC_FRAME_MAX];
     CHECK(data_frame(up, own, device, 10) > 0);
     CHECK(mac_ack_for_data(ackf, up, own, 0));
-    CHECK_EQ(cc110l_tx_start(ackf, sizeof ackf, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NO_ANSWER);
+    CHECK_EQ(radio_tx_start(ackf, sizeof ackf, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NO_ANSWER);
 
     /* Not a frame at all. */
     memset(f, 0xAA, sizeof f);
-    CHECK_EQ(cc110l_tx_start(f, 40, 0), CC_TX_REFUSED);
+    CHECK_EQ(radio_tx_start(f, 40, 0), RADIO_TX_REFUSED);
 
     CHECK_EQ(chip.stx_count, 0);
     CHECK_EQ(chip.tx_fifo_writes, 0);
@@ -419,16 +420,16 @@ static void test_frames(void) {
     n            = data_frame(f, another, own, 20);
     unsigned stx = chip.stx_count;
 #if TXGATE_NET_ON_PROTECTED
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NOT_PEER);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NOT_PEER);
     CHECK_EQ(chip.stx_count, stx);
     uint8_t other_short[2] = {another[1], another[0]};
     mac_build_wakeup(f, MAC_PAN_TADO, 7, other_short, 100);
-    CHECK_EQ(cc110l_tx_start(f, MAC_WAKE_LEN, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NOT_PEER);
+    CHECK_EQ(radio_tx_start(f, MAC_WAKE_LEN, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NOT_PEER);
     CHECK_EQ(chip.stx_count, stx);
 #else
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx_count, stx + 1u);
 #endif
@@ -437,7 +438,7 @@ static void test_frames(void) {
 
 /* --- Enhanced Beacon (#19) ---------------------------------------------------------- */
 /* freedo's request and beacon (tado/beacon_test.go:62, 90): the beacon goes
- * out only through cc110l_tx_answer(), as a pairing frame answering that
+ * out only through radio_tx_answer(), as a pairing frame answering that
  * request, on the test channel; the driver's copy is wiped afterwards. */
 /* An Enhanced Beacon of a bridge, the Beacon Request it answers, and the
  * joiner that sent it (also the dialogue test's, #90). */
@@ -456,18 +457,18 @@ static const uint8_t eb[32] = {
 static void test_beacon(void) {
     model_init();
     bring_up(TXGATE_TEST_CHANNEL);
-    cc110l_set_identity(bridge);
-    CHECK_EQ(cc110l_tx_start(eb, sizeof eb, TXGATE_PAIRING), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NO_ANSWER);
-    CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, NULL, TXGATE_PAIRING), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NO_ANSWER);
-    CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, ebr, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NOT_TEST_CHANNEL);
+    txrules_set_identity(bridge);
+    CHECK_EQ(radio_tx_start(eb, sizeof eb, TXGATE_PAIRING), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NO_ANSWER);
+    CHECK_EQ(radio_tx_answer(eb, sizeof eb, NULL, TXGATE_PAIRING), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NO_ANSWER);
+    CHECK_EQ(radio_tx_answer(eb, sizeof eb, ebr, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NOT_TEST_CHANNEL);
     CHECK_EQ(chip.stx_count, 0);
     CHECK_EQ(chip.tx_fifo_writes, 0);
 
-    CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), CC_TX_OK);
-    CHECK(cc110l_tx_expected());
+    CHECK_EQ(radio_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), RADIO_TX_OK);
+    CHECK(txrules_on_air());
     size_t left = 99;
     CHECK(cc110l_tx_feed(&left));
     CHECK_EQ(left, 0);
@@ -484,12 +485,12 @@ static void test_beacon(void) {
             continue;
         }
         bring_up(ch);
-        CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), CC_TX_REFUSED);
-        CHECK(cc110l_tx_verdict() == TXGATE_NOT_TEST_CHANNEL
-              || cc110l_tx_verdict() == TXGATE_PROTECTED);
+        CHECK_EQ(radio_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), RADIO_TX_REFUSED);
+        CHECK(txrules_verdict() == TXGATE_NOT_TEST_CHANNEL
+              || txrules_verdict() == TXGATE_PROTECTED);
     }
     CHECK_EQ(chip.tx_fifo_writes, writes);
-    cc110l_set_identity(own);
+    txrules_set_identity(own);
     check_clean();
 }
 
@@ -507,16 +508,16 @@ static void test_ack(void) {
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
 
     /* Not without a read-back of the frequency registers since the reset. */
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_REFUSED);
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_REFUSED);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
 
     /* The normal case, and at most once. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(chip.stx_count, 0);
     CHECK_EQ(chip.tx_fifo_writes, 0); /* the chip sees nothing before the interrupt */
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
-    CHECK(cc110l_tx_expected());
+    CHECK(txrules_on_air());
     model_air(300);
     sent_is(0, ackf, sizeof ackf);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
@@ -525,48 +526,48 @@ static void test_ack(void) {
 
     /* A frame for another node: no ACK can be prepared for it, whatever
      * the caller passes as the ACK. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, other), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NOT_FOR_US);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, other), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NOT_FOR_US);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     uint8_t forged[MAC_ACK_LEN];
     mac_build_enh_ack(forged, other[2], device, another, 0);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(forged, other), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_NOT_FOR_US);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(forged, other), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_NOT_FOR_US);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     /* The right frame, the wrong answer (another sequence number). */
     mac_build_enh_ack(forged, (uint8_t)(up[2] + 1u), device, own, 0);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(forged, up), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_tx_verdict(), TXGATE_WRONG_ANSWER);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(forged, up), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_verdict(), TXGATE_WRONG_ANSWER);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     /* A refused prepare also drops the ACK prepared before it. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, other), CC_TX_REFUSED);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, other), RADIO_TX_REFUSED);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
 
     /* One read-back covers one ACK: the next prepare needs its own. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_REFUSED);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_REFUSED);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
 
     /* Cancelled. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    cc110l_ack_cancel();
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    radio_ack_cancel();
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
 
     /* The read-back is from another frame's reception: too old. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     delay_us(50001);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     delay_us(49000);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     model_air(300);
@@ -576,22 +577,22 @@ static void test_ack(void) {
     /* A frame of ours started by the task drops the prepared ACK. */
     uint8_t w[MAC_WAKE_LEN];
     wake_frame(w);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     finish_frame();
     CHECK_EQ(chip.stx_count, 3);
 
     /* While a frame of the task is on the air the interrupt sends no ACK
      * over it (the chip cannot have received anything then). */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    cc110l_ack_cancel();
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_OK);
-    CHECK((cc110l_tx_verify_channel)());
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    radio_ack_cancel();
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_OK);
+    CHECK((radio_tx_verify)());
     /* A PSA build refuses it already (Toff, #81). */
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), RADIO_PSA ? CC_TX_TOFF : CC_TX_OK);
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_PSA ? RADIO_TX_TOFF : RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     CHECK_EQ(chip.frames_cut, 0);
     finish_frame();
@@ -599,10 +600,10 @@ static void test_ack(void) {
 
     /* While the interrupt's ACK is on the air the task cannot start a
      * frame over it. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_BUSY);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_BUSY);
     CHECK_EQ(chip.frames_cut, 0);
     model_air(300);
     CHECK_EQ(chip.stx_count, 5);
@@ -612,8 +613,8 @@ static void test_ack(void) {
     /* A status byte that wrongly reports a transmit state at the
      * interrupt's SIDLE: no ACK, nothing in the TX FIFO, and the chip is
      * receiving again with what it had received. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     unsigned fifo = chip.tx_fifo_writes;
     chip.rxn      = 3;
     /* At the SIDLE itself (a PSA build reads the RSSI first, #83). */
@@ -623,12 +624,12 @@ static void test_ack(void) {
     CHECK_EQ(chip.rxn, 3);
     CHECK_EQ(chip.tx_fifo_writes, fifo);
     CHECK_EQ(chip.stx_count, 5);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     chip.rxn = 0;
 
     /* A reset by the driver, a re-configuration: the prepared ACK is gone. */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     bring_up(TXGATE_TEST_CHANNEL);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     CHECK_EQ(chip.stx_count, 5);
@@ -639,8 +640,8 @@ static void test_ack(void) {
 /* The chip as the interrupt finds it: receiving, with the end of the Data
  * frame still in the RX FIFO. */
 static void prepared_in_rx(const uint8_t *ackf, const uint8_t *up) {
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(chip.st, M_RX);
     chip.rxn = 5;
 }
@@ -685,7 +686,7 @@ static void test_ack_failures(void) {
     CHECK_EQ(chip.st, M_RX);
     CHECK_EQ(chip.txn, 0);
     CHECK_EQ(chip.rxn, 5);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
 
     /* The bus refused for the STX access: the same. */
     prepared_in_rx(ackf, up);
@@ -705,7 +706,7 @@ static void test_ack_failures(void) {
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_REARM);
     CHECK_EQ(chip.st, M_IDLE);
     CHECK_EQ(chip.txn, sizeof ackf + 1u);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     cc110l_tx_abort();
     CHECK(cc110l_strobe(CC_SIDLE, NULL));
     CHECK(cc110l_strobe(CC_SFRX, NULL));
@@ -727,8 +728,8 @@ static void test_ack_failures(void) {
     /* No STX in any of this, and the next ACK goes out whole. */
     CHECK_EQ(chip.stx_count, 0);
     chip.rxn = 0;
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     model_air(300);
     sent_is(0, ackf, sizeof ackf);
@@ -742,11 +743,11 @@ static void test_tx_expected_wrap(void) {
     CHECK(mac_ack_for_data(ackf, up, own, 0));
     model_init();
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     model_air(300);
-    CHECK(cc110l_tx_expected());
+    CHECK(txrules_on_air());
 
     /* Nobody looks for 40 minutes (a quiet network). The ACK is long over:
      * a TX state now is not ours and must be flagged. Until 2026-11-17 a
@@ -758,29 +759,29 @@ static void test_tx_expected_wrap(void) {
     chip.st = M_TX;
     CHECK(cc110l_read_status(CC_RXBYTES, &v));
     CHECK(cc110l_take_tx_state_flag());
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     chip.st = M_RX;
 
     /* While an ACK is prepared the task leaves tx_active alone: the
      * interrupt may start that ACK at any moment. The interrupt itself
      * clears it. */
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     model_air(300);
     /* (A PSA build lets Toff pass first; its ACK preparation itself retires
      * the frame that is over, with no ACK prepared yet.) */
     delay_us(RADIO_PSA ? PSA_TOFF_US + 20000u : 20000u);
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    CHECK(!cc110l_tx_expected());
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    CHECK(!txrules_on_air());
     CHECK(tx_active || RADIO_PSA);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
-    CHECK(cc110l_tx_expected());
+    CHECK(txrules_on_air());
     model_air(300);
     delay_us(20000);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     CHECK(!tx_active);
     check_clean();
 }
@@ -793,7 +794,7 @@ static void test_long_and_abort(void) {
 
     model_init();
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     CHECK_EQ(chip.txn, 64);
     size_t left = 0;
     CHECK(cc110l_tx_feed(&left)); /* FIFO full: nothing written, not an error */
@@ -808,20 +809,20 @@ static void test_long_and_abort(void) {
 
     /* The task comes too late: underflow. Only SFTX leaves that state, and
      * an SIDLE before it would have it dropped. */
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     model_air(65);
     CHECK_EQ(chip.st, M_UNDERFLOW);
     CHECK(!cc110l_tx_feed(&left));
     cc110l_tx_abort();
     CHECK_EQ(chip.st, M_IDLE);
     CHECK_EQ(chip.txn, 0);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     CHECK_EQ(chip.dropped, 0);
     CHECK(cc110l_strobe(CC_SRX, NULL));
 
     /* Abort in the middle of a frame: SIDLE, and SFTX only once the chip
      * is IDLE, a quarter bit later. */
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     model_air(10);
     cc110l_tx_abort();
     CHECK_EQ(chip.st, M_IDLE);
@@ -833,7 +834,7 @@ static void test_long_and_abort(void) {
     /* The next frame is whole: nothing of the aborted one leads it. */
     uint8_t w[MAC_WAKE_LEN];
     wake_frame(w);
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx_count, 4);
     CHECK_EQ(chip.stx[3].air_n, sizeof w + 1u);
@@ -842,13 +843,13 @@ static void test_long_and_abort(void) {
     /* An underflow nobody dealt with, found by the next frame long after
      * the margin of the first: that frame is not loaded on top of the
      * rest (its SFTX would be dropped). After the abort the chip is clean. */
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     model_air(65);
     CHECK_EQ(chip.st, M_UNDERFLOW);
     delay_us(100000);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     unsigned writes = chip.tx_fifo_writes;
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_STATE);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_STATE);
     CHECK_EQ(chip.tx_fifo_writes, writes);
     CHECK_EQ(chip.stx_count, 5);
     size_t none = 99;
@@ -859,7 +860,7 @@ static void test_long_and_abort(void) {
     CHECK_EQ(chip.txn, 0);
     CHECK(cc110l_strobe(CC_SRX, NULL));
     (void)cc110l_take_tx_state_flag();
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx[5].air_n, sizeof w + 1u);
     CHECK_MEM(chip.stx[5].air + 1, w, sizeof w);
@@ -927,7 +928,7 @@ static void test_guard(void) {
     chip.st = M_RX;
     uint8_t w[MAC_WAKE_LEN];
     wake_frame(w);
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_OK);
     CHECK(cc110l_read_status(CC_RXBYTES, &v));
     CHECK(!cc110l_take_tx_state_flag());
     finish_frame();
@@ -945,10 +946,10 @@ static void table_rx_uncalibrated(void) {
 /* Nothing goes out, by either path, and the chip is not touched. */
 static void refused_no_lock(const uint8_t *f, size_t n, const uint8_t *ackf, const uint8_t *up) {
     unsigned stx = chip.stx_count, writes = chip.tx_fifo_writes;
-    CHECK(!cc110l_cal_ok());
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_NO_LOCK);
-    (void)cc110l_tx_verify_channel(); /* the ACK's read-back, where the chip allows it */
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_NO_LOCK);
+    CHECK(!radio_cal_ok());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_NO_LOCK);
+    (void)radio_tx_verify(); /* the ACK's read-back, where the chip allows it */
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_NO_LOCK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     CHECK_EQ(chip.stx_count, stx);
     CHECK_EQ(chip.tx_fifo_writes, writes);
@@ -979,9 +980,9 @@ static void test_calibration(void) {
     CHECK_EQ(tries, 3);
     CHECK_EQ(chip.scal_count, 3);
     CHECK(fs[2] != 0x3F);
-    CHECK(cc110l_cal_ok());
+    CHECK(radio_cal_ok());
     CHECK(cc110l_strobe(CC_SRX, NULL));
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx_count, 1);
 
@@ -1003,8 +1004,8 @@ static void test_calibration(void) {
     refused_no_lock(f, n, ackf, up);
     /* ...the next bring-up does. */
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK(cc110l_cal_ok());
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK(radio_cal_ok());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx_count, 2);
 
@@ -1022,17 +1023,17 @@ static void test_calibration(void) {
 
     /* A lock that goes away between prepare and interrupt: no ACK. */
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    cc110l_cal_expire();
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    radio_cal_expire();
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     CHECK_EQ(chip.stx_count, 2);
 
-    /* Too old: refused once CC_CAL_MAX_AGE_US has passed. */
+    /* Too old: refused once RADIO_CAL_MAX_AGE_US has passed. */
     bring_up(TXGATE_TEST_CHANNEL);
-    delay_us(CC_CAL_MAX_AGE_US - 1000u);
-    CHECK(cc110l_cal_ok());
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    delay_us(RADIO_CAL_MAX_AGE_US - 1000u);
+    CHECK(radio_cal_ok());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     delay_us(2000u);
     refused_no_lock(f, n, ackf, up);
@@ -1093,9 +1094,9 @@ static void test_power(void) {
             CHECK_EQ(chip.spi_bytes, bytes);
             /* A refused value also withdraws the old one: nothing is sent
              * until a good value has been written. */
-            CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_NO_PA);
-            CHECK(!cc110l_tx_verify_channel());
-            CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_NO_PA);
+            CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_NO_PA);
+            CHECK(!radio_tx_verify());
+            CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_NO_PA);
         }
     }
     CHECK_EQ(accepted, 10);
@@ -1122,7 +1123,7 @@ static void test_power(void) {
     /* After a reset of the chip by the driver PATABLE is 0xC6 again, and
      * nothing is sent until the bring-up has set it. */
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK(cc110l_reset());
     CHECK_EQ(chip.patable, 0xC6);
@@ -1131,20 +1132,20 @@ static void test_power(void) {
     unsigned tries;
     CHECK_EQ(cc110l_calibrate(fs, &tries), CC_CAL_LOCKED);
     CHECK(cc110l_strobe(CC_SRX, NULL));
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_NO_PA);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_NO_PA);
 
     /* PATABLE changed behind the driver: the next frame and the next ACK
      * are refused, and stay refused until it is set again. */
     bring_up(TXGATE_TEST_CHANNEL);
     chip.patable = 0xC0;
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_REFUSED);
-    CHECK(!cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_NO_PA);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_REFUSED);
+    CHECK(!radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_NO_PA);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     chip.patable = RADIO_PA_LEVEL;
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_NO_PA);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_NO_PA);
     CHECK(cc110l_set_pa(RADIO_PA_LEVEL));
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_OK);
     finish_frame();
     CHECK_EQ(chip.stx_count, 2);
     check_clean();
@@ -1172,7 +1173,7 @@ static void test_duty(void) {
     /* The airtime of earlier tests leaves the window first. */
     model_init();
     wait_minutes(62);
-    CHECK_EQ(cc110l_airtime_used_us(), 0);
+    CHECK_EQ(txrules_airtime_used_us(), 0);
 
     /* Wake-up frames back to back, as a train sends them, until the budget
      * is spent: exactly as many as fit in 30 s. */
@@ -1183,16 +1184,16 @@ static void test_duty(void) {
             check_chip();
             chip.stx_count = 0; /* the model logs 64 at a time */
         }
-        enum cc110l_tx_result r = (cc110l_tx_start)(f, n, 0);
-        if (RADIO_PSA && (r == CC_TX_TON || (r == CC_TX_DUTY && !fresh))) {
+        enum radio_tx_result r = (radio_tx_start)(f, n, 0);
+        if (RADIO_PSA && (r == RADIO_TX_TON || (r == RADIO_TX_DUTY && !fresh))) {
             /* 1 s of train (#82), or a continued frame's gap and setup do
              * not fit: the next frame after Toff, at a frame's charge. */
             delay_us(PSA_TOFF_US + 1000u);
             fresh = true;
             continue;
         }
-        if (r != CC_TX_OK) {
-            CHECK_EQ(r, CC_TX_DUTY);
+        if (r != RADIO_TX_OK) {
+            CHECK_EQ(r, RADIO_TX_DUTY);
             break;
         }
         fresh = false;
@@ -1209,24 +1210,24 @@ static void test_duty(void) {
      * charge. */
     printf("test_cc110l duty (PSA): %u wake-up frames in %lu us\n",
            frames,
-           (unsigned long)cc110l_airtime_used_us());
+           (unsigned long)txrules_airtime_used_us());
     CHECK(frames < AIRTIME_BUDGET_US / AIRTIME_FRAME_US(MAC_WAKE_LEN));
     CHECK(frames > AIRTIME_BUDGET_US / (AIRTIME_FRAME_US(MAC_WAKE_LEN) + PSA_SETUP_US + 400u));
-    CHECK(cc110l_airtime_used_us() <= AIRTIME_BUDGET_US);
-    CHECK(cc110l_airtime_used_us() + AIRTIME_FRAME_US(MAC_WAKE_LEN) > AIRTIME_BUDGET_US);
+    CHECK(txrules_airtime_used_us() <= AIRTIME_BUDGET_US);
+    CHECK(txrules_airtime_used_us() + AIRTIME_FRAME_US(MAC_WAKE_LEN) > AIRTIME_BUDGET_US);
     delay_us(PSA_TOFF_US);
 #else
     CHECK_EQ(frames, AIRTIME_BUDGET_US / AIRTIME_FRAME_US(MAC_WAKE_LEN));
-    CHECK(cc110l_airtime_used_us() <= AIRTIME_BUDGET_US);
-    CHECK(cc110l_airtime_used_us() + AIRTIME_FRAME_US(MAC_WAKE_LEN) > AIRTIME_BUDGET_US);
+    CHECK(txrules_airtime_used_us() <= AIRTIME_BUDGET_US);
+    CHECK(txrules_airtime_used_us() + AIRTIME_FRAME_US(MAC_WAKE_LEN) > AIRTIME_BUDGET_US);
 #endif
 
     /* Refused without touching the chip, by both paths. */
     unsigned stx = chip.stx_count, writes = chip.tx_fifo_writes, bytes = chip.spi_bytes;
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_DUTY);
-    CHECK(cc110l_tx_verify_channel());
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_DUTY);
+    CHECK(radio_tx_verify());
     bytes = chip.spi_bytes;
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_DUTY);
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_DUTY);
     CHECK_EQ(chip.spi_bytes, bytes);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
     CHECK_EQ(chip.stx_count, stx);
@@ -1235,34 +1236,34 @@ static void test_duty(void) {
 
     /* A reset and new bring-up of the chip do not give the budget back. */
     bring_up(TXGATE_TEST_CHANNEL);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_DUTY);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_DUTY);
 
     /* Still refused 59 minutes later; after 61, the hour's frames have left
      * the window. */
     wait_minutes(59);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_DUTY);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_DUTY);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_DUTY);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_DUTY);
     wait_minutes(2);
-    CHECK_EQ(cc110l_airtime_used_us(), 0);
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK_EQ(txrules_airtime_used_us(), 0);
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     model_air(300);
-    CHECK_EQ(cc110l_airtime_used_us(), AIRTIME_FRAME_US(MAC_ACK_LEN));
+    CHECK_EQ(txrules_airtime_used_us(), AIRTIME_FRAME_US(MAC_ACK_LEN));
     delay_us(10000);
 
     /* A prepared ACK that is never sent stays charged (conservative). */
-    CHECK(cc110l_tx_verify_channel());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
-    cc110l_ack_cancel();
-    CHECK_EQ(cc110l_airtime_used_us(), 2u * AIRTIME_FRAME_US(MAC_ACK_LEN));
+    CHECK(radio_tx_verify());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
+    radio_ack_cancel();
+    CHECK_EQ(txrules_airtime_used_us(), 2u * AIRTIME_FRAME_US(MAC_ACK_LEN));
 
     /* A frame refused by the gate costs nothing. */
     uint8_t bad[MAC_FRAME_MAX];
     size_t  bn = data_frame(bad, device, another, 20);
-    CHECK_EQ(cc110l_tx_start(bad, bn, 0), CC_TX_REFUSED);
-    CHECK_EQ(cc110l_airtime_used_us(), 2u * AIRTIME_FRAME_US(MAC_ACK_LEN));
+    CHECK_EQ(radio_tx_start(bad, bn, 0), RADIO_TX_REFUSED);
+    CHECK_EQ(txrules_airtime_used_us(), 2u * AIRTIME_FRAME_US(MAC_ACK_LEN));
     check_clean();
 }
 
@@ -1404,10 +1405,10 @@ static unsigned train_burst(void) {
             chip.stx_count = 0;
         }
         bool                  on_plan = chip_on_test_channel();
-        bool                  busy    = cc110l_tx_expected();
-        enum cc110l_tx_result r       = (cc110l_tx_start)(w, sizeof w, 0);
-        if (r != CC_TX_OK) {
-            return r == CC_TX_DUTY;
+        bool                  busy    = txrules_on_air();
+        enum radio_tx_result r       = (radio_tx_start)(w, sizeof w, 0);
+        if (r != RADIO_TX_OK) {
+            return r == RADIO_TX_DUTY;
         }
         CHECK(on_plan && !busy);
         emitted(w, sizeof w, false, 0, 0);
@@ -1477,11 +1478,11 @@ static void test_random(void) {
                     legit = txgate_check_frame(&r, own, MAC_PAN_TADO, f, n, NULL, 0) == TXGATE_OK;
                 }
                 bool                  on_plan = chip_on_test_channel();
-                bool                  busy    = cc110l_tx_expected();
-                enum cc110l_tx_result r       = (cc110l_tx_start)(f, n, 0);
-                started                       = r == CC_TX_OK;
+                bool                  busy    = txrules_on_air();
+                enum radio_tx_result r       = (radio_tx_start)(f, n, 0);
+                started                       = r == RADIO_TX_OK;
                 CHECK(!started || (legit && on_plan && !busy));
-                duty += r == CC_TX_DUTY;
+                duty += r == RADIO_TX_DUTY;
                 if (started) {
                     emitted(f, n, false, 0, 0);
                 }
@@ -1495,10 +1496,10 @@ static void test_random(void) {
                 size_t         un    = data_frame(up, to_us ? own : another, from, 5);
                 CHECK(un > 0);
                 mac_build_enh_ack(ackf, up[2], from, to_us || rnd() % 2u ? own : another, 0);
-                bool     verify   = rnd() % 4u != 0 && (cc110l_tx_verify_channel)();
+                bool     verify   = rnd() % 4u != 0 && (radio_tx_verify)();
                 bool     on_plan  = chip_on_test_channel();
                 uint32_t prep_us  = timebase_us();
-                bool     prepared = cc110l_ack_prepare(ackf, up) == CC_TX_OK;
+                bool     prepared = radio_ack_prepare(ackf, up) == RADIO_TX_OK;
                 CHECK(!prepared || (to_us && verify && on_plan));
                 if (rnd() % 4u == 0) {
                     pass_time(rnd() % 100000u);
@@ -1579,7 +1580,7 @@ static void test_random(void) {
 
 /* Until Toff has passed since our last transmission's charged end. */
 static void toff_pass(void) {
-    delay_us(cc110l_toff_left_us() + 1u);
+    delay_us(txrules_toff_left_us() + 1u);
 }
 
 /* The channel for the ACK's listen: quiet, except busy_from..busy_to
@@ -1593,7 +1594,7 @@ static uint8_t  channel_at(uint64_t t) {
     return t >= ch_busy_from && t < ch_busy_to ? RSSI_RAW(-60) : RSSI_RAW(-100);
 }
 
-/* The first frame after a listen (cc110l_tx_start_cca(), #78, G9): its
+/* The first frame after a listen (radio_tx_start_cca(), #78, G9): its
  * RSSI sample comes after the gate and before the charge, the last one
  * shortly before the STX; a busy channel refuses it with nothing touched
  * or charged. Both modes. */
@@ -1603,35 +1604,35 @@ static void test_final_cca(void) {
     size_t bn = data_frame(bad, device, another, 20);
     model_init();
     wait_minutes(62);
-    CHECK_EQ(cc110l_airtime_used_us(), 0);
+    CHECK_EQ(txrules_airtime_used_us(), 0);
 
     unsigned r0 = chip.rssi_reads;
-    CHECK_EQ((cc110l_tx_start_cca)(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start_cca)(w, sizeof w, 0), RADIO_TX_OK);
     CHECK_EQ(chip.rssi_reads, r0 + 2u); /* one stable read: two equal */
     CHECK_EQ(chip.stx_count, 1);
     CHECK(chip.stx[0].at_us - chip.rssi_last_us <= 100u);
     finish_frame();
-    CHECK_EQ(cc110l_airtime_used_us(), AIRTIME_FRAME_US(MAC_WAKE_LEN));
+    CHECK_EQ(txrules_airtime_used_us(), AIRTIME_FRAME_US(MAC_WAKE_LEN));
     toff_pass();
 
     /* At the threshold: busy, nothing touched, nothing charged. */
     chip.rssi           = RSSI_RAW(PSA_CCA_BUSY_DBM);
     unsigned writes     = chip.tx_fifo_writes;
-    uint32_t used       = cc110l_airtime_used_us();
-    CHECK_EQ((cc110l_tx_start_cca)(w, sizeof w, 0), CC_TX_CCA);
+    uint32_t used       = txrules_airtime_used_us();
+    CHECK_EQ((radio_tx_start_cca)(w, sizeof w, 0), RADIO_TX_CCA);
     CHECK_EQ(chip.stx_count, 1);
     CHECK_EQ(chip.tx_fifo_writes, writes);
     CHECK_EQ(chip.st, M_RX);
-    CHECK_EQ(cc110l_airtime_used_us(), used);
+    CHECK_EQ(txrules_airtime_used_us(), used);
     /* Half a dB below: clear. */
     chip.rssi = RSSI_RAW(PSA_CCA_BUSY_DBM) - 1u;
-    CHECK_EQ((cc110l_tx_start_cca)(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start_cca)(w, sizeof w, 0), RADIO_TX_OK);
     finish_frame();
     toff_pass();
     /* A frame the gate refuses reads no RSSI; plain frames read none. */
     r0 = chip.rssi_reads;
-    CHECK_EQ((cc110l_tx_start_cca)(bad, bn, 0), CC_TX_REFUSED);
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start_cca)(bad, bn, 0), RADIO_TX_REFUSED);
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
     CHECK_EQ(chip.rssi_reads, r0);
     finish_frame();
     check_clean();
@@ -1648,30 +1649,30 @@ static void test_psa_rules(void) {
     CHECK(mac_ack_for_data(ackf, up, own, 0));
     model_init();
     wait_minutes(62);
-    (void)cc110l_toff_left_us();
-    CHECK_EQ(cc110l_toff_left_us(), 0);
+    (void)txrules_toff_left_us();
+    CHECK_EQ(txrules_toff_left_us(), 0);
 
     /* A train: a frame every 4.05 ms (bench-radio.md:193). */
-    uint32_t c0 = cc110l_close_starts();
-    uint32_t u0 = cc110l_airtime_used_us();
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+    uint32_t c0 = txrules_close_starts();
+    uint32_t u0 = txrules_airtime_used_us();
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
     uint32_t first = tx_start_us;
     finish_frame();
-    CHECK_EQ(cc110l_airtime_used_us() - u0, AIRTIME_FRAME_US(MAC_WAKE_LEN));
+    CHECK_EQ(txrules_airtime_used_us() - u0, AIRTIME_FRAME_US(MAC_WAKE_LEN));
     unsigned train = 1;
-    enum cc110l_tx_result r;
+    enum radio_tx_result r;
     for (;;) {
         if (chip.stx_count >= MODEL_MAX_STX) {
             check_chip();
             chip.stx_count = 0; /* the model logs 64 at a time */
         }
         delay_us((uint32_t)(first + 4050u * train - timebase_us()));
-        uint32_t u = cc110l_airtime_used_us();
-        r          = (cc110l_tx_start)(w, sizeof w, 0);
-        if (r != CC_TX_OK) {
+        uint32_t u = txrules_airtime_used_us();
+        r          = (radio_tx_start)(w, sizeof w, 0);
+        if (r != RADIO_TX_OK) {
             break;
         }
-        uint32_t charge = cc110l_airtime_used_us() - u;
+        uint32_t charge = txrules_airtime_used_us() - u;
         if (RADIO_PSA) {
             /* Its airtime, the gap since the last one's charged end (about
              * 4.05 - 3.80 ms) and PSA_SETUP_US. */
@@ -1687,68 +1688,68 @@ static void test_psa_rules(void) {
             break;
         }
     }
-    CHECK_EQ(cc110l_close_starts(), c0);
+    CHECK_EQ(txrules_close_starts(), c0);
     if (RADIO_PSA) {
         /* Ton: the frame that would end past 1 s from the train's start. */
-        CHECK_EQ(r, CC_TX_TON);
+        CHECK_EQ(r, RADIO_TX_TON);
         CHECK((uint32_t)(timebase_us() - first) + AIRTIME_FRAME_US(MAC_WAKE_LEN) > PSA_TON_US);
         CHECK((uint32_t)(timebase_us() - first) < PSA_TON_US);
         CHECK_EQ(chip.st, M_RX);
         /* The train charged its span: from its first STX to its last end,
          * plus PSA_SETUP_US per frame after the first. */
         uint32_t span = (uint32_t)(tx_start_us - first) + AIRTIME_FRAME_US(MAC_WAKE_LEN);
-        CHECK(cc110l_airtime_used_us() - u0 >= span);
-        CHECK(cc110l_airtime_used_us() - u0 <= span + train * (PSA_SETUP_US + 10u));
+        CHECK(txrules_airtime_used_us() - u0 >= span);
+        CHECK(txrules_airtime_used_us() - u0 <= span + train * (PSA_SETUP_US + 10u));
     } else {
-        CHECK_EQ(r, CC_TX_OK); /* 300 frames, about 1.2 s: no limit in 1 % mode */
+        CHECK_EQ(r, RADIO_TX_OK); /* 300 frames, about 1.2 s: no limit in 1 % mode */
     }
 
     /* 50 ms later: a new transmission within Toff. */
     delay_us(50000u);
-    CHECK(cc110l_toff_left_us() > 40000u && cc110l_toff_left_us() <= PSA_TOFF_US);
+    CHECK(txrules_toff_left_us() > 40000u && txrules_toff_left_us() <= PSA_TOFF_US);
     unsigned stx = chip.stx_count;
-    r            = (cc110l_tx_start)(w, sizeof w, 0);
+    r            = (radio_tx_start)(w, sizeof w, 0);
     if (RADIO_PSA) {
-        CHECK_EQ(r, CC_TX_TOFF);
+        CHECK_EQ(r, RADIO_TX_TOFF);
         CHECK_EQ(chip.stx_count, stx);
-        CHECK_EQ(cc110l_close_starts(), c0);
+        CHECK_EQ(txrules_close_starts(), c0);
     } else {
-        CHECK_EQ(r, CC_TX_OK);
-        CHECK_EQ(cc110l_close_starts(), c0 + 1u);
+        CHECK_EQ(r, RADIO_TX_OK);
+        CHECK_EQ(txrules_close_starts(), c0 + 1u);
         finish_frame();
     }
     /* An ACK within Toff. */
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), RADIO_PSA ? CC_TX_TOFF : CC_TX_OK);
-    cc110l_ack_cancel();
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_PSA ? RADIO_TX_TOFF : RADIO_TX_OK);
+    radio_ack_cancel();
     /* Once Toff has passed: both. */
-    delay_us(cc110l_toff_left_us() + 1u);
-    CHECK_EQ(cc110l_toff_left_us(), 0);
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    delay_us(txrules_toff_left_us() + 1u);
+    CHECK_EQ(txrules_toff_left_us(), 0);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
     model_air(300);
     /* A frame of the task right after our ACK, once the ACK is off the air
      * (its nominal time and 2 ms, 8.5 ms) but less than Tdisregard after
      * its charged end (6.5 ms): no continuation of it. */
     delay_us(9000u);
-    r = (cc110l_tx_start)(w, sizeof w, 0);
-    CHECK_EQ(r, RADIO_PSA ? CC_TX_TOFF : CC_TX_OK);
-    if (r == CC_TX_OK) {
+    r = (radio_tx_start)(w, sizeof w, 0);
+    CHECK_EQ(r, RADIO_PSA ? RADIO_TX_TOFF : RADIO_TX_OK);
+    if (r == RADIO_TX_OK) {
         finish_frame();
     }
     toff_pass();
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
     finish_frame();
     /* Retired once Toff has passed, and it stays so across the 32-bit
      * clock's wrap. */
     toff_pass();
-    CHECK_EQ(cc110l_toff_left_us(), 0);
+    CHECK_EQ(txrules_toff_left_us(), 0);
     CHECK(!sent_recent);
     for (unsigned m = 0; m < 36; m++) {
         delay_us(2u * MIN_US);
     }
-    CHECK_EQ(cc110l_toff_left_us(), 0);
+    CHECK_EQ(txrules_toff_left_us(), 0);
     check_clean();
 }
 
@@ -1760,15 +1761,15 @@ static void test_psa_rules(void) {
 #if RADIO_PSA
 #define DLG_EXPECT(r_psa, why_psa)                                     \
     do {                                                               \
-        CHECK((cc110l_tx_verify_channel)());                           \
-        CHECK_EQ(cc110l_ack_prepare(ackf, up), (r_psa));               \
-        CHECK_EQ(cc110l_ack_toff(), (why_psa));                        \
+        CHECK((radio_tx_verify)());                           \
+        CHECK_EQ(radio_ack_prepare(ackf, up), (r_psa));               \
+        CHECK_EQ(txrules_ack_toff(), (why_psa));                        \
     } while (0)
 #else
 #define DLG_EXPECT(r_psa, why_psa)                                     \
     do {                                                               \
-        CHECK((cc110l_tx_verify_channel)());                           \
-        CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);              \
+        CHECK((radio_tx_verify)());                           \
+        CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);              \
     } while (0)
 #endif
 /* The prepared ACK goes out (the interrupt, its listen in a PSA build). */
@@ -1793,18 +1794,18 @@ static uint32_t dlg_chain(const uint8_t *ackf,
         *sent = i;
         delay_us(step_us);
         uint32_t              t = timebase_us();
-        CHECK((cc110l_tx_verify_channel)());
-        enum cc110l_tx_result r = cc110l_ack_prepare(ackf, up);
-        if (r != CC_TX_OK) {
+        CHECK((radio_tx_verify)());
+        enum radio_tx_result r = radio_ack_prepare(ackf, up);
+        if (r != RADIO_TX_OK) {
             CHECK(RADIO_PSA);
-            CHECK_EQ(r, CC_TX_TOFF);
+            CHECK_EQ(r, RADIO_TX_TOFF);
 #if RADIO_PSA
-            CHECK_EQ(cc110l_ack_toff(), CC_ACK_TOFF_LONG);
+            CHECK_EQ(txrules_ack_toff(), ACK_TOFF_LONG);
 #endif
             return t;
         }
 #if RADIO_PSA
-        CHECK_EQ(cc110l_ack_toff(), CC_ACK_TOFF_DIALOGUE);
+        CHECK_EQ(txrules_ack_toff(), ACK_TOFF_DIALOGUE);
 #endif
         dlg_fire();
         *last_end = tx_start_us + AIRTIME_FRAME_US(MAC_ACK_LEN);
@@ -1820,8 +1821,8 @@ static uint32_t dlg_chain_late(
     const uint8_t *ackf, const uint8_t *up, uint32_t step_us, unsigned n, uint32_t late_us) {
     for (unsigned i = 0; i <= n; i++) {
         delay_us(step_us);
-        CHECK((cc110l_tx_verify_channel)());
-        CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+        CHECK((radio_tx_verify)());
+        CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
         if (i == n) {
             delay_us(late_us);
         }
@@ -1848,41 +1849,41 @@ static void test_dialogue(void) {
 
     /* Our Data frame opens a dialogue; the device answers 30 ms after it:
      * its ACK goes within Toff. */
-    CHECK_EQ((cc110l_tx_start)(dn, dnn, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(dn, dnn, 0), RADIO_TX_OK);
     finish_frame();
     delay_us(30000u);
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_DIALOGUE);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_DIALOGUE);
     dlg_fire();
     /* Another device 30 ms later: not its dialogue, refused within Toff. */
     delay_us(30000u);
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ack2, up2), RADIO_PSA ? CC_TX_TOFF : CC_TX_OK);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ack2, up2), RADIO_PSA ? RADIO_TX_TOFF : RADIO_TX_OK);
 #if RADIO_PSA
-    CHECK_EQ(cc110l_ack_toff(), CC_ACK_TOFF_OTHER);
+    CHECK_EQ(txrules_ack_toff(), ACK_TOFF_OTHER);
 #else
     dlg_fire();
 #endif
     if (!RADIO_PSA) {
         toff_pass(); /* the 1 % build sent it: back to the device's dialogue */
-        CHECK_EQ((cc110l_tx_start)(dn, dnn, 0), CC_TX_OK);
+        CHECK_EQ((radio_tx_start)(dn, dnn, 0), RADIO_TX_OK);
         finish_frame();
     }
     /* The device again 30 ms later: still its dialogue (our last
      * transmission is the ACK to it). */
     delay_us(30000u);
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_DIALOGUE);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_DIALOGUE);
     dlg_fire();
     uint32_t dlg_end = tx_start_us + AIRTIME_FRAME_US(MAC_ACK_LEN);
     /* Toff after the dialogue: no new frame of the task (a train's first
      * wake-up, an advertisement) until PSA_TOFF_US after its last end. */
     delay_us(30000u);
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), RADIO_PSA ? CC_TX_TOFF : CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_PSA ? RADIO_TX_TOFF : RADIO_TX_OK);
     if (RADIO_PSA) {
-        CHECK(cc110l_toff_left_us() > 60000u);
-        CHECK_EQ((cc110l_tx_start)(ra, ran, 0), CC_TX_TOFF);
+        CHECK(txrules_toff_left_us() > 60000u);
+        CHECK_EQ((radio_tx_start)(ra, ran, 0), RADIO_TX_TOFF);
         toff_pass();
         CHECK((uint32_t)(timebase_us() - dlg_end) >= PSA_TOFF_US);
-        CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+        CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
     }
     finish_frame();
 
@@ -1890,15 +1891,15 @@ static void test_dialogue(void) {
      * broadcast belong to no dialogue: the device's ACK within Toff is
      * refused. */
     delay_us(30000u);
-    DLG_EXPECT(CC_TX_TOFF, CC_ACK_TOFF_OTHER);
+    DLG_EXPECT(RADIO_TX_TOFF, ACK_TOFF_OTHER);
     if (!RADIO_PSA) {
         dlg_fire();
     }
     toff_pass();
-    CHECK_EQ((cc110l_tx_start)(ra, ran, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(ra, ran, 0), RADIO_TX_OK);
     finish_frame();
     delay_us(30000u);
-    DLG_EXPECT(CC_TX_TOFF, CC_ACK_TOFF_OTHER);
+    DLG_EXPECT(RADIO_TX_TOFF, ACK_TOFF_OTHER);
     if (!RADIO_PSA) {
         dlg_fire();
     }
@@ -1912,7 +1913,7 @@ static void test_dialogue(void) {
      * take the read-back's SPI time before each prepare. */
     toff_pass();
     uint32_t t_open = timebase_us();
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_NONE);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_NONE);
     dlg_fire();
     unsigned n_sent = 0;
     uint32_t t_ref  = dlg_chain(ackf, up, 20000u, &last_end, &n_sent);
@@ -1926,12 +1927,12 @@ static void test_dialogue(void) {
         /* Its repeat 10 ms later: still within Toff of our last ACK (about
          * 83 ms), still over 4 s. Once Toff has passed, a new dialogue. */
         delay_us(10000u);
-        DLG_EXPECT(CC_TX_TOFF, CC_ACK_TOFF_LONG);
+        DLG_EXPECT(RADIO_TX_TOFF, ACK_TOFF_LONG);
         toff_pass();
-        DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_NONE);
+        DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_NONE);
         dlg_fire();
         delay_us(50000u);
-        DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_DIALOGUE);
+        DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_DIALOGUE);
         dlg_fire();
 
         /* The interrupt sends a prepared ACK up to ACK_VERIFY_MAX_US after
@@ -1943,13 +1944,13 @@ static void test_dialogue(void) {
          * length is known now: its ACKs at once up to the last one. */
         toff_pass();
         t_open = timebase_us();
-        DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_NONE);
+        DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_NONE);
         dlg_fire();
         CHECK(n_sent > 1u);
         uint32_t late_end = dlg_chain_late(ackf, up, 20000u, n_sent - 1u, ACK_VERIFY_MAX_US - 1000u);
         CHECK(late_end - (t_open - AIRTIME_FRAME_US(255u)) <= PSA_TON_DLG_US);
         delay_us(20000u);
-        DLG_EXPECT(CC_TX_TOFF, CC_ACK_TOFF_LONG);
+        DLG_EXPECT(RADIO_TX_TOFF, ACK_TOFF_LONG);
     }
 
     /* A dialogue our train opens: counted from the train's first wake-up
@@ -1957,7 +1958,7 @@ static void test_dialogue(void) {
      * sooner after the Data frame: within one step after
      * PSA_TON_DLG_US - ACK_DLG_TAIL_US from the first wake-up. */
     toff_pass();
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
     uint32_t train0 = tx_start_us;
     finish_frame();
     for (unsigned i = 1; i < 124u; i++) {
@@ -1966,11 +1967,11 @@ static void test_dialogue(void) {
             check_chip();
             chip.stx_count = 0;
         }
-        CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+        CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
         finish_frame();
     }
     delay_us(1000u);
-    CHECK_EQ((cc110l_tx_start)(dn, dnn, 0), CC_TX_OK); /* continues the train */
+    CHECK_EQ((radio_tx_start)(dn, dnn, 0), RADIO_TX_OK); /* continues the train */
     finish_frame();
     t_ref = dlg_chain(ackf, up, 20000u, &last_end, &n_sent);
     if (RADIO_PSA) {
@@ -1991,35 +1992,35 @@ static void test_dialogue(void) {
         CHECK(data_frame(upj, bridge, joiner, 10) > 0); /* the joiner to the bridge */
         CHECK(mac_ack_for_data(ackj, upj, bridge, 0));
         toff_pass();
-        cc110l_set_identity(bridge);
-        CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), CC_TX_OK);
+        txrules_set_identity(bridge);
+        CHECK_EQ(radio_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), RADIO_TX_OK);
         finish_frame();
         delay_us(30000u);
-        CHECK((cc110l_tx_verify_channel)());
-        CHECK_EQ(cc110l_ack_prepare(ackj, upj), RADIO_PSA ? CC_TX_TOFF : CC_TX_OK);
+        CHECK((radio_tx_verify)());
+        CHECK_EQ(radio_ack_prepare(ackj, upj), RADIO_PSA ? RADIO_TX_TOFF : RADIO_TX_OK);
 #if RADIO_PSA
-        CHECK_EQ(cc110l_ack_toff(), CC_ACK_TOFF_OTHER);
+        CHECK_EQ(txrules_ack_toff(), ACK_TOFF_OTHER);
 #else
         dlg_fire();
 #endif
-        cc110l_set_identity(own);
+        txrules_set_identity(own);
     }
 
     /* An ACK prepared outside a dialogue and never sent changes nothing:
      * our last transmission is still the one before. */
     toff_pass();
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ack2, up2), CC_TX_OK);
-    cc110l_ack_cancel();
-    CHECK_EQ(cc110l_toff_left_us(), 0);
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_NONE);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ack2, up2), RADIO_TX_OK);
+    radio_ack_cancel();
+    CHECK_EQ(txrules_toff_left_us(), 0);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_NONE);
     dlg_fire();
     check_clean();
 }
 
 #if RADIO_PSA && RADIO_FP_COALESCE
 /* The Frame Pending follow-up in a dialogue (src/cc110l.h
- * cc110l_tx_followup(); owner decision 2026-12-17, #76): within Toff only
+ * radio_tx_followup(); owner decision 2026-12-17, #76): within Toff only
  * the marked frame, a unicast Data frame not for pairing, to the device
  * of the dialogue, after a Data frame of ours to it with Frame Pending,
  * and within PSA_TON_DLG_US of the dialogue's start; it continues the
@@ -2042,12 +2043,12 @@ static uint32_t followup_dialogue_until(const uint8_t *dfp,
                                         const uint8_t *up,
                                         uint32_t       lim) {
     toff_pass();
-    CHECK_EQ((cc110l_tx_start)(dfp, nfp, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(dfp, nfp, 0), RADIO_TX_OK);
     uint32_t t0 = tx_start_us;
     finish_frame();
     while ((uint32_t)(timebase_us() - t0) + 20000u < lim - 60000u) {
         delay_us(20000u);
-        DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_DIALOGUE);
+        DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_DIALOGUE);
         dlg_fire();
     }
     return t0;
@@ -2072,96 +2073,96 @@ static void test_followup(void) {
     CHECK(mac_ack_for_data(ackf, up, own, 0));
     model_init();
     wait_minutes(62);
-    uint32_t n0 = cc110l_followups_in_dialogue();
+    uint32_t n0 = txrules_followups_in_dialogue();
 
     /* Our Data frame with Frame Pending; 7 ms later (the device's ACK has
      * ended) every other frame of the task is refused for Toff: unmarked,
      * to another device, a wake-up frame, a pairing frame. */
     toff_pass();
-    CHECK_EQ((cc110l_tx_start)(dfp, nfp, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(dfp, nfp, 0), RADIO_TX_OK);
     uint32_t data_end = tx_start_us + AIRTIME_FRAME_US(nfp);
     finish_frame();
     past_ack(nfp);
-    CHECK_EQ((cc110l_tx_start)(dn, nn, 0), CC_TX_TOFF);
-    CHECK_EQ(cc110l_tx_start_cca(dn, nn, 0), CC_TX_TOFF);
-    CHECK_EQ(cc110l_tx_followup(dx, nx, 0), CC_TX_TOFF);
-    CHECK_EQ(cc110l_tx_followup(w, sizeof w, 0), CC_TX_TOFF);
-    CHECK(cc110l_tx_followup(dn, nn, TXGATE_PAIRING) != CC_TX_OK);
-    CHECK(cc110l_toff_left_us() > 80000u);
-    CHECK(cc110l_followup_toff_left_us(another, nx, 0u) > 80000u);
-    CHECK_EQ(cc110l_followup_toff_left_us(device, nn, 1500u), 0u);
-    CHECK_EQ(cc110l_followups_in_dialogue(), n0);
+    CHECK_EQ((radio_tx_start)(dn, nn, 0), RADIO_TX_TOFF);
+    CHECK_EQ(radio_tx_start_cca(dn, nn, 0), RADIO_TX_TOFF);
+    CHECK_EQ(radio_tx_followup(dx, nx, 0), RADIO_TX_TOFF);
+    CHECK_EQ(radio_tx_followup(w, sizeof w, 0), RADIO_TX_TOFF);
+    CHECK(radio_tx_followup(dn, nn, TXGATE_PAIRING) != RADIO_TX_OK);
+    CHECK(txrules_toff_left_us() > 80000u);
+    CHECK(txrules_followup_toff_left_us(another, nx, 0u) > 80000u);
+    CHECK_EQ(txrules_followup_toff_left_us(device, nn, 1500u), 0u);
+    CHECK_EQ(txrules_followups_in_dialogue(), n0);
     /* The follow-up goes, within Toff of our Data frame. */
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_OK);
     CHECK((uint32_t)(tx_start_us - data_end) < 10000u);
     finish_frame();
-    CHECK_EQ(cc110l_followups_in_dialogue(), n0 + 1u);
+    CHECK_EQ(txrules_followups_in_dialogue(), n0 + 1u);
     /* It had no Frame Pending: no second one. */
     past_ack(nn);
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_TOFF);
-    CHECK(cc110l_followup_toff_left_us(device, nn, 0u) > 0u);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_TOFF);
+    CHECK(txrules_followup_toff_left_us(device, nn, 0u) > 0u);
     /* The device's own frame 20 ms after its ACK: our ACK continues the
      * dialogue. */
     delay_us(13000u);
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_DIALOGUE);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_DIALOGUE);
     dlg_fire();
     uint32_t dlg_end = tx_start_us + AIRTIME_FRAME_US(MAC_ACK_LEN);
     /* Toff after the dialogue for every new transmission. */
     delay_us(30000u);
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_TOFF);
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_TOFF);
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_TOFF);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_TOFF);
     toff_pass();
     CHECK((uint32_t)(timebase_us() - dlg_end) >= PSA_TOFF_US);
-    CHECK_EQ((cc110l_tx_start)(w, sizeof w, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(w, sizeof w, 0), RADIO_TX_OK);
     finish_frame();
-    CHECK_EQ(cc110l_followups_in_dialogue(), n0 + 1u);
+    CHECK_EQ(txrules_followups_in_dialogue(), n0 + 1u);
 
     /* A chain: a follow-up with Frame Pending lets the next one go, also
      * with an ACK of ours to the device between them. */
     toff_pass();
-    CHECK_EQ((cc110l_tx_start)(dfp, nfp, 0), CC_TX_OK);
+    CHECK_EQ((radio_tx_start)(dfp, nfp, 0), RADIO_TX_OK);
     finish_frame();
     past_ack(nfp);
-    CHECK_EQ(cc110l_tx_followup(dfp, nfp, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_followup(dfp, nfp, 0), RADIO_TX_OK);
     finish_frame();
     past_ack(nfp);
     delay_us(13000u);
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_DIALOGUE);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_DIALOGUE);
     dlg_fire();
     delay_us(10000u);
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_OK);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_OK);
     finish_frame();
-    CHECK_EQ(cc110l_followups_in_dialogue(), n0 + 3u);
+    CHECK_EQ(txrules_followups_in_dialogue(), n0 + 3u);
 
     /* A dialogue the device's frame opens (our ACK after Toff) holds no
      * Data frame of ours with Frame Pending: no follow-up in it. */
     toff_pass();
-    DLG_EXPECT(CC_TX_OK, CC_ACK_TOFF_NONE);
+    DLG_EXPECT(RADIO_TX_OK, ACK_TOFF_NONE);
     dlg_fire();
     delay_us(10000u);
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_TOFF);
-    CHECK(cc110l_followup_toff_left_us(device, nn, 0u) > 0u);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_TOFF);
+    CHECK(txrules_followup_toff_left_us(device, nn, 0u) > 0u);
 
     /* The 4 s bound: the follow-up's check up to lim after the dialogue's
      * start, so that its end stays within PSA_TON_DLG_US (the query with
-     * CC110L_FOLLOWUP_SLACK_US more); past it, refused although Toff is
+     * TXRULES_FOLLOWUP_SLACK_US more); past it, refused although Toff is
      * the only rule in the way. */
     uint32_t lim = PSA_TON_DLG_US - PSA_SETUP_US - AIRTIME_FRAME_US(nn);
     uint32_t t0  = followup_dialogue_until(dfp, nfp, ackf, up, lim);
-    delay_us((uint32_t)(t0 + lim - CC110L_FOLLOWUP_SLACK_US - 2000u - timebase_us()));
-    CHECK_EQ(cc110l_followup_toff_left_us(device, nn, 0u), 0u);
+    delay_us((uint32_t)(t0 + lim - TXRULES_FOLLOWUP_SLACK_US - 2000u - timebase_us()));
+    CHECK_EQ(txrules_followup_toff_left_us(device, nn, 0u), 0u);
     delay_us(4000u);
-    CHECK(cc110l_followup_toff_left_us(device, nn, 0u) > 0u); /* within the slack */
+    CHECK(txrules_followup_toff_left_us(device, nn, 0u) > 0u); /* within the slack */
     delay_us((uint32_t)(t0 + lim - 1000u - timebase_us()));
-    CHECK(cc110l_toff_left_us() > 0u);
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_OK);
+    CHECK(txrules_toff_left_us() > 0u);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_OK);
     CHECK((uint32_t)(tx_start_us + AIRTIME_FRAME_US(nn) - t0) <= PSA_TON_DLG_US);
     finish_frame();
     t0 = followup_dialogue_until(dfp, nfp, ackf, up, lim);
     delay_us((uint32_t)(t0 + lim + 500u - timebase_us()));
-    CHECK(cc110l_toff_left_us() > 0u);
-    CHECK_EQ(cc110l_tx_followup(dn, nn, 0), CC_TX_TOFF);
-    CHECK_EQ(cc110l_followups_in_dialogue(), n0 + 4u);
+    CHECK(txrules_toff_left_us() > 0u);
+    CHECK_EQ(radio_tx_followup(dn, nn, 0), RADIO_TX_TOFF);
+    CHECK_EQ(txrules_followups_in_dialogue(), n0 + 4u);
     check_clean();
 }
 #endif
@@ -2181,8 +2182,8 @@ static void test_ack_listen(void) {
 
     /* Quiet: sent, after the listen. */
     ch_busy_from = ch_busy_to = 0;
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     unsigned reads = chip.rssi_reads, bytes = chip.spi_bytes;
     uint64_t t0    = model_now_us;
     (void)bytes;
@@ -2204,8 +2205,8 @@ static void test_ack_listen(void) {
     /* Busy inside the listen: no ACK, the chip still receiving with the
      * frame in its RX FIFO, nothing written. */
     toff_pass();
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     chip.rxn         = 5;
     unsigned writes  = chip.tx_fifo_writes;
     ch_busy_from     = model_now_us + ACK_CCA_SETTLE_US + 100u;
@@ -2215,13 +2216,13 @@ static void test_ack_listen(void) {
     CHECK_EQ(chip.rxn, 5);
     CHECK_EQ(chip.tx_fifo_writes, writes);
     CHECK_EQ(chip.stx_count, 1);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE); /* at most once */
     /* The device's own frame before RSSI#1 (its frozen value) is not
      * looked at. */
     toff_pass();
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     ch_busy_from = 0;
     ch_busy_to   = model_now_us + ACK_CCA_SETTLE_US - 10u;
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_SENT);
@@ -2232,8 +2233,8 @@ static void test_ack_listen(void) {
      * every sample at most CCA_GAP_MAX_US apart up to the verdict, the STX
      * cannot come later than it.) */
     toff_pass();
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     ch_busy_from = ch_busy_to = 0;
     ch_slow_at   = model_now_us + ACK_CCA_SETTLE_US + ACK_CCA_LISTEN_US - 30u;
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_BUSY);
@@ -2242,8 +2243,8 @@ static void test_ack_listen(void) {
     CHECK_EQ(chip.stx_count, 2);
     /* A failed read in the listen: busy. */
     toff_pass();
-    CHECK((cc110l_tx_verify_channel)());
-    CHECK_EQ(cc110l_ack_prepare(ackf, up), CC_TX_OK);
+    CHECK((radio_tx_verify)());
+    CHECK_EQ(radio_ack_prepare(ackf, up), RADIO_TX_OK);
     chip.so_skip = 3;
     chip.so_high = 1;
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_BUSY);

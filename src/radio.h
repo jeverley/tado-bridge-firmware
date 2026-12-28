@@ -13,7 +13,7 @@ struct fwupd_op;
 /* The bridge's channel: the test network's channel 16 (866.3242 MHz), owner
  * decision of 2026-11-17 (channel 10 before; docs/README.md "Project
  * decisions", src/txgate.h). The radio receives and, unless the image is
- * built receive-only (RADIO_TX_ALLOWED=0, src/cc110l.h), transmits there.
+ * built receive-only (RADIO_TX_ALLOWED=0, src/txrules.h), transmits there.
  * It is the build option RADIO_NET_CHANNEL (default 16; channel 26 only
  * with RADIO_ALLOW_CH26=1 as well, stage P7.1, src/txgate.h): fixed per
  * image, never retuned at run time.

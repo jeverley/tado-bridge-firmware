@@ -9,7 +9,7 @@
 #include "csl_steer.h"
 #include "drv_model.h"
 #if RADIO_PSA && RADIO_FP_COALESCE
-#include "cc110l.h" /* CC110L_FOLLOWUP_SLACK_US */
+#include "cc110l.h" /* TXRULES_FOLLOWUP_SLACK_US */
 #endif
 #include "txgate.h"
 
@@ -207,8 +207,8 @@ uint64_t csl_port_tx_free_at(void) {
 
 #if RADIO_PSA && RADIO_FP_COALESCE
 /* As src/radio_csl.c: the lead to start_us, the driver's answer
- * (cc110l_followup_toff_left_us(): 0 if the dialogue lets the follow-up go
- * by then, CC110L_FOLLOWUP_SLACK_US included), then the clock. */
+ * (txrules_followup_toff_left_us(): 0 if the dialogue lets the follow-up go
+ * by then, TXRULES_FOLLOWUP_SLACK_US included), then the clock. */
 static unsigned fp_free_asks;
 
 uint64_t csl_port_fp_free_at(const uint8_t dst[MAC_EUI_LEN], size_t len, uint64_t start_us) {
@@ -217,7 +217,7 @@ uint64_t csl_port_fp_free_at(const uint8_t dst[MAC_EUI_LEN], size_t len, uint64_
     uint64_t lead = start_us > now_us ? start_us - now_us : 0u;
     uint32_t left = drv_toff_left(&drv, now_us);
     if (left != 0u
-        && drv_followup_in_dialogue(&drv, dst, len, now_us + lead + CC110L_FOLLOWUP_SLACK_US)) {
+        && drv_followup_in_dialogue(&drv, dst, len, now_us + lead + TXRULES_FOLLOWUP_SLACK_US)) {
         left = 0;
     }
     now_us += clock_creep_us;
@@ -230,7 +230,7 @@ uint64_t csl_port_fp_free_at(const uint8_t dst[MAC_EUI_LEN], size_t len, uint64_
  * apart (its LBT_SAMPLE_US), with one sample at the start and one at the
  * verdict, through src/cca.c; busy if a packet was on the air
  * (channel_busy: a sync word or the RSSI), a frame of ours was on the air
- * at any time (cc110l_tx_expected()), or cca_verdict() is not clear: the
+ * at any time (txrules_on_air()), or cca_verdict() is not clear: the
  * listen shorter than CCA_MIN_US (begun late), a gap in the samples of
  * more than CCA_GAP_MAX_US (listen_gap_us: the task did not sample for
  * that long from the listen's middle), or a failed read
@@ -3444,7 +3444,7 @@ static void test_wide_retry(void) {
 /* The radio task held off right after the fifth wake-up frame of a short
  * train. 6 ms, past Tdisregard: the driver takes the next frame as a new
  * transmission within Toff of the last one's charged end. A PSA build
- * refuses it (CC_TX_TOFF): the attempt ends as failed with the five frames
+ * refuses it (RADIO_TX_TOFF): the attempt ends as failed with the five frames
  * it sent and their airtime only, and the retry on the same anchor, 2 s
  * later (CSL_RETRY_GAP_US), is delivered. A 1 % build sends it and counts
  * a close start; the device still hears the train. 4 ms, under
@@ -4340,7 +4340,7 @@ static void test_fp_dialogue(void) {
     CHECK_EQ(n_reports, r0 + 1);
     /* The dialogue began (say, the device's uplinks before) so long ago
      * that a frame keyed within the slack would pass 4 s. */
-    drv.dlg_start_us = now_us + CC110L_FOLLOWUP_SLACK_US + PSA_SETUP_US
+    drv.dlg_start_us = now_us + TXRULES_FOLLOWUP_SLACK_US + PSA_SETUP_US
                        + AIRTIME_FRAME_US(MAC_FRAME_MAX) - PSA_TON_DLG_US;
     run_until(now_us + 3000000);
     CHECK_EQ(n_reports, r0 + 2);

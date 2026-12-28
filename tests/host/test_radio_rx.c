@@ -13,6 +13,7 @@
  *     error, and whether our Enhanced ACK to it went out.
  *   - An ACK answers the frame for us that is on the air, and no other. */
 #include "../../src/cc110l.c"
+#include "../../src/txrules.c"
 
 #include "cc110l_model.h"
 
@@ -276,7 +277,7 @@ static void start_answering(void) {
     CHECK(cc110l_set_pa(RADIO_PA_LEVEL));
     CHECK_EQ(cc110l_calibrate(fs, &tries), CC_CAL_LOCKED);
     CHECK(cc110l_strobe(CC_SRX, NULL));
-    cc110l_set_identity(own);
+    txrules_set_identity(own);
     gdo_irq_enable(true);
     with_key = true;
 }
@@ -368,7 +369,7 @@ static void test_answers(void) {
         pin_set(true);
         radio_ack_consider(to_us, radio_rx_mark(), true);
         CHECK_EQ(radio_total.ack_prepared, i == 2u);
-        cc110l_ack_cancel();
+        radio_ack_cancel();
     }
 
     /* Only while the frame is the one that was on the air at the mark. */

@@ -9,7 +9,6 @@
 
 #include "radio_internal.h"
 
-#include "cc110l.h"
 #include "csl.h"
 #include "freqoff.h"
 #include "link.h"
@@ -177,40 +176,40 @@ void radio_ack_consider(const uint8_t *hdr, uint32_t mark, bool arriving) {
 #if RADIO_PSA
     ack_dialogue = false;
 #endif
-    if (!RADIO_TX_ALLOWED || !arriving || !gdo_irq_on || !cc110l_cal_ok() || !own || !link_ready()
+    if (!RADIO_TX_ALLOWED || !arriving || !gdo_irq_on || !radio_cal_ok() || !own || !link_ready()
         || !csl_may_ack() || !link_uplink_room() || !mac_ack_for_data(ack, hdr, own, ACK_CSL_PHASE)
-        || !cc110l_tx_verify_channel()) {
+        || !radio_tx_verify()) {
         return;
     }
 #if !RADIO_PSA
     /* G4 data (src/psa.h): an ACK less than PSA_TOFF_US after our last
      * transmission, which a PSA build would refuse. Counted here, outside
      * the critical section below, so that the ACK's path is unchanged. */
-    if (cc110l_toff_left_us() > 0u) {
+    if (txrules_toff_left_us() > 0u) {
         COUNT(ack_toff);
     }
 #endif
     radio_critical_enter();
-    bool                  same = radio_rx_same(mark);
-    enum cc110l_tx_result r    = same ? cc110l_ack_prepare(ack, hdr) : CC_TX_REFUSED;
+    bool                 same = radio_rx_same(mark);
+    enum radio_tx_result r    = same ? radio_ack_prepare(ack, hdr) : RADIO_TX_REFUSED;
     radio_critical_exit();
-    if (r == CC_TX_OK) {
+    if (r == RADIO_TX_OK) {
         COUNT(ack_prepared);
     } else if (!same) {
         COUNT(ack_late);
-    } else if (r == CC_TX_DUTY) {
+    } else if (r == RADIO_TX_DUTY) {
         COUNT(ack_duty); /* no ACK: the device sends the frame again */
-    } else if (r == CC_TX_TOFF) {
+    } else if (r == RADIO_TX_TOFF) {
         COUNT(ack_toff); /* PSA: within Toff of our last transmission (G4) */
     }
 #if RADIO_PSA
-    /* Why Toff let it go or not (src/cc110l.h cc110l_ack_toff()), after the
+    /* Why Toff let it go or not (src/txrules.h txrules_ack_toff()), after the
      * critical section: the ACK's own path is not lengthened. */
-    enum cc110l_ack_toff why = same ? cc110l_ack_toff() : CC_ACK_TOFF_NONE;
-    ack_dialogue             = r == CC_TX_OK && why == CC_ACK_TOFF_DIALOGUE;
-    if (r == CC_TX_TOFF && why == CC_ACK_TOFF_LONG) {
+    enum txrules_ack_toff why = same ? txrules_ack_toff() : ACK_TOFF_NONE;
+    ack_dialogue              = r == RADIO_TX_OK && why == ACK_TOFF_DIALOGUE;
+    if (r == RADIO_TX_TOFF && why == ACK_TOFF_LONG) {
         COUNT(ack_dlg_long);
-    } else if (r == CC_TX_TOFF && why == CC_ACK_TOFF_OTHER) {
+    } else if (r == RADIO_TX_TOFF && why == ACK_TOFF_OTHER) {
         COUNT(ack_toff_other);
     }
 #endif

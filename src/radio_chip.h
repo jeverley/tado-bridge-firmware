@@ -6,9 +6,8 @@
  * src/radio_cc110l_rx.c and src/radio_cc110l_tx.c over the driver
  * src/cc110l.c, with src/radio_cc110l.h between them.
  *
- * Not here yet: the transmit functions with their guard, which the shared
- * files still call by the driver's own names (cc110l_tx_start() and the like,
- * src/cc110l.h; docs/sx1262.md "The shared code").
+ * What may be sent and when is the same for every chip: src/txrules.h. The
+ * chip's part asks there before it sends, and adds what only it can know.
  *
  * Everything here is called in the radio task; the interrupts write the
  * variables marked volatile. Included through
@@ -16,7 +15,11 @@
 #ifndef RADIO_CHIP_H
 #define RADIO_CHIP_H
 
+#include "mac.h"
+#include "txrules.h"
+
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 /* === What the chip's part offers =============================================== */
@@ -45,6 +48,11 @@ void gdo_irq_setup(void);
 extern uint64_t cal_at, cal_good_at;
 /* Recalibration period (#11), with its policy in src/radio_bringup.c. */
 #define RECAL_PERIOD_MS 300000u
+/* A calibration older than this does not count for sending. Compared on the
+ * 32-bit microsecond clock, which wraps after 71 minutes: see
+ * radio_cal_expire(). */
+#define RADIO_CAL_MAX_AGE_US (12u * 60u * 1000000u)
+_Static_assert(RADIO_CAL_MAX_AGE_US < 0x80000000u, "age compared on the 32-bit clock");
 
 /* Reset, load and verify the configuration, calibrate, receive. */
 bool radio_configure(void);
@@ -82,7 +90,74 @@ bool rx_flush_and_arm(void);
  * *x2 then says nothing. */
 bool radio_rssi_x2(int *x2);
 
-/* --- Send --------------------------------------------------------------------------- */
+/* --- Send ---------------------------------------------------------------------------
+ * The only way to the transmitter. */
+
+/* The transmitter may be used as far as calibration goes: locked at the last
+ * one, no failure since the last bring-up, and not too old. radio_cal_expire():
+ * from the task's 64-bit clock, which sees an age that the 32-bit check cannot
+ * after a timer wrap (71 minutes). */
+bool radio_cal_ok(void);
+void radio_cal_expire(void);
+
+/* The chip is still on the carrier, and at the power, that it was last given.
+ * If not, nothing is sent until the radio is configured again. radio_tx_start()
+ * does this for every frame. For an Enhanced ACK the caller does, before each
+ * radio_ack_prepare(): one look covers one ACK, for a short time only. */
+bool radio_tx_verify(void);
+
+/* Sends a frame (without the radio's CRC), if the driver's checks and the rules
+ * let it through (RADIO_TX_OK: it has started). Drops a prepared Enhanced ACK,
+ * and what the receiver holds. The chip goes back to receiving by itself after
+ * the frame. flags: TXGATE_*. radio_tx_finish() then waits for it. */
+enum radio_tx_result radio_tx_start(const uint8_t *frame, size_t len, unsigned flags);
+
+/* The same for the first frame after a listen (src/cca.h, #78): one more
+ * RSSI reading after the gate's checks and before the airtime charge, the
+ * listen's last sample, right before the frame (CC110L: about 50 us [I]); at
+ * or above the threshold (PSA_CCA_BUSY_DBM) the frame is refused, RADIO_TX_CCA,
+ * and nothing is charged. */
+enum radio_tx_result radio_tx_start_cca(const uint8_t *frame, size_t len, unsigned flags);
+
+#if RADIO_PSA && RADIO_FP_COALESCE
+/* radio_tx_start_cca() for the coordinator's Frame Pending follow-up (#76,
+ * src/csl.c fp_start(), the only caller through src/radio_csl.c,
+ * CSL_SEND_FOLLOWUP; owner decision 2026-12-17: the dialogue reading of
+ * src/psa.h PSA_TON_DLG_US extended to it). Within PSA_TOFF_US of our last
+ * transmission it goes, where every other frame of the task gets
+ * RADIO_TX_TOFF, only if it continues a dialogue: a unicast Data frame, not a
+ * pairing one (TXGATE_PAIRING), to the device our last transmission was to, the
+ * last Data frame of ours in that dialogue carried Frame Pending, and from the
+ * dialogue's start to this frame's end at most PSA_TON_DLG_US. It then
+ * continues that dialogue (same device, same start), so that our Enhanced ACKs
+ * to the device's next frames keep the dialogue reading. Everything else as
+ * radio_tx_start_cca(): gate, Ton, the listen's last sample, airtime. */
+enum radio_tx_result radio_tx_followup(const uint8_t *frame, size_t len, unsigned flags);
+#endif
+
+/* The same for a frame that answers a received one, which the transmit
+ * gate needs to see: the Enhanced Beacon answering a Beacon Request
+ * (answered: the request's first 16 bytes; flags: TXGATE_PAIRING; #19).
+ * Refused without answered. */
+enum radio_tx_result radio_tx_answer(const uint8_t *frame,
+                                     size_t         len,
+                                     const uint8_t  answered[MAC_HDR_LEN],
+                                     unsigned       flags);
+
+/* Enhanced ACK, in two steps so that it can start well inside 1 ms after
+ * the Data frame (docs/radio.md "ACK prebuild"): this prepares it while the
+ * Data frame is still arriving, and the chip's interrupt sends it when that
+ * frame is complete and sound. The transmit gate checks that ack is the exact
+ * answer to answered (the frame's first 16 bytes), a unicast Data frame
+ * addressed to us. No access to the chip and no waiting, so the caller can run
+ * it with the chip's interrupts masked, in the same critical section in which
+ * it checks that this frame is still the one on the air. Refused without
+ * radio_tx_verify() since the last frame or ACK. radio_ack_cancel() drops a
+ * prepared ACK. Each one is sent at most once. */
+enum radio_tx_result radio_ack_prepare(const uint8_t ack[MAC_ACK_LEN],
+                                       const uint8_t answered[MAC_HDR_LEN]);
+void                 radio_ack_cancel(void);
+
 /* After the driver has touched the chip for a frame of ours. started: its
  * transmission began. Waits until the frame is out and the chip is on its way
  * back to receiving. False if it failed: counted, stopped, and receiving again. */

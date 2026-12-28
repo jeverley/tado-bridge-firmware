@@ -96,7 +96,8 @@ From freedo's measurements, for this board only:
 | Files | Lines | On the ESP32-S3 |
 | :--- | ---: | :--- |
 | Protocol: `mac`, `ccm`, `lowpan`, `csl`, `link`, `relay`, `pair`, `txgate`, `devlist`, `store` and 14 more in `src/` | 9,737 | As they are. All 24 build and run in the emulator **[V]** |
-| `cc110l.c`, the chip's driver with the transmit guard | 1,514 | Builds as it is **[V]**, and needs only an SPI and a clock underneath |
+| `txrules.c`, what may be sent and when | 430 | Shared by every radio chip |
+| `cc110l.c`, the chip's driver with the transmit guard | 1,067 | Builds as it is **[V]**, and needs only an SPI and a clock underneath |
 | `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c` | 1,973 | Shared by every radio chip. They reach the chip through `radio_chip.h` |
 | `radio_bringup.c`, `radio_cc110l_rx.c`, `radio_cc110l_tx.c` | 1,015 | The CC110L's and CC1101's part, shared by both boards. The pins, interrupts and critical sections are behind a small header that each board has, `radio_pins.h` |
 | `board/devices.c` | 146 | Shared: what the radio gives the framework |

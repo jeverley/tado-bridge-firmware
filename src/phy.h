@@ -56,14 +56,14 @@ _Static_assert(8000000u >= PHY_BYTE_US * PHY_BAUD && 8000000u < (PHY_BYTE_US + 1
  *     75.2 us, and no other margin. The duty-cycle budget must never be
  *     charged less than the real time on air, so it errs towards refusing a
  *     frame. src/airtime.h asserts both against the values here.
- *   - The TX watch window (tx_expect(), src/cc110l.c): the nominal
+ *   - The TX watch window (txrules_starts(), src/txrules.h): the nominal
  *     PHY_BYTE_US and PHY_IDLE_TO_TX_US, plus an explicit 2 ms margin for
  *     the interrupt and the task that watch the frame. The margin covers
  *     the rounding many times over (at most 138 bytes x 0.04 us, plus
  *     0.2 us). While the window is open a TX state counts as ours and the
  *     radio counts as busy, so it is kept close to the real time.
  * The values are the ones used before this header (#34), so the code that
- * uses them is unchanged, the Enhanced ACK's interrupt path (tx_expect()
+ * uses them is unchanged, the Enhanced ACK's interrupt path (txrules_starts()
  * just before its STX) included. */
 
 #endif

@@ -173,9 +173,9 @@ test_airtime_SRCS := airtime.c
 # test_cc110l as the default firmware builds it, transmitter on;
 # test_cc110l_off as a receive-only build (RADIO_TX_ALLOWED=0) does.
 test_cc110l_SRCS := txgate.c mac.c ccm.c airtime.c cca.c
-test_cc110l_DEPS := $(SRC)/cc110l.c cc110l_model.h cc110l_chip.h
+test_cc110l_DEPS := $(SRC)/cc110l.c $(SRC)/txrules.c cc110l_model.h cc110l_chip.h
 test_cc110l_off_SRCS := txgate.c mac.c ccm.c airtime.c cca.c
-test_cc110l_off_DEPS := $(SRC)/cc110l.c cc110l_model.h cc110l_chip.h
+test_cc110l_off_DEPS := $(SRC)/cc110l.c $(SRC)/txrules.c cc110l_model.h cc110l_chip.h
 
 # The firmware's transmitter switch (cmake option RADIO_TX_ALLOWED, default
 # ON): every program and the sources it links are compiled with the value
@@ -251,7 +251,7 @@ test_radio_csl_psa_PSA := 1
 # The receiver as the firmware builds it, with the real driver on the
 # simulated chip; the program includes src/cc110l.c.
 test_radio_rx_SRCS := radio_rx.c radio_cc110l_rx.c txgate.c mac.c ccm.c airtime.c cca.c
-test_radio_rx_DEPS := $(SRC)/cc110l.c cc110l_model.h cc110l_chip.h shim/FreeRTOS.h shim/task.h shim/radio_pins.h
+test_radio_rx_DEPS := $(SRC)/cc110l.c $(SRC)/txrules.c cc110l_model.h cc110l_chip.h shim/FreeRTOS.h shim/task.h shim/radio_pins.h
 test_radio_rx_CFLAGS := -Ishim -Wno-conversion -Wno-unused-parameter
 # Frame Pending coalescing (#76, src/csl.h): the coordinator's tests once
 # more as a RADIO_FP_COALESCE=1 build compiles them, in both access modes,
@@ -270,7 +270,7 @@ test_radio_csl_fp_DEPS := $(test_radio_csl_DEPS)
 test_radio_csl_fp_CFLAGS := $(test_radio_csl_CFLAGS)
 test_radio_csl_fp_FP := 1
 # The driver with it, in a PSA build: the follow-up's dialogue reading
-# (owner decision 2026-12-17, src/cc110l.h cc110l_tx_followup()).
+# (owner decision 2026-12-17, src/radio_chip.h radio_tx_followup()).
 test_cc110l_fp_psa_MAIN := test_cc110l.c
 test_cc110l_fp_psa_SRCS := $(test_cc110l_SRCS)
 test_cc110l_fp_psa_DEPS := $(test_cc110l_DEPS)
@@ -320,7 +320,7 @@ LISTENER := ../boards/esp32s3/listener/core
 test_listen_SRCS := $(LISTENER)/listen.c $(LISTENER)/log_ring.c ../bridge/core/coap.c lowpan.c pair.c mac.c ccm.c
 test_listen_CFLAGS := -I$(ROOT)/boards/esp32s3/listener/core
 # The listener's receiver, as the ESP32-S3 builds it: it cannot send.
-test_listen_radio_SRCS := cc110l.c radio_bringup.c txgate.c mac.c ccm.c airtime.c cca.c
+test_listen_radio_SRCS := cc110l.c txrules.c radio_bringup.c txgate.c mac.c ccm.c airtime.c cca.c
 test_listen_radio_DEPS := cc110l_chip.h
 test_listen_radio_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
     -Wno-unused-parameter

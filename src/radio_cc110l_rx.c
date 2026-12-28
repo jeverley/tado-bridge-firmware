@@ -90,7 +90,7 @@ void RADIO_GDO0_ISR(void) {
     if (radio_gdo0_is_high()) {
         /* A new packet: an ACK still prepared answers an earlier one, which
          * ended without a good CRC. It must not go out after this one. */
-        cc110l_ack_cancel();
+        radio_ack_cancel();
         gdo_edge_from_isr(NOTE_SYNC);
     } else {
         /* Late by the GDO2 interrupt's run if GDO2 rose first (src/cc110l.c
@@ -264,7 +264,7 @@ void radio_rx_storm(void) {
  * cc110l.txt:1449-1451), then SRX. RX to IDLE takes ~0.1 us, IDLE to RX
  * without calibration 75 us (cc110l.txt:2538-2549). */
 bool rx_flush_and_arm(void) {
-    cc110l_ack_cancel();
+    radio_ack_cancel();
     radio_rx.assembling = false;
     radio_rx.in_packet  = false;
     fe_sample.valid     = false;
@@ -303,7 +303,7 @@ static void frame_done(void) {
 
     /* An ACK prepared for this frame and not sent (bad CRC, or prepared too
      * late) must not answer a later frame. */
-    cc110l_ack_cancel();
+    radio_ack_cancel();
     uint32_t fired     = acks_fired;
     f.acked            = fired != acks_seen;
     acks_seen          = fired;

@@ -61,7 +61,7 @@ struct counters {
      * (sync word, a frame arriving or ours on the air), by a gap in the
      * samples or a failed read (src/cca.h), by a listen shorter than
      * CCA_MIN_US (begun late, src/radio_csl.c), or at the last sample before
-     * the first frame (CC_TX_CCA); frames the driver refused for Toff or
+     * the first frame (RADIO_TX_CCA); frames the driver refused for Toff or
      * Ton (PSA builds); Enhanced ACKs not prepared because our last
      * transmission ended less than PSA_TOFF_US before (PSA: refused; 1 %
      * mode: counted only, G4 data). */
@@ -72,7 +72,7 @@ struct counters {
      * Enhanced ACKs sent within Toff because they continue a dialogue; of
      * ack_toff, those refused because the dialogue would pass 4 s, and
      * those refused because our last transmission was not to their
-     * device (src/cc110l.h enum cc110l_ack_toff). */
+     * device (src/txrules.h enum txrules_ack_toff). */
     uint32_t ack_dlg, ack_dlg_long, ack_toff_other;
 #endif
     /* Enhanced Beacons (#19): sent, and not sent because the request's end
@@ -132,7 +132,7 @@ void lbt_sample_rssi(void);
  * when a packet starts or ends (a GDO0 edge) or the listen is already
  * busy, so that the task loop can serve the receiver. */
 bool lbt_listen_spin(uint32_t us);
-/* One frame through the driver (cc110l_tx_start(), or cc110l_tx_answer()
+/* One frame through the driver (radio_tx_start(), or radio_tx_answer()
  * for a frame that answers answered); mark: the pairing LED goes on right
  * after the STX strobe, and *stx_us (if not NULL) is the time just after
  * it. */

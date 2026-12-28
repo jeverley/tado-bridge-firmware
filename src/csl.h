@@ -118,7 +118,7 @@ _Static_assert(!(RADIO_FP_COALESCE && TXGATE_NET_ON_PROTECTED),
  * sample falls in the 45 ms not covered misses that train (about 4.5 % of
  * full trains) and gets the retry [I] (docs/polite-access-plan.md G5).
  * Admission then charges a train by its span (the driver does, G7): the
- * span, those frames, the slack, and PSA_SETUP_US (src/cc110l.c) per
+ * span, those frames, the slack, and PSA_SETUP_US (src/txrules.c) per
  * frame. */
 #define CSL_PSA_SLACK_US 5000u
 #define CSL_PSA_SPAN_MAX_US(len)                                                   \
@@ -387,7 +387,7 @@ uint64_t csl_port_now(void);
 bool csl_port_send(const uint8_t *frame, size_t len, unsigned flags);
 /* The first frame after a clear listen, sent in the same csl_step() as the
  * verdict: the port takes the listen's last RSSI sample right before it is
- * keyed (src/cc110l.h cc110l_tx_start_cca(); polite access G1, G9), and
+ * keyed (src/radio_chip.h radio_tx_start_cca(); polite access G1, G9), and
  * refuses it if the channel is busy then; csl_port_send_cca_busy() then
  * says so, and the transaction ends as a busy listen. Not a TXGATE_ flag. */
 #define CSL_SEND_CCA 0x100u
@@ -409,7 +409,7 @@ bool csl_port_listen_busy(void);
  * clock has moved on since, so "now plus nothing left" is never "free":
  * it would put every listen off for ever (bench 2026-12-16,
  * docs/radio-runtime.md). The port builds it with csl_tx_free_at() from
- * the driver's time left (cc110l_toff_left_us()) and the clock read after
+ * the driver's time left (txrules_toff_left_us()) and the clock read after
  * it, which the host tests compile as well. */
 uint64_t csl_port_tx_free_at(void);
 
@@ -419,15 +419,15 @@ static inline uint64_t csl_tx_free_at(uint64_t now, uint32_t left_us) {
 
 #if RADIO_PSA && RADIO_FP_COALESCE
 /* The Frame Pending follow-up in a dialogue (#76, owner decision
- * 2026-12-17; src/cc110l.h cc110l_tx_followup()):
+ * 2026-12-17; src/radio_chip.h radio_tx_followup()):
  *   CSL_SEND_FOLLOWUP: csl_port_send() flag, set only by the coordinator's
  *     follow-up Data frame (send_data() after fp_start()), always with
  *     CSL_SEND_CCA. The port sends that frame through
- *     cc110l_tx_followup(), which may let it go within Toff as part of
+ *     radio_tx_followup(), which may let it go within Toff as part of
  *     the dialogue with dst. Not a TXGATE_ flag.
  *   csl_port_fp_free_at(): csl_port_tx_free_at() for that frame, to dst,
  *     of len bytes, keyed at start_us: 0 if the dialogue lets it go then
- *     (cc110l_followup_toff_left_us()), else as csl_port_tx_free_at().
+ *     (txrules_followup_toff_left_us()), else as csl_port_tx_free_at().
  *     Same contract. */
 #define CSL_SEND_FOLLOWUP 0x200u
 uint64_t csl_port_fp_free_at(const uint8_t dst[MAC_EUI_LEN], size_t len, uint64_t start_us);

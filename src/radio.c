@@ -97,7 +97,6 @@
 
 #include "airtime.h"
 #include "anchor_err.h"
-#include "cc110l.h"
 #include "csl.h"
 #include "devlist.h"
 #include "extui.h"
@@ -134,7 +133,7 @@ bool         flash_ready;   /* flash_boot() succeeded: the records may be read a
 bool         radio_running; /* bring-up done, the task loop runs */
 
 bool radio_up(void) {
-    return radio_running && gdo_irq_on && cc110l_cal_ok();
+    return radio_running && gdo_irq_on && radio_cal_ok();
 }
 
 void radio_request_flash_check(void) {
@@ -316,7 +315,7 @@ static void minute_step(unsigned step) {
     if (step == 3) {
         LOG("link: airtime last hour %lu ms of %lu ms, queues waiting for it %u; 60 s: dropped "
             "for airtime %lu jobs, refused %lu frames, %lu acks; acks failed %lu (re-armed %lu)",
-            (unsigned long)(cc110l_airtime_used_us() / 1000u),
+            (unsigned long)(txrules_airtime_used_us() / 1000u),
             (unsigned long)(AIRTIME_BUDGET_US / 1000u),
             csl_airtime_waiting(),
             (unsigned long)snap.air_expired,
@@ -357,7 +356,7 @@ static void minute_step(unsigned step) {
         LOG("link: 60 s: within 100 ms of our last transmission: acks %lu; totals: frames that "
             "started a transmission %lu",
             (unsigned long)snap.ack_toff,
-            (unsigned long)cc110l_close_starts());
+            (unsigned long)txrules_close_starts());
 #endif
     }
     if (step == 4) {
@@ -453,7 +452,7 @@ static void minute_step(unsigned step) {
     }
     if (step == 9) {
         /* Transmissions by kind (S2-2, #69). The Enhanced ACKs are charged
-         * when prepared (src/cc110l.c), so the prepared ones count. */
+         * when prepared (src/txrules.c), so the prepared ones count. */
         static char l1[TXKIND_LINE_MAX + 1u], l2[TXKIND_LINE_MAX + 1u];
         txkind_lines(&snap_tx,
                      snap.beacon_sent,
@@ -522,8 +521,8 @@ static void minute_step(unsigned step) {
         /* Frame Pending coalescing (#76, src/csl.h): pairs whose second
          * frame was due without a train, and what became of it; in a PSA
          * build also the follow-ups the driver sent within Toff as part of
-         * the dialogue (owner decision 2026-12-17, src/cc110l.h
-         * cc110l_followups_in_dialogue()). */
+         * the dialogue (owner decision 2026-12-17, src/txrules.h
+         * txrules_followups_in_dialogue()). */
         const struct csl_stats *cs = csl_stats();
 #if RADIO_PSA
         LOG("link: fp totals: pairs %lu, follow-ups acked without a train %lu, missed (fell "
@@ -536,7 +535,7 @@ static void minute_step(unsigned step) {
             (unsigned long)cs->fp_late,
             (unsigned long)cs->fp_chain_cut,
             (unsigned long)cs->fp_resealed,
-            (unsigned long)cc110l_followups_in_dialogue());
+            (unsigned long)txrules_followups_in_dialogue());
 #else
         LOG("link: fp totals: pairs %lu, follow-ups acked without a train %lu, missed (fell "
             "back) %lu: no ack %lu, busy %lu, late %lu; chain cut %lu, resealed %lu",
@@ -593,7 +592,7 @@ static void link_start(void) {
         }
         if (memcmp(own + 5, mac_eui_suffix, 3) == 0) {
             link_init(own);
-            cc110l_set_identity(own);
+            txrules_set_identity(own);
             LOG("link: identity set");
             return;
         }
@@ -607,7 +606,7 @@ static void link_start(void) {
 
 /* Airtime of the last hour, for the z/extui requests' gate (src/link.h). */
 uint32_t link_port_airtime_used_us(void) {
-    return cc110l_airtime_used_us();
+    return txrules_airtime_used_us();
 }
 
 /* The z/extui exchanges' log lines waiting (#65 step 2, src/extui.h):
@@ -756,8 +755,8 @@ void radio_task_run(void) {
         }
         /* The driver's age check runs on the 32-bit microsecond clock, which
          * wraps every 71 minutes; this one cannot be fooled by a wrap. */
-        if (now64() - cal_good_at > CC_CAL_MAX_AGE_US) {
-            cc110l_cal_expire();
+        if (now64() - cal_good_at > RADIO_CAL_MAX_AGE_US) {
+            radio_cal_expire();
         }
 
         /* Everything below can wait for a quiet moment. The flash work in
@@ -888,10 +887,10 @@ void radio_task_run(void) {
         }
 
         /* Retire a frame of ours that is over, so its airtime never looks
-         * current again after the 32-bit clock wraps (src/cc110l.c); the
+         * current again after the 32-bit clock wraps (src/txrules.c); the
          * same for the end of our last transmission (src/psa.h Toff). */
-        (void)cc110l_tx_expected();
-        (void)cc110l_toff_left_us();
+        (void)txrules_on_air();
+        (void)txrules_toff_left_us();
 
         /* Last radio access of every pass: a TX state that is not ours,
          * caused by any access above, is stopped now, not one pass later. */

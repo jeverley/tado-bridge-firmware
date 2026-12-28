@@ -4,7 +4,6 @@
  * src/radio_internal.h. */
 #include "radio_internal.h"
 
-#include "cc110l.h"
 #include "cca.h"
 #include "csl.h"
 #include "link.h"
@@ -67,18 +66,18 @@ void tx_wait_tick(void) {
     watchdog_checkin(WDG_RADIO);
 }
 
-/* One frame through the driver: cc110l_tx_start(), or cc110l_tx_answer()
+/* One frame through the driver: radio_tx_start(), or radio_tx_answer()
  * for a frame that answers a received one. mark: the pairing LED goes on
  * right after the STX strobe (#19, the beacon's scope marker), and *stx_us
  * (if not NULL) is the time just after it. */
 /* csl_port_send() of the first frame after a listen (CSL_SEND_CCA): the
  * driver takes the listen's last sample (cca_next), and a refusal for it
- * (CC_TX_CCA) is told by csl_port_send_cca_busy() (cca_refused). Kept out
+ * (RADIO_TX_CCA) is told by csl_port_send_cca_busy() (cca_refused). Kept out
  * of send_frame()'s path for a beacon, whose timing does not change. */
 static bool cca_next, cca_refused;
 #if RADIO_PSA && RADIO_FP_COALESCE
 /* csl_port_send() of the Frame Pending follow-up (CSL_SEND_FOLLOWUP, always
- * with CSL_SEND_CCA): through cc110l_tx_followup(), which may let it go
+ * with CSL_SEND_CCA): through radio_tx_followup(), which may let it go
  * within Toff as part of the dialogue (owner decision 2026-12-17, #76). */
 static bool followup_next;
 #endif
@@ -104,21 +103,21 @@ bool send_frame(const uint8_t *frame,
     /* An Enhanced ACK of ours may still be on the air (it was sent before
      * the coordinator stopped the receiver's ACKs): at most its airtime and
      * margin, 8.5 ms. The driver refuses while one is. */
-    for (unsigned i = 0; i < 16 && cc110l_tx_expected(); i++) {
+    for (unsigned i = 0; i < 16 && txrules_on_air(); i++) {
         tx_wait_tick();
     }
 #if RADIO_PSA && RADIO_FP_COALESCE
-    enum cc110l_tx_result r = answered   ? cc110l_tx_answer(frame, len, answered, flags)
-                              : followup ? cc110l_tx_followup(frame, len, flags)
-                              : cca_next ? cc110l_tx_start_cca(frame, len, flags)
-                                         : cc110l_tx_start(frame, len, flags);
+    enum radio_tx_result r = answered   ? radio_tx_answer(frame, len, answered, flags)
+                             : followup ? radio_tx_followup(frame, len, flags)
+                             : cca_next ? radio_tx_start_cca(frame, len, flags)
+                                        : radio_tx_start(frame, len, flags);
 #else
-    enum cc110l_tx_result r = answered   ? cc110l_tx_answer(frame, len, answered, flags)
-                              : cca_next ? cc110l_tx_start_cca(frame, len, flags)
-                                         : cc110l_tx_start(frame, len, flags);
+    enum radio_tx_result r = answered   ? radio_tx_answer(frame, len, answered, flags)
+                             : cca_next ? radio_tx_start_cca(frame, len, flags)
+                                        : radio_tx_start(frame, len, flags);
 #endif
     cca_next = false;
-    if (r == CC_TX_OK) {
+    if (r == RADIO_TX_OK) {
         if (mark) {
             board_led(LED_PAIRING, true);
         }
@@ -126,15 +125,16 @@ bool send_frame(const uint8_t *frame,
             *stx_us = timebase_us();
         }
     }
-    if (r == CC_TX_CCA) {
+    if (r == RADIO_TX_CCA) {
         /* The listen's last sample found the channel busy: not a refusal,
          * the transaction ends as a busy listen (csl.h CSL_SEND_CCA). */
         COUNT(lbt_final_busy);
         cca_refused = true;
         return false;
     }
-    if (r == CC_TX_DISABLED || r == CC_TX_REFUSED || r == CC_TX_BUSY || r == CC_TX_NO_LOCK
-        || r == CC_TX_DUTY || r == CC_TX_NO_PA || r == CC_TX_TOFF || r == CC_TX_TON) {
+    if (r == RADIO_TX_DISABLED || r == RADIO_TX_REFUSED || r == RADIO_TX_BUSY
+        || r == RADIO_TX_NO_LOCK || r == RADIO_TX_DUTY || r == RADIO_TX_NO_PA || r == RADIO_TX_TOFF
+        || r == RADIO_TX_TON) {
         /* The chip was not touched: still receiving. A frame refused for
          * airtime fails its transaction, which the coordinator's admission
          * (src/csl.h "Airtime admission") keeps from happening: it starts a
@@ -142,18 +142,18 @@ bool send_frame(const uint8_t *frame,
          * An Enhanced ACK or a beacon is refused here only if the hour is
          * full regardless. */
         COUNT(tx_refused);
-        if (r == CC_TX_NO_LOCK) {
+        if (r == RADIO_TX_NO_LOCK) {
             COUNT(tx_no_lock);
-        } else if (r == CC_TX_DUTY) {
+        } else if (r == RADIO_TX_DUTY) {
             COUNT(tx_duty);
-        } else if (r == CC_TX_TOFF) {
+        } else if (r == RADIO_TX_TOFF) {
             COUNT(tx_toff);
-        } else if (r == CC_TX_TON) {
+        } else if (r == RADIO_TX_TON) {
             COUNT(tx_ton);
         }
         return false;
     }
-    if (!radio_tx_finish(r == CC_TX_OK)) {
+    if (!radio_tx_finish(r == RADIO_TX_OK)) {
         return false;
     }
     COUNT(tx_frames);
@@ -179,7 +179,7 @@ bool csl_port_send_cca_busy(void) {
  * the end of Toff. Same time base: now64() extends timebase_us(), which
  * the driver's Toff uses. */
 uint64_t csl_port_tx_free_at(void) {
-    uint32_t left = cc110l_toff_left_us();
+    uint32_t left = txrules_toff_left_us();
     return csl_tx_free_at(now64(), left);
 }
 
@@ -190,14 +190,14 @@ uint64_t csl_port_tx_free_at(void) {
 uint64_t csl_port_fp_free_at(const uint8_t dst[MAC_EUI_LEN], size_t len, uint64_t start_us) {
     uint64_t now  = now64();
     uint64_t lead = start_us > now ? start_us - now : 0u;
-    uint32_t left = cc110l_followup_toff_left_us(
+    uint32_t left = txrules_followup_toff_left_us(
         dst, len, lead > PSA_TON_DLG_US ? PSA_TON_DLG_US : (uint32_t)lead);
     return csl_tx_free_at(now64(), left);
 }
 #endif
 
 uint32_t csl_port_airtime_used_us(void) {
-    return cc110l_airtime_used_us();
+    return txrules_airtime_used_us();
 }
 
 /* Listen before transmit (owner decision 2026-11-11; dense since stage S4,
@@ -219,7 +219,7 @@ uint32_t csl_port_airtime_used_us(void) {
  * lbt_listen_spin(), at most LBT_SAMPLE_US apart, from the listen's start
  * to its verdict, and the first frame follows the verdict in the same
  * csl_step() with one more sample in the driver right before its STX
- * (cc110l_tx_start_cca(), about 50 us before it [I]).
+ * (radio_tx_start_cca(), about 50 us before it [I]).
  * Sync words show tado frames; the RSSI also shows other users of the band,
  * which the sync words miss (bench-radio.md: LoRaWAN-like bursts on
  * neighbouring channels). In RX the RSSI register updates continuously, about
@@ -239,7 +239,7 @@ static bool       lbt_busy;
 static struct cca lbt_cca;
 
 static bool on_air_now(void) {
-    return packet_arriving() || cc110l_tx_expected();
+    return packet_arriving() || txrules_on_air();
 }
 
 void lbt_sample_rssi(void) {
@@ -261,7 +261,7 @@ void csl_port_listen_begin(void) {
     COUNT(lbt_listens);
     lbt_edges     = radio_rx_mark();
     lbt_listening = true;
-    lbt_busy      = on_air_now() || !cc110l_tx_verify_channel();
+    lbt_busy      = on_air_now() || !radio_tx_verify();
     cca_begin(&lbt_cca, timebase_us(), LBT_RSSI_BUSY_DBM);
     lbt_sample_rssi();
 }
@@ -354,7 +354,7 @@ void csl_port_report(const struct csl_report *r) {
             r->final ? "" : ", will retry",
             (unsigned long)r->follow_us,
             r->outcome == CSL_TX_FAILED || r->outcome == CSL_NO_KEY
-                ? cc110l_tx_verdict() == TXGATE_OK ? "" : " (transmit gate refused)"
+                ? txrules_verdict() == TXGATE_OK ? "" : " (transmit gate refused)"
                 : "");
         return;
     }
@@ -368,6 +368,6 @@ void csl_port_report(const struct csl_report *r) {
         (unsigned)r->wake_frames,
         r->anchored ? "short" : "full",
         r->outcome == CSL_TX_FAILED || r->outcome == CSL_NO_KEY
-            ? cc110l_tx_verdict() == TXGATE_OK ? "" : " (transmit gate refused)"
+            ? txrules_verdict() == TXGATE_OK ? "" : " (transmit gate refused)"
             : "");
 }

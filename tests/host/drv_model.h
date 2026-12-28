@@ -10,22 +10,22 @@
  *     before its STX, and its charged end, the stamp plus
  *     AIRTIME_FRAME_US(len) (src/airtime.h), from which Toff counts; not
  *     the end of the frame on the air, which comes earlier;
- *   - cc110l_toff_left_us(): Toff left after that end, 0 once it is over;
+ *   - txrules_toff_left_us(): Toff left after that end, 0 once it is over;
  *     and csl_port_tx_free_at() of the port built on it with the same
  *     csl_tx_free_at() (src/csl.h);
  *   - psa_check(): a frame of the task less than PSA_TDISREGARD_US less
  *     PSA_SETUP_US after the task's own last frame continues its
- *     transmission (a wake-up train), is refused for Ton (CC_TX_TON) if the
+ *     transmission (a wake-up train), is refused for Ton (RADIO_TX_TON) if the
  *     transmission would pass PSA_TON_US, and is charged the gap and
  *     PSA_SETUP_US; any other frame within PSA_TOFF_US of the last one's
- *     charged end is a new transmission inside Toff, refused (CC_TX_TOFF)
+ *     charged end is a new transmission inside Toff, refused (RADIO_TX_TOFF)
  *     in a PSA build and counted as a close start in a 1 % build;
- *   - cc110l_tx_expected(): an Enhanced ACK or beacon of ours is on the air
+ *   - txrules_on_air(): an Enhanced ACK or beacon of ours is on the air
  *     from its stamp for its nominal time plus TX_MARGIN_US (2 ms); the
- *     port waits that out, up to 16 ticks, before a frame (CC_TX_BUSY
+ *     port waits that out, up to 16 ticks, before a frame (RADIO_TX_BUSY
  *     after that), and a listen that overlaps it is busy;
  *   - the dialogue of a PSA build for the Frame Pending follow-up
- *     (cc110l_tx_followup(), cc110l_followup_toff_left_us(); owner
+ *     (radio_tx_followup(), txrules_followup_toff_left_us(); owner
  *     decision 2026-12-17, #76): our last Data frame's device and
  *     transmission start, whether it carried Frame Pending; an ACK of ours
  *     set with drv_own_frame_ends() belongs to no dialogue (a beacon, or an
@@ -82,7 +82,7 @@ static inline uint64_t drv_end(const struct drv_model *m) {
     return m->stamp_us + AIRTIME_FRAME_US(m->len);
 }
 
-/* cc110l_toff_left_us() at now. */
+/* txrules_toff_left_us() at now. */
 static inline uint32_t drv_toff_left(struct drv_model *m, uint64_t now) {
     if (!m->recent) {
         return 0;
@@ -106,7 +106,7 @@ static inline uint64_t drv_free_at(struct drv_model *m, uint64_t now) {
 }
 
 /* Until when an Enhanced ACK or beacon of ours is on the air by the
- * driver's watch (cc110l_tx_expected()); 0 if none. The task's own frames
+ * driver's watch (txrules_on_air()); 0 if none. The task's own frames
  * are done when the port returns (cc110l_tx_done()). */
 static inline uint64_t drv_busy_until(const struct drv_model *m) {
     if (!m->recent || m->task) {

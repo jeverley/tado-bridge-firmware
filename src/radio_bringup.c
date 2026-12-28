@@ -196,7 +196,7 @@ bool tx_watch(void) {
             break;
         }
         if (marc_is_tx(m)) {
-            if (cc110l_tx_expected()) {
+            if (txrules_on_air()) {
                 return true; /* a frame of ours started while we looked */
             }
             (void)cc110l_strobe(CC_SIDLE, NULL);
@@ -276,11 +276,11 @@ static unsigned regs_lost(void) {
  * once at every bring-up, then every RECAL_PERIOD_MS from IDLE at a quiet
  * moment (no packet arriving, no transaction on the air), independent of
  * temperature, which the bridge does not measure [I]. A calibration older
- * than CC_CAL_MAX_AGE_US (two missed periods and more) stops the
+ * than RADIO_CAL_MAX_AGE_US (two missed periods and more) stops the
  * transmitter until the next one. Each recalibration costs about 1 ms of
  * deaf receiver: a Data frame lost then is sent again by its device. */
 /* RECAL_PERIOD_MS: src/radio_internal.h. */
-_Static_assert(2ull * RECAL_PERIOD_MS * 1000u < CC_CAL_MAX_AGE_US,
+_Static_assert(2ull * RECAL_PERIOD_MS * 1000u < RADIO_CAL_MAX_AGE_US,
                "a missed recalibration does not stop the transmitter yet");
 
 uint64_t cal_at;      /* last calibration attempt, now64() */
@@ -321,13 +321,13 @@ static bool radio_calibrate(const char *why) {
         fscal[1],
         fscal[2],
         c == CC_CAL_LOCKED ? "locked" : "NOT locked",
-        cc110l_cal_ok() ? "may be used" : "REFUSED until the next bring-up");
+        radio_cal_ok() ? "may be used" : "REFUSED until the next bring-up");
     return tx_watch();
 }
 
 static bool radio_configure_steps(void) {
     gdo_irq_enable(false);
-    cc110l_ack_cancel();
+    radio_ack_cancel();
     radio_rx.assembling = false;
     radio_rx.in_packet  = false;
     fe_sample.valid     = false;
@@ -408,10 +408,10 @@ static bool radio_configure_steps(void) {
         RADIO_CHANNEL,
         (unsigned long)CARRIER_HZ(RADIO_CHANNEL),
         RADIO_PA_LEVEL,
-        !RADIO_TX_ALLOWED            ? "switched off (receive-only image)"
-        : !cc110l_cal_ok()           ? "refused: no PLL lock"
-        : cc110l_tx_verify_channel() ? "enabled on this channel only"
-                                     : "refused: frequency registers do not read back");
+        !RADIO_TX_ALLOWED   ? "switched off (receive-only image)"
+        : !radio_cal_ok()   ? "refused: no PLL lock"
+        : radio_tx_verify() ? "enabled on this channel only"
+                            : "refused: frequency registers do not read back");
     return true;
 }
 
@@ -437,7 +437,7 @@ void radio_reinit(void) {
  * back to RX. A prepared ACK is dropped first; GDO2 cannot fire while the
  * chip is IDLE. Any failure re-initialises the radio. */
 void radio_recalibrate(void) {
-    cc110l_ack_cancel();
+    radio_ack_cancel();
     radio_rx.assembling = false;
     radio_rx.in_packet  = false;
     fe_sample.valid     = false;
@@ -479,7 +479,7 @@ void health_check(void) {
     }
     m &= 0x1F;
     if (marc_is_tx(m)) {
-        if (cc110l_tx_expected()) {
+        if (txrules_on_air()) {
             return; /* our own frame is on the air */
         }
         (void)cc110l_strobe(CC_SIDLE, NULL);

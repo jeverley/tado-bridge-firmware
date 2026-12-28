@@ -63,7 +63,7 @@
  * V3.3.1 Table 18; EN 300 220-1 V3.1.1 Table 48). 90 s hard, 10 s under it
  * as 30 s is 6 s under the 1 %; admission 84 s and 75 s, the last 6 s kept
  * for the Enhanced ACKs as in 1 % mode. Trains are charged by their span
- * (src/cc110l.c, G7). */
+ * (src/txrules.c, G7). */
 #define AIRTIME_BUDGET_US     90000000u /* 90 s; PSA allows 100 s */
 #define AIRTIME_ADMIT_HIGH_US 84000000u /* short anchored trains, pairing */
 #define AIRTIME_ADMIT_LOW_US  75000000u /* RAs outside pairing, unicast full trains */

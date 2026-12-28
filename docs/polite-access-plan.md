@@ -74,7 +74,7 @@ Freedo's reading agrees on two points: "the standard has no text that exempts an
 - Hardware TX-if-CCA exists (`MCSM1.CCA_MODE`, `cc110l.txt:2253-2266`), but only for `STX` from RX; we send every frame from IDLE, so it has no effect (`src/radio_bringup.c:36,103`).
 - Sensitivity: -104 dBm typical at 38.4 kBaud with a 100 kHz filter (`cc110l.txt:599-603`); not given for our 50 kBaud, 135 kHz **[I]**.
 - Occupied channel width (99 %): median 87.8 kHz, maximum 90.7 kHz over 95 of our frames on channel 16 **[V]** (`~/ib01-captures/run-1217b-psa/notes.txt` "#71 OBW", `tools/sdr/obw.py`, outside git; `radio-runtime.md` "Declarations"). The earlier Carson estimate of about 100 kHz (2 × (25.4 + 25) kHz) was too wide **[I]**.
-- PA level `0x26`, about 20 dB below the reset value (`src/cc110l.h:50`, `src/radio_bringup.c:383-384`); the e.r.p. is far below 25 mW **[I]**. Antenna gain of the IB01 PCB antenna unknown.
+- PA level `0x26`, about 20 dB below the reset value (`src/cc110l.h`, `src/radio_bringup.c:383-384`); the e.r.p. is far below 25 mW **[I]**. Antenna gain of the IB01 PCB antenna unknown.
 
 ### Our listen before transmit [D] from code
 

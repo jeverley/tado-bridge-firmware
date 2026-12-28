@@ -6,6 +6,7 @@
  * strobe or a byte for its TX FIFO. test_cc110l.c tests the default
  * build, transmitter on. */
 #include "../../src/cc110l.c"
+#include "../../src/txrules.c"
 
 #include "cc110l_model.h"
 #include "test.h"
@@ -39,27 +40,27 @@ int main(void) {
     uint8_t  fs[3];
     unsigned tries;
     CHECK_EQ(cc110l_calibrate(fs, &tries), CC_CAL_LOCKED);
-    CHECK(cc110l_cal_ok());
+    CHECK(radio_cal_ok());
     CHECK(cc110l_strobe(CC_SRX, NULL));
-    cc110l_set_identity(own);
-    cc110l_set_pan(MAC_PAN_TADO);
-    CHECK(cc110l_tx_verify_channel());
+    txrules_set_identity(own);
+    txrules_set_pan(MAC_PAN_TADO);
+    CHECK(radio_tx_verify());
 
     /* A wake-up frame and a Data frame of ours: refused as "disabled". */
     uint8_t w[MAC_WAKE_LEN], dst_short[2] = {device[1], device[0]};
     mac_build_wakeup(w, MAC_PAN_TADO, 1, dst_short, 10);
-    CHECK_EQ(cc110l_tx_start(w, sizeof w, 0), CC_TX_DISABLED);
+    CHECK_EQ(radio_tx_start(w, sizeof w, 0), RADIO_TX_DISABLED);
     uint8_t f[MAC_FRAME_MAX], body[10] = {0};
     size_t  n = mac_build_data(&key, f, sizeof f, false, 2, device, own, 1, body, sizeof body);
     CHECK(n > 0);
-    CHECK_EQ(cc110l_tx_start(f, n, 0), CC_TX_DISABLED);
+    CHECK_EQ(radio_tx_start(f, n, 0), RADIO_TX_DISABLED);
     /* A beacon (pairing, #19): the same. */
     uint8_t eb[32] = {0x18, 0xEC, 1, 0xCD, 0xAB}, ebr[16] = {0x0B, 0xE8, 1, 0xFF, 0xFF, 0xFF, 0xFF};
     memcpy(eb + 5, device, 8);
     memcpy(ebr + 7, device, 8);
     memcpy(eb + 13, own, 3);
-    CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), CC_TX_DISABLED);
-    CHECK_EQ(cc110l_tx_answer(eb, sizeof eb, NULL, TXGATE_PAIRING), CC_TX_DISABLED);
+    CHECK_EQ(radio_tx_answer(eb, sizeof eb, ebr, TXGATE_PAIRING), RADIO_TX_DISABLED);
+    CHECK_EQ(radio_tx_answer(eb, sizeof eb, NULL, TXGATE_PAIRING), RADIO_TX_DISABLED);
     size_t left = 0;
     CHECK(cc110l_tx_feed(&left));
     CHECK_EQ(left, 0);
@@ -68,14 +69,14 @@ int main(void) {
     uint8_t up[MAC_FRAME_MAX], ack_frame[MAC_ACK_LEN];
     CHECK(mac_build_data(&key, up, sizeof up, false, 3, own, device, 1, body, sizeof body) > 0);
     CHECK(mac_ack_for_data(ack_frame, up, own, 0));
-    CHECK_EQ(cc110l_ack_prepare(ack_frame, up), CC_TX_DISABLED);
+    CHECK_EQ(radio_ack_prepare(ack_frame, up), RADIO_TX_DISABLED);
     CHECK_EQ(cc110l_ack_fire_from_isr(), CC_ACK_NONE);
 
     /* The abort of a failed transmission does not touch the chip either. */
     unsigned bytes = chip.spi_bytes;
     cc110l_tx_abort();
     CHECK_EQ(chip.spi_bytes, bytes);
-    CHECK(!cc110l_tx_expected());
+    CHECK(!txrules_on_air());
 
     /* The strobes themselves stop the board. */
     volatile bool p = false;

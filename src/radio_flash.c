@@ -340,7 +340,7 @@ void flash_minute_log(const struct counters *snap, unsigned step) {
 static bool serving;
 
 bool mx25r_port_radio_busy(void) {
-    return radio_running && (packet_arriving() || cc110l_tx_expected());
+    return radio_running && (packet_arriving() || txrules_on_air());
 }
 
 void mx25r_port_radio_serve(void) {
@@ -364,7 +364,7 @@ void mx25r_port_radio_serve(void) {
     radio_total.flash_frames += radio_total.frames - frames;
     radio_minute.flash_acks += radio_total.ack_sent - acks;
     radio_total.flash_acks += radio_total.ack_sent - acks;
-    (void)cc110l_tx_expected();
+    (void)txrules_on_air();
     if (!tx_watch()) {
         radio_reinit();
     }

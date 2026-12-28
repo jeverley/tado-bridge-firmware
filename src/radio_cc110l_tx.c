@@ -31,7 +31,7 @@ static bool tx_failed(void) {
 }
 
 bool radio_tx_finish(bool started) {
-    /* cc110l_tx_start() emptied the RX FIFO. */
+    /* radio_tx_start() emptied the RX FIFO. */
     radio_rx.assembling = false;
     radio_rx.in_packet  = false;
     fe_sample.valid     = false;

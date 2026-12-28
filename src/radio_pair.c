@@ -6,7 +6,6 @@
 
 #include "radio_internal.h"
 
-#include "cc110l.h"
 #include "cca.h"
 #include "ccm.h"
 #include "csl.h"
@@ -59,7 +58,7 @@
  *   3. Too late (past PAIR_BEACON_TX_LATEST_US, e.g. this task was blocked
  *      by a flash program): no beacon.
  *   4. The window still open (link_pair_active(): a flag and a time
- *      compare, #62 review N1), then cc110l_tx_answer(): channel
+ *      compare, #62 review N1), then radio_tx_answer(): channel
  *      read-back, transmit gate (pairing flag, test channel, answers this
  *      request), airtime, SIDLE/SFRX/SFTX, 33 FIFO bytes, STX: about
  *      0.15 ms [I]. Then IDLE to TX 75.2 us (docs/datasheets/
@@ -103,7 +102,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
 #if RADIO_PSA
     struct cca cca;
     bool       cca_on = false;
-    if (cc110l_toff_left_us() > 0u) {
+    if (txrules_toff_left_us() > 0u) {
         busy = true; /* within Toff of our last transmission (G4) */
     }
 #endif
@@ -113,7 +112,7 @@ void beacon_answer(uint32_t fall_us, bool own_end) {
             break;
         }
 #endif
-        if (radio_rx_mark() != mark || radio_on_air() || cc110l_tx_expected()
+        if (radio_rx_mark() != mark || radio_on_air() || txrules_on_air()
             || !csl_quiet_for(PAIR_BEACON_QUIET_US)) {
             busy = true;
             break;
@@ -271,7 +270,7 @@ static enum bridge_pairing_result pairing_open(uint32_t window_ms) {
     if (only && memcmp(only, link_own(), MAC_EUI_LEN) == 0) {
         return BRIDGE_PAIRING_SELF_TARGET;
     }
-    if (!gdo_irq_on || !cc110l_cal_ok()) {
+    if (!gdo_irq_on || !radio_cal_ok()) {
         return BRIDGE_PAIRING_RADIO;
     }
     if (link_pair_frames_queued()) {

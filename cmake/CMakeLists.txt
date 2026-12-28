@@ -622,6 +622,7 @@ add_executable(${BINARY}
     ../src/timebase.c
     ../src/spi1.c
     ../src/cc110l.c
+    ../src/txrules.c
     ../src/airtime.c
     ../src/cca.c
     ../src/mx25r.c

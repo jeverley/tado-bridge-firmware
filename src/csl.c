@@ -1068,15 +1068,15 @@ static bool build_frame(struct neighbor *n, struct job *j) {
          * device waits behind this one (freedo docs/PROTOCOL.md:1326-1330). */
         bool pending = (j->flags & CSL_JOB_MORE) || n->count > 1;
         len          = mac_build_data(k,
-                                      g.frame,
-                                      sizeof g.frame,
-                                      pending,
-                                      j->seq,
-                                      n->dst,
-                                      g.cfg.own,
-                                      counter,
-                                      j->body,
-                                      j->len);
+                             g.frame,
+                             sizeof g.frame,
+                             pending,
+                             j->seq,
+                             n->dst,
+                             g.cfg.own,
+                             counter,
+                             j->body,
+                             j->len);
     }
     g.frame_len = (uint8_t)len;
     return len != 0;
@@ -1157,7 +1157,7 @@ static uint32_t train_cost(uint32_t span_us) {
         frames = CSL_WAKE_CAP + 1u;
     }
 #if RADIO_PSA
-    /* Charged by span (src/cc110l.c psa_check(), G7): from the first wake-up
+    /* Charged by span (src/txrules.c polite(), G7): from the first wake-up
      * frame's start to the frame's end, at most the span plus what can
      * follow it (csl.h CSL_PSA_SPAN_MAX_US) and at most PSA_TON_PLAN_US for
      * a train start() cut, plus PSA_SETUP_US for every frame after the
@@ -1206,8 +1206,8 @@ static bool admitted(const struct job *j, uint32_t span_us, bool anchored, uint3
         cost *= 2u; /* its pairing-key copy follows */
         held = 0u;  /* the reserve is its own, from an earlier attempt */
     }
-    bool     high  = (j->flags & (CSL_JOB_PAIRING | CSL_JOB_PENDING | CSL_JOB_HIGH))
-                     || (j->kind == KIND_DATA && anchored);
+    bool high = (j->flags & (CSL_JOB_PAIRING | CSL_JOB_PENDING | CSL_JOB_HIGH))
+                || (j->kind == KIND_DATA && anchored);
     uint32_t limit = high ? AIRTIME_ADMIT_HIGH_US : AIRTIME_ADMIT_LOW_US;
     if (*used == UINT32_MAX) {
         *used = csl_port_airtime_used_us();

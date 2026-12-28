@@ -5,7 +5,6 @@
 #include "app.h"
 #include "board.h"
 #include "build_id.h"
-#include "cc110l.h"
 #include "clock.h"
 #include "faults.h"
 #include "image_desc.h"
@@ -15,6 +14,7 @@
 #include "server_mode.h"
 #include "spi1.h"
 #include "timebase.h"
+#include "txrules.h"
 #include "watchdog.h"
 
 #include "FreeRTOS.h"
