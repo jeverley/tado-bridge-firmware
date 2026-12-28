@@ -19,8 +19,10 @@
 #     else its raw value (a peripheral register, a constant). So a load
 #     from another variable, register or text shows.
 # The linker calls a private symbol "name" or "name.lto_priv.0", depending on how it
-# split the program, so names are compared without that ending. If two symbols of an
-# image then have the same name, that is reported as a difference.
+# split the program, so names are compared without that ending. If that leaves two symbols
+# that the path could mean, it is reported as a difference. Not seen: two variables
+# that have the same name without the ending too, as storm_edges of the radio and of
+# the Ethernet driver.
 # Exit 0 if all are the same.
 # Usage: tools/ack-path-diff.sh <base.elf> <new.elf>
 set -euo pipefail
@@ -128,16 +130,22 @@ check() { # function, view, base text, new text
 for i in base new; do
     reach "${!i}" >"$tmp/$i.real"
     plain <"$tmp/$i.real" | sort -u >"$tmp/$i.fns"
-    awk '{ print $3 }' "$tmp/$i.sym" | plain | sort | uniq -d >"$tmp/$i.twice"
-    # Every name with the ending that the path uses, functions and data.
+    # Names of more than one symbol, at least one of them with the ending.
+    awk '{ print $3 }' "$tmp/$i.sym" | plain | sort | uniq -d >"$tmp/$i.dup"
+    awk '{ print $3 }' "$tmp/$i.sym" | { grep -E '\.lto_priv\.[0-9]' || true; } | plain | sort -u |
+        comm -12 - "$tmp/$i.dup" >"$tmp/$i.twice"
+    # A function that is called is on the path itself, so its code is compared: only
+    # two of one name on the path are a problem. What a literal points to is not.
+    {
+        plain <"$tmp/$i.real" | sort | uniq -d
+        while read -r f; do
+            dis "$f" "${!i}" | literals "$tmp/$i.sym" "${!i}" | plain | sed 's/+0x[0-9a-f]*$//' || true
+        done <"$tmp/$i.real" | sort -u | comm -12 - "$tmp/$i.twice"
+    } | sort -u >"$tmp/$i.unclear"
     while read -r f; do
-        dis "$f" "${!i}" | tee >(calls) >(literals "$tmp/$i.sym" "${!i}") >/dev/null || true
-        echo "$f"
-    done <"$tmp/$i.real" | { grep -oP '[\w.]+(?=\.lto_priv\.[0-9])' || true; } | sort -u >"$tmp/$i.used"
-    for f in $(comm -12 "$tmp/$i.used" "$tmp/$i.twice"); do
         echo "$f: two symbols of the $i image have this name, so they cannot be told apart"
         fail=1
-    done
+    done <"$tmp/$i.unclear"
 done
 real() { # image, function: its name in that image
     grep -xE "${2//./\\.}(\.lto_priv\.[0-9]+)?" "$tmp/$1.real" | head -n 1 || true

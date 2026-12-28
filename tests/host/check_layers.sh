@@ -56,7 +56,7 @@ for f in $shared; do
     [ -f "$root/src/$f" ] || { echo "check_layers: no src/$f"; fail=1; }
 done
 # shellcheck disable=SC2086
-found=$(cd "$root/src" && grep -nE '[a-z]' $shared | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(/\*|\*( |/|$)|//)' \
+found=$(cd "$root/src" && grep -n '' $shared | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(/\*|\*( |/|$)|//)' \
     | sed -E 's/CC_(TX|ACK|CAL)_[A-Z_]+//g' | grep -E "$chip")
 [ -z "$found" ] || { echo "check_layers: the radio task's shared files may not know the chip:"
     echo "$found"; fail=1; }
