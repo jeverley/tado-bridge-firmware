@@ -121,7 +121,7 @@ static unsigned      lost; /* bytes that found the chip's buffer full, or it not
 
 static void byte_in(uint8_t b) {
     radio_critical_enter();
-    if (chip.st == M_RX && chip.rxn < sizeof chip.rxf) {
+    if (chip.st == M_RX && chip.rxn < CC_FIFO_SIZE) {
         chip.rxf[chip.rxn++] = b;
     } else {
         lost++;

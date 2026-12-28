@@ -17,7 +17,8 @@
  *     misuse;
  *   - the RX FIFO and the buffer behind it hold 65 bytes. With the firmware's
  *     settings two more are lost while the chip still says RX and 65 bytes,
- *     and if the frame ends there it hangs so. The third gives
+ *     and if the frame ends there it hangs so; the same for several frames
+ *     that add up to as much is our inference [I]. The third gives
  *     RXFIFO_OVERFLOW, and bit 7 of RXBYTES. SIDLE and SFRX end both (TI's
  *     errata swrz037, 4.1);
  *   - only SFTX leaves TXFIFO_UNDERFLOW (:1944-1945);
@@ -87,7 +88,7 @@ static struct {
     unsigned         tx_fifo_writes; /* bytes written to the TX FIFO */
     unsigned         dropped;       /* strobes dropped after SIDLE */
     unsigned         frames_cut;    /* SIDLE while a frame was on the air */
-    unsigned         rx_overflows;  /* times the RX FIFO was full */
+    unsigned         rx_overflows;  /* times a byte found the RX FIFO full */
     unsigned         scal_count;    /* calibrations run (SCAL in IDLE) */
     unsigned         pa_writes;     /* PATABLE[0] writes */
     unsigned         cal_fail_left; /* this many calibrations end without lock */
@@ -172,9 +173,9 @@ __attribute__((unused)) static void model_rx(uint8_t b) {
         return;
     }
     if (chip.rxn == sizeof chip.rxf) {
+        chip.rx_overflows += chip.rx_over == 0;
         if (++chip.rx_over == 3u) {
             chip.st = M_RX_OVERFLOW;
-            chip.rx_overflows++;
         }
         return;
     }

@@ -20,7 +20,7 @@ Status tags: **[D]** stated in code or docs, **[I]** our own inference.
 - **Status bytes:** the last appended byte holds `CRC_OK` in bit 7 (`.ino:700`).
 - **`FREQEST`:** freedo reads it when the frame completes, before any strobe or TX (`README.md:49-53`). On the CC110L with `MCSM1 = 3F` that is too late; P2 reads it in the packet (below, #11).
 - **Errata:** read `RXBYTES`, `TXBYTES` and `MARCSTATE` until two reads agree (`README.md:99-101`).
-- **Errata, a full buffer:** with our settings a frame that brings 66 or 67 bytes into the unread buffer leaves the chip hanging in RX, with 65 bytes, no overflow flag and GDO0 high, until SIDLE and SFRX (TI, swrz037, 4.1) **[D]**. The ESP32-S3's listener takes more than 64 bytes as an overflow. `rx_pump()` (`src/radio_rx.c`) takes them as a bad read, so it could hang until its next calibration, at most 5 minutes **[I]**: not tested, still open.
+- **Errata, a full buffer:** with our settings a frame that brings 66 or 67 bytes into the unread buffer leaves the chip hanging in RX, with 65 bytes, no overflow flag and GDO0 high, until SIDLE and SFRX (TI's errata swrz037, 4.1, https://www.ti.com/lit/pdf/swrz037) **[D]**, and so may several frames that add up to as much **[I]**. The ESP32-S3's listener takes more than 64 bytes as an overflow. `rx_pump()` (`src/radio_rx.c`) takes them as a bad read, so the bridge could hang until a restart, unless a frame was half read (`RX_STALE_US`): calibration, health check, sending and writing to the flash all wait for GDO0 to be low (`packet_arriving()`) **[I]**. It takes a radio task that is held up for more than 10 ms. Not tested, still open.
 - A frame with a bad CRC flushes the FIFO (`README.md:82`).
 
 ## Transmit [D]
