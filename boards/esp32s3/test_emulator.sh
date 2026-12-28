@@ -214,7 +214,8 @@ for log in listen_1.log listen_2.log; do
     want $log "listener: receives on channel 26, and has no way to send"
     want $log "network: channel 26, transmit commands 0, bytes to send 0, misuse 0, bytes lost 0"
 done
-want listen_3.log "radio: RX on channel 16"
+# It has no network, so it is on the channel of a new one.
+want listen_3.log "radio: RX on channel 26"
 grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
 want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0,"heard_s":'
 want listen_status.txt '"listening":true'

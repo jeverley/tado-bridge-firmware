@@ -147,7 +147,7 @@ The board learns it by listening, and nobody sees it:
 - **The receiver:** the real driver on a simulated chip. Frames of every length, a chip that starts again by itself, one that does not lock, and a wrong bit in every command it uses.
 - **The key:** a made-up pairing gives it, a wrapped one is refused and said so, and a second one does not replace it.
 - **The page:** what is open while it listens and what is not, and the log as it grows and loses its oldest lines during a download.
-- **In the emulator:** the pretend chip plays a made-up network with a pairing, and the page shows the expected lines. It sees no transmit command. The key is still there after a restart, and once turned off the board runs as usual, on channel 16, as the network that the test puts there has that one.
+- **In the emulator:** the pretend chip plays a made-up network with a pairing, and the page shows the expected lines. It sees no transmit command. The key is still there after a restart, and once turned off the board runs as usual, on channel 26, as it has no network.
 
 ## Steps
 
