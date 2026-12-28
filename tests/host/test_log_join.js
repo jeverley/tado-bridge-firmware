@@ -60,6 +60,10 @@ if (process.argv[2]) {
   is(after("raw=" + hex("h/424242/d/" + V + "/sen")), "raw=682f(*)2f642f(VA-1)2f73656e");
   is(after(" 5000=0006793201" + hex(V)), " 5000=(*)01(VA-1)");
   is(after("raw=" + hex("424242") + "01" + hex(V.slice(0, 9)) + " (incomplete)"), "raw=(*)01(serial?) (incomplete)");
+  is(after("raw=" + hex(V + "RU9876543210")), "raw=(VA-1)(RU-1)");
+  is(after("raw=" + hex(V + "424242")), "raw=(VA-1)(*)");
+  is(after("raw=" + hex(V) + "5001"), "raw=(VA-1)5001");
+  is(after("raw=" + hex(V + "VA0123") + " (incomplete)"), "raw=(VA-1)(serial?) (incomplete)");
   const ten = Array.from({length: 10}, (_, i) => "VA012345678" + i);
   is(redact(ten.join(" ") + "\nraw=" + hex(ten[9]) + "01" + hex(V.slice(0, 9)) + "(hidden[3])").split("\n")[1], "raw=(VA-10)01(serial?)(hidden[3])");
   for (const end of [" (ends inside a tag)", " cut"]) is(all(" 5000=0102" + hex(V.slice(0, 7)) + end), " 5000=0102(serial?)" + end);

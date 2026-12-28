@@ -468,6 +468,29 @@ static void test_hidden_places(void) {
         }
         CHECK_EQ(seen, 20);
     }
+    /* A secret that runs past the end of a misread value, and holds what looks like another one there. */
+    for (unsigned shift = 0; shift < 120u; shift++) {
+        uint8_t b[250], own[32];
+        memcpy(own, secret, sizeof own);
+        own[7] = 0, own[8] = 3, own[9] = 0xFF;
+        memset(b, 0x42, sizeof b);
+        b[0] = 0x70, b[1] = 1, b[2] = (uint8_t)shift; /* a whole tag, then one that is misread */
+        uint8_t *p = b + 3u + shift;
+        p[0] = 0x70, p[1] = 2, p[2] = 20;
+        p[3] = 0x70, p[4] = 3, p[5] = 7; /* inner: ends where own[7] begins */
+        p[6] = 0x01, p[7] = 0x02, p[8] = 0x61, p[9] = 32;
+        memcpy(p + 10, own, 32);
+        p[5] = 11; /* 01 02 61 20 and own[0..6] */
+        start(true);
+        send_long((uint16_t)shift, b, sizeof b, -1);
+        CHECK(join(0));
+        snprintf(lines[n_lines++], sizeof lines[0], "%s", joined);
+        for (unsigned i = 0; i + 4u <= sizeof own; i++) { /* as hex only, as it holds a zero */
+            char hex[9];
+            sprintf(hex, "%02x%02x%02x%02x", own[i], own[i + 1u], own[i + 2u], own[i + 3u]);
+            CHECK(!has(hex));
+        }
+    }
     /* A later block that begins inside the key, with any number of its bytes in the first part. */
     for (unsigned from = 1; from <= 12u; from++) {
         for (unsigned room = 30; room < 90u; room++) {

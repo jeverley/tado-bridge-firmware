@@ -449,10 +449,11 @@ static void inner_step(struct parted *c, uint8_t byte) {
     }
     c->inner[c->inner_n++] = byte;
     if (c->inner_n == 3u) {
-        c->inner_n    = 0;
-        c->inner_left = byte;
-        if (is_secret_tag((uint16_t)(c->inner[0] << 8 | c->inner[1])) && byte > c->hide) {
-            c->hide = byte < c->left ? byte : c->left; /* no further than the value */
+        const uint8_t in = byte < c->left ? byte : c->left; /* no further than the value */
+        c->inner_n       = 0;
+        c->inner_left    = byte;
+        if (is_secret_tag((uint16_t)(c->inner[0] << 8 | c->inner[1])) && in > c->hide) {
+            c->hide = in;
         }
     }
 }
