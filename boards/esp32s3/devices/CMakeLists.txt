@@ -1,4 +1,4 @@
-# The devices' side of the board interface (include/devices.h), one of five by
+# The devices' side of the board interface (include/devices.h), one of four by
 # the project's configuration. The radio's code itself is shared with the IB01
 # and is used where it is, in src/.
 set(src ${CMAKE_CURRENT_LIST_DIR}/../../../src)
@@ -41,10 +41,8 @@ elseif(CONFIG_BRIDGE_DEVICES_SX1262)
     set(dirs radio shim ${listener} ${listener}/core ${src} ${src}/../bridge ${src}/../bridge/core
         ${sx126x})
     set(fragment LDFRAGMENTS radio/linker.lf)
-elseif(CONFIG_BRIDGE_DEVICES_PRETEND)
-    set(srcs pretend_devices.c no_pairing.c)
 else()
-    set(srcs no_radio.c no_pairing.c)
+    set(srcs pretend_devices.c no_pairing.c)
 endif()
 
 # WHOLE_ARCHIVE: the framework calls back into this component.

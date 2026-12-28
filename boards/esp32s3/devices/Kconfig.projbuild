@@ -2,10 +2,7 @@ menu "Bridge's devices"
 
     choice BRIDGE_DEVICES
         prompt "How the bridge reaches them"
-        default BRIDGE_DEVICES_NONE
-
-        config BRIDGE_DEVICES_NONE
-            bool "Not at all"
+        default BRIDGE_DEVICES_CC1101
 
         config BRIDGE_DEVICES_CC1101
             bool "A CC1101 radio, listening only"
