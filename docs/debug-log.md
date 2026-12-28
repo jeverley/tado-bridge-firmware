@@ -76,6 +76,7 @@ One line for each message, as the page shows and saves it (made-up values):
 | Tags `0003`, `0007`, `0012`, `025e`, `0261`, `0262`, and the session option 2048 | Their length only, also as a part of another tag's value |
 | All that is sent for a sign-in or a pairing: paths with `auth` or `pair`, the answers to the last 16 of them, and every message under the pairing key | Type, code, the known words of the path, and lengths |
 | The network key, wherever it appears | The whole payload is left out |
+| A payload that is no whole list of tags, such as a block of a longer document, with what looks like one of the tags above, and a message that should be CoAP but cannot be read | The same |
 
 **All else shows, known or not,** as unknown values are the point. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
 

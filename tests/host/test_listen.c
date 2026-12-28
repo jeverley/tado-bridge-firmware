@@ -311,7 +311,7 @@ static void test_parts(void) {
     coap_payload(&m.w, body, 200);
     size_t n = dgram(valve, bridge);
     send_dg(&net, valve, bridge, m.dg, n, -1);
-    CHECK(has(" o23=1d  5000=4242"));
+    CHECK(has(" o23=1d  raw=50006142"));
     /* One that is no list. */
     n_lines = 0;
     send_long(10, body, 250, -1);
@@ -495,6 +495,54 @@ static void test_hidden_places(void) {
         CHECK(has(" hidden[16]") == (skip < 3) && has(" raw=d1e2f3") == (skip == 3));
         CHECK(has("  incomplete, ") == (skip == 1)); /* the last one is still waited for */
     }
+    /* Many harmless requests in parts do not push a sign-in out of what is remembered. */
+    {
+        uint8_t fill[200];
+        memset(fill, 0x55, sizeof fill);
+        start(true);
+        begin(COAP_CON, COAP_POST, 0x820, "auth/token");
+        send_msg(&net, bridge, valve);
+        for (unsigned i = 0; i < 40u; i++) {
+            begin(COAP_CON, COAP_PUT, (uint16_t)(0x830u + i), "x");
+            coap_payload(&m.w, fill, sizeof fill);
+            send_msg(&net, bridge, relay_);
+        }
+        n_lines = 0;
+        begin(COAP_ACK, COAP_CONTENT, 0x820, NULL);
+        coap_payload(&m.w, secret, 16);
+        send_msg(&net, valve, bridge);
+        CHECK(has(" hidden[16]"));
+        hidden(secret, 16);
+    }
+    /* A later block that looks like a whole list, and the first one, which is cut, with a secret of any length. */
+    for (unsigned way = 0; way < 3u; way++) {
+        uint8_t b[103];
+        size_t  k = 1;
+        memset(b, 0x42, sizeof b);
+        b[0] = 0x99;
+        if (way == 0) {
+            CHECK(tlv_put(b, sizeof b, &k, 0x0261, secret, 16)); /* 9902 61.. is a whole tag */
+        } else {
+            k = 0;
+            CHECK(tlv_put(b, sizeof b, &k, 0x7001, "\x01", 1));
+            CHECK(tlv_put(b, sizeof b, &k, 0x025E, secret, way == 1 ? 5 : 40));
+        }
+        start(true);
+        begin(COAP_ACK, COAP_CONTENT, 0x860, NULL);
+        coap_option(&m.w, 23, way == 0 ? "\x12" : "\x0b", 1);
+        coap_payload(&m.w, b, way == 0 ? 100 : sizeof b);
+        send_msg(&net, valve, bridge);
+        CHECK(n_lines == 1u && has(" hidden["));
+        hidden(secret, 40);
+    }
+    /* A sign-in that is broken. */
+    start(true);
+    begin(COAP_CON, COAP_POST, 0x870, "auth");
+    coap_option(&m.w, 15, secret, 16);
+    m.coap[m.w.len++] = 0x4D; /* an option that ends too soon */
+    send_msg(&net, bridge, valve);
+    CHECK(has("  port 5683 > 5683  hidden["));
+    hidden(secret, 16);
     /* Under the other key with the same tag it is another message. */
     uint8_t text[200], one[LOWPAN_FRAME_MAX], two[LOWPAN_FRAME_MAX], f[127];
     memset(text, 0x42, sizeof text);

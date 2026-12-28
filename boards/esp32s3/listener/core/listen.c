@@ -14,6 +14,9 @@
 
 #define PARTED          8u  /* messages in parts that are followed at once */
 #define IP_UDP_LEN      48u /* a part's place counts these headers in full (RFC 4944, 5.3) */
+#define BLOCK2          23u /* options for a block of a longer document (RFC 7959) */
+#define BLOCK1          27u
+#define COAP_PORT       5683u
 #define NAMES           64u
 #define RECENT          64u
 #define FRAME_MS        10000u /* the radio sends a frame again within seconds */
@@ -351,12 +354,24 @@ static void put_tag(struct line *l, const uint8_t head[3], const uint8_t *value)
     }
 }
 
-static void put_payload(struct line *l, const uint8_t *p, size_t n, bool hide) {
+/* The first block of a longer document is cut, so it is a list only up to there. */
+static bool begins_secret(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i + 3u <= n; i += 3u + p[i + 2u]) {
+        if (is_secret_tag((uint16_t)(p[i] << 8 | p[i + 1u]))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* later: a block of a longer document but its first, which can begin inside a value. */
+static void put_payload(struct line *l, const uint8_t *p, size_t n, bool hide, bool later) {
     if (n == 0) {
         return;
     }
-    const bool list = is_tag_list(p, n);
-    if (hide || holds_key(p, n) || (!list && may_hold_secret(p, n))) {
+    const bool list = !later && is_tag_list(p, n);
+    if (hide || holds_key(p, n)
+        || (!list && (may_hold_secret(p, n) || (!later && begins_secret(p, n))))) {
         put(l, " hidden[%u]", (unsigned)n);
         return;
     }
@@ -414,6 +429,11 @@ static void asked_note(const struct coap_msg *m, const uint8_t *by, const uint8_
             a->used = false; /* its token is another request's now */
         }
         return;
+    }
+    if (a == NULL) {
+        for (unsigned i = 0; i < ASKED && a == NULL; i++) {
+            a = s.asked[i].used ? NULL : &s.asked[i];
+        }
     }
     if (a == NULL) {
         a          = &s.asked[s.asked_at];
@@ -509,6 +529,18 @@ static bool end_of(const struct lowpan_addr *a, const uint8_t l2[MAC_EUI_LEN], u
     return true;
 }
 
+static bool is_later_block(const struct coap_msg *m) {
+    size_t         pos = 0, vlen;
+    unsigned       num = 0;
+    const uint8_t *val;
+    while (coap_next_option(m, &pos, &num, &val, &vlen)) {
+        if ((num == BLOCK1 || num == BLOCK2) && (vlen > 1u || (vlen == 1u && val[0] > 15u))) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool line_begin(struct line *l, size_t cap, const char *when) {
     *l = (struct line){.b = malloc(cap), .cap = cap};
     if (l->b == NULL) {
@@ -550,7 +582,8 @@ static void on_message(const uint8_t         dst[MAC_EUI_LEN],
     }
     const bool group = u.ip.dst_multicast || !end_of(&u.ip.dst, dst, to);
     const bool coap  = coap_parse(u.payload, u.payload_len, &m);
-    bool       hide  = pairing;
+    /* What should be CoAP but cannot be read may be a sign-in. */
+    bool hide = pairing || (!coap && (u.sport == COAP_PORT || u.dport == COAP_PORT));
     /* The path once ahead: it may say what the sender is, and that an answer is to be hidden. */
     if (coap) {
         if (pairing) {
@@ -599,7 +632,7 @@ static void on_message(const uint8_t         dst[MAC_EUI_LEN],
     }
     const size_t n = coap ? m.payload_len : u.payload_len;
     put(&l, n > 0 ? " " : "");
-    put_payload(&l, coap ? m.payload : u.payload, n, hide);
+    put_payload(&l, coap ? m.payload : u.payload, n, hide, coap && is_later_block(&m));
     line_end(&l);
 }
 
