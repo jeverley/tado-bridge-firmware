@@ -321,6 +321,16 @@ static bool may_hold_secret(const uint8_t *p, size_t n) {
     return false;
 }
 
+/* In a whole value, deeper in it or not in a list: a secret tag that fits. */
+static bool has_secret_inside(const uint8_t *p, size_t n) {
+    for (size_t i = 0; i + 3u <= n; i++) {
+        if (may_hold_secret(p + i, 3) && i + 3u + p[i + 2u] <= n) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool is_tag_list(const uint8_t *p, size_t n) {
     size_t i = 0;
     while (i + 3u <= n) {
@@ -338,12 +348,18 @@ static bool is_secret_list(const uint8_t *p, size_t n) {
     return secret && is_tag_list(p, n);
 }
 
+static void put_part(struct line *l, struct parted *c, const uint8_t *p, size_t n);
 static void put_tag(struct line *l, const uint8_t head[3], const uint8_t *value) {
     const uint16_t tag = (uint16_t)(head[0] << 8 | head[1]);
     if (is_secret_tag(tag) || is_secret_list(value, head[2]) || holds_key(value, head[2])) {
         put(l, " %04x[%u]", tag, head[2]);
     } else if (is_serial(value, head[2])) {
         put(l, " %04x=%.*s", tag, (int)head[2], (const char *)value);
+    } else if (has_secret_inside(value, head[2])) {
+        struct parted c = {.as = AS_RAW};
+        put(l, " %04x=", tag);
+        put_part(l, &c, value, head[2]);
+        mbedtls_platform_zeroize(&c, sizeof c);
     } else {
         put(l, " %04x=", tag);
         put_hex(l, value, head[2]);
@@ -389,11 +405,14 @@ static void find_key(const struct parted *c, const uint8_t *p, size_t n, bool *k
             }
         }
     }
-    /* Its end at the beginning of the message, as this can be a later block. */
-    for (size_t k = CCM_KEY_LEN - 1u; was == 0 && k >= 4u; k--) {
-        if (k <= n && memcmp(p, s.secret.key + CCM_KEY_LEN - k, k) == 0) {
-            memset(key, 1, k * sizeof *key);
-            break;
+    /* Its end at the beginning of the message, as this can be a later block. The tail is then all
+     * that came before. */
+    for (size_t o = 1; was < sizeof c->tail && o <= CCM_KEY_LEN - 4u; o++) {
+        const size_t rest = CCM_KEY_LEN - o, k = rest < all ? rest : all;
+        if (k >= 4u && memcmp(b, s.secret.key + o, k) == 0) {
+            for (size_t x = was; x < k; x++) {
+                key[x - was] = true;
+            }
         }
     }
     mbedtls_platform_zeroize(b, sizeof b);
@@ -433,7 +452,7 @@ static void inner_step(struct parted *c, uint8_t byte) {
         c->inner_n    = 0;
         c->inner_left = byte;
         if (is_secret_tag((uint16_t)(c->inner[0] << 8 | c->inner[1])) && byte > c->hide) {
-            c->hide = byte;
+            c->hide = byte < c->left ? byte : c->left; /* no further than the value */
         }
     }
 }

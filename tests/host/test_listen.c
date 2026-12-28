@@ -428,6 +428,68 @@ static void test_hidden_places(void) {
         CHECK(join(0) && strstr(joined, "7005"));
         CHECK(!strstr(joined, "d1e2") && !strstr(joined, "a4b5") && !strstr(joined, "d7e8"));
     }
+    /* In one frame: deeper in a value, and in one that is no list. */
+    for (unsigned way = 0; way < 2u; way++) {
+        uint8_t v[40] = {0x01}, w[40];
+        size_t  k = way, n = 0;
+        CHECK(tlv_put(v, sizeof v, &k, 0x0261, secret, 16));
+        CHECK(tlv_put(w, sizeof w, &n, way ? 0x7777 : 0x7001, v, (uint8_t)k));
+        if (!way) {
+            memcpy(v, w, n);
+            k = n;
+            n = 0;
+            CHECK(tlv_put(w, sizeof w, &n, 0x7777, v, (uint8_t)k));
+        }
+        start(true);
+        begin(COAP_CON, COAP_PUT, 6, "x");
+        coap_payload(&m.w, w, n);
+        send_msg(&net, bridge, valve);
+        CHECK_EQ(n_lines, 1);
+        CHECK(has(way ? " 7777=01026110(hidden[16])" : " 7777=700113026110(hidden[16])"));
+        hidden(secret, 16);
+    }
+    /* What looks like a secret tag in a long value hides no more than that value. */
+    {
+        uint8_t b[250];
+        size_t  n = 0;
+        uint8_t v[60];
+        memset(v, 0x11, sizeof v);
+        v[0] = 0, v[1] = 7, v[2] = 0xE6;
+        CHECK(tlv_put(b, sizeof b, &n, 0x7001, v, sizeof v));
+        for (unsigned i = 0; i < 20u; i++) {
+            CHECK(tlv_put(b, sizeof b, &n, 0x7002, "\x01\x02", 2));
+        }
+        start(true);
+        send_long(7, b, n, -1);
+        CHECK(join(0) && strstr(joined, "7001=0007e6(hidden["));
+        unsigned seen = 0;
+        for (const char *at = joined; (at = strstr(at, " 7002=0102")) != NULL; at++) {
+            seen++;
+        }
+        CHECK_EQ(seen, 20);
+    }
+    /* A later block that begins inside the key, with any number of its bytes in the first part. */
+    for (unsigned from = 1; from <= 12u; from++) {
+        for (unsigned room = 30; room < 90u; room++) {
+            uint8_t b[150], fill[90];
+            memset(b, 0x42, sizeof b);
+            memset(fill, 0x55, sizeof fill);
+            memcpy(b, home_key + from, 16u - from);
+            start(true);
+            begin(COAP_ACK, COAP_CONTENT, 8, NULL);
+            coap_option(&m.w, 4, fill, room);
+            coap_option(&m.w, 23, "\x1b", 1);
+            coap_payload(&m.w, b, sizeof b);
+            send_msg(&net, valve, bridge);
+            CHECK(join(0));
+            snprintf(lines[n_lines++], sizeof lines[0], "%s", joined);
+            for (unsigned i = from; i + 4u <= 16u; i++) {
+                char hex[9];
+                sprintf(hex, "%02x%02x%02x%02x", home_key[i], home_key[i + 1u], home_key[i + 2u], home_key[i + 3u]);
+                CHECK(!has(hex));
+            }
+        }
+    }
     /* A sign-in whose options go on in the next part: its answer is hidden. */
     for (unsigned len = 20; len < 200u; len++) {
         uint8_t session[200];

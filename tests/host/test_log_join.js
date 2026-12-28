@@ -55,6 +55,15 @@ if (process.argv[2]) {
   is(all("raw=" + hex(V.slice(4)) + "0142"), "raw=(serial?)0142");
   is(redact("GET h/424242/z  5000=" + hex("424242") + "01 5001=0006793201\nGET x?h=424242\nGET a%2fh%2f424242"),
     "GET h/*/z  5000=(*)01 5001=(*)01\nGET x?h=*\nGET a%2fh%2f*");
+  /* All in one value, whatever comes before it. */
+  const H = "GET h/424242/x\n", after = s => redact(H + s).slice(H.length - 5);
+  is(after("raw=" + hex("h/424242/d/" + V + "/sen")), "raw=682f(*)2f642f(VA-1)2f73656e");
+  is(after(" 5000=0006793201" + hex(V)), " 5000=(*)01(VA-1)");
+  is(after("raw=" + hex("424242") + "01" + hex(V.slice(0, 9)) + " (incomplete)"), "raw=(*)01(serial?) (incomplete)");
+  const ten = Array.from({length: 10}, (_, i) => "VA012345678" + i);
+  is(redact(ten.join(" ") + "\nraw=" + hex(ten[9]) + "01" + hex(V.slice(0, 9)) + "(hidden[3])").split("\n")[1], "raw=(VA-10)01(serial?)(hidden[3])");
+  for (const end of [" (ends inside a tag)", " cut"]) is(all(" 5000=0102" + hex(V.slice(0, 7)) + end), " 5000=0102(serial?)" + end);
+  for (const same of [" 0162=ab1234567890", "  mid=0001 tok=cd0123456789", " 5000=01(hidden[4])ab1234567890"]) is(all(same), same);
   /* Two that ask at once get one answer, and a gap in a long log is no trouble. */
   (async () => {
     const from = page.indexOf("let hearing"), to = page.indexOf("\n}\n", from) + 3;

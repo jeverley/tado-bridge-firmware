@@ -461,22 +461,18 @@ function redact(text) {
   };
   const homes = new Set();
   text = text.replace(/((?:[ \/?&]|%2f)h(?:[\/=]|%2f|%3d))(\d+)/gi, (all, before, n) => (homes.add(n), before + "*"));
-  text = text.replace(/(?<=^|[^A-Za-z0-9]|%[0-9a-f]{2})(?:[A-Z]{2}[A-Z0-9]{9,11}|[a-z]{2}\d{9,11})(?![A-Za-z0-9])/gm, s => label(s.toUpperCase()));
-  /* The same in values, which show as hex. Only whole bytes are looked at. */
-  const big = "(?:4[1-9a-f]|5[0-9a])", small = "(?:6[1-9a-f]|7[0-9a])", digit = "3\\d", at = "(?<=^(?:..)*)";
-  const whole = new RegExp(at + "(?:" + big + "{2}(?:" + digit + "|" + big + "){9,11}|" + small + "{2}(?:" + digit + "){9,11})", "g");
-  const begins = new RegExp(at + "(?:" + big + "|" + small + "){2}(?:" + digit + "|" + big + "){1,10}$"), goesOn = /^(?:3\d){3,11}/;
+  text = text.replace(/(?<=^|[^A-Za-z0-9]|%[0-9a-f]{2})(?:[A-Z]{2}[A-Z0-9]{9,11}|(?<! \w+=|\))[a-z]{2}\d{9,11})(?![A-Za-z0-9])/gm, s => label(s.toUpperCase()));
+  /* The same in values, which show as hex. Only whole bytes are looked at, and all in one pass, as a
+     label moves what follows it. Next to something that is missing there can be a piece of a serial. */
+  const big = "(?:4[1-9a-f]|5[0-9a])", small = "(?:6[1-9a-f]|7[0-9a])", digit = "3\\d";
+  const serial = big + "{2}(?:" + digit + "|" + big + "){9,11}|" + small + "{2}(?:" + digit + "){9,11}";
+  const begins = "(?:" + big + "|" + small + "){2}(?:" + digit + "|" + big + "){1,10}$", goesOn = "^(?:" + digit + "){3,11}";
   const ids = [...homes].filter(n => n.length > 3).map(n => n.replace(/./g, "3$&") + "|" + (+n).toString(16).padStart(8, "0"));
-  const homeHex = ids.length ? new RegExp(at + "(?:" + ids.join("|") + ")", "g") : null;
+  const find = pieces => new RegExp("(?<=^(?:..)*)(?:(" + (ids.join("|") || "(?!)") + ")|(" + serial + ")|" + pieces + ")", "g");
+  const inside = find("(?!)"), atEnd = find(begins), atBoth = find(goesOn + "|" + begins);
   const chars = hex => hex.replace(/../g, b => String.fromCharCode(parseInt(b, 16))).toUpperCase();
-  return text.replace(/(raw=|\)|(?<![0-9a-f]))((?:[0-9a-f]{2}){3,})(?![0-9a-f])( \(incomplete|\(hidden|$)?/gm, (all, from = "", hex, to = "") => {
-    /* Next to something that is missing there can be a piece of one. */
-    if (homeHex) hex = hex.replace(homeHex, "(*)");
-    hex = hex.replace(whole, s => "(" + label(chars(s)) + ")");
-    if (to || from) hex = hex.replace(begins, "(serial?)");
-    if (from) hex = hex.replace(goesOn, "(serial?)");
-    return from + hex + to;
-  });
+  return text.replace(/(raw=|\)|(?<![0-9a-f]))((?:[0-9a-f]{2}){3,})(?![0-9a-f])( \(incomplete| \(ends inside| cut$|\(hidden)?/gm, (all, from, hex, to = "") =>
+    from + hex.replace(from ? atBoth : to ? atEnd : inside, (s, id, whole) => id ? "(*)" : whole ? "(" + label(chars(s)) + ")" : "(serial?)") + to);
 }
 /* The bridge can have more than was heard since the page was opened, and the page more than the
    bridge still has. */
