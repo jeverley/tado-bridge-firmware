@@ -50,14 +50,14 @@ found=$(grep -rnE --include='*.[ch]' "^[[:space:]]*#[[:space:]]*include[[:space:
     echo "$found"; fail=1; }
 # The radio task's shared files know no chip (src/radio_chip.h): no register, buffer or pin.
 # Of the driver they use the transmit functions with their guard (src/cc110l.h).
-chip='radio_cc110l\.h|radio_gdo|gdo0_|cc110l_(reset|strobe|read|write|calibrate|set_pa|pa_|tx_feed|tx_abort|tx_done|ack_fire|take_)|(^|[^A-Z_])CC_(S[A-Z]|MARC|RSSI|FREQEST|[RT]XBYTES|FIFO|CHANNR)'
+chip='radio_cc110l\.h|radio_gdo|gdo0_|cc110l_(reset|strobe|read|write|calibrate|set_pa|pa_|tx_feed|tx_abort|tx_done|ack_fire|take_)|(^|[^A-Z_])CC_[A-Z]'
 shared='radio.c radio_rx.c radio_csl.c radio_pair.c radio_chip.h radio_internal.h'
 for f in $shared; do
     [ -f "$root/src/$f" ] || { echo "check_layers: no src/$f"; fail=1; }
 done
 # shellcheck disable=SC2086
-found=$(cd "$root/src" && grep -nE "$chip" $shared \
-    | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(/?\*|//)')
+found=$(cd "$root/src" && grep -nE '[a-z]' $shared | grep -vE '^[^:]+:[0-9]+:[[:space:]]*(/\*|\*( |/|$)|//)' \
+    | sed -E 's/CC_(TX|ACK|CAL)_[A-Z_]+//g' | grep -E "$chip")
 [ -z "$found" ] || { echo "check_layers: the radio task's shared files may not know the chip:"
     echo "$found"; fail=1; }
 # The factory reset, which no host test runs, clears a protocol's keys in every image, the network last.

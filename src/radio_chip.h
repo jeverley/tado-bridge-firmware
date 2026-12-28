@@ -10,7 +10,8 @@
  * files still call by the driver's own names (cc110l_tx_start() and the like,
  * src/cc110l.h; docs/sx1262.md "The shared code").
  *
- * Everything here runs in the radio task. Included through
+ * Everything here is called in the radio task; the interrupts write the
+ * variables marked volatile. Included through
  * src/radio_internal.h. */
 #ifndef RADIO_CHIP_H
 #define RADIO_CHIP_H

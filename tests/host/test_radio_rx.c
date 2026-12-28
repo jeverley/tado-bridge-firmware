@@ -234,11 +234,21 @@ static void test_said(void) {
     quiet_ms(100);
     freq = RADIO_FE_NONE;
 
+    /* A frame the chip drops leaves its frequency behind: not the next one's. */
+    pin_set(true);
+    task_looks();
+    pin_set(false);
+    frame(40, true);
+    quiet_ms(5);
+    CHECK_EQ(got_n, 4);
+    CHECK_EQ(radio_total.fe_stale, 1);
+    CHECK_EQ(freq, RADIO_FE_NONE);
+
     /* A bad checksum is passed on as such, and its frequency does not count. */
     crc_good = false;
     frame(40, false);
     quiet_ms(5);
-    CHECK_EQ(got_n, 4);
+    CHECK_EQ(got_n, 5);
     CHECK(!got_crc_ok);
     CHECK_EQ(radio_total.crc_bad, 1);
     CHECK_EQ(freq, RADIO_FE_NONE);
@@ -336,6 +346,29 @@ static void test_answers(void) {
         frame(n, true);
         quiet_ms(5);
         sent(0);
+    }
+
+    /* All of it is in the chip, whose pin is about to fall: too late to call it arriving. */
+    start_answering();
+    given = to_us;
+    pin_set(true);
+    for (unsigned i = 0; i < n + 3u; i++) {
+        model_rx(i == 0 ? (uint8_t)n : i <= n ? frame_byte(n, i) : i == n + 1u ? 0x20u : 0x80u);
+    }
+    task_looks();
+    CHECK_EQ(got_n, 1);
+    CHECK_EQ(radio_total.ack_prepared + radio_total.ack_late, 0);
+    pin_set(false);
+
+    /* Not without the network's key, nor while the interrupts are off. */
+    for (unsigned i = 0; i < 3u; i++) {
+        start_answering();
+        with_key = i != 0;
+        gdo_irq_enable(i != 1u);
+        pin_set(true);
+        radio_ack_consider(to_us, radio_rx_mark(), true);
+        CHECK_EQ(radio_total.ack_prepared, i == 2u);
+        cc110l_ack_cancel();
     }
 
     /* Only while the frame is the one that was on the air at the mark. */

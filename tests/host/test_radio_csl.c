@@ -96,8 +96,9 @@ bool rng_try_bytes(void *out, size_t len) {
     (void)len;
     return false;
 }
-bool radio_gdo0_is_high(void) {
-    return false;
+static bool pin; /* a frame is on the air */
+bool        radio_gdo0_is_high(void) {
+    return pin;
 }
 void log_printf(const char *fmt, ...) {
     (void)fmt;
@@ -119,6 +120,7 @@ static bool     task_active;                   /* the task's frame, until cc110l
 static uint64_t task_end;                      /* its end on the air */
 static bool     rssi_busy, rssi_fail, verify_fail;
 static int      marc = -1; /* the chip's state while a frame should be out, if not CC_MARC_TX */
+static uint64_t txbytes_end; /* until then the chip says it has bytes left to send */
 static unsigned starts, starts_cca, aborts, dones, frames_out;
 static unsigned toff_asks; /* cc110l_toff_left_us() and the follow-up's */
 static uint32_t air_us;
@@ -229,7 +231,7 @@ bool cc110l_read_status_stable(uint8_t addr, uint8_t *val) {
         return true;
     }
     if (addr == CC_TXBYTES) {
-        *val = 0;
+        *val = clk < txbytes_end ? 1u : 0u;
         return true;
     }
     return false;
@@ -358,6 +360,22 @@ static void test_send(void) {
     CHECK(csl_port_send(w, n, CSL_SEND_CCA));
     CHECK_EQ(starts_cca, 1);
     CHECK_EQ(radio_minute.tx_frames, 2);
+
+    /* What was being received is gone, and a frame is only out when the chip's buffer is empty
+     * too. One that already arrives by then is waited for as any other. */
+    for (unsigned i = 0; i < 2u; i++) {
+        clk += PSA_TOFF_US + AIRTIME_FRAME_US(n);
+        radio_rx.assembling = radio_rx.in_packet = fe_sample.valid = true;
+        txbytes_end         = clk + 30000u;
+        pin                 = i != 0;
+        CHECK(csl_port_send(w, n, 0));
+        CHECK(clk >= txbytes_end);
+        CHECK(!radio_rx.assembling);
+        CHECK(!fe_sample.valid);
+        CHECK_EQ(radio_rx.in_packet, pin);
+    }
+    txbytes_end        = 0;
+    radio_rx.in_packet = pin = false;
 
     /* The listen's last sample busy: not sent, a busy listen; the next
      * send clears it. */

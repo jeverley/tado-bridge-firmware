@@ -18,6 +18,9 @@
 #     e.g. a fault message) to the string or the 16 bytes found there;
 #     else its raw value (a peripheral register, a constant). So a load
 #     from another variable, register or text shows.
+# The linker calls a private symbol "name" or "name.lto_priv.0", depending on how it
+# split the program, so names are compared without that ending. If two symbols of an
+# image then have the same name, that is reported as a difference.
 # Exit 0 if all are the same.
 # Usage: tools/ack-path-diff.sh <base.elf> <new.elf>
 set -euo pipefail
@@ -112,6 +115,7 @@ trap 'rm -rf "$tmp"' EXIT
 symtab "$base" >"$tmp/base.sym"
 symtab "$new" >"$tmp/new.sym"
 fail=0
+plain() { sed -E 's/\.lto_priv\.[0-9]+//g'; }
 check() { # function, view, base text, new text
     if [[ $3 == "$4" ]]; then
         echo "$1 $2: $(grep -c . <<<"$3" || true), the same"
@@ -121,8 +125,23 @@ check() { # function, view, base text, new text
         fail=1
     fi
 }
-reach "$base" >"$tmp/base.fns"
-reach "$new" >"$tmp/new.fns"
+for i in base new; do
+    reach "${!i}" >"$tmp/$i.real"
+    plain <"$tmp/$i.real" | sort -u >"$tmp/$i.fns"
+    awk '{ print $3 }' "$tmp/$i.sym" | plain | sort | uniq -d >"$tmp/$i.twice"
+    # Every name with the ending that the path uses, functions and data.
+    while read -r f; do
+        dis "$f" "${!i}" | tee >(calls) >(literals "$tmp/$i.sym" "${!i}") >/dev/null || true
+        echo "$f"
+    done <"$tmp/$i.real" | { grep -oP '[\w.]+(?=\.lto_priv\.[0-9])' || true; } | sort -u >"$tmp/$i.used"
+    for f in $(comm -12 "$tmp/$i.used" "$tmp/$i.twice"); do
+        echo "$f: two symbols of the $i image have this name, so they cannot be told apart"
+        fail=1
+    done
+done
+real() { # image, function: its name in that image
+    grep -xE "${2//./\\.}(\.lto_priv\.[0-9]+)?" "$tmp/$1.real" | head -n 1 || true
+}
 for f in $(comm -23 "$tmp/base.fns" "$tmp/new.fns"); do
     echo "$f: on the ACK path of the base image only"
     fail=1
@@ -133,16 +152,16 @@ for f in $(comm -13 "$tmp/base.fns" "$tmp/new.fns"); do
 done
 echo "functions on the ACK path: $(sort -u "$tmp/base.fns" "$tmp/new.fns" | wc -l)"
 for f in $(sort -u "$tmp/base.fns" "$tmp/new.fns"); do
-    b="$(dis "$f" "$base" || true)"
-    n="$(dis "$f" "$new" || true)"
+    b="$(dis "$(real base "$f")" "$base" || true)"
+    n="$(dis "$(real new "$f")" "$new" || true)"
     if [[ -z $b || -z $n ]]; then
         echo "$f: not found in both images (inlining changed?)"
         fail=1
         continue
     fi
     check "$f" instructions "$(insns <<<"$b")" "$(insns <<<"$n")"
-    check "$f" calls "$(calls <<<"$b")" "$(calls <<<"$n")"
-    check "$f" literals "$(literals "$tmp/base.sym" "$base" <<<"$b")" \
-        "$(literals "$tmp/new.sym" "$new" <<<"$n")"
+    check "$f" calls "$(calls <<<"$b" | plain)" "$(calls <<<"$n" | plain)"
+    check "$f" literals "$(literals "$tmp/base.sym" "$base" <<<"$b" | plain)" \
+        "$(literals "$tmp/new.sym" "$new" <<<"$n" | plain)"
 done
 exit $fail
