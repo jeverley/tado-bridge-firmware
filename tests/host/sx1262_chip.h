@@ -54,6 +54,10 @@ static void (*air_more)(void); /* a frame has ended */
 static void irq_set(uint16_t bits) {
     const bool was = (chip.irq & chip.dio1) != 0;
     chip.irq |= bits & chip.mask;
+    if (!chip.selected) { /* it is busy with that for a moment (DS p. 53) */
+        chip.busy_from  = model_now_us - 2u;
+        chip.busy_until = model_now_us + 10u;
+    }
     if (!was && (chip.irq & chip.dio1) != 0) {
         model_edge();
     }
@@ -172,6 +176,9 @@ static uint8_t model_xfer(uint8_t out) {
     const unsigned i      = chip.n;
     const uint8_t  op     = i == 0 ? out : chip.cmd[0];
     const uint8_t  status = (uint8_t)(chip.mode << 4);
+    if (i == 0) {
+        chip.misuse += model_busy() || model_now_us < chip.busy_until;
+    }
     model_wait(1);
     if (!chip.selected || chip.reset || i >= sizeof chip.cmd) {
         chip.misuse++;
@@ -202,7 +209,7 @@ static uint8_t model_xfer(uint8_t out) {
 }
 
 static void model_select(void) {
-    chip.misuse += chip.selected || model_busy() || model_now_us < chip.busy_until;
+    chip.misuse += chip.selected;
     chip.selected = true;
     chip.n        = 0;
 }
@@ -216,7 +223,6 @@ static void model_deselect(void) {
     const unsigned n = chip.n;
     chip.selected    = false;
     if (n == 0) {
-        chip.misuse++;
         return;
     }
     chip.seen[chip.cmd[0]]++;

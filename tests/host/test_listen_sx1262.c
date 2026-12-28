@@ -52,14 +52,20 @@ void spi1_read(uint8_t *d, size_t n) {
         *d++ = spi1_xfer(0);
     }
 }
-void spi1_select(enum spi1_dev d) {
+static bool gets_busy;
+void        spi1_select(enum spi1_dev d) {
+    static unsigned n;
+    if (gets_busy && ++n % 3u != 0) { /* just after it was seen to be ready */
+        chip.busy_from  = model_now_us - 2u;
+        chip.busy_until = model_now_us + 10u;
+    }
     model_select();
 }
 void spi1_deselect(enum spi1_dev d) {
     model_deselect();
 }
 
-static bool     edges_on, woken;
+static bool     edges_on, woken, dio1_stuck;
 static uint32_t edge_us;
 static void     model_edge(void) {
     if (edges_on) {
@@ -80,7 +86,7 @@ uint32_t sx1262_board_edge_us(void) {
     return edge_us;
 }
 bool sx1262_board_dio1_is_high(void) {
-    return (chip.irq & chip.dio1) != 0;
+    return dio1_stuck || (chip.irq & chip.dio1) != 0;
 }
 
 uint32_t timebase_us(void) {
@@ -255,6 +261,25 @@ static void test_quiet(void) {
     CHECK_EQ(chip.seen[0x82], 4);
 }
 
+/* A frame that is on its way when the set-up is due again comes in first. */
+static void at_the_hour(void) {
+    if (once_after(3600000)) {
+        send_at(model_now_us + 100u, 128, true, -60);
+    }
+}
+static void test_due(void) {
+    go(3600000 + 60000, at_the_hour);
+    listens();
+    CHECK_EQ(frames_in, 1);
+    CHECK_EQ(chip.seen[0x82], 2);
+    /* It gets busy by itself between the look at BUSY and the command. */
+    gets_busy = true;
+    go(60000, at_the_hour);
+    gets_busy = false;
+    listens();
+    CHECK_EQ(chip.seen[0x82], 1);
+}
+
 static void sends(void) {
     if (once_after(100)) {
         send_at(at_ms(150), air.len, air.crc_ok, -60);
@@ -307,7 +332,7 @@ static void stream(void) {
         air.b[i] = stream_byte(s.seq, i);
     }
     next = next > model_now_us ? next : model_now_us + 1500u;
-    send_at(next, len, s.seq % 5u != 0, s.seq % 3u ? -60 : -95);
+    send_at(next, len, s.seq % 2u != 0, s.seq % 3u ? -60 : -95);
     s.due += next > s.due_from_us;
     next = air.end_us + 1500u;
 }
@@ -315,7 +340,7 @@ static void stream_came(void) {
     const unsigned seq = (unsigned)got.b[0] << 8 | got.b[1];
     CHECK(seq > s.last && seq <= s.seq);
     CHECK_EQ(got.len, stream_len(seq));
-    CHECK_EQ(got.crc_ok, seq % 5u != 0);
+    CHECK_EQ(got.crc_ok, seq % 2u != 0);
     for (unsigned i = 0; i < got.len; i++) {
         CHECK_EQ(got.b[i], stream_byte(seq, i));
     }
@@ -375,6 +400,11 @@ static void second(void) {
         send_at(model_now_us + 1500u, 40, true, -60);
     }
 }
+static void one(void) {
+    if (once_after(0)) {
+        send_at(at_ms(50), 40, true, -60);
+    }
+}
 static void test_times(void) {
     long          lo, hi;
     unsigned long head, gone, answer;
@@ -408,6 +438,15 @@ static void test_times(void) {
     air_more = second;
     go(61000, too_long);
     air_more = NULL;
+    listens();
+    CHECK_EQ(frames_in, 1);
+    CHECK_EQ(times_log[0], 0);
+    /* Nor is that of one which ends before the chip was told to forget its start. */
+    pause_at = model_now_us + 3600u * 1000000ull + 40000u;
+    pause_us = 8000;
+    pause_op = 0x02;
+    go(61000, one);
+    pause_op = 0;
     listens();
     CHECK_EQ(frames_in, 1);
     CHECK_EQ(times_log[0], 0);
@@ -487,7 +526,9 @@ static void     goes_wrong(void) {
     }
 }
 static void test_recovers(void) {
-    for (wrong = 0; wrong < 8u; wrong++) {
+    for (unsigned i = 0; i < 16u; i++) {
+        wrong      = i % 8u;
+        dio1_stuck = i >= 8u; /* the pin is of no use, and it still finds out */
         go(30000, goes_wrong);
         CHECK(atomic_load(&receiving));
         CHECK_EQ(chip.mode, M_RX);
@@ -495,6 +536,7 @@ static void test_recovers(void) {
         CHECK(is_tuned() || air.hz != HZ);
         CHECK_EQ(chip.misuse, 0);
     }
+    dio1_stuck = false;
 }
 
 /* No chip, or one that hangs: held in reset, tried again, and used once it is there. */
@@ -540,6 +582,7 @@ int main(void) {
     listen_radio_start();
     test_refuses();
     test_quiet();
+    test_due();
     test_frames();
     test_stream();
     test_times();

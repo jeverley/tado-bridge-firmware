@@ -48,10 +48,21 @@ static bool wait_ready(void) {
 }
 
 static bool begin(const uint8_t *command, uint16_t n) {
-    if (n == 0 || memchr(allowed, command[0], sizeof allowed) == NULL || !wait_ready()) {
+    if (n == 0 || memchr(allowed, command[0], sizeof allowed) == NULL) {
         return false;
     }
-    spi1_select(SPI1_DEV_RADIO);
+    /* BUSY rises by itself too, when something comes in (DS p. 53), and that starts our interrupt.
+     * Once the bus is ours no interrupt comes between this look and the command. */
+    for (bool ready = false; !ready;) {
+        if (!wait_ready()) {
+            return false;
+        }
+        spi1_select(SPI1_DEV_RADIO);
+        ready = !sx1262_board_is_busy();
+        if (!ready) {
+            spi1_deselect(SPI1_DEV_RADIO);
+        }
+    }
     for (uint16_t i = 0; i < n; i++) {
         (void)spi1_xfer(command[i]);
     }
@@ -131,7 +142,7 @@ static bool set_up(uint32_t hz) {
         .pld_len_in_bytes      = LEN_MAX,
         .crc_type              = SX126X_GFSK_CRC_2_BYTES,
         .dc_free               = SX126X_GFSK_DC_FREE_OFF};
-    const uint16_t irqs = SX1262_SYNC | SX1262_FRAME | SX1262_CRC_WRONG;
+    const uint16_t irqs = SX1262_SYNC | SX1262_FRAME;
     freq_steps          = sx126x_convert_freq_in_hz_to_pll_step(hz);
 #define DO(call)                                          \
     do {                                                  \
@@ -161,8 +172,7 @@ static bool set_up(uint32_t hz) {
 }
 _Static_assert(SX126X_REG_CRCPOLYBASEADDRESS == SX126X_REG_CRCSEEDBASEADDRESS + 2, "checksum[]");
 _Static_assert(SX1262_SYNC == (int)SX126X_IRQ_SYNC_WORD_VALID
-                   && SX1262_FRAME == (int)SX126X_IRQ_RX_DONE
-                   && SX1262_CRC_WRONG == (int)SX126X_IRQ_CRC_ERROR,
+                   && SX1262_FRAME == (int)SX126X_IRQ_RX_DONE,
                "the chip's own bits (DS table 13-29)");
 
 bool sx1262_start(uint32_t hz) {
@@ -185,8 +195,10 @@ bool sx1262_is_receiving(void) {
         return true;
     }
     sx1262_stop();
-    if (known && s.chip_mode == SX126X_CHIP_MODE_TX) {
-        LOG("sx1262: was sending, stopped");
+    if (known) {
+        LOG("sx1262: in mode %u%s, stopped",
+            (unsigned)s.chip_mode,
+            s.chip_mode == SX126X_CHIP_MODE_TX ? ", sending" : "");
     }
     return false;
 }
@@ -218,7 +230,11 @@ bool sx1262_frame_get(struct sx1262_frame *out) {
         return false;
     }
     *out = (struct sx1262_frame){
-        .len = where.pld_len_in_bytes, .at = where.buffer_start_pointer, .dbm = how.rssi_avg};
+        .len = where.pld_len_in_bytes,
+        .at  = where.buffer_start_pointer,
+        /* Of this frame, while the event of that name may be another one's. */
+        .crc_ok = !how.rx_status.crc_error,
+        .dbm    = how.rssi_avg};
     return true;
 }
 

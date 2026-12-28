@@ -24,17 +24,17 @@ bool sx1262_is_receiving(void);
 bool sx1262_is_well(void);
 
 /* What happened. The chip forgets what is taken, which lets DIO1 go low. */
-#define SX1262_SYNC      0x0008u /* a frame begins: its sync word is in */
-#define SX1262_FRAME     0x0002u /* a frame is in, whole */
-#define SX1262_CRC_WRONG 0x0040u /* and damaged */
+#define SX1262_SYNC  0x0008u /* a frame begins: its sync word is in */
+#define SX1262_FRAME 0x0002u /* a frame is in, whole */
 bool sx1262_events_get(uint16_t *events);
 bool sx1262_events_take(uint16_t *events);
 
-/* The last frame that came in. The chip goes on receiving behind it, so its bytes stay for as long
- * as the next 256 bytes take, 40 ms at least. */
+/* The last frame that came in. The chip goes on receiving behind it, so its bytes stay until the
+ * next frame has come in as well. */
 struct sx1262_frame {
     uint8_t len; /* 0..255, as the frame says itself */
     uint8_t at;  /* its place in the chip's buffer */
+    bool    crc_ok;
     int16_t dbm; /* the signal, on average */
 };
 bool sx1262_frame_get(struct sx1262_frame *out);

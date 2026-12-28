@@ -45,14 +45,13 @@ static struct {
 } m;
 
 /* `end` is when the board knew that the frame had ended, `head` when its first bytes were read. */
-static void
-measure(const struct sx1262_frame *f, bool crc_ok, bool timed, uint32_t end, uint32_t head) {
+static void measure(const struct sx1262_frame *f, bool timed, uint32_t end, uint32_t head) {
     const bool strong = f->dbm >= STRONG_DBM;
     m.frames++;
-    m.damaged += !crc_ok;
+    m.damaged += !f->crc_ok;
     m.strong += strong;
-    m.strong_damaged += strong && !crc_ok;
-    if (!timed || !crc_ok) {
+    m.strong_damaged += strong && !f->crc_ok;
+    if (!timed || !f->crc_ok) {
         return; /* of a damaged one the length may be wrong */
     }
     /* From the sync word's end: length, frame, checksum. The chip's report of the sync word is late
@@ -126,21 +125,24 @@ static bool chip_start(void) {
 
 /* DIO1 is high: a frame began, or is in. False if the chip does not answer. */
 static bool take(void) {
+    static uint32_t     last_edge;
     static uint8_t      b[MAC_FRAME_MAX + 1u];
     struct sx1262_frame f;
     uint16_t            events, newer;
     const uint32_t      edge = sx1262_board_edge_us();
+    const uint32_t      last = last_edge;
+    last_edge                = edge;
     if (!sx1262_events_take(&events)) {
         return false;
     }
     if (!(events & SX1262_FRAME)) {
         if (events & SX1262_SYNC) {
-            begun    = true;
+            begun    = edge != last; /* the same: DIO1 never fell, so the time is not this one's */
             begun_us = edge;
         }
         return true;
     }
-    const bool timed = begun && !(events & SX1262_SYNC);
+    const bool timed = begun && edge != last && !(events & SX1262_SYNC);
     begun            = false;
     if (!sx1262_frame_get(&f)) {
         return false;
@@ -152,9 +154,7 @@ static bool take(void) {
     if (!sx1262_frame_read(&f, 0, b, head)) {
         return false;
     }
-    const uint32_t head_us = timebase_us();
-    const bool     crc_ok  = !(events & SX1262_CRC_WRONG);
-    measure(&f, crc_ok, timed, edge, head_us);
+    measure(&f, timed, edge, timebase_us());
     if (!sx1262_frame_read(&f, head, b + head, f.len - head) || !sx1262_events_get(&newer)) {
         return false;
     }
@@ -162,7 +162,7 @@ static bool take(void) {
         listen_radio_lost_add(); /* this task was late: which one was read is not certain */
         return true;
     }
-    listen_radio_put(b, f.len, crc_ok);
+    listen_radio_put(b, f.len, f.crc_ok);
     return true;
 }
 
@@ -187,21 +187,21 @@ void listen_radio_run(void *arg) {
             }
             continue;
         }
-        bool ok = true, used = true;
-        if (sx1262_board_dio1_is_high()) {
-            ok = take();
-        } else if (begun && timebase_us() - begun_us < AIR_US) {
-            used = false; /* a frame is on its way */
-        } else if (now - started >= RENEW_MS) {
-            ok = false;
-        } else if (now - checked >= CHECK_MS) {
-            checked = now;
-            ok      = sx1262_is_well();
-            if (!ok) {
-                LOG("listener: the radio lost its settings");
+        bool used = sx1262_board_dio1_is_high();
+        bool ok   = !used || take();
+        /* Not while a frame is on its way. */
+        if (ok && !(begun && timebase_us() - begun_us < AIR_US)) {
+            if (now - started >= RENEW_MS) {
+                used = true;
+                ok   = false;
+            } else if (now - checked >= CHECK_MS) {
+                checked = now;
+                used    = true;
+                ok      = sx1262_is_well();
+                if (!ok) {
+                    LOG("listener: the radio lost its settings");
+                }
             }
-        } else {
-            used = false;
         }
         if (used && !(sx1262_is_receiving() && ok)) {
             listen_radio_receiving_set(false);
