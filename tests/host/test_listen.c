@@ -25,12 +25,11 @@ static uint32_t       now, counter;
 
 void listen_line(const char *line, size_t len) {
     CHECK(strlen(line) == len);
-    CHECK(len < 1000u);
     for (size_t i = 0; i < len; i++) {
         CHECK(line[i] >= ' ' && line[i] < 0x7F && !strchr("<\"'", line[i]));
     }
     if (n_lines < 64u) {
-        memcpy(lines[n_lines], line, len + 1u);
+        snprintf(lines[n_lines], sizeof lines[0], "%s", line);
     }
     n_lines++;
 }
@@ -197,28 +196,6 @@ static void test_passed_on(void) {
     only_line("T  device-3f21 > device-90c4 (by the bridge)  NON 2.05  mid=0c11 tok=07  4060=23");
 }
 
-/* Puts the lines of parts together as the page does. False if the n-th message is not whole. */
-static char joined[6000];
-static bool join(unsigned nth) {
-    unsigned id = 0, had = 0, got = 0, all = 1;
-    joined[0] = '\0';
-    for (unsigned i = 0; i < n_lines && i < 64u; i++) {
-        unsigned    a, b, c;
-        const char *text = strchr(lines[i], '|');
-        if (sscanf(lines[i], "T  part %u %u/%u|", &a, &b, &c) != 3 || text == NULL) {
-            continue;
-        }
-        if (strstr(text, " > ") && had++ == nth) {
-            id = a;
-        } else if (had <= nth || a != id) {
-            continue;
-        }
-        strcat(joined, text + 1);
-        CHECK(b > got && b <= c);
-        got = b, all = c;
-    }
-    return got == all;
-}
 /* `n` bytes in a message of parts; skip: one that is lost. */
 static void send_long(uint16_t mid, const uint8_t *p, size_t n, int skip) {
     begin(COAP_ACK, COAP_CONTENT, mid, NULL);
@@ -235,7 +212,7 @@ static void test_parts(void) {
         memset(body + i + 3, 0x42, 97);
     }
     static char want[6000];
-    size_t      w = (size_t)sprintf(want, "bridge > valve-3f21  ACK 2.05  mid=0005 tok=07 ");
+    size_t      w = (size_t)sprintf(want, "T  bridge > valve-3f21  ACK 2.05  mid=0005 tok=07 ");
     for (unsigned i = 0; i < sizeof body; i += 100u) {
         w += (size_t)sprintf(want + w, " 50%02x=", i & 255u);
         for (unsigned k = 0; k < 97u; k++) {
@@ -246,14 +223,26 @@ static void test_parts(void) {
     send_msg(&net, bridge, valve);
     n_lines = 0;
     send_long(5, body, sizeof body, -1);
-    CHECK(n_lines > 8u && join(0) && strcmp(joined, want) == 0);
-    CHECK_EQ(listen_counts()->messages, 2);
+    only_line(want);
+    /* Again as a whole, with a new tag: a repeat. Not after a while. */
+    send_long(5, body, sizeof body, -1);
+    CHECK_EQ(n_lines, 0);
+    CHECK_EQ(listen_counts()->repeats, 1);
+    now += 61000;
+    send_long(5, body, sizeof body, -1);
+    only_line(want);
+    CHECK_EQ(listen_counts()->messages, 3);
+    /* The same tag again is another message. */
+    part_tag--;
+    now += 20000; /* else its parts are repeats of the frames */
+    send_long(6, body, sizeof body, -1);
+    CHECK_EQ(n_lines, 1);
 
     /* To more devices at once, their frames in turn, and each twice. */
     n_lines = 0;
-    static uint8_t f[4][20][127];
-    size_t         fl[4][20], k = 0;
-    for (unsigned d = 0; d < 4u; d++) {
+    static uint8_t f[8][20][127];
+    size_t         fl[8][20], k = 0;
+    for (unsigned d = 0; d < 8u; d++) {
         uint8_t to[8];
         memcpy(to, valve, 8);
         to[2] = (uint8_t)(0x40u + d);
@@ -268,46 +257,65 @@ static void test_parts(void) {
         }
     }
     for (size_t i = 0; i < k; i++) {
-        for (unsigned d = 0; d < 4u; d++) {
+        for (unsigned d = 0; d < 8u; d++) {
             frame(f[d][i], fl[d][i], true);
             frame(f[d][i], fl[d][i], true);
         }
     }
-    CHECK_EQ(n_lines, 4u * k);
-    for (unsigned d = 0; d < 4u; d++) {
-        CHECK(join(d) && strcmp(strchr(joined, '=') + 5, strchr(want, '=') + 5) == 0);
+    CHECK_EQ(n_lines, 8);
+    for (unsigned d = 0; d < 8u; d++) {
+        CHECK(strcmp(strchr(lines[d], '=') + 5, strchr(want, '=') + 5) == 0);
     }
     CHECK_EQ(listen_counts()->incomplete, 0);
 
-    /* A part lost, at any place: what follows it is not written, and it counts once. */
-    for (int skip = 0; skip < 11; skip++) {
+    /* A part lost, at any place: one line says so, and it counts once. */
+    for (int skip = 0; skip < (int)k; skip++) {
         start(true);
         send_long(7, body, sizeof body, skip);
-        CHECK_EQ(n_lines, (unsigned)skip);
-        now += 61000;
-        n_lines = 0;
-        send_long(8, body, sizeof body, -1);
-        CHECK(join(0));
+        CHECK_EQ(n_lines, skip < (int)k - 1);
+        now += 61000; /* the last one is waited for */
+        frame(body, 0, true);
+        CHECK_EQ(n_lines, 1);
+        CHECK(has("T  bridge > device-3f21  incomplete, ") && has(" of 1054 bytes") && !has("42"));
+        CHECK(has("incomplete, 0 of") == (skip == 0));
         CHECK_EQ(listen_counts()->incomplete, 1);
+        send_long(8, body, sizeof body, -1);
+        CHECK_EQ(n_lines, 2);
+        CHECK_EQ(listen_counts()->messages, 1);
+        CHECK_EQ(listen_counts()->incomplete, 1);
+    }
+    /* A last part that is longer than the message says. */
+    {
+        uint8_t one[LOWPAN_FRAME_MAX], two[LOWPAN_FRAME_MAX] = {0}, g[127];
+        start(true);
+        begin(COAP_ACK, COAP_CONTENT, 9, NULL);
+        coap_payload(&m.w, body, 100);
+        const size_t all = dgram(valve, bridge);
+        const size_t a = lowpan_frag_body(m.dg, all, 90, 0, one), z = lowpan_frag_body(m.dg, all, 90, 1, two);
+        CHECK(a > 0 && z > 0 && z < sizeof two);
+        frame(g, data(g, &net, valve, bridge, one, a), true);
+        frame(g, data(g, &net, valve, bridge, two, sizeof two), true);
+        CHECK(n_lines == 1u && has("  incomplete, "));
     }
     /* More at once than there is room for. */
     start(true);
-    for (unsigned i = 0; i < 20u; i++) {
+    for (unsigned i = 0; i < 12u; i++) {
         send_long((uint16_t)(20u + i), body, sizeof body, (int)k - 1); /* the last part */
     }
     CHECK_EQ(listen_counts()->incomplete, 4);
+    CHECK_EQ(n_lines, 4);
     /* A block of a longer document but its first is shown as it is. */
-    n_lines = 0;
+    start(true);
     begin(COAP_ACK, COAP_CONTENT, 9, NULL);
     coap_option(&m.w, 23, "\x1D", 1);
     coap_payload(&m.w, body, 200);
     size_t n = dgram(valve, bridge);
     send_dg(&net, valve, bridge, m.dg, n, -1);
-    CHECK(join(0) && strstr(joined, " o23=1d  raw=50006142") && strlen(strstr(joined, "raw=")) == 404u);
-    /* One that is no list to its end says so. */
+    CHECK(has(" o23=1d  5000=4242"));
+    /* One that is no list. */
     n_lines = 0;
     send_long(10, body, 250, -1);
-    CHECK(join(0) && strstr(joined, "4242 (ends inside a tag)"));
+    CHECK(has(" raw=50006142") && strlen(strstr(lines[0], "raw=")) == 504u);
 }
 
 /* What is hidden stays so wherever the parts divide it. */
@@ -323,21 +331,17 @@ static void test_hidden_parts(void) {
         b[0] = 0x50, b[1] = 0, b[2] = (uint8_t)shift;
         CHECK(tlv_put(b, sizeof b, &n, 0x0261, secret, 24));
         CHECK(tlv_put(b, sizeof b, &n, 0x7070, "VA0123456789", 12));
-        uint8_t v[40];
-        memset(v, 0x43, sizeof v);
-        memcpy(v + 11, home_key, 16);
-        CHECK(tlv_put(b, sizeof b, &n, 0x7071, v, 40));
         CHECK(tlv_put(b, sizeof b, &n, 0x025E, secret + 8, 8));
-        CHECK(tlv_put(b, sizeof b, &n, 0x7072, home_key, 16));
         CHECK(tlv_put(b, sizeof b, &n, 0x7073, "\x01\x02", 2));
         send_long((uint16_t)shift, b, n, -1);
-        CHECK(n_lines > 1u && join(0));
-        CHECK(strstr(joined, " 0261[24] 7070=VA0123456789 7071=") && strstr(joined, " 025e[8] 7072[16] 7073=0102"));
+        CHECK_EQ(n_lines, 1);
+        CHECK(has(" 0261[24] 7070=VA0123456789 025e[8] 7073=0102"));
         hidden(secret, 24);
-        for (unsigned i = 0; i < 64u; i++) { /* the joined text as a line, for the same check */
-            lines[i][0] = '\0';
-        }
-        snprintf(lines[0], sizeof lines[0], "%s", joined);
+        /* With the network's key somewhere in it nothing shows. */
+        n_lines = 0;
+        CHECK(tlv_put(b, sizeof b, &n, 0x7072, home_key, 16));
+        send_long((uint16_t)shift, b, n, -1);
+        CHECK(n_lines == 1u && has(" hidden["));
         hidden(secret, 24);
         for (unsigned i = 0; i + 8u <= 16u; i++) { /* less than half of the key is no use */
             char hex[17];
@@ -352,11 +356,11 @@ static void test_hidden_parts(void) {
         memcpy(b + shift, secret, 24);
         coap_payload(&m.w, b, 200);
         send_msg(&net, bridge, valve);
-        CHECK(join(0) && has(" auth/token  mid=0700 tok=07  hidden[200]"));
+        CHECK(has(" auth/token  mid=0700 tok=07  hidden[200]"));
         hidden(secret, 24);
         n_lines = 0;
         send_long(0x701, b, 200, -1);
-        CHECK(join(0) && has(" hidden[200]"));
+        CHECK(has(" hidden[200]"));
         hidden(secret, 24);
     }
 }
@@ -397,36 +401,21 @@ static void test_hidden_places(void) {
             if (kind == LATER || kind == LATER_KEY) {
                 coap_option(&m.w, 23, "\x1b", 1);
             }
+            if (kind == INNER || kind == INNER_LONG || kind == LONG_KEY) {
+                b[n] = 0x50, b[n + 1u] = 1, b[n + 2u] = 147; /* a whole list */
+            }
             coap_payload(&m.w, b, n + 150u);
             send_msg(&net, valve, bridge);
-            CHECK(n_lines > 1u && join(0));
-            const unsigned had = n_lines;
-            snprintf(lines[n_lines++], sizeof lines[0], "%s", joined);
+            CHECK_EQ(n_lines, 1);
             for (unsigned i = 0; i + 4u <= len; i++) {
                 char hex[9];
                 sprintf(hex, "%02x%02x%02x%02x", is[i], is[i + 1u], is[i + 2u], is[i + 3u]);
                 CHECK(!has(hex));
             }
-            if (kind == INNER || kind == INNER_LONG || kind == LONG_KEY) { /* and no more than that */
-                CHECK(strstr(joined, "7001020102") && strstr(joined, "7003020304 7004=0506"));
-            } else if (kind == LATER) {
-                CHECK(strstr(joined, "42026110(hidden[") && strstr(joined, "])4242"));
+            if (kind == INNER || kind == INNER_LONG) { /* and no more than that */
+                CHECK(has(" 7777[") && has("] 7004=0506"));
             }
-            n_lines = had;
         }
-    }
-    /* A tag that is read wrongly takes the head of a secret one into its short value, or ends right behind that. */
-    for (unsigned way = 0; way < 2u; way++) {
-        static const uint8_t before[2][8] = {{0x70, 0x05, 12, 0x02, 0x61, 8}, {0x70, 0x05, 5, 1, 2, 0x02, 0x61, 8}};
-        const size_t         k            = way == 0 ? 6u : 8u;
-        uint8_t              b[250];
-        memset(b, 0x42, sizeof b);
-        memcpy(b, before[way], k);
-        memcpy(b + k, secret, 8);
-        start(true);
-        send_long(5, b, sizeof b, -1);
-        CHECK(join(0) && strstr(joined, "7005"));
-        CHECK(!strstr(joined, "d1e2") && !strstr(joined, "a4b5") && !strstr(joined, "d7e8"));
     }
     /* In one frame: deeper in a value, and in one that is no list. */
     for (unsigned way = 0; way < 2u; way++) {
@@ -445,51 +434,8 @@ static void test_hidden_places(void) {
         coap_payload(&m.w, w, n);
         send_msg(&net, bridge, valve);
         CHECK_EQ(n_lines, 1);
-        CHECK(has(way ? " 7777=01026110(hidden[16])" : " 7777=700113026110(hidden[16])"));
+        CHECK(has(way ? " 7777[20]" : " 7777[22]"));
         hidden(secret, 16);
-    }
-    /* What looks like a secret tag in a long value hides no more than that value. */
-    {
-        uint8_t b[250];
-        size_t  n = 0;
-        uint8_t v[60];
-        memset(v, 0x11, sizeof v);
-        v[0] = 0, v[1] = 7, v[2] = 0xE6;
-        CHECK(tlv_put(b, sizeof b, &n, 0x7001, v, sizeof v));
-        for (unsigned i = 0; i < 20u; i++) {
-            CHECK(tlv_put(b, sizeof b, &n, 0x7002, "\x01\x02", 2));
-        }
-        start(true);
-        send_long(7, b, n, -1);
-        CHECK(join(0) && strstr(joined, "7001=0007e6(hidden["));
-        unsigned seen = 0;
-        for (const char *at = joined; (at = strstr(at, " 7002=0102")) != NULL; at++) {
-            seen++;
-        }
-        CHECK_EQ(seen, 20);
-    }
-    /* A secret that runs past the end of a misread value, and holds what looks like another one there. */
-    for (unsigned shift = 0; shift < 120u; shift++) {
-        uint8_t b[250], own[32];
-        memcpy(own, secret, sizeof own);
-        own[7] = 0, own[8] = 3, own[9] = 0xFF;
-        memset(b, 0x42, sizeof b);
-        b[0] = 0x70, b[1] = 1, b[2] = (uint8_t)shift; /* a whole tag, then one that is misread */
-        uint8_t *p = b + 3u + shift;
-        p[0] = 0x70, p[1] = 2, p[2] = 20;
-        p[3] = 0x70, p[4] = 3, p[5] = 7; /* inner: ends where own[7] begins */
-        p[6] = 0x01, p[7] = 0x02, p[8] = 0x61, p[9] = 32;
-        memcpy(p + 10, own, 32);
-        p[5] = 11; /* 01 02 61 20 and own[0..6] */
-        start(true);
-        send_long((uint16_t)shift, b, sizeof b, -1);
-        CHECK(join(0));
-        snprintf(lines[n_lines++], sizeof lines[0], "%s", joined);
-        for (unsigned i = 0; i + 4u <= sizeof own; i++) { /* as hex only, as it holds a zero */
-            char hex[9];
-            sprintf(hex, "%02x%02x%02x%02x", own[i], own[i + 1u], own[i + 2u], own[i + 3u]);
-            CHECK(!has(hex));
-        }
     }
     /* A later block that begins inside the key, with any number of its bytes in the first part. */
     for (unsigned from = 1; from <= 12u; from++) {
@@ -504,8 +450,7 @@ static void test_hidden_places(void) {
             coap_option(&m.w, 23, "\x1b", 1);
             coap_payload(&m.w, b, sizeof b);
             send_msg(&net, valve, bridge);
-            CHECK(join(0));
-            snprintf(lines[n_lines++], sizeof lines[0], "%s", joined);
+            CHECK_EQ(n_lines, 1);
             for (unsigned i = from; i + 4u <= 16u; i++) {
                 char hex[9];
                 sprintf(hex, "%02x%02x%02x%02x", home_key[i], home_key[i + 1u], home_key[i + 2u], home_key[i + 3u]);
@@ -536,29 +481,34 @@ static void test_hidden_places(void) {
             hidden(secret, 16);
         }
     }
-    /* Under the other key with the same tag it is another message. The same tag again is one too. */
+    /* One that lost a part, wherever: its answer is hidden too. After a harmless whole one it is not. */
+    for (int skip = 1; skip < 4; skip++) {
+        uint8_t fill[200];
+        memset(fill, 0x55, sizeof fill);
+        start(true);
+        begin(COAP_CON, COAP_POST, 0x810, skip < 3 ? "auth/token" : "x");
+        coap_payload(&m.w, fill, sizeof fill);
+        send_dg(&net, bridge, valve, m.dg, dgram(bridge, valve), skip < 3 ? skip : -1);
+        begin(COAP_ACK, COAP_CONTENT, 0x810, NULL);
+        coap_payload(&m.w, secret, 16);
+        send_msg(&net, valve, bridge);
+        CHECK(has(" hidden[16]") == (skip < 3) && has(" raw=d1e2f3") == (skip == 3));
+        CHECK(has("  incomplete, ") == (skip == 1)); /* the last one is still waited for */
+    }
+    /* Under the other key with the same tag it is another message. */
     uint8_t text[200], one[LOWPAN_FRAME_MAX], two[LOWPAN_FRAME_MAX], f[127];
     memset(text, 0x42, sizeof text);
     memcpy(text + 100, secret, 40);
     start(true);
     begin(COAP_ACK, COAP_CONTENT, 0x900, NULL);
-    coap_option(&m.w, 23, "\x1b", 1);
     coap_payload(&m.w, text, sizeof text);
     const size_t n = dgram(valve, bridge);
     const size_t a = lowpan_frag_body(m.dg, n, 77, 0, one), z = lowpan_frag_body(m.dg, n, 77, 1, two);
     frame(f, data(f, &net, valve, bridge, one, a), true);
     frame(f, data(f, &pairing, valve, bridge, two, z), true);
     CHECK_EQ(n_lines, 1);
+    CHECK(has("  incomplete, 0 of"));
     hidden(secret, 40);
-    start(true);
-    part_tag = 500;
-    send_dg(&net, valve, bridge, m.dg, n, -1);
-    const unsigned parts = n_lines;
-    now += 20000;
-    part_tag = 500;
-    send_dg(&net, valve, bridge, m.dg, n, -1);
-    CHECK(parts > 1u && n_lines == 2u * parts);
-    CHECK_EQ(listen_counts()->incomplete, 0);
 }
 
 static void test_counts(void) {

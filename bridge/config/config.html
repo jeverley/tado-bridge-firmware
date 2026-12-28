@@ -48,7 +48,6 @@ dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);c
 dialog::backdrop{background:#0008}
 dialog input{width:100%}
 dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
-#log label{margin-top:1rem}
 #log pre{overflow:auto;max-height:70vh;font-size:.8rem;margin:1rem 0 0}
 #said{pointer-events:none;position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
 #said:empty{display:none}
@@ -63,7 +62,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 <nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="log" hidden>Log</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
-<section id="log" hidden><h2>Radio log</h2><div id="heard"></div><label><input type="checkbox" id="redact" checked> Remove serial numbers and home ID</label><p><button id="save">Save log</button></p><p class="soft">Serial numbers are replaced with labels such as VA-1. Keys and credentials are never recorded. The log can reveal when a home is occupied. Review it before sharing.</p><pre id="lines" tabindex="0"></pre></section>
+<section id="log" hidden><h2>Radio log</h2><div id="heard"></div><p><button id="save">Save log</button></p><p class="soft">Contains device serial numbers and your home ID, and can reveal when the home is occupied. Review it before sharing. Keys and credentials are never recorded.</p><pre id="lines" tabindex="0"></pre></section>
 </main>
 <dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
@@ -392,97 +391,32 @@ const HEARD = {
   found: "Obtained. Not yet verified with a message",
   in_use: "Active"
 };
-/* The bridge writes a line for each part of a message, "time  part 7 96/300|text": here they become
-   one again. What is sent again whole within a minute is left out. tests/host/test_log_join.js */
-function joiner() {
-  const lines = [], open = new Map(), heard = new Map();
-  const ms = t => t[0] === "+" ? t.slice(1) * 1000 : Date.parse(t.replace(" ", "T") + "Z");
-  const ends = m => {
-    const at = ms(m.time), was = heard.get(m.text);
-    m.goes = Math.abs(at - was) < 60000;
-    heard.delete(m.text); /* so that the oldest is first */
-    heard.set(m.text, at);
-    if (heard.size > 500) heard.delete(heard.keys().next().value);
-    if (m.goes) lines.splice(lines.lastIndexOf(m), 1);
-  };
-  const add = line => {
-    const i = line.indexOf("  "), time = line.slice(0, i), rest = line.slice(i + 2);
-    const part = /^part (\d+) (\d+)\/(\d+)\|(.*)$/.exec(rest);
-    if (!part) {
-      const m = {time, text: rest};
-      lines.push(m);
-      return ends(m);
-    }
-    const [, id, n, all, text] = part;
-    let m = open.get(id);
-    if (/^[\w-]+ > /.test(text)) {
-      open.set(id, m = {time, text: "", misses: true});
-      lines.push(m);
-    }
-    if (!m) return; /* its beginning was before this log */
-    m.text += text;
-    if (n === all) {
-      open.delete(id);
-      m.misses = false;
-      ends(m);
-    }
-  };
-  return {
-    add: text => text.split("\n").forEach(l => l && add(l)),
-    lines: n => lines.slice(-n).map(m => m.time + "  " + m.text + (m.misses ? " (incomplete)" : ""))
-  };
-}
-/* All that this page has heard: before a gap, and since then without one from logFrom to logTo. */
-let listened = null, listenedAt = 0, more = false, lookedAt = 0, before = [], log = joiner(), logFrom = -1, logTo = -1;
+/* All that this page has heard. From lines[whole] on it has all from logFrom to logTo. */
+let listened = null, listenedAt = 0, more = false, lookedAt = 0, lines = [], whole = 0, logFrom = -1, logTo = -1;
 const readLog = path => call("GET", path, undefined, (r, t) => {
   if (!r.ok) throw Error();
   return {at: +r.headers.get("X-Log-At"), text: t.slice(0, t.lastIndexOf("\n") + 1)};
 });
 let hearing = null;
 const hear = () => hearing = hearing || hearOnce().finally(() => hearing = null); /* two at once would ask for the same */
+const linesOf = text => text.split("\n").slice(0, -1);
 async function hearOnce() {
   const {at, text} = await readLog(logTo < 0 ? "log" : "log/" + logTo);
   if (at !== logTo) {
-    if (logTo >= 0) before = before.concat(log.lines(1e9), "(Log interrupted. Some messages are missing.)");
-    log = joiner();
+    if (logTo >= 0) lines.push("(Log interrupted. Some messages are missing.)");
+    whole = lines.length;
     logFrom = at;
   }
-  log.add(text);
+  lines = lines.concat(linesOf(text));
   logTo = at + text.length;
   return text !== "";
-}
-/* For a log to share. A serial keeps one label, so that it still tells which device did what. */
-function redact(text) {
-  const labels = new Map(), kinds = {};
-  const label = serial => {
-    const kind = serial.slice(0, 2);
-    if (!labels.has(serial)) labels.set(serial, kind + "-" + (kinds[kind] = (kinds[kind] || 0) + 1));
-    return labels.get(serial);
-  };
-  const homes = new Set();
-  text = text.replace(/((?:[ \/?&]|%2f)h(?:[\/=]|%2f|%3d))(\d+)/gi, (all, before, n) => (homes.add(n), before + "*"));
-  text = text.replace(/(?<=^|[^A-Za-z0-9]|%[0-9a-f]{2})(?:[A-Z]{2}[A-Z0-9]{9,11}|(?<! \w+=|\))[a-z]{2}\d{9,11})(?![A-Za-z0-9])/gm, s => label(s.toUpperCase()));
-  /* The same in values, which show as hex. Only whole bytes are looked at, and all in one pass, as a
-     label moves what follows it. Next to something that is missing there can be a piece of a serial. */
-  const big = "(?:4[1-9a-f]|5[0-9a])", small = "(?:6[1-9a-f]|7[0-9a])", digit = "3\\d";
-  const serial = big + "{2}(?:" + digit + "){10}|" + /* the usual form first, as another can follow */
-    big + "{2}(?:" + digit + "|" + big + "){9,11}|" + small + "{2}(?:" + digit + "){9,11}";
-  const begins = "(?:" + big + "|" + small + "){2}(?:" + digit + "|" + big + "){1,10}$", goesOn = "^(?:" + digit + "){3,11}";
-  const ids = [...homes].filter(n => n.length > 3).map(n => n.replace(/./g, "3$&") + "|" + (+n).toString(16).padStart(8, "0"));
-  const find = pieces => new RegExp("(?<=^(?:..)*)(?:(" + (ids.join("|") || "(?!)") + ")|(" + serial + ")|" + pieces + ")", "g");
-  const inside = find("(?!)"), atEnd = find(begins), atBoth = find(goesOn + "|" + begins);
-  const chars = hex => hex.replace(/../g, b => String.fromCharCode(parseInt(b, 16))).toUpperCase();
-  return text.replace(/(raw=|\)|(?<![0-9a-f]))((?:[0-9a-f]{2}){3,})(?![0-9a-f])( \(incomplete| \(ends inside| cut$|\(hidden)?/gm, (all, from, hex, to = "") =>
-    from + hex.replace(from ? atBoth : to ? atEnd : inside, (s, id, whole) => id ? "(*)" : whole ? "(" + label(chars(s)) + ")" : "(serial?)") + to);
 }
 /* The bridge can have more than was heard since the page was opened, and the page more than the
    bridge still has. */
 async function saveLog() {
-  let now = log;
   const {at, text} = await readLog("log/0");
-  if (at < logFrom) (now = joiner()).add(text);
-  const all = [...before, ...now.lines(1e9), ""].join("\n");
-  const a = el("a", {download: "tado-log.txt", href: URL.createObjectURL(new Blob([$("redact").checked ? redact(all) : all], {type: "text/plain"}))});
+  const all = at < logFrom ? lines.slice(0, whole).concat(linesOf(text)) : lines;
+  const a = el("a", {download: "tado-log.txt", href: URL.createObjectURL(new Blob(all.map(l => l + "\n"), {type: "text/plain"}))});
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
@@ -499,7 +433,7 @@ async function listen() {
   const pre = $("lines"), atEnd = pre.scrollHeight - pre.scrollTop - pre.clientHeight < 40;
   more = await hear();
   if (more || !listened) {
-    pre.textContent = [...before, ...log.lines(300)].slice(-300).join("\n") || "No messages recorded.";
+    pre.textContent = lines.slice(-300).join("\n") || "No messages recorded.";
     if (atEnd) pre.scrollTop = pre.scrollHeight;
   }
   if (Date.now() - listenedAt < 1900) return;

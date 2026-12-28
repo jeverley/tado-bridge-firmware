@@ -222,16 +222,14 @@ want listen_after.txt '"listening":true'
 [ "$(grep -a '^200 [01]$' "$out/listen_kept.txt" | tr '\n' ' ')" = "200 1 200 0 200 0 200 0 200 0 " ] \
     || { echo "test_emulator: the page's connection is not kept"; fail=1; }
 want listen_log.txt "X-Log-At: "
-# As the page puts it together: three messages, the last one in parts.
+# Three messages, the last one joined from its parts.
 for f in listen_log.txt listen_lines.txt; do
     sed '1,/^\r$/d' "$out/$f" > "$out/$f.lines"
-    node "$here/../../tests/host/test_log_join.js" "$out/$f.lines" > "$out/$f.joined"
-    want $f.joined "bridge > device-3f21  CON POST d/pair"
-    want $f.joined "valve-3f21 > bridge  CON PUT d/VA1234567890/sen  mid=0002 tok=0a  012d=0869 025e[4]"
-    want $f.joined "bridge > valve-3f21  ACK 2.05  mid=0002 tok=0a  5000=0000"
-    want $f " part 1 "
-    [ "$(wc -l < "$out/$f.joined")" = 3 ] || { echo "test_emulator: $f has not 3 messages"; fail=1; }
-    grep -q "(incomplete)\|ends inside" "$out/$f.joined" && { echo "test_emulator: a part of $f is missing"; fail=1; }
+    want $f.lines "bridge > device-3f21  CON POST d/pair"
+    want $f.lines "valve-3f21 > bridge  CON PUT d/VA1234567890/sen  mid=0002 tok=0a  012d=0869 025e[4]"
+    want $f.lines "bridge > valve-3f21  ACK 2.05  mid=0002 tok=0a  5000=0000"
+    [ "$(wc -l < "$out/$f.lines")" = 3 ] || { echo "test_emulator: $f has not 3 messages"; fail=1; }
+    grep -q "incomplete" "$out/$f.lines" && { echo "test_emulator: a part of $f is missing"; fail=1; }
 done
 # The made-up network's key and a secret value: in no log and on no page, as text or in hex.
 if grep -liE "somebody|736f6d65626f6479|SECR|53454352" "$out"/listen_[123].log "$out"/listen_*.txt; then

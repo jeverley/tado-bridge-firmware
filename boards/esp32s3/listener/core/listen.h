@@ -1,12 +1,10 @@
 /* The listener (docs/debug-log.md, part 1): turns frames of a tado network that
- * another bridge runs into lines of text. It decrypts, drops repeated frames and
- * leaves out keys and sign-ins. It explains nothing and has no way to send.
+ * another bridge runs into a line of text for each message. It decrypts, joins messages
+ * that come in parts, drops repeats and leaves out keys and sign-ins. It explains nothing
+ * and has no way to send. A message with a missing part has a line that says only that.
  *
- * A message is a line. One that comes in parts is a line for each, "part 7 96/300|text":
- * its number, how much of it that makes, and the text to put together, which the config
- * page does (config.html). So no message is ever held here.
- *
- * Hardware independent, one caller, no allocation: tests/host/test_listen.c. */
+ * Hardware independent, one caller. It allocates for a message in parts, and for a line:
+ * tests/host/test_listen.c. */
 #ifndef LISTEN_H
 #define LISTEN_H
 
@@ -33,8 +31,8 @@ enum listen_key_state {
 struct listen_counts {
     uint32_t frames;     /* all that arrived */
     uint32_t damaged;    /* bad checksum */
-    uint32_t messages;   /* begun */
-    uint32_t repeats;    /* the same frame again */
+    uint32_t messages;   /* whole */
+    uint32_t repeats;    /* the same frame or message again */
     uint32_t no_key;     /* could not be tried, as there is no key */
     uint32_t wrong_key;  /* neither the network's key nor the pairing key opens it */
     uint32_t incomplete; /* messages of which a part is missing */

@@ -9,39 +9,29 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
-#define PARTED          16u /* messages in parts that are followed at once */
-#define SHORT           16u /* a serial is shorter */
+#define PARTED          8u  /* messages in parts that are followed at once */
 #define IP_UDP_LEN      48u /* a part's place counts these headers in full (RFC 4944, 5.3) */
-#define BLOCK2          23u /* options for a block of a longer document (RFC 7959) */
-#define BLOCK1          27u
 #define NAMES           64u
 #define RECENT          64u
 #define FRAME_MS        10000u /* the radio sends a frame again within seconds */
 #define MESSAGE_MS      60000u /* the longest for the parts of a message */
-#define LISTEN_LINE_MAX 1000u  /* of one frame */
+#define LISTEN_LINE_MIN 400u   /* and more by the length of the message */
 #define SERIAL_KIND     2u
 #define ASKED           16u /* sign-ins and pairings that wait for their answer */
 
 /* --- State ------------------------------------------------------------------ */
-/* A message that comes in parts. Its text goes out as they come, so what a part does not finish is
- * kept here, and no more of the part than its last bytes. */
+/* A message that comes in parts: joined in memory of its own, only as much as it needs. */
 struct parted {
-    bool     used, over; /* over: finished, or a part is missing */
+    bool     used, pairing; /* pairing: under that key */
     uint8_t  dst[MAC_EUI_LEN], src[MAC_EUI_LEN];
-    uint16_t tag, size, next, id;
+    uint16_t tag, size, next;
     uint32_t used_ms;
-    enum { AS_TAGS, AS_RAW, AS_HIDDEN } as;
-    uint8_t head[3], head_n; /* a tag and its length */
-    uint8_t left;            /* of its value */
-    bool    is_secret;
-    uint8_t value[SHORT], value_n; /* a short one, which shows once it is whole */
-    bool    hides_head, hides_value;
-    uint8_t inner[3], inner_n, inner_left;  /* the same for the tags in a long value */
-    uint8_t hide;                           /* how many of the next bytes */
-    uint8_t tail[CCM_KEY_LEN - 1u], tail_n; /* the last bytes, for what goes on in the next part */
-    bool    pairing;                        /* under that key */
+    uint8_t *b; /* NULL once it is finished, or a part is missing */
+    size_t   n;
+    char     when[40];
 };
 /* What was heard lately, to know a repeat. */
 struct recent {
@@ -56,11 +46,9 @@ static struct {
     enum listen_key_state state;
     bool                  save;
     struct listen_counts  n;
-    struct recent         frames[RECENT];
-    unsigned              frame_at;
+    struct recent         frames[RECENT], messages[RECENT];
+    unsigned              frame_at, message_at;
     struct parted         parted[PARTED];
-    uint16_t              parted_id;
-    char                  line[LISTEN_LINE_MAX];
     struct {
         bool    used;
         uint8_t addr[MAC_EUI_LEN];
@@ -76,7 +64,11 @@ static struct {
     unsigned asked_at;
 } s;
 
-void listen_init(const struct listen_secret *saved) {
+static void parted_end(struct parted *c);
+void        listen_init(const struct listen_secret *saved) {
+    for (unsigned i = 0; i < PARTED; i++) {
+        parted_end(&s.parted[i]);
+    }
     mbedtls_platform_zeroize(&s, sizeof s);
     ccm_set_key(&s.pairing, pair_static_key);
     if (saved != NULL) {
@@ -109,8 +101,7 @@ static uint32_t sum_add(uint32_t h, const uint8_t *p, size_t n) { /* FNV-1a */
     return h;
 }
 
-/* Heard within for_ms; if not, it is noted. A message that is sent again whole is left to the
- * reader. */
+/* Heard within for_ms; if not, it is noted. */
 static bool heard(struct recent        *list,
                   unsigned             *at,
                   const uint8_t         dst[MAC_EUI_LEN],
@@ -199,20 +190,20 @@ static void bridge_learn(const uint8_t addr[MAC_EUI_LEN]) {
 /* --- The line --------------------------------------------------------------- */
 struct line {
     char  *b;
-    size_t n;
+    size_t n, cap;
     bool   full;
 };
 
 static void put(struct line *l, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 static void put(struct line *l, const char *fmt, ...) {
     va_list ap;
-    if (l->full) {
+    if (l == NULL || l->full) {
         return;
     }
     va_start(ap, fmt);
-    const int k = vsnprintf(l->b + l->n, LISTEN_LINE_MAX - l->n, fmt, ap);
+    const int k = vsnprintf(l->b + l->n, l->cap - l->n, fmt, ap);
     va_end(ap);
-    if (k < 0 || (size_t)k >= LISTEN_LINE_MAX - l->n) {
+    if (k < 0 || (size_t)k >= l->cap - l->n) {
         l->full = true; /* what did not fit whole is left out */
     } else {
         l->n += (size_t)k;
@@ -221,7 +212,7 @@ static void put(struct line *l, const char *fmt, ...) {
 
 static void put_hex(struct line *l, const uint8_t *p, size_t n) {
     static const char digit[] = "0123456789abcdef";
-    if (l->full || 2u * n >= LISTEN_LINE_MAX - l->n) {
+    if (l->full || 2u * n >= l->cap - l->n) {
         l->full = true;
         return;
     }
@@ -299,7 +290,7 @@ static bool holds_key(const uint8_t *p, size_t n) {
             return true;
         }
     }
-    /* Its beginning at the end of a part, or its end at the beginning of one. */
+    /* Its beginning at the end of a block, or its end at the beginning of one. */
     for (size_t k = 4; k < CCM_KEY_LEN && k <= n; k++) {
         if (memcmp(p + n - k, s.secret.key, k) == 0
             || memcmp(p, s.secret.key + CCM_KEY_LEN - k, k) == 0) {
@@ -348,18 +339,12 @@ static bool is_secret_list(const uint8_t *p, size_t n) {
     return secret && is_tag_list(p, n);
 }
 
-static void put_part(struct line *l, struct parted *c, const uint8_t *p, size_t n);
 static void put_tag(struct line *l, const uint8_t head[3], const uint8_t *value) {
     const uint16_t tag = (uint16_t)(head[0] << 8 | head[1]);
-    if (is_secret_tag(tag) || is_secret_list(value, head[2]) || holds_key(value, head[2])) {
+    if (is_secret_tag(tag) || is_secret_list(value, head[2]) || has_secret_inside(value, head[2])) {
         put(l, " %04x[%u]", tag, head[2]);
     } else if (is_serial(value, head[2])) {
         put(l, " %04x=%.*s", tag, (int)head[2], (const char *)value);
-    } else if (has_secret_inside(value, head[2])) {
-        struct parted c = {.as = AS_RAW};
-        put(l, " %04x=", tag);
-        put_part(l, &c, value, head[2]);
-        mbedtls_platform_zeroize(&c, sizeof c);
     } else {
         put(l, " %04x=", tag);
         put_hex(l, value, head[2]);
@@ -383,151 +368,6 @@ static void put_payload(struct line *l, const uint8_t *p, size_t n, bool hide) {
     for (size_t i = 0; i < n; i += 3u + p[i + 2u]) {
         put_tag(l, p + i, p + i + 3u);
     }
-}
-
-/* --- What is in one part ---------------------------------------------------- */
-/* Which bytes of the key are in the part p, as key[i]. What came before it is in c->tail. */
-static void find_key(const struct parted *c, const uint8_t *p, size_t n, bool *key) {
-    uint8_t      b[sizeof c->tail + MAC_FRAME_MAX];
-    const size_t was = c->tail_n, all = was + n;
-    memset(key, 0, n * sizeof *key);
-    if (s.state == LISTEN_KEY_NONE) {
-        return;
-    }
-    memcpy(b, c->tail, was);
-    memcpy(b + was, p, n);
-    for (size_t i = 0; i < all; i++) {
-        /* All of it, or its beginning at the end of the part. */
-        const size_t k = all - i < CCM_KEY_LEN ? all - i : CCM_KEY_LEN;
-        if (k >= 2u && memcmp(b + i, s.secret.key, k) == 0) {
-            for (size_t x = i < was ? was : i; x < i + k; x++) {
-                key[x - was] = true;
-            }
-        }
-    }
-    /* Its end at the beginning of the message, as this can be a later block. The tail is then all
-     * that came before. */
-    for (size_t o = 1; was < sizeof c->tail && o <= CCM_KEY_LEN - 4u; o++) {
-        const size_t rest = CCM_KEY_LEN - o, k = rest < all ? rest : all;
-        if (k >= 4u && memcmp(b, s.secret.key + o, k) == 0) {
-            for (size_t x = was; x < k; x++) {
-                key[x - was] = true;
-            }
-        }
-    }
-    mbedtls_platform_zeroize(b, sizeof b);
-}
-
-static void tail_add(struct parted *c, uint8_t byte) {
-    if (c->tail_n == sizeof c->tail) {
-        memmove(c->tail, c->tail + 1, sizeof c->tail - 1u);
-        c->tail_n--;
-    }
-    c->tail[c->tail_n++] = byte;
-}
-
-static void put_gone(struct line *l, unsigned *gone) {
-    if (*gone > 0) {
-        put(l, "(hidden[%u])", *gone);
-    }
-    *gone = 0;
-}
-static void put_byte(struct line *l, unsigned *gone, uint8_t byte, bool hide) {
-    if (hide) {
-        ++*gone;
-    } else {
-        put_gone(l, gone);
-        put_hex(l, &byte, 1);
-    }
-}
-
-/* A long value can be a list of tags itself. Its secret ones, of any length, are hidden. */
-static void inner_step(struct parted *c, uint8_t byte) {
-    if (c->inner_left > 0) {
-        c->inner_left--;
-        return;
-    }
-    c->inner[c->inner_n++] = byte;
-    if (c->inner_n == 3u) {
-        const uint8_t in = byte < c->left ? byte : c->left; /* no further than the value */
-        c->inner_n       = 0;
-        c->inner_left    = byte;
-        if (is_secret_tag((uint16_t)(c->inner[0] << 8 | c->inner[1])) && in > c->hide) {
-            c->hide = in;
-        }
-    }
-}
-
-/* What of a payload is in this part, in the same words as above. Nobody knows yet if it is a whole
- * list of tags. So each byte is judged by the bytes before it, wherever a tag seems to begin: after
- * what looks like the head of a secret one, as many are hidden as it says. */
-static void put_part(struct line *l, struct parted *c, const uint8_t *p, size_t n) {
-    bool     key[MAC_FRAME_MAX];
-    unsigned gone = 0;
-    if (c->as == AS_HIDDEN || n > MAC_FRAME_MAX) {
-        return; /* its length is said already */
-    }
-    find_key(c, p, n, key);
-    for (size_t i = 0; i < n; i++) {
-        const uint8_t byte = p[i];
-        const bool    hide = key[i] || c->hide > 0;
-        if (c->hide > 0) {
-            c->hide--;
-        }
-        tail_add(c, byte);
-        if (c->tail_n >= 3u && may_hold_secret(c->tail + c->tail_n - 3u, 3) && byte > c->hide) {
-            c->hide = byte;
-        }
-        if (c->as == AS_RAW) {
-            put_byte(l, &gone, byte, hide);
-            continue;
-        }
-        if (c->head_n < 3u) {
-            c->head[c->head_n++] = byte;
-            c->hides_head        = c->hides_head || hide;
-            if (c->head_n < 3u) {
-                continue;
-            }
-            c->left        = byte;
-            c->value_n     = 0;
-            c->hides_value = false;
-            c->is_secret   = is_secret_tag((uint16_t)(c->head[0] << 8 | c->head[1]));
-            c->inner_n = c->inner_left = 0;
-            if (c->hides_head) {
-                put(l, " (hidden[3])="); /* it is no head, or the one before it was none */
-            } else if (c->is_secret || c->left > SHORT) {
-                put(l, " %02x%02x", c->head[0], c->head[1]);
-                put(l, c->is_secret ? "[%u]" : "=", c->left);
-            }
-        } else {
-            c->left--;
-            if (c->is_secret) {
-                /* nothing of it */
-            } else if (c->head[2] > SHORT) {
-                inner_step(c, byte);
-                put_byte(l, &gone, byte, hide);
-            } else {
-                c->hides_value         = c->hides_value || hide;
-                c->value[c->value_n++] = byte;
-            }
-        }
-        if (c->left > 0) {
-            continue;
-        }
-        put_gone(l, &gone);
-        if (!c->is_secret && c->head[2] <= SHORT) {
-            if (c->hides_head) {
-                put(l, "(hidden[%u])", c->head[2]);
-            } else if (c->hides_value) {
-                put(l, " %02x%02x[%u]", c->head[0], c->head[1], c->head[2]);
-            } else {
-                put_tag(l, c->head, c->value);
-            }
-        }
-        c->head_n     = 0;
-        c->hides_head = false;
-    }
-    put_gone(l, &gone);
 }
 
 /* --- Messages --------------------------------------------------------------- */
@@ -612,7 +452,8 @@ static void put_hidden_part(struct line *l, const uint8_t *p, size_t n) {
     }
 }
 
-/* The path and the query. True if it is a sign-in or a pairing. */
+/* The path and the query, or without a line only the check. True if it is a sign-in or a pairing.
+ */
 static bool put_path(struct line *l, const struct coap_msg *m, const uint8_t sender[MAC_EUI_LEN]) {
     size_t         pos = 0, vlen;
     unsigned       num = 0, segments = 0, queries = 0;
@@ -668,79 +509,67 @@ static bool end_of(const struct lowpan_addr *a, const uint8_t l2[MAC_EUI_LEN], u
     return true;
 }
 
-/* A block of a longer document but its first: it can begin inside a value. */
-static bool is_later_block(const struct coap_msg *m) {
-    size_t         pos = 0, vlen;
-    unsigned       num = 0;
-    const uint8_t *val;
-    while (coap_next_option(m, &pos, &num, &val, &vlen)) {
-        if ((num == BLOCK1 || num == BLOCK2) && (vlen > 1u || (vlen == 1u && val[0] > 15u))) {
-            return true;
-        }
+static bool line_begin(struct line *l, size_t cap, const char *when) {
+    *l = (struct line){.b = malloc(cap), .cap = cap};
+    if (l->b == NULL) {
+        s.n.cut++;
+        return false;
     }
-    return false;
+    put(l, "%s  ", when);
+    return true;
 }
-
 static void line_end(struct line *l) {
     if (l->full) {
         s.n.cut++;
-        l->n = l->n < LISTEN_LINE_MAX - 5u ? l->n : LISTEN_LINE_MAX - 5u;
+        l->n = l->n < l->cap - 5u ? l->n : l->cap - 5u;
         memcpy(l->b + l->n, " cut", 4);
         l->n += 4u;
     }
     l->b[l->n] = '\0';
     listen_line(l->b, l->n);
+    free(l->b);
 }
 
-/* A whole message, or its first part: then c is where the rest goes on. False if it is none. */
-static bool on_message(const uint8_t         dst[MAC_EUI_LEN],
+/* A whole message. */
+static void on_message(const uint8_t         dst[MAC_EUI_LEN],
                        const uint8_t         src[MAC_EUI_LEN],
                        const struct ccm_key *key,
                        const uint8_t        *dgram,
                        size_t                len,
-                       struct parted        *c,
-                       const char           *when) {
+                       const char           *when,
+                       uint32_t              now_ms) {
     static const char *const type[] = {"CON", "NON", "ACK", "RST"};
     struct lowpan_udp        u;
     struct coap_msg          m;
+    struct line              l;
     uint8_t                  from[MAC_EUI_LEN], to[MAC_EUI_LEN];
     const bool               pairing = key == &s.pairing;
-    if (!lowpan_parse_udp(dgram, len, &u) || !end_of(&u.ip.src, src, from)
-        || (c != NULL && IP_UDP_LEN + u.payload_len >= c->size)) {
+    if (!lowpan_parse_udp(dgram, len, &u) || !end_of(&u.ip.src, src, from)) {
         s.n.other++;
-        return false;
+        return;
     }
-    const bool  group = u.ip.dst_multicast || !end_of(&u.ip.dst, dst, to);
-    const bool  coap  = coap_parse(u.payload, u.payload_len, &m);
-    struct line l     = {.b = s.line};
-    bool        hide  = pairing;
-    /* The path once ahead: it may say what the sender is. */
-    /* A request whose options go on in the next part can be a sign-in, so its answer is hidden. */
-    if (c != NULL && !group && (!coap || m.payload_len == 0) && u.payload_len >= 4u
-        && u.payload[0] >> 6 == 1u && (u.payload[0] & 15u) <= 8u
-        && u.payload_len >= 4u + (u.payload[0] & 15u) && u.payload[1] != 0 && u.payload[1] < 32u) {
-        struct coap_msg asks = {.tkl   = u.payload[0] & 15u,
-                                .mid   = (uint16_t)(u.payload[2] << 8 | u.payload[3]),
-                                .token = u.payload + 4};
-        asked_note(&asks, from, to, true);
-        hide = true;
-    }
+    const bool group = u.ip.dst_multicast || !end_of(&u.ip.dst, dst, to);
+    const bool coap  = coap_parse(u.payload, u.payload_len, &m);
+    bool       hide  = pairing;
+    /* The path once ahead: it may say what the sender is, and that an answer is to be hidden. */
     if (coap) {
         if (pairing) {
             key_learn(&m, src);
         }
-        struct line probe = {.b = s.line};
-        hide              = put_path(&probe, &m, from) || hide;
+        hide = put_path(NULL, &m, from) || hide;
         if (!group && m.code != 0 && m.code < 32u) {
             asked_note(&m, from, to, hide);
         } else if (!group) {
             hide = answers_asked(&m, from, to) || hide;
         }
     }
-    put(&l, "%s  ", when);
-    if (c != NULL) {
-        c->next = (uint16_t)(IP_UDP_LEN + u.payload_len);
-        put(&l, "part %u %u/%u|", c->id, c->next, c->size);
+    if (heard(s.messages, &s.message_at, dst, src, key, dgram, len, now_ms, MESSAGE_MS)) {
+        s.n.repeats++;
+        return;
+    }
+    s.n.messages++;
+    if (!line_begin(&l, LISTEN_LINE_MIN + 4u * len, when)) {
+        return;
     }
     put_name(&l, from);
     put(&l, " > ");
@@ -755,8 +584,6 @@ static bool on_message(const uint8_t         dst[MAC_EUI_LEN],
         put(&l, " (to the bridge)");
     }
     put(&l, " ");
-    const uint8_t *payload = coap ? m.payload : u.payload;
-    const size_t   n       = coap ? m.payload_len : u.payload_len;
     if (coap) {
         put(&l, " %s", type[m.type]);
         put_code(&l, m.code);
@@ -770,44 +597,58 @@ static bool on_message(const uint8_t         dst[MAC_EUI_LEN],
     } else { /* a kind of message that is new to us */
         put(&l, " port %u > %u", u.sport, u.dport);
     }
-    if (c == NULL) {
-        put(&l, n > 0 ? " " : "");
-        put_payload(&l, payload, n, hide);
-    } else if (hide || !coap || n == 0) { /* also one whose options go on in the next part */
-        c->as = AS_HIDDEN;
-        put(&l, "  hidden[%u]", (unsigned)(n + c->size - c->next));
-    } else {
-        c->as = is_later_block(&m) ? AS_RAW : AS_TAGS;
-        put(&l, c->as == AS_RAW ? "  raw=" : " ");
-        put_part(&l, c, payload, n);
-    }
-    s.n.messages++;
+    const size_t n = coap ? m.payload_len : u.payload_len;
+    put(&l, n > 0 ? " " : "");
+    put_payload(&l, coap ? m.payload : u.payload, n, hide);
     line_end(&l);
-    return true;
 }
 
 /* --- Parts ------------------------------------------------------------------ */
-static void parted_end(struct parted *c, bool is_whole) {
-    s.n.incomplete += !c->over && !is_whole;
-    c->over = true;
-    mbedtls_platform_zeroize(c->tail, sizeof c->tail);
-    mbedtls_platform_zeroize(c->value, sizeof c->value);
+static void parted_end(struct parted *c) {
+    if (c->b != NULL) {
+        mbedtls_platform_zeroize(c->b, c->n);
+        free(c->b);
+        c->b = NULL;
+    }
 }
 
-/* anew: a first part, so what is there of the same tag was another message. */
+/* What came of it is not shown, only that there was one. */
+static void parted_lost(struct parted *c) {
+    struct line l;
+    s.n.incomplete++;
+    if (line_begin(&l, LISTEN_LINE_MIN, c->when)) {
+        put_name(&l, c->src);
+        put(&l, " > ");
+        put_name(&l, c->dst);
+        put(&l, "  incomplete, %u of %u bytes", c->next, c->size);
+        line_end(&l);
+    }
+    parted_end(c);
+}
+
+static void parted_wait(uint32_t now_ms) {
+    for (unsigned i = 0; i < PARTED; i++) {
+        struct parted *c = &s.parted[i];
+        if (c->used && now_ms - c->used_ms >= MESSAGE_MS) {
+            if (c->b != NULL) {
+                parted_lost(c);
+            }
+            c->used = false;
+        }
+    }
+}
+
+/* The message that a part belongs to. A first part begins a new one. */
 static struct parted *parted_of(const struct mac_data *d,
                                 bool                   pairing,
                                 uint16_t               size,
                                 uint16_t               tag,
-                                bool                   anew,
+                                bool                   first,
+                                const char            *when,
                                 uint32_t               now_ms) {
     struct parted *is = NULL, *old = &s.parted[0];
     for (unsigned i = 0; i < PARTED; i++) {
         struct parted *c = &s.parted[i];
-        if (c->used && now_ms - c->used_ms >= MESSAGE_MS) {
-            parted_end(c, false);
-            c->used = false;
-        }
         if (c->used && c->tag == tag && c->size == size && c->pairing == pairing
             && memcmp(c->dst, d->dst, MAC_EUI_LEN) == 0
             && memcmp(c->src, d->src, MAC_EUI_LEN) == 0) {
@@ -817,25 +658,39 @@ static struct parted *parted_of(const struct mac_data *d,
             old = c;
         }
     }
-    if (is == NULL || (anew && (is->over || is->next != 0))) {
+    if (is == NULL || first) {
         is = is != NULL ? is : old;
-        if (is->used) {
-            parted_end(is, false);
+        if (is->b != NULL) {
+            parted_lost(is);
         }
-        memset(is, 0, sizeof *is);
-        is->used    = true;
-        is->tag     = tag;
-        is->size    = size;
-        is->pairing = pairing;
+        *is = (struct parted){.used = true, .pairing = pairing, .tag = tag, .size = size};
         memcpy(is->dst, d->dst, MAC_EUI_LEN);
         memcpy(is->src, d->src, MAC_EUI_LEN);
+        snprintf(is->when, sizeof is->when, "%s", when);
+        if (!first) {
+            parted_lost(is); /* its beginning is missing */
+        }
     }
     is->used_ms = now_ms;
     return is;
 }
 
-/* A device sends the parts in order. One that is missing ends the message here: without it nobody
- * can tell what the next bytes are, and so not what to hide either. */
+/* Any request in parts can be a sign-in, and the part that says so can be lost. So its answer is
+ * hidden until the whole request says otherwise. */
+static void request_note(const struct mac_data *d, const struct lowpan_udp *u) {
+    const uint8_t *p = u->payload;
+    uint8_t        from[MAC_EUI_LEN], to[MAC_EUI_LEN];
+    if (u->payload_len < 4u || p[0] >> 6 != 1u || (p[0] & 15u) > 8u
+        || u->payload_len < 4u + (p[0] & 15u) || p[1] == 0 || p[1] >= 32u || u->ip.dst_multicast
+        || !end_of(&u->ip.src, d->src, from) || !end_of(&u->ip.dst, d->dst, to)) {
+        return;
+    }
+    const struct coap_msg m = {
+        .tkl = p[0] & 15u, .mid = (uint16_t)(p[2] << 8 | p[3]), .token = p + 4};
+    asked_note(&m, from, to, true);
+}
+
+/* A device sends the parts in order, so the one that is expected next is the only one that fits. */
 static void
 on_part(const struct mac_data *d, const struct ccm_key *key, const char *when, uint32_t now_ms) {
     const uint8_t *p     = d->dgram;
@@ -846,34 +701,36 @@ on_part(const struct mac_data *d, const struct ccm_key *key, const char *when, u
         return;
     }
     const uint16_t size = (uint16_t)((p[0] << 8 | p[1]) & 0x07FFu);
+    const size_t   n    = d->dgram_len - head;
     struct parted *c =
-        parted_of(d, key == &s.pairing, size, (uint16_t)(p[2] << 8 | p[3]), first, now_ms);
-    const size_t n = d->dgram_len - head;
-    if (c->over) {
-        return;
-    }
+        parted_of(d, key == &s.pairing, size, (uint16_t)(p[2] << 8 | p[3]), first, when, now_ms);
     if (first) {
-        c->id = ++s.parted_id;
-        if (!on_message(d->dst, d->src, key, p + head, n, c, when)) {
-            c->over = true; /* no loss: not a message for us */
+        struct lowpan_udp u;
+        if (!lowpan_parse_udp(p + head, n, &u) || IP_UDP_LEN + u.payload_len >= size) {
+            s.n.other++;
+            return;
         }
-        return;
-    }
-    if (c->next == 0 || p[4] * 8u != c->next || c->next + n > c->size) {
-        parted_end(c, false);
-        return;
-    }
-    struct line l = {.b = s.line};
-    c->next       = (uint16_t)(c->next + n);
-    put(&l, "%s  part %u %u/%u|", when, c->id, c->next, c->size);
-    put_part(&l, c, p + head, n);
-    if (c->next == c->size) {
-        if (c->as == AS_TAGS && (c->head_n > 0 || c->left > 0)) {
-            put(&l, " (ends inside a tag)");
+        request_note(d, &u);
+        c->next = (uint16_t)(IP_UDP_LEN + u.payload_len);
+        c->b    = malloc(n + size - c->next);
+        if (c->b == NULL) {
+            parted_lost(c);
+            return;
         }
-        parted_end(c, true);
+    } else if (c->b == NULL) {
+        return;
+    } else if (p[4] * 8u != c->next || c->next + n > size) {
+        parted_lost(c);
+        return;
+    } else {
+        c->next = (uint16_t)(c->next + n);
     }
-    line_end(&l);
+    memcpy(c->b + c->n, p + head, n);
+    c->n += n;
+    if (c->next == size) {
+        on_message(d->dst, d->src, key, c->b, c->n, c->when, now_ms);
+        parted_end(c);
+    }
 }
 
 /* --- Frames ----------------------------------------------------------------- */
@@ -895,7 +752,7 @@ static void on_data(const uint8_t *frame, size_t len, const char *when, uint32_t
     } else if (lowpan_is_fragment(d.dgram, d.dgram_len)) {
         on_part(&d, key, when, now_ms);
     } else {
-        (void)on_message(d.dst, d.src, key, d.dgram, d.dgram_len, NULL, when);
+        on_message(d.dst, d.src, key, d.dgram, d.dgram_len, when, now_ms);
     }
     mbedtls_platform_zeroize(body, sizeof body);
 }
@@ -914,6 +771,7 @@ static void on_broadcast(const uint8_t *frame, size_t len) {
 void listen_frame(
     const uint8_t *frame, size_t len, bool crc_ok, const char *when, uint32_t now_ms) {
     s.n.frames++;
+    parted_wait(now_ms);
     if (!crc_ok || len > MAC_FRAME_MAX) {
         s.n.damaged++;
         return;

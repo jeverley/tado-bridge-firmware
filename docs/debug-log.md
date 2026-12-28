@@ -20,10 +20,10 @@ flowchart LR
   T -.-> R
   D -.-> R
   subgraph E["ESP32-S3, listens only"]
-    R["Receive"] --> K["Decrypt"] --> H["Hide keys<br/>and sign-ins"] --> L["Log in memory"]
+    R["Receive"] --> K["Decrypt, and<br/>join parts"] --> H["Hide keys<br/>and sign-ins"] --> L["Log in memory"]
   end
   subgraph B["Browser, the Log tab"]
-    J["Join parts,<br/>drop repeats"] --> F["Show, and save<br/>without serials if wanted"]
+    J["Read on"] --> F["Show and save"]
   end
   L -->|"home network, Tailscale"| J
 ```
@@ -62,8 +62,9 @@ One line for each message, as the page shows and saves it (made-up values):
 | `o6=` and the like | Every other option, by its number |
 | `0162=` and the like | Each tag with its raw value, or the serial if it is one. A payload that is not a list of tags, or is a later block of a longer document, is shown whole as `raw=` |
 
-- **The browser joins the parts of a message** (fork owner, 2026-12-27), so the bridge needs no memory for it. The bridge writes a line for each part, `part 7 96/300|text`: the message's number, how much of it that makes, and the text to put together. A message with a missing part ends there, as nobody can tell what the bytes after it are.
-- **The browser drops what is sent again whole** within a minute. A frame that the radio repeats never gets into the log.
+- **The bridge joins the parts of a message** (fork owner, 2026-12-28; the browser did it for a day). It takes memory from the heap when the first part comes, as much as this message needs, and gives it back at the end. It follows 8 at once. So what to hide is decided with the whole message in view.
+- **A message with a missing part** has a line that says only who sent it to whom, and `incomplete, 96 of 300 bytes`. If its last part is missing, that line comes a minute later, with the time of the first part.
+- **What is sent again whole** within a minute is left out, and a frame that the radio repeats.
 - **The page goes on from where it was,** at once after new lines and else every second, over one connection ([`config-page.md`](config-page.md), "How it is built"). It keeps all that it has heard. So it can have more than the bridge, and says where something is missing. It also takes what the bridge has from before the page was opened.
 - **Messages with nothing for us,** such as wake-up signals and advertisements, are only counted.
 - **It holds the newest 4 MB,** in PSRAM, some 40,000 lines **[I]**. A board with 2 MB of PSRAM keeps 1 MB or less. A restart empties it, so download it before you leave a test.
@@ -76,9 +77,9 @@ One line for each message, as the page shows and saves it (made-up values):
 | All that is sent for a sign-in or a pairing: paths with `auth` or `pair`, the answers to the last 16 of them, and every message under the pairing key | Type, code, the known words of the path, and lengths |
 | The network key, wherever it appears | The whole payload is left out |
 
-**All else shows, known or not,** as unknown values are the point. In a message in parts each byte is judged by the bytes before it, wherever a secret tag of 8 to 32 bytes or the key seems to begin, as nobody knows yet if the whole is a list of tags. What is kept for that between the parts is the last 15 bytes. Now and then `(hidden[N])` is therefore a harmless piece of a long document. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
+**All else shows, known or not,** as unknown values are the point. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
 
-**To share a log:** serials show on the page, as they tell which device did what (fork owner, 2026-12-27). "Remove serial numbers and home ID" is ticked when it is saved. Each serial is then a label that stays the same within the file, such as `VA-1`, and the home's number is `*`. A piece of a serial next to something that is missing is `(serial?)`. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
+**To share a log:** serials and the home's number are in it, as they tell which device did what (fork owner, 2026-12-28), and the page says so beside "Save log". An option that replaced them was taken out again: it could not promise to find all of them, and made the page complicated. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
 
 ## On the config page
 
@@ -138,8 +139,8 @@ The board learns it by listening, and nobody sees it:
 ## Tests
 
 - **On a computer:** made-up messages in both directions, in parts, out of order, twice, damaged, under another key, and passed on by the bridge. Random bytes as frames and as messages, with the checks for reading past the end on.
-- **What the page makes of it:** parts of several messages at once, missing parts, repeats and labels (`tests/host/test_log_join.js`).
-- **What is hidden:** a known secret in every place of the table above, and divided between two parts at every byte. It is in no line, whole or in part.
+- **What the page makes of it:** reading on, a gap, and two passes at once (`tests/host/test_log_page.js`).
+- **What is hidden:** a known secret in every place of the table above, deeper in a value, in what is no list of tags, and divided between two parts at every byte. It is in no line, whole or in part.
 - **The receiver:** the real driver on a simulated chip. Frames of every length, a chip that starts again by itself, one that does not lock, and a wrong bit in every command it uses.
 - **The key:** a made-up pairing gives it, a wrapped one is refused and said so, and a second one does not replace it.
 - **The page:** what is open while it listens and what is not, and the log as it grows and loses its oldest lines during a download.
