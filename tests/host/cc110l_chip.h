@@ -15,9 +15,11 @@
  *   - SFTX only in IDLE or TXFIFO_UNDERFLOW, SFRX only in IDLE or
  *     RXFIFO_OVERFLOW (:3252-3257); in any other state the model counts a
  *     misuse;
- *   - a byte that arrives in a full RX FIFO ends the reception, and RXBYTES
- *     then has bit 7 set (:4545-4548). SIDLE leaves that state, as the
- *     firmware's flush expects [I];
+ *   - the RX FIFO and the buffer behind it hold 65 bytes. With the firmware's
+ *     settings two more are lost while the chip still says RX and 65 bytes,
+ *     and if the frame ends there it hangs so. The third gives
+ *     RXFIFO_OVERFLOW, and bit 7 of RXBYTES. SIDLE and SFRX end both (TI's
+ *     errata swrz037, 4.1);
  *   - only SFTX leaves TXFIFO_UNDERFLOW (:1944-1945);
  *   - after a frame the chip returns to RX (MCSM1 TXOFF_MODE, as the
  *     firmware's table sets it);
@@ -56,8 +58,9 @@ static struct {
     uint8_t          reg[0x2F];
     uint8_t          patable; /* PATABLE[0]; the PA uses only this entry (FREND0 = 0x10) */
     enum model_state st;
-    uint8_t          txf[64], rxf[64];
+    uint8_t          txf[64], rxf[65];
     unsigned         txn, rxn;
+    unsigned         rx_over; /* bytes that found rxf full */
 
     /* The SPI access in progress. */
     bool    cs_low, in_data, read, burst;
@@ -117,6 +120,7 @@ static void model_chip_reset(void) {
     chip.st              = M_IDLE;
     chip.txn             = 0;
     chip.rxn             = 0;
+    chip.rx_over         = 0;
     chip.dropping        = false;
 }
 
@@ -168,8 +172,10 @@ __attribute__((unused)) static void model_rx(uint8_t b) {
         return;
     }
     if (chip.rxn == sizeof chip.rxf) {
-        chip.st = M_RX_OVERFLOW;
-        chip.rx_overflows++;
+        if (++chip.rx_over == 3u) {
+            chip.st = M_RX_OVERFLOW;
+            chip.rx_overflows++;
+        }
         return;
     }
     chip.rxf[chip.rxn++] = b;
@@ -211,8 +217,9 @@ static void model_strobe(uint8_t s) {
             break;
         case CC_SFRX:
             if (chip.st == M_IDLE || chip.st == M_RX_OVERFLOW) {
-                chip.rxn = 0;
-                chip.st  = M_IDLE;
+                chip.rxn     = 0;
+                chip.rx_over = 0;
+                chip.st      = M_IDLE;
             } else {
                 chip.misuse++;
             }

@@ -304,7 +304,7 @@ static void stream(void) {
     for (; s.next_us <= model_now_us; s.next_us += BYTE_US) {
         if (s.at == 0) {
             s.len    = stream_len(s.seq);
-            s.heard  = chip.st == M_RX;
+            s.heard  = chip.st == M_RX && chip.rx_over == 0;
             s.is_due = s.next_us > s.due_from_us && s.next_us + 60000u < end_us;
             CHECK(s.seq < 512u);
             s.due[s.seq % 512u] = s.is_due;
@@ -321,7 +321,7 @@ static void stream(void) {
             s.seq++;
         }
     }
-    pin = s.heard && s.at != 0 && s.at < s.len + 3u;
+    pin = (s.heard && s.at != 0 && s.at < s.len + 3u) || (chip.st == M_RX && chip.rx_over != 0);
 }
 static void stream_came(void) {
     const unsigned seq = (unsigned)got.b[0] << 8 | got.b[1];
@@ -369,6 +369,30 @@ static void test_flash_pause(void) {
     CHECK(no_overflow > 500u);
 }
 
+/* A frame of each length around the size of the chip's buffer, all of it during one pause, and some
+ * of them make the chip hang: the frames after it are received again. */
+static void test_full_buffer(void) {
+    frame_came = stream_came;
+    for (unsigned total = 60; total <= 72u; total++) {
+        memset(&s, 0, sizeof s);
+        s.seq = 1;
+        while (stream_len(s.seq) + 3u != total) {
+            s.seq++;
+        }
+        s.next_us = pause_at = model_now_us + 3600u * 1000000ull + 200000u;
+        pause_us             = (total + 2u) * BYTE_US;
+        s.due_from_us        = pause_at + 60000u;
+        air_goes_on          = stream;
+        go(1500, NULL);
+        air_goes_on = NULL;
+        listens();
+        CHECK(s.due_n > 10u);
+        CHECK_EQ(s.due_came, s.due_n);
+        CHECK_EQ(atomic_load(&lost), total > 64u);
+    }
+    frame_came = NULL;
+}
+
 /* The chip starts again by itself, also with a pin that then stays high. */
 static bool did_reset;
 static void resets(void) {
@@ -402,6 +426,7 @@ int main(void) {
     test_reset();
     test_no_lock();
     test_flash_pause();
+    test_full_buffer();
     test_wrong_bit(0);
     test_wrong_bit(100);
     return TEST_REPORT("test_listen_radio");

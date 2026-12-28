@@ -138,17 +138,16 @@ static void take(void) {
         if (!cc110l_read_status_stable(CC_RXBYTES, &rb)) {
             return;
         }
-        if (rb & CC_RXBYTES_OVERFLOW) {
+        /* More than 64 is a full buffer too: after a frame of 66 or 67 bytes the chip hangs with 65
+         * and without the flag, until it is flushed (TI's errata swrz037, 4.1). */
+        const unsigned n = rb & CC_RXBYTES_NUM;
+        if ((rb & CC_RXBYTES_OVERFLOW) || n > CC_FIFO_SIZE) {
             atomic_fetch_add(&lost, 1u);
             flush();
             return;
         }
-        const unsigned n    = rb & CC_RXBYTES_NUM;
         const unsigned left = in.got == 0 ? 1u : in.b[0] + 3u - in.got;
         unsigned       take = 0;
-        if (n > CC_FIFO_SIZE) {
-            continue; /* read badly (cc110l.txt:1436-1441) */
-        }
         if (n >= left && (in.got != 0 || n > 1u)) {
             take = left;
         } else if (n > 1u) {
