@@ -49,7 +49,7 @@ TESTS := test_mac test_lowpan test_txgate test_csl test_relay test_link \
          test_icmp6 test_cca test_csl_psa test_cc110l_psa test_airtime_psa test_link_psa \
          test_radio_csl test_radio_csl_psa test_csl_fp test_csl_fp_psa test_radio_csl_fp \
          test_cc110l_fp_psa test_csl_nofp test_csl_nofp_psa test_radio_csl_nofp \
-         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_wifi_form test_radio_rx
+         test_cc110l_nofp_psa test_server_rec test_server_cfg test_kvs test_listen test_listen_radio test_listen_sx1262 test_wifi_form test_radio_rx
 
 # Protocol modules each test links.
 test_mac_SRCS := mac.c ccm.c
@@ -325,6 +325,13 @@ test_listen_radio_DEPS := cc110l_chip.h
 test_listen_radio_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
     -Wno-unused-parameter
 test_listen_radio_TX := 0
+# The same on an SX1262. Semtech's driver is built without our warning set.
+SX126X := $(ROOT)/vendor/sx126x_driver/src
+test_listen_sx1262_SRCS := sx1262.c
+test_listen_sx1262_DEPS := sx1262_chip.h $(OUT)/sx126x.o
+test_listen_sx1262_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
+    -I$(SX126X) -Wno-unused-parameter $(OUT)/sx126x.o
+test_listen_sx1262_TX := 0
 test_wifi_form_SRCS := ../boards/esp32s3/main/wifi_form.c
 test_wifi_form_CFLAGS := -I$(ROOT)/boards/esp32s3/main
 # A channel-26 build needs a pairing target, the one device it may send
@@ -430,6 +437,8 @@ $(OUT)/aes.o: $(MBEDTLS)/library/aes.c mbedtls_host_config.h | $(OUT)
 	$(CC) $(MBEDTLS_CFLAGS) -c $< -o $@
 $(OUT)/platform_util.o: $(MBEDTLS)/library/platform_util.c mbedtls_host_config.h | $(OUT)
 	$(CC) $(MBEDTLS_CFLAGS) -c $< -o $@
+$(OUT)/sx126x.o: $(SX126X)/sx126x.c | $(OUT)
+	$(CC) -std=c11 -O1 -g -fsanitize=address,undefined -c $< -o $@
 $(OUT)/sha256.o: $(MBEDTLS)/library/sha256.c mbedtls_host_config.h | $(OUT)
 	$(CC) $(MBEDTLS_CFLAGS) -c $< -o $@
 

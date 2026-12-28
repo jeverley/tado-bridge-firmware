@@ -100,7 +100,7 @@ From freedo's measurements, for this board only:
 | `radio.c`, `radio_rx.c`, `radio_csl.c`, `radio_pair.c` | 1,973 | Shared by every radio chip. They reach the chip through `radio_chip.h` |
 | `radio_bringup.c`, `radio_cc110l_rx.c`, `radio_cc110l_tx.c` | 1,015 | The CC110L's and CC1101's part, shared by both boards. The pins, interrupts and critical sections are behind a small header that each board has, `radio_pins.h` |
 | `board/devices.c` | 146 | Shared: what the radio gives the framework |
-| `radio_flash.c`, `spi1.c`, `timebase.c` | | The IB01's alone. This board has its own in `boards/esp32s3/devices/radio/`: `cc1101.c` (SPI and pins), `storage.c`, `support.c` (clock, log, watchdog) and `start.c`, about 500 lines |
+| `radio_flash.c`, `spi1.c`, `timebase.c` | | The IB01's alone. This board has its own in `boards/esp32s3/devices/radio/`: `bus.c` (SPI), `cc1101.c` (its signal pins), `storage.c`, `support.c` (clock, log, watchdog) and `start.c`, about 500 lines |
 
 **One copy, used where it is.** The ESP32-S3 build names the files in `src/`. A copy would mean fixing every fault twice. They can move to a folder of their own when the framework gets its own repository.
 

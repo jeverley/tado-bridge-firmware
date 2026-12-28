@@ -1,6 +1,6 @@
 /* The radio's two signal pins, their interrupts and a critical section that
  * holds them off, for the shared radio code: the functions of the IB01's header
- * of this name (src/board/radio_pins.h). In cc1101.c, or for the emulator in
+ * of this name (src/board/radio_pins.h). In cc1101.c and bus.c, or for the emulator in
  * pretend_chip.c. Both handlers run on the radio task's core. */
 #ifndef RADIO_PINS_H
 #define RADIO_PINS_H

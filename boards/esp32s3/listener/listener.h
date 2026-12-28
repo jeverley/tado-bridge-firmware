@@ -12,7 +12,7 @@
 bool listener_start(void);
 void listener_poll(uint32_t now_ms);
 
-/* The radio's side, listen_radio.c: the task, on the radio's core. */
+/* The radio's side: the task, on the radio's core, and its frames (listen_queue.c). */
 void     listen_radio_start(void);
 bool     listen_radio_is_receiving(void);
 uint32_t listen_radio_lost_get(void); /* frames, about */
@@ -25,5 +25,12 @@ struct listen_frame {
     uint8_t  b[MAC_FRAME_MAX + 1u]; /* one longer is damaged */
 };
 bool listen_radio_take(struct listen_frame *out);
+
+/* For the receiver of the chip that the board has: listen_radio.c or listen_sx1262.c. */
+void     listen_radio_run(void *arg); /* the task's body, never returns */
+uint32_t listen_radio_ms(void);
+void     listen_radio_put(const uint8_t *frame, size_t len, bool crc_ok);
+void     listen_radio_lost_add(void);
+void     listen_radio_receiving_set(bool on);
 
 #endif

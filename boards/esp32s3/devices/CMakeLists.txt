@@ -1,7 +1,11 @@
-# The devices' side of the board interface (include/devices.h), one of four by
+# The devices' side of the board interface (include/devices.h), one of five by
 # the project's configuration. The radio's code itself is shared with the IB01
 # and is used where it is, in src/.
 set(src ${CMAKE_CURRENT_LIST_DIR}/../../../src)
+set(listener ${CMAKE_CURRENT_LIST_DIR}/../listener)
+set(listener_srcs ${listener}/listener.c ${listener}/listen_queue.c ${listener}/core/listen.c
+    ${listener}/core/log_ring.c)
+set(sx126x ${src}/../vendor/sx126x_driver/src)
 if(CONFIG_BRIDGE_DEVICES_CC1101 OR CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
     set(radio 1)
     set(shared
@@ -11,11 +15,10 @@ if(CONFIG_BRIDGE_DEVICES_CC1101 OR CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
         txkind zone board/devices)
     list(TRANSFORM shared PREPEND ${src}/)
     list(TRANSFORM shared APPEND .c)
-    set(listener ${CMAKE_CURRENT_LIST_DIR}/../listener)
-    set(srcs ${shared} radio/start.c radio/storage.c radio/support.c ${listener}/listener.c
-        ${listener}/listen_radio.c ${listener}/core/listen.c ${listener}/core/log_ring.c)
+    set(srcs ${shared} radio/start.c radio/storage.c radio/support.c ${listener_srcs}
+        ${listener}/listen_radio.c)
     if(CONFIG_BRIDGE_DEVICES_CC1101)
-        list(APPEND srcs radio/cc1101.c)
+        list(APPEND srcs radio/bus.c radio/cc1101.c)
     else()
         list(APPEND srcs radio/pretend_chip.c radio/pretend_network.c)
     endif()
@@ -25,6 +28,18 @@ if(CONFIG_BRIDGE_DEVICES_CC1101 OR CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
     if(CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
         list(APPEND dirs ${src}/../tests/host)
     endif()
+    set(fragment LDFRAGMENTS radio/linker.lf)
+elseif(CONFIG_BRIDGE_DEVICES_SX1262)
+    # The listener alone: the radio's task cannot use this chip yet (docs/sx1262.md, "The
+    # shared code"). What listens needs of the protocol is shared.
+    set(radio 1)
+    set(shared mac ccm lowpan pair sx1262)
+    list(TRANSFORM shared PREPEND ${src}/)
+    list(TRANSFORM shared APPEND .c)
+    set(srcs no_radio.c no_pairing.c ${shared} ${sx126x}/sx126x.c radio/start_listener.c
+        radio/support.c radio/bus.c radio/wio_sx1262.c ${listener_srcs} ${listener}/listen_sx1262.c)
+    set(dirs radio shim ${listener} ${listener}/core ${src} ${src}/../bridge ${src}/../bridge/core
+        ${sx126x})
     set(fragment LDFRAGMENTS radio/linker.lf)
 elseif(CONFIG_BRIDGE_DEVICES_PRETEND)
     set(srcs pretend_devices.c no_pairing.c)

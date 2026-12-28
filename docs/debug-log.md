@@ -12,7 +12,7 @@ Marks as in the other notes: **[D]** read in this repository's source or in the 
 - **It is for confirming message types:** what devices and tado's server really send, to compare with what this firmware does.
 - **It decrypts and writes down, and explains nothing.** The meaning is worked out afterwards from the log, so a mistake of ours does not spoil a recording.
 - **It sends nothing.** While it listens, the code that answers devices does not run.
-- **It is a mode of the normal ESP32-S3 image** with a CC1101 (fork owner, 2026-12-27). The board runs a home of its own, or listens to another bridge's. It is chosen on the config page and stays over a restart.
+- **It is a mode of the normal ESP32-S3 image** with a CC1101 (fork owner, 2026-12-27). With an SX1262 it is all that the image does ([`sx1262.md`](sx1262.md), "The listening image"). The board runs a home of its own, or listens to another bridge's. It is chosen on the config page and stays over a restart.
 
 ```mermaid
 flowchart LR
@@ -104,6 +104,8 @@ The state is: listening or not, the key (none, wrapped, found, or found and in u
 | Channel | The image stays one for the test channel, 16. Only the receiver is tuned to `BRIDGE_LISTEN_CHANNEL`, 26 by default. So even an image that may send one day refuses to on 26 (`src/txgate.h`) **[D]** |
 | A wrong bit on the wires | One can turn an allowed command into "send" (`src/radio.c`, "TX-state watch") **[D]**. The chip is looked at after every use, and at least every 0.1 s: a wrong "send" ends within 10 ms on the simulated chip (`tests/host/test_listen_radio.c`), and the board restarts. Without PSRAM the time of a write to the flash comes on top, if one falls into it: with 100 ms, within 110 ms. The power is set to the lowest, -30 dBm |
 | Before a real board | A `fw-reviewer` verdict, as for every image that is near a live tado network |
+
+**With an SX1262** it is another receiver (`listener/listen_sx1262.c`) and another way of the same: [`sx1262.md`](sx1262.md), "The listening image".
 
 **No shared radio code changed for it,** so the IB01's images are not touched.
 
