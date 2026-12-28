@@ -61,10 +61,11 @@ static struct {
     struct asked {
         bool     used;
         uint8_t  by[MAC_EUI_LEN], of[MAC_EUI_LEN];
+        uint32_t nr; /* counts up */
         uint16_t mid;
         uint8_t  tkl, token[8];
     } asked[ASKED];
-    unsigned asked_at;
+    uint32_t asked_nr;
 } s;
 
 static void parted_end(struct parted *c);
@@ -430,16 +431,16 @@ static void asked_note(const struct coap_msg *m, const uint8_t *by, const uint8_
         }
         return;
     }
-    if (a == NULL) {
-        for (unsigned i = 0; i < ASKED && a == NULL; i++) {
-            a = s.asked[i].used ? NULL : &s.asked[i];
+    if (a == NULL) { /* one that is free, or the oldest */
+        a = &s.asked[0];
+        for (unsigned i = 1; i < ASKED; i++) {
+            struct asked *c = &s.asked[i];
+            if (a->used && (!c->used || c->nr < a->nr)) {
+                a = c;
+            }
         }
     }
-    if (a == NULL) {
-        a          = &s.asked[s.asked_at];
-        s.asked_at = (s.asked_at + 1u) % ASKED;
-    }
-    *a = (struct asked){.used = true, .mid = m->mid, .tkl = m->tkl};
+    *a = (struct asked){.used = true, .nr = ++s.asked_nr, .mid = m->mid, .tkl = m->tkl};
     memcpy(a->by, by, MAC_EUI_LEN);
     memcpy(a->of, of, MAC_EUI_LEN);
     memcpy(a->token, m->token, m->tkl);

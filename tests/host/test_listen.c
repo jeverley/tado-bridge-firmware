@@ -514,6 +514,30 @@ static void test_hidden_places(void) {
         CHECK(has(" hidden[16]"));
         hidden(secret, 16);
     }
+    /* With all places taken it is the oldest that goes, also after one in the middle was free. */
+    {
+        uint8_t fill[200], from[8];
+        memset(fill, 0x55, sizeof fill);
+        memcpy(from, valve, 8);
+        start(true);
+        for (unsigned i = 0; i < 20u; i++) {
+            from[2] = (uint8_t)(0x40u + (i < 16u ? i : i == 16u ? 0u : i));
+            begin(COAP_CON, COAP_POST, (uint16_t)(0x900u + i), i == 16u ? "x" : "auth/token");
+            coap_payload(&m.w, fill, i > 17u ? sizeof fill : 5);
+            send_msg(&net, bridge, from);
+        } /* 16 sign-ins, the first one's token for something else, and three more sign-ins */
+        for (unsigned i = 3; i < 20u; i++) {
+            if (i == 16u) {
+                continue;
+            }
+            from[2] = (uint8_t)(0x40u + i);
+            n_lines = 0;
+            begin(COAP_ACK, COAP_CONTENT, (uint16_t)(0x900u + i), NULL);
+            coap_payload(&m.w, secret, 16);
+            send_msg(&net, from, bridge);
+            CHECK(has(" hidden[16]"));
+        }
+    }
     /* A later block that looks like a whole list, and the first one, which is cut, with a secret of any length. */
     for (unsigned way = 0; way < 3u; way++) {
         uint8_t b[103];
