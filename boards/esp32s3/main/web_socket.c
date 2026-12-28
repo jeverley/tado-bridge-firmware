@@ -118,6 +118,15 @@ static bool send_some(bool *moved) {
     return true;
 }
 
+/* Another client is at the door. One that asks again and again must not keep it out. */
+static bool other_waits(void) {
+    fd_set         set;
+    struct timeval none = {0};
+    FD_ZERO(&set);
+    FD_SET(listener, &set);
+    return select(listener + 1, &set, NULL, NULL, &none) > 0;
+}
+
 void web_socket_poll(uint32_t now_ms) {
     if (listener < 0) {
         open_port(now_ms);
@@ -134,6 +143,8 @@ void web_socket_poll(uint32_t now_ms) {
             if (page.s >= 0) {
                 finish();
             }
+            const int on = 1; /* the header and what follows it go out at once */
+            (void)setsockopt(s, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
             begin(s, now_ms, false);
         }
     }
@@ -150,7 +161,8 @@ void web_socket_poll(uint32_t now_ms) {
             page.moved_ms = now_ms;
         }
     }
-    if (!goes_on && page.end && page.sent == page.n && config_page_keeps(&page.req)) {
+    if (!goes_on && page.end && page.sent == page.n && config_page_keeps(&page.req)
+        && !other_waits()) {
         begin(page.s, now_ms, true);
     } else if (!goes_on) {
         finish();

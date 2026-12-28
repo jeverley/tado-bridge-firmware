@@ -386,6 +386,18 @@ static void test_kept(void) {
     turn(21000);
     CHECK(a.lost); /* and has no longer than any other */
     c_close(&a);
+    /* Another was sent away in between: it is not kept after this answer. */
+    c_open(&a);
+    c_ask(&a, GET);
+    turn(1000);
+    c_ask(&a, "GET /api/st");
+    turn(100);
+    c_open(&b);
+    CHECK(b.lost && !a.end);
+    c_ask(&a, GET + 11);
+    turn(1000);
+    CHECK(a.end && !a.lost);
+    c_close(&a);
     /* Left alone it is closed. */
     c_open(&a);
     c_ask(&a, GET);

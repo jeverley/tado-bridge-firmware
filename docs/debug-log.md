@@ -76,9 +76,9 @@ One line for each message, as the page shows and saves it (made-up values):
 | All that is sent for a sign-in or a pairing: paths with `auth` or `pair`, the answers to the last 16 of them, and every message under the pairing key | Type, code, the known words of the path, and lengths |
 | The network key, wherever it appears | The whole payload is left out |
 
-**All else shows, known or not,** as unknown values are the point. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
+**All else shows, known or not,** as unknown values are the point. In a message in parts each byte is judged by the bytes before it, wherever a secret tag of 8 to 32 bytes or the key seems to begin, as nobody knows yet if the whole is a list of tags. What is kept for that between the parts is the last 15 bytes. Now and then `(hidden[N])` is therefore a harmless piece of a long document. The bridge does this hiding, before a line is kept, as the page is open to the whole home network and is not encrypted.
 
-**To share a log:** serials show on the page, as they tell which device did what (fork owner, 2026-12-27). "Remove serial numbers and home ID" is ticked when it is saved. Each serial is then a label that stays the same within the file, such as `VA-1`, and the home's number in a path is `*`. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
+**To share a log:** serials show on the page, as they tell which device did what (fork owner, 2026-12-27). "Remove serial numbers and home ID" is ticked when it is saved. Each serial is then a label that stays the same within the file, such as `VA-1`, and the home's number is `*`. A piece of a serial next to something that is missing is `(serial?)`. An unknown value can still hold something private, and times tell when somebody is at home. **So look through it before it goes into an issue.** Logs never go in this repository.
 
 ## On the config page
 

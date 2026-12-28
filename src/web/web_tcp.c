@@ -61,8 +61,9 @@ static struct {
     unsigned        at; /* the next piece */
     uint32_t        since_ms;
     bool            used, timed, heard, asked, gone;
-    bool            kept; /* open since an earlier request */
-    bool            shut; /* the client closed its side */
+    bool            kept;   /* open since an earlier request */
+    bool            shut;   /* the client closed its side */
+    bool            wanted; /* by another client, so it is not kept after this answer */
 } page;
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
@@ -116,6 +117,7 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
     /* One at a time. One that said nothing yet gives way, as a browser may open one to spare. So
      * does one that is kept open and has nothing on its way. */
     if (page.used && (page.heard || page.gone)) {
+        page.wanted = true;
         tcp_abort(pcb);
         return ERR_ABRT;
     }
@@ -190,7 +192,7 @@ void web_poll(uint32_t now_ms) {
     if (page.gone || now_ms - page.since_ms >= (idle ? KEEP_MS : PAGE_MS)) {
         close_page(!idle);
     } else if (page.asked && send_some()) {
-        if (request_keeps(&page.req) && !page.shut) {
+        if (request_keeps(&page.req) && !page.shut && !page.wanted) {
             keep_page();
         } else {
             close_page(false);

@@ -44,6 +44,38 @@ if (process.argv[2]) {
   is(redact("CON PUT d/VA0123456789/sen 0260=VA9876543210\nGET h/424242/z/1/act?s=RU1234567890 7000=00" + hex("VA0123456789") + "01\nraw=" + hex("VA9876543210")),
     "CON PUT d/VA-1/sen 0260=VA-2\nGET h/*/z/1/act?s=RU-1 7000=00(VA-1)01\nraw=(VA-2)");
   is(redact("valve-3f21 > bridge  PUT mid=1a2b 0162=0b3a 5000=4242424242"), "valve-3f21 > bridge  PUT mid=1a2b 0162=0b3a 5000=4242424242");
+  /* Escaped, in lower case, with a later letter, and pieces next to something that is missing. */
+  const V = "VA0123456789", all = s => redact("PUT d/" + V + "/sen  1=01\n" + s).split("\n").slice(1).join("\n");
+  is(all("GET a?id%3a" + V + "&b=va0123456789"), "GET a?id%3aVA-1&b=VA-1");
+  is(all("raw=" + hex("va0123456789") + " 5000=01" + hex("RU01234567A9")), "raw=(VA-1) 5000=01(RU-1)");
+  for (let n = 3; n < 11; n++) {
+    is(all("raw=0102" + hex(V.slice(0, n)) + " (incomplete)"), "raw=0102(serial?) (incomplete)");
+    is(all(" 5000=02" + hex(V.slice(0, n)) + "(hidden[4])42"), " 5000=02(serial?)(hidden[4])42");
+  }
+  is(all("raw=" + hex(V.slice(4)) + "0142"), "raw=(serial?)0142");
+  is(redact("GET h/424242/z  5000=" + hex("424242") + "01 5001=0006793201\nGET x?h=424242\nGET a%2fh%2f424242"),
+    "GET h/*/z  5000=(*)01 5001=(*)01\nGET x?h=*\nGET a%2fh%2f*");
+  /* Two that ask at once get one answer, and a gap in a long log is no trouble. */
+  (async () => {
+    const from = page.indexOf("let hearing"), to = page.indexOf("\n}\n", from) + 3;
+    const {hear, state} = new Function("joiner", "readLog", "let before = [], log = joiner(), logFrom = -1, logTo = -1;" + page.slice(from, to)
+      + "return {hear, state: () => ({before, lines: log.lines(1e9), logTo})};")(joiner, async path => {
+      await new Promise(r => setTimeout(r, 1));
+      return answers[path];
+    });
+    const answers = {log: {at: 0, text: "+1.00  a > b  x\n"}, "log/16": {at: 16, text: "+2.00  a > b  y\n"}};
+    is(await Promise.all([hear(), hear()]), [true, true]);
+    await Promise.all([hear(), hear(), hear()]);
+    is(state(), {before: [], lines: ["+1.00  a > b  x", "+2.00  a > b  y"], logTo: 32});
+    const long = Array.from({length: 300000}, (_, i) => "+3.00  a > b  " + i + "\n").join("");
+    answers["log/32"] = {at: 32, text: long};
+    answers["log/" + (32 + long.length)] = {at: 1e8, text: "+4.00  a > b  z\n"};
+    await hear();
+    await hear();
+    is(state().before.length, 300003);
+    is(state().lines, ["+4.00  a > b  z"]);
+    console.log("test_log_join: hear passed");
+  })().catch(e => { console.error(e); process.exit(1); });
   for (let i = 0; i < 20000; i++) { /* anything at all */
     joiner().add(Array.from({length: 40}, () => "part 1/2|>\n +a"[Math.random() * 14 | 0]).join(""));
   }

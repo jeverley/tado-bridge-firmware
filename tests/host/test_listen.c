@@ -361,6 +361,121 @@ static void test_hidden_parts(void) {
     }
 }
 
+/* What hides in odd places, divided between the parts at every byte. */
+static void test_hidden_places(void) {
+    static const uint8_t secret[40] = {0xD1, 0xE2, 0xF3, 0xA4, 0xB5, 0xC6, 0xD7, 0xE8, 0xD9, 0xEA, 0xFB, 0xAC, 0xBD, 0xCE,
+                                       0xDF, 0xE0, 0x91, 0xA2, 0xB3, 0xC4, 0xD5, 0xE6, 0xF7, 0x88, 0x99, 0xAB, 0xCB, 0xDB,
+                                       0xEB, 0xFC, 0x8D, 0x9E, 0xAF, 0xB1, 0xC2, 0xD3, 0xE4, 0xF5, 0x86, 0x97};
+    enum { LATER, INNER, INNER_LONG, STRAY, STRAY_KEY, LATER_KEY, LONG_KEY, KINDS };
+    for (unsigned kind = 0; kind < KINDS; kind++) {
+        for (unsigned shift = 0; shift < 200u; shift++) {
+            uint8_t b[600];
+            size_t  n = 0;
+            start(true);
+            memset(b, 0x42, sizeof b);
+            const bool    key  = kind >= STRAY_KEY;
+            const uint8_t len  = kind == INNER_LONG ? 40 : 16;
+            const uint8_t *is  = key ? home_key : secret;
+            if (kind == INNER || kind == INNER_LONG || kind == LONG_KEY) {
+                b[0] = 0x50, b[1] = 0, b[2] = (uint8_t)shift; /* fills up to the place */
+                n    = 3u + shift;
+                uint8_t v[80];
+                size_t  k = 0;
+                CHECK(tlv_put(v, sizeof v, &k, 0x7001, "\x01\x02", 2));
+                CHECK(tlv_put(v, sizeof v, &k, key ? 0x7002 : 0x0261, is, len));
+                CHECK(tlv_put(v, sizeof v, &k, 0x7003, "\x03\x04", 2));
+                CHECK(tlv_put(b, sizeof b, &n, 0x7777, v, (uint8_t)k));
+                CHECK(tlv_put(b, sizeof b, &n, 0x7004, "\x05\x06", 2));
+            } else {
+                n = shift + 1u; /* no list, or not from its beginning */
+                if (kind == STRAY && shift % 2u) {
+                    memset(b, 0, n);
+                }
+                CHECK(tlv_put(b, sizeof b, &n, key ? 0x7002 : 0x0261, is, len));
+            }
+            begin(COAP_ACK, COAP_CONTENT, (uint16_t)shift, NULL);
+            if (kind == LATER || kind == LATER_KEY) {
+                coap_option(&m.w, 23, "\x1b", 1);
+            }
+            coap_payload(&m.w, b, n + 150u);
+            send_msg(&net, valve, bridge);
+            CHECK(n_lines > 1u && join(0));
+            const unsigned had = n_lines;
+            snprintf(lines[n_lines++], sizeof lines[0], "%s", joined);
+            for (unsigned i = 0; i + 4u <= len; i++) {
+                char hex[9];
+                sprintf(hex, "%02x%02x%02x%02x", is[i], is[i + 1u], is[i + 2u], is[i + 3u]);
+                CHECK(!has(hex));
+            }
+            if (kind == INNER || kind == INNER_LONG || kind == LONG_KEY) { /* and no more than that */
+                CHECK(strstr(joined, "7001020102") && strstr(joined, "7003020304 7004=0506"));
+            } else if (kind == LATER) {
+                CHECK(strstr(joined, "42026110(hidden[") && strstr(joined, "])4242"));
+            }
+            n_lines = had;
+        }
+    }
+    /* A tag that is read wrongly takes the head of a secret one into its short value, or ends right behind that. */
+    for (unsigned way = 0; way < 2u; way++) {
+        static const uint8_t before[2][8] = {{0x70, 0x05, 12, 0x02, 0x61, 8}, {0x70, 0x05, 5, 1, 2, 0x02, 0x61, 8}};
+        const size_t         k            = way == 0 ? 6u : 8u;
+        uint8_t              b[250];
+        memset(b, 0x42, sizeof b);
+        memcpy(b, before[way], k);
+        memcpy(b + k, secret, 8);
+        start(true);
+        send_long(5, b, sizeof b, -1);
+        CHECK(join(0) && strstr(joined, "7005"));
+        CHECK(!strstr(joined, "d1e2") && !strstr(joined, "a4b5") && !strstr(joined, "d7e8"));
+    }
+    /* A sign-in whose options go on in the next part: its answer is hidden. */
+    for (unsigned len = 20; len < 200u; len++) {
+        uint8_t session[200];
+        memset(session, 0x55, sizeof session);
+        for (unsigned later = 0; later < 2u; later++) {
+            start(true);
+            if (later) { /* the path is in the next part */
+                begin(COAP_CON, COAP_POST, 0x800, NULL);
+                coap_option(&m.w, 3, session, len);
+                coap_option(&m.w, COAP_OPT_URI_PATH, "auth", 4);
+            } else {
+                begin(COAP_CON, COAP_POST, 0x800, "auth/token");
+                coap_option(&m.w, COAP_OPT_SESSION, session, len);
+            }
+            coap_payload(&m.w, session, 60);
+            send_msg(&net, bridge, valve);
+            begin(COAP_ACK, COAP_CONTENT, 0x800, NULL);
+            coap_payload(&m.w, secret, 16);
+            send_msg(&net, valve, bridge);
+            CHECK(has(" hidden[16]"));
+            hidden(secret, 16);
+        }
+    }
+    /* Under the other key with the same tag it is another message. The same tag again is one too. */
+    uint8_t text[200], one[LOWPAN_FRAME_MAX], two[LOWPAN_FRAME_MAX], f[127];
+    memset(text, 0x42, sizeof text);
+    memcpy(text + 100, secret, 40);
+    start(true);
+    begin(COAP_ACK, COAP_CONTENT, 0x900, NULL);
+    coap_option(&m.w, 23, "\x1b", 1);
+    coap_payload(&m.w, text, sizeof text);
+    const size_t n = dgram(valve, bridge);
+    const size_t a = lowpan_frag_body(m.dg, n, 77, 0, one), z = lowpan_frag_body(m.dg, n, 77, 1, two);
+    frame(f, data(f, &net, valve, bridge, one, a), true);
+    frame(f, data(f, &pairing, valve, bridge, two, z), true);
+    CHECK_EQ(n_lines, 1);
+    hidden(secret, 40);
+    start(true);
+    part_tag = 500;
+    send_dg(&net, valve, bridge, m.dg, n, -1);
+    const unsigned parts = n_lines;
+    now += 20000;
+    part_tag = 500;
+    send_dg(&net, valve, bridge, m.dg, n, -1);
+    CHECK(parts > 1u && n_lines == 2u * parts);
+    CHECK_EQ(listen_counts()->incomplete, 0);
+}
+
 static void test_counts(void) {
     uint8_t f[127];
     start(true);
@@ -682,6 +797,7 @@ int main(void) {
     test_counts();
     test_hidden();
     test_hidden_parts();
+    test_hidden_places();
     test_key();
     test_ring();
     test_random();

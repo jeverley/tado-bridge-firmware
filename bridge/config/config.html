@@ -438,10 +438,12 @@ const readLog = path => call("GET", path, undefined, (r, t) => {
   if (!r.ok) throw Error();
   return {at: +r.headers.get("X-Log-At"), text: t.slice(0, t.lastIndexOf("\n") + 1)};
 });
-async function hear() {
+let hearing = null;
+const hear = () => hearing = hearing || hearOnce().finally(() => hearing = null); /* two at once would ask for the same */
+async function hearOnce() {
   const {at, text} = await readLog(logTo < 0 ? "log" : "log/" + logTo);
   if (at !== logTo) {
-    if (logTo >= 0) before.push(...log.lines(1e9), "(Log interrupted. Some messages are missing.)");
+    if (logTo >= 0) before = before.concat(log.lines(1e9), "(Log interrupted. Some messages are missing.)");
     log = joiner();
     logFrom = at;
   }
@@ -457,9 +459,24 @@ function redact(text) {
     if (!labels.has(serial)) labels.set(serial, kind + "-" + (kinds[kind] = (kinds[kind] || 0) + 1));
     return labels.get(serial);
   };
-  return text.replace(/(?<![A-Za-z0-9])[A-Z]{2}[A-Z0-9]{9,11}(?![A-Za-z0-9])/g, label)
-    .replace(/(?:4[1-9a-f]|5[0-9a]){2}(?:3\d){9,11}/g, hex => "(" + label(hex.replace(/../g, b => String.fromCharCode(parseInt(b, 16)))) + ")")
-    .replace(/(?<= \/?h\/)\d+/g, "*");
+  const homes = new Set();
+  text = text.replace(/((?:[ \/?&]|%2f)h(?:[\/=]|%2f|%3d))(\d+)/gi, (all, before, n) => (homes.add(n), before + "*"));
+  text = text.replace(/(?<=^|[^A-Za-z0-9]|%[0-9a-f]{2})(?:[A-Z]{2}[A-Z0-9]{9,11}|[a-z]{2}\d{9,11})(?![A-Za-z0-9])/gm, s => label(s.toUpperCase()));
+  /* The same in values, which show as hex. Only whole bytes are looked at. */
+  const big = "(?:4[1-9a-f]|5[0-9a])", small = "(?:6[1-9a-f]|7[0-9a])", digit = "3\\d", at = "(?<=^(?:..)*)";
+  const whole = new RegExp(at + "(?:" + big + "{2}(?:" + digit + "|" + big + "){9,11}|" + small + "{2}(?:" + digit + "){9,11})", "g");
+  const begins = new RegExp(at + "(?:" + big + "|" + small + "){2}(?:" + digit + "|" + big + "){1,10}$"), goesOn = /^(?:3\d){3,11}/;
+  const ids = [...homes].filter(n => n.length > 3).map(n => n.replace(/./g, "3$&") + "|" + (+n).toString(16).padStart(8, "0"));
+  const homeHex = ids.length ? new RegExp(at + "(?:" + ids.join("|") + ")", "g") : null;
+  const chars = hex => hex.replace(/../g, b => String.fromCharCode(parseInt(b, 16))).toUpperCase();
+  return text.replace(/(raw=|\)|(?<![0-9a-f]))((?:[0-9a-f]{2}){3,})(?![0-9a-f])( \(incomplete|\(hidden|$)?/gm, (all, from = "", hex, to = "") => {
+    /* Next to something that is missing there can be a piece of one. */
+    if (homeHex) hex = hex.replace(homeHex, "(*)");
+    hex = hex.replace(whole, s => "(" + label(chars(s)) + ")");
+    if (to || from) hex = hex.replace(begins, "(serial?)");
+    if (from) hex = hex.replace(goesOn, "(serial?)");
+    return from + hex + to;
+  });
 }
 /* The bridge can have more than was heard since the page was opened, and the page more than the
    bridge still has. */
