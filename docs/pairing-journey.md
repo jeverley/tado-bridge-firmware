@@ -197,7 +197,7 @@ Each step works by itself and can be the last one for a while.
 
 ### What to watch
 
-- **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, it and its zones are not told of changes (`bridge/include/bridge.h:501-515`) **[D]**. So the first zone can show in the app before its device follows it. The page has to say so on the new card.
+- **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, that one is not told of changes. Most other devices still are (`bridge/include/bridge.h:501-515`) **[D]**. So a new valve can follow its target while the boiler does not hear of its zone yet **[I]**. The page has to say so on the new card.
 - **The page and the bridge change together.** Both are in one image, so the old requests can go. The scripts of the runs with real apps use them and change as well.
 - **Size.** The page is 49 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 100 KB of flash free with everything built ([`matter.md`](matter.md)). Measure after steps 3 and 5.
 - **Only a computer can show it so far.** That a real device takes its first zone this way, and that a real receiver takes over zones, can only be shown on hardware.
