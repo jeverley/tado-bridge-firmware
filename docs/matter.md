@@ -65,7 +65,7 @@ With that line it has the water heater, with "off", "eco" and "high demand" **[V
 | An app renames it | Goes to `bridge_zone_name_set()`, and the framework accepts or refuses |
 | A zone goes with its last device | Its endpoint goes, and Home Assistant removes the device (S1, `adapter.py`) |
 
-**An endpoint is never used again.** Home Assistant builds a bridged device's identity from its endpoint (S1, `helpers.py:124`) **[D]**. If a new zone took an old endpoint, it would take over the old zone's history and automations. The zone's own number is not enough, as the framework starts again from 1 after 99 (`bridge/coordinator/zone_config.c:1484-1485`).
+**An endpoint is never used again.** Home Assistant builds a bridged device's identity from its endpoint (S1, `helpers.py:124`) **[D]**. If a new zone took an old endpoint, it would take over the old zone's history and automations. The zone's own number is not enough, as the framework starts again from 1 after 99 (`bridge/coordinator/zone_config.c:1620-1622`).
 
 So Matter keeps a counter that only goes up, and a small table from each zone and device to its endpoint. A zone that goes loses its line at once, so a zone that later gets the same number gets a new endpoint. The counter reaches 65,534 before it runs out.
 

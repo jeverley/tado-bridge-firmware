@@ -1,6 +1,6 @@
 # From pairing to a working zone
 
-**Agreed, and built in part** (steps 1 and 2 of "The plan" below; 2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
+**Agreed, and built in part** (steps 1 to 4 of "The plan" below; 2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
 
 A **zone** is one or more devices that share a target, and shows as one thermostat in an app. "Room" here is a real room of the house.
 
@@ -16,7 +16,7 @@ Marks as in the other notes: **[D]** read in a source or in this repository's co
 
 ## The journey
 
-| Step | Today | Proposed |
+| Step | Before step 4 | Agreed |
 | :--- | :--- | :--- |
 | Pair what controls the boiler | Button, then its settings on the page | The same |
 | Add the bridge to a Matter app | The page shows the code | The same |
@@ -27,10 +27,12 @@ Marks as in the other notes: **[D]** read in a source or in this repository's co
 flowchart TD
   P["A device pairs"] --> Z{"Is it in a zone already?"}
   Z -- yes --> K["It stays there"]
-  Z -- no --> W{"Has it said what it is,<br/>and its serial?"}
+  Z -- no --> W{"Has it said<br/>what it is?"}
   W -- "not yet" --> W2["Wait for it"] --> W
   W -- receiver --> N["No zone, as today"]
-  W -- "valve, sensor or wall thermostat" --> C{"Zone Controllers<br/>in the home?"}
+  W -- "valve, sensor or wall thermostat" --> H{"Is it known where each<br/>device of a former<br/>server's home is?"}
+  H -- "not yet" --> H2["Waits, and the page<br/>says for what"] --> H
+  H -- "yes, or no server ran it" --> C{"Zone Controllers<br/>in the home?"}
   C -- "it is one itself" --> R3["A zone of its own,<br/>which calls itself"]
   C -- none --> R["A zone of its own,<br/>which calls no boiler"]
   C -- "one, with fewer than 10 zones" --> R2["A zone of its own,<br/>which calls that one"]
@@ -39,30 +41,36 @@ flowchart TD
 
 If all 16 zones are taken it waits on the page as well.
 
+**A home that a server ran before** can have a device that has not said yet which zone it is in, or what it is. Until each has, no zone is made by itself ("A home that is only half known" below).
+
+**Built 2026-12-29 (step 4),** but for the page (step 5). Host-tested, not on hardware **[V host]**. "What was chosen in building it" has the details.
+
 ## What is there already
 
-- **The signal.** The framework hears of each device that has just paired, also with no server, and only logs it (`bridge/core/relay.c:42-49`) **[D]**. A device of a network that was taken over does not come this way, as it does not pair again. So it gets no zone by mistake, which could split a real one.
+- **The signal.** The framework hears of each device that has just paired, also with no server (`bridge/core/relay.c:44-52`). Until step 4 it only logged it **[D]**. A device of a network that was taken over does not come this way, as it does not pair again. So it gets no zone by mistake, which could split a real one.
 - **The Zone Controller.** A zone with nothing set has the home's only one (`bridge/include/bridge.h`, `bridge_zone_controller_set()`) **[D]**.
 - **A second one changes nothing.** A zone keeps the controller it has when another joins (`tests/host/test_zone_config.c`, `test_first_controller()`) **[V host]**.
 - **A receiver takes over from a thermostat** that was only assumed to control the heating, but not from one that the owner set ([`heating-setup.md`](heating-setup.md), "What is asked, and what is assumed") **[D]**.
 - **A start value.** A new zone is on at 20 °C ([`coordinator.md`](coordinator.md)) **[D]**.
-- **Making a zone** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1513-1527`) **[D]**, and its serial is needed for the name. So the bridge has to remember who is waiting, also over a restart (fork owner, 2026-12-29).
+- **Making a zone** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1574-1588`) **[D]**, and that can take a while. So the bridge has to remember who is waiting, also over a restart (fork owner, 2026-12-29).
 
 So it looks like a small change in the framework, with one small record to store **[I]**.
 
 ## Rules
 
 1. **One zone for each device,** made by the bridge, also for a wall thermostat or a sensor, as each can measure a room.
-2. **Named after its device** (fork owner, 2026-12-29), as the page names it already: "TRV VA0123456789" (`bridge/config/config.html:194`). The serial is on the device, so the owner can tell which is which, also after pairing several. That fits the 32 bytes that Matter allows. The zone is made once the serial is known.
-   - The owner renames it on the page or in a Matter app.
-   - When a second device joins the zone, the page asks for a name, as the zone is then no longer that one device.
-   - Matter names a device after its zone and kind ([`matter.md`](matter.md)), which would give "TRV VA0123456789 TRV". For such a zone it shows the zone's name alone.
+2. **Called "Zone 3"** if the home has two zones already, whatever those are called (fork owner, 2026-12-29). It replaces the choice of the same day to name it after its device, "TRV VA0123456789", as the page shows the devices on the zone's card.
+   - The number is one more than there are zones. If a zone has that very name, it is the next number that none has. So it need not be the framework's own number of the zone, which nobody sees as a name.
+   - The name is stored, and stays when other zones come or go. The owner renames it on the page or in a Matter app.
+   - Matter names a device after its zone and kind as before, "Zone 3 TRV" ([`matter.md`](matter.md)).
+   - A home that was taken over from tado keeps the names it has, also a "Zone 2" that the bridge made up for one with no name.
 3. **The page asks early whether two belong together:** "Is this in the same room as another device?" It is the one thing the bridge cannot know. Until then, two valves of a room have targets of their own, and one can heat while the other is off.
 4. **Putting them together removes a thermostat from the app,** and automations that used it break. So it is best done early, and the page says so. The question about deleting the zone can be shorter for one that nobody has named or given a schedule.
 5. **The page shows a zone that calls no boiler,** as an app cannot. In a home with nothing that controls the heating, such as district heating, that is complete and no fault ([`heating-setup.md`](heating-setup.md), "Typical homes").
 6. **What the owner has set is never changed.** A device that pairs again and still has its zone keeps it. One that was removed comes back as a new one.
 
 7. **A device that waits gets its zone by itself** once nothing is in the way any more, for example when a zone was deleted.
+   - In a home that a server ran before, it waits until the zone of every device there is known. Some devices never say it, and then the owner ends the wait: by giving the new device its zone, or by placing or removing the other ("When the wait needs the owner" below).
 8. **After a controller is replaced, the page asks once** (fork owner, 2026-12-29) whether the zones that call no boiler should call the new one. Built 2026-12-29 **[V host]**. By themselves they stay without one: removing a controller sets them to none, and a new receiver does not change that. It asks in either order, also if the new one paired before the old one was removed, unless more than one other is then in the network ([`coordinator.md`](coordinator.md)). New zones do call it, so the heating looks as if it works while the old zones stay cold. The question names the zones, and leaves out what would go beyond 10.
 
 These were checked in a mock-up, from start to end for each kind of home and device (2026-12-29). It follows the rules, but is not the real page.
@@ -98,7 +106,7 @@ The page offers one on the card of a new zone: "No schedule. It keeps the temper
 | | tado | This bridge |
 | :--- | ---: | ---: |
 | Zones in a home, which tado calls rooms | 25 (help 3752262) **[D]** | 16, our own choice |
-| Zones that can call one Zone Controller | 10 (help 3752262, 4689126) **[D]** | Not checked |
+| Zones that can call one Zone Controller | 10 (help 3752262, 4689126) **[D]** | 10 for the zones that the bridge makes by itself. The owner can go beyond |
 
 A wall thermostat has 11 places to listen to zones (`:81-82`) **[D]**, one of them for the hot water **[I]**. What it does with a further zone is not known ([`zone-controller-flows.md`](zone-controller-flows.md), "An 11th zone on one controller"). The owner can still make an 11th on the page, as today, and the page should then warn. That is also why no such zone is made silently: it would look fine in the app and might stay cold.
 
@@ -128,7 +136,7 @@ Its downsides **[I]**:
 | 1 | Does each newly paired device get a zone of its own at once? | Yes, with no setting to turn it off. It changes the decision of 2026-12-24 that the owner gives a device its first zone |
 | 2 | Also a wall thermostat and a sensor? | Yes |
 | 3 | What happens from the 11th zone on a Zone Controller, or with several of them? | The device waits on the page, which says why |
-| 4 | What is the zone called at first? | After its device, "TRV VA0123456789" (fork owner, 2026-12-29) |
+| 4 | What is the zone called at first? | "Zone 3" if there are two others (fork owner, 2026-12-29). It replaces "TRV VA0123456789", after its device, as the page shows the devices on the zone's card |
 | 5 | Does the page ask whether a new device shares a room? | Yes |
 | 6 | Is a schedule only offered, for every zone and the hot water? | Yes. It replaces the default schedule that was proposed the same day |
 | 7 | Is the limit of 16 zones kept? | Yes, until somebody needs more |
@@ -137,23 +145,23 @@ Its downsides **[I]**:
 
 ## The plan
 
-Agreed by the fork owner on 2026-12-29. **Steps 1 to 3 are built,** the rest is not. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
+Agreed by the fork owner on 2026-12-29. **Steps 1 to 4 are built,** the rest is not. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
 
 ### What changes in each part
 
-| Part | Today **[D]** | Change |
+| Part | Before the plan **[D]** | Change |
 | :--- | :--- | :--- |
-| Core, `bridge/core/relay.c:42-49` | Hears that a device paired, logs it and forgets which one | Tells its reader which one, as it does with messages (`struct core_reader`, `bridge/core/core.h:18`). It still knows nothing of zones |
-| Coordinator, `bridge/coordinator/zone_config.c` | Makes a zone when the page asks | Remembers who has just paired, and makes the zone in `zone_config_poll()` once the rules allow it. It also remembers which zones are new, and that a controller joined while zones have none. All of it is stored |
-| Interface, `bridge/include/bridge.h` | Has a zone's name, controller and devices | Adds: why a device waits, whether a zone is new, "done" with a new one, and the question about the controller with its answer |
+| Core, `bridge/core/relay.c:44-52` | Hears that a device paired, logs it and forgets which one | Built with step 4. Tells its reader which one, as it does with messages (`struct core_reader`, `bridge/core/core.h:18`). It still knows nothing of zones |
+| Coordinator, `bridge/coordinator/zone_config.c` | Makes a zone when the page asks | Built with steps 1 and 4. Remembers who has just paired, and makes the zone in `zone_config_poll()` once the rules allow it. It also remembers which zones are new, and that a controller joined while zones have none. All of it is stored |
+| Interface, `bridge/include/bridge.h` | Has a zone's name, controller and devices | Built with steps 1 and 4. Adds: why a device waits, whether a zone is new, "done" with a new one, and the question about the controller with its answer |
 | Model, `bridge/model/zone.c:118,514` | Makes up "Zone 3" | Built with step 2 |
 | Config page, `bridge/config/` | Tabs for zones, devices, schedules, heating | Most of the work: the cards of the mock-up. Words and requests are built with step 2 |
-| Matter, `matter/mt_home.c:63-92` | Names a device "Lounge TRV" | The zone's name alone while it is still named after its device. New zones show by the way that is there already |
+| Matter, `matter/mt_home.c:63-92` | Names a device "Lounge TRV" | None. New zones show by the way that is there already, and their devices as "Zone 3 TRV" |
 
 ```mermaid
 flowchart LR
   R["Radio: a device pairs"] --> C["Core:<br/>passes on which one"]
-  C --> K["Coordinator:<br/>waits for its kind and serial,<br/>checks the limits,<br/>makes the zone"]
+  C --> K["Coordinator:<br/>waits for its kind,<br/>checks the limits,<br/>makes the zone"]
   K --> M["Model: the zone"]
   M --> A["Matter: a thermostat"]
   M --> P["Page: a new card"]
@@ -173,10 +181,12 @@ flowchart LR
 | Devices that have paired and have no zone yet, a bit for each slot | 8 |
 | Zones that are new, a bit for each | 2 |
 
-- **In a record of its own** in the framework's key-value store. Step 1 has built it with the first two (`ZONE_CONFIG_QUESTION_KEY`), and step 4 adds the others with a new version. It is written when one of them changes. The records of zones and controllers keep their format.
-- **It fits.** With all zones, names and controllers 31 bytes of the store are left beside what step 1 has built, and step 4 adds 10 **[V host]**. The integrations' record needs more room anyway ([`integration-api.md`](integration-api.md), "Where it is kept").
-- **An older image** leaves it alone. Its devices then wait on the page, as today. Back on a newer image the list may be out of date, so a device that has a zone by then is dropped from it.
-- **A slot that goes to another device,** or a device that is removed, leaves the list at once.
+- **In a record of its own** in the framework's key-value store. Step 1 built it with the first two (`ZONE_CONFIG_QUESTION_KEY`), and step 4 added the others with version 2. Version 1 is still read. It is written when one of them changes. The records of zones and controllers keep their format.
+- **It fits.** With all zones, names and controllers 21 of the store's 2,048 bytes are left **[V host]**. The integrations' record needs more room anyway ([`integration-api.md`](integration-api.md), "Where it is kept").
+- **An older image** gives nobody a zone by itself, so there the owner does. One from before step 1 leaves the record alone. Back on a newer image the list may be out of date, so a device that has a zone by then is dropped from it. The image of step 1 does not know version 2, takes the record for damaged, and writes its own over it with its next change of a zone or controller. Then nobody waits any more, and a question that was open is gone **[D]**. What this image makes of either afterwards is tested **[V host]**.
+- **A damaged record,** or one of a version that is not known, means that nobody waits and nothing is asked.
+- **A slot that goes to another device,** or a device that is removed, leaves the list at once. If the board's list of devices cannot be read for a moment, that ends nothing. If that leaves a zone made here with nobody who measures, the bridge chooses again with the next pass that can read it **[V host]**.
+- **A device that was removed and pairs again** can be reported while the board still writes its list, which has it as removed until then. The report comes only once, so the entry is made at once, and the zone once the list has the device back. If it stays removed it gets none, and the next start drops the entry **[V host]**.
 - **A power cut in the moment between pairing and the write** can still lose one entry. That device is given its zone on the page.
 
 ### Steps
@@ -188,13 +198,59 @@ Each step works by itself and can be the last one for a while.
 | 1, built | **The question after a controller is replaced,** and "This zone cannot turn on the boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart, a record that is damaged or missing. `fw-reviewer` review, as the record is new and the answer changes what devices are sent |
 | 2, built | **The words:** "zone" for "room", capitals, the requests, "Zone 3". No change in what the bridge does. Host-tested 2026-12-29, not on hardware **[V host]** | Model, page; Matter and HomeKit names in the code only | The same tests pass with the new words, and the notes that still say "room" follow |
 | 3, built | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
-| 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, an older image in between, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |
+| 4, built | **A zone at pairing.** Host-tested 2026-12-29, not on hardware **[V host]** | Core, coordinator, interface | Host tests of each branch in the drawing at the top, a restart while waiting, an older image in between, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was, also one that is only half known, at random too. The new code broken on purpose. `fw-reviewer` review |
 | 5 | **The page for it:** the new zone's card, "Same room as another device?", a device that waits, the number on the tab | Page | As step 3, from pairing to a named zone |
 | 6 | **The whole journey with real Matter apps,** on a computer | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
 
 - Step 2 comes before 3 and 5, so that no text is written twice.
 - Step 4 is not for use without step 5, as a device that waits would not say why.
 - `tools/check-all.sh` before each push of code, and the changed notes in the same commit.
+
+### What was chosen in building it
+
+Step 4, where the plan left it open **[I]**:
+
+- **A device that has said nothing holds nobody else back,** though it may turn out to be a second controller. The zones made before then keep the first, as with any controller that comes later.
+- **A thermostat that controls the heating always gets its zone,** also as the home's second controller, and beside one that is full. In a pass it comes before the others, so that its own zone is among its 10.
+- **A controller that is only lost still counts,** with its zones, as it may come back. Its owner removes it, and then the devices that waited get their zones.
+- **The limit is for the zones that the bridge makes.** Zones whose controller is not known count too, as they can turn out to be the one controller's. In a home with no controller up to 16 zones call none, and the first that comes takes them all, as before ([`coordinator.md`](coordinator.md)).
+- **With more than 8 thermostats and receivers** the bridge has no place for the ninth. It waits as if no zone were free, and the others wait as with several controllers.
+- **A zone is new until the page says "done",** not until it is renamed, as a name can also come from an app.
+- **In a home that was taken over,** a device that pairs with this bridge calls the home's one controller too. That controller is then told of the new zone, so it gets this bridge's documents, as after any edit. The other zones and their devices stay as they are.
+
+#### A home that is only half known
+
+After a server, the bridge learns the zones from what the devices say. One that is silent, or has not named its zone yet, can be in a zone that the bridge does not know. Two things went wrong with a zone made then (review of step 4, 2026-12-29) **[V host]**:
+
+| Fault | Why |
+| :--- | :--- |
+| The silent device later landed in the new zone | That had got the number of the real one |
+| The silent device's zone had no controller any more | The controller got a new document, with the known zones only |
+
+What is done **[I]**:
+
+- **No zone is made by itself** while a device in the network has no known zone, or has not said what it is. The new device waits (`BRIDGE_WAIT_HOME_NOT_KNOWN`), also a thermostat that would call itself.
+- **Such a device ends the wait** when it names its zone, is removed, or gets a zone from the owner. These hold nobody back: one that paired here and waits itself, a receiver, a device with no document, and a thermostat whose document was seen, as it is in no zone.
+- **Which devices paired here is kept only while they have no zone,** in the list above. It cannot be told of the others, but they are in a zone, so it is not needed.
+- **If an entry of that list was lost,** by a power cut or an older image, the device looks like one of a server's. It asks for a document and says that it holds none, within an hour as a rule (`bridge/coordinator/zone_config.h:21-22`) **[D]**, and then it holds nobody back. After a restart it has to ask again.
+- **A zone that only a controller's document names** is not a reason to wait by itself. With no device left that could be in it, nobody could ever end that wait.
+- **The owner is never refused a zone.** Its number is not one that a controller's document names. And a controller keeps the document it has, as "waits for reports", while that names a zone with nobody in it here and a device's zone is not known.
+- **A zone that the owner emptied does not count for that.** The controller hears of it at once, or it could go on with the zone's last call for heat. If a silent device was in that zone too, the zone comes back when it speaks, but calls no boiler until the owner chooses its controller. The bridge cannot tell these two apart.
+- **What the hot water is controlled from counts,** also once it has named the hot water, as it is in a zone as well ([`heating-setup.md`](heating-setup.md), "Zone rules") **[D]**. Leaving it out brought both faults back (review, 2026-12-29) **[V host]**.
+- **One gap is left when the owner changes a zone,** or removes a device from one, while a device's zone is not known and the controller's document was never seen. Then the bridge does not know what is missing: a new zone can get the number of a real one, and the controller a document without that one. To hold the controller back there too would stop every change in such a home for one dead valve.
+
+**When the wait needs the owner.** It does not end by itself in these cases, so the page of step 5 is to name the device that is waited for **[V host]** (`tests/host/test_zone_config.c`, `test_pairing_never_names()`, `test_pairing_own_home()`):
+
+| The device waited for | In which home | Way out, besides giving the new device its zone by hand |
+| :--- | :--- | :--- |
+| Is silent for good: no battery, out of reach, thrown away | A server ran it | Bring it back, or remove it |
+| Was handed the network's key at pairing and never took it. It is in the list of devices, with no report that it paired | Any | Remove it, or pair it again |
+| Paired here, its entry in the list of those that wait was lost, and it is silent | Any | As the first |
+| A wall thermostat whose own document was never seen, if another device measures its zone, or if it is alone there and nothing else has shown that zone | A server ran it | Put it in its zone, or make one for it |
+| Was in no zone at the server either, or names the hot water alone | A server ran it | Give it a zone, or remove it |
+| Its kind is not known, such as a receiver with a serial that starts with `BR` | A server ran it | None. It cannot be given a zone, and removing it takes it out of the heating |
+
+The wall thermostat is not placed by itself, though it reads its zone's document. One that controls the heating reads that of each zone it heats, in which it need not be (`bridge/messaging/exchange.c:863-867`) **[D]**. That a thermostat controls nothing is known only from its own document, and that places it anyway. No capture shows one beside a receiver **[I]**.
 
 ### Where the mock-up and the real page differ
 
@@ -219,7 +275,7 @@ What the bridge does and stores for schedules stays as it is, and so do the requ
 
 ### What to watch
 
-- **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, that one is not told of changes. Most other devices still are (`bridge/include/bridge.h:501-515`) **[D]**. So a new valve can follow its target while the boiler does not hear of its zone yet **[I]**. The page has to say so on the new card.
+- **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, that one is not told of changes. Most other devices still are (`bridge/include/bridge.h:534-550`) **[D]**. So a new valve can follow its target while the boiler does not hear of its zone yet **[I]**. The page has to say so on the new card.
 - **The page and the bridge change together.** Both are in one image, so the old requests can go. The scripts of the runs with real apps use them and change as well.
 - **Size.** The page is 51 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 100 KB of flash free with everything built ([`matter.md`](matter.md)). Measured after step 3, and due again after step 5.
 - **Only a computer can show it so far.** That a real device takes its first zone this way, and that a real receiver takes over zones, can only be shown on hardware.

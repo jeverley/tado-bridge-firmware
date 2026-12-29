@@ -5,6 +5,10 @@
  * nothing is missing for it. And once all is known and read, every device has what
  * was set and nothing is left.
  *
+ * A device that has paired with this bridge gets a zone by itself, or waits, and no other does. In
+ * some of the homes there are so many other zones that a controller can have its ten, or the home
+ * all it can.
+ *
  * It prints the seed and the steps of a run that fails. That run alone: test_zone_random <seed> 1
  */
 #define ZONE_CONFIG_MAIN zone_config_main
@@ -21,6 +25,7 @@ typedef unsigned __int128 zone_bits; /* one for each zone number */
 #define DEVICES 8u /* 1 to 3 valves and a sensor, 4 and 5 receivers, 6 and 7 wall thermostats */
 #define FIRST_CONTROLLER 4u
 #define FIRST_WALL       6u
+#define FIRST_MORE       20u /* valves that nothing happens to, each alone in its zone */
 
 static const char *const serials[DEVICES] = {
     NULL,           "VA1234567891", "VA1234567892", "SU1234567893",
@@ -37,7 +42,9 @@ static struct {
     zone_bits heats;    /* the zones in the document it has, a bit for each number */
     uint16_t interface; /* of a thermostat, in its store: 0 none */
     uint8_t  water;    /* the highest water temperature that the owner set, plus 1: 0 not set */
+    bool      paired;   /* and has had no zone since */
 } devices[DEVICES];
+static unsigned  more_n;
 static bool     controls(uint8_t d);
 static void     holds_true(bool ok, const char *what, unsigned dev, uint8_t zone);
 static zone_bits told_zones; /* zones whose devices have a document of this bridge's */
@@ -87,7 +94,7 @@ static bool in_use(uint8_t zone) {
 /* The zone of a device that its owner moved or removed goes when nobody is left there. */
 static void check_emptied(uint8_t zone) {
     bool left = false;
-    for (uint8_t d = 1; d < DEVICES; d++) {
+    for (uint8_t d = 1; d < BRIDGE_DEVICES_MAX; d++) {
         left = left || bridge_device_get(d)->zone == zone;
     }
     if (zone != 0 && !left) {
@@ -101,12 +108,113 @@ static void ports(void) {
     for (unsigned d = 1; d < DEVICES; d++) {
         port_gone &= ~((uint64_t)devices[d].here << d);
     }
+    for (unsigned i = 0; i < more_n; i++) {
+        port_gone &= ~((uint64_t)1 << (FIRST_MORE + i));
+    }
+}
+
+static unsigned zones_n(void) {
+    unsigned n = 0;
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        n += bridge_zone_slot_get(i)->used;
+    }
+    return n;
+}
+
+static unsigned called_by(int dev) {
+    unsigned n = 0;
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        n += bridge_zone_slot_get(i)->used && link_now(bridge_zone_slot_get(i)->zone) == dev;
+    }
+    return n;
+}
+
+static bool is_name(const char *name, uint8_t but) {
+    size_t i = 0;
+    while (i < BRIDGE_ZONES_MAX
+           && !(bridge_zone_slot_get(i)->used && bridge_zone_slot_get(i)->zone != but
+                && strcmp(bridge_zone_slot_get(i)->name, name) == 0)) {
+        i++;
+    }
+    return i < BRIDGE_ZONES_MAX;
+}
+
+/* "Zone <n>" and no other's name, with every number from as many as there are now up to it taken.
+ * The last holds for each of several of one pass too: theirs counted fewer. */
+static bool is_new_name(uint8_t zone) {
+    char     name[BRIDGE_ZONE_NAME_MAX];
+    unsigned n = 0;
+    if (sscanf(bridge_zone_get(zone)->name, "Zone %u", &n) != 1) {
+        return false;
+    }
+    snprintf(name, sizeof name, "Zone %u", n);
+    bool ok = strcmp(bridge_zone_get(zone)->name, name) == 0 && !is_name(name, zone);
+    for (unsigned k = zones_n(); k < n; k++) {
+        snprintf(name, sizeof name, "Zone %u", k);
+        ok = ok && is_name(name, zone);
+    }
+    return ok;
+}
+
+/* A pass makes a zone for those that paired and wait, and for no other. */
+static void pass_checked(void) {
+    uint8_t was[DEVICES];
+    for (uint8_t d = 1; d < DEVICES; d++) {
+        was[d]            = bridge_device_get(d)->zone;
+        devices[d].paired = devices[d].paired && devices[d].here && was[d] == 0;
+        holds_true(devices[d].paired || zone_config_device_wait_get(d) == BRIDGE_WAIT_NONE,
+                   "it waits, and has a zone or did not pair",
+                   d,
+                   was[d]);
+    }
+    zone_config_poll(now_ms);
+    for (uint8_t d = 1; d < DEVICES; d++) {
+        const uint8_t          z   = bridge_device_get(d)->zone;
+        const enum bridge_wait why = zone_config_device_wait_get(d);
+        holds_true(z == 0 || why == BRIDGE_WAIT_NONE, "it waits and has a zone", d, z);
+        if (z != 0 && was[d] == 0) {
+            const int  link = link_now(z);
+            const bool own  = controls(d);
+            step("own(%u,%u) ", d, z);
+            holds_true(
+                devices[d].paired && zone_config_is_new(z), "a zone that nobody asked for", d, z);
+            holds_true(is_new_name(z), "not the name of a new zone", d, z);
+            holds_true(own ? link == d
+                           : link <= 0 || controls((uint8_t)link) || !devices[link].here,
+                       "another's zone",
+                       d,
+                       z);
+            holds_true(own || link <= 0 || called_by(link) <= 10u, "an eleventh by itself", d, z);
+        } else if (devices[d].paired && z == 0) {
+            const bool receiver = d >= FIRST_CONTROLLER && d < FIRST_WALL;
+            const bool known    = bridge_device_get(d)->kind != BRIDGE_KIND_NONE;
+            holds_true(
+                (why == BRIDGE_WAIT_NONE) == (receiver && known), "it waits for nothing", d, 0);
+            holds_true((why == BRIDGE_WAIT_NOT_KNOWN) == !known, "it is not known why", d, 0);
+            holds_true((why == BRIDGE_WAIT_NO_ZONE)
+                           == (known && !receiver && zones_n() == BRIDGE_ZONES_MAX),
+                       "zones are free, or not",
+                       d,
+                       0);
+            bool full = false;
+            for (uint8_t c = FIRST_CONTROLLER; c < DEVICES; c++) {
+                full = full || called_by(c) >= 10u;
+            }
+            /* One that is lost has its zones too, and cannot be asked for here. */
+            bool lost = false;
+            for (uint8_t c = FIRST_CONTROLLER; c < DEVICES; c++) {
+                lost = lost || (devices[c].known && !devices[c].here && !devices[c].removed);
+            }
+            holds_true(why != BRIDGE_WAIT_CONTROLLER_FULL || full || lost, "it is not full", d, 0);
+            step("waits(%u,%u) ", d, (unsigned)why);
+        }
+    }
 }
 
 static void passes(unsigned n) {
     while (n--) {
         now_ms += 1000u;
-        zone_config_poll(now_ms);
+        pass_checked();
         snapshot_poll(now_ms);
     }
 }
@@ -188,6 +296,14 @@ static void comes(uint8_t d) {
         devices[d].holds = false;
         devices[d].heats = devices[d].measures = 0;
         devices[d].interface = 0;
+        if (any(3)) { /* else it comes from a network that was taken over */
+            zone_config_device_paired(d);
+            devices[d].paired = true;
+            step("pairs(%u) ", d);
+            if (any(3) == 0) {
+                passes(1u + any(2)); /* and has said nothing yet */
+            }
+        }
         is_new(d, serials[d]);
     } else {
         devices[d].interface = devices[d].interface == 0 && !devices[d].read_ours ? 71 : devices[d].interface;
@@ -212,6 +328,7 @@ static void comes(uint8_t d) {
 }
 
 static void restarts(void) {
+    passes(1); /* restart() has one that nobody looks at */
     restart();
     now_ms = 200000;
     ports();
@@ -219,6 +336,11 @@ static void restarts(void) {
         if (devices[d].here) {
             is_a(d, serials[d]);
         }
+    }
+    for (unsigned i = 0; i < more_n; i++) {
+        char serial[16];
+        snprintf(serial, sizeof serial, "VA12345678%02u", FIRST_MORE + i);
+        is_a((uint8_t)(FIRST_MORE + i), serial);
     }
     step("restart ");
 }
@@ -231,6 +353,7 @@ static void home(void) {
     steps_len  = 0;
     steps[0]   = 0;
     relayed    = true;
+    more_n     = 0;
     start();
     for (unsigned d = 1; d < 4u; d++) {
         devices[d].here = devices[d].known = true;
@@ -278,6 +401,23 @@ static void home(void) {
         comes(4);
     }
     passes(2);
+    if (any(3) == 0) { /* many zones: a controller has nearly ten, or the home nearly all */
+        more_n = any(2) ? 8u : 13u;
+        ports();
+        for (unsigned i = 0; i < more_n; i++) {
+            char    serial[16];
+            uint8_t z = 0;
+            snprintf(serial, sizeof serial, "VA12345678%02u", FIRST_MORE + i);
+            is_new((uint8_t)(FIRST_MORE + i), serial);
+            system_offset_set((uint8_t)(FIRST_MORE + i), 0);
+            holds_true(zone_config_create("More", (uint8_t)(FIRST_MORE + i), &z) == ZONE_CONFIG_OK,
+                       "more",
+                       FIRST_MORE + i,
+                       z);
+        }
+        step("more ");
+        passes(1);
+    }
 }
 
 static int link_now(uint8_t zone) { /* its controller, 0 for none, below 0 if not known */
@@ -417,10 +557,12 @@ static void changes(void) {
     case 5:
     {
         const uint8_t             was = bridge_device_get(d)->zone;
-        const enum zone_config_rc rc  = zone_config_create("New", d, &z);
+        const bool                full = zones_n() == BRIDGE_ZONES_MAX;
+        const enum zone_config_rc rc   = zone_config_create("New", d, &z);
         holds_true(rc
                        == (!devices[d].here                          ? ZONE_CONFIG_NO_DEVICE
                            : d >= FIRST_CONTROLLER && d < FIRST_WALL ? ZONE_CONFIG_NOT_FOR_ZONE
+                           : full                                    ? ZONE_CONFIG_FULL
                                                                      : ZONE_CONFIG_OK),
                    "a zone for it",
                    d,
@@ -522,6 +664,14 @@ static void changes(void) {
             devices[c].holds = false;
             devices[c].heats = 0;
             devices[c].interface = 0;
+            if (any(2)) { /* and pairs again: a zone that it has stays its own */
+                const uint8_t was = bridge_device_get(c)->zone;
+                zone_config_device_paired(c);
+                devices[c].paired = was == 0;
+                passes(1);
+                holds_true(
+                    was == 0 || bridge_device_get(c)->zone == was, "it lost its zone", c, was);
+            }
             is_new(c, serials[c]);
             step("reset(%u) ", c);
         } else {
@@ -611,6 +761,252 @@ static void check_own_zones(void) {
     }
 }
 
+/* --- A home that a server ran, half known ----------------------------------------- */
+#define HALF_RECEIVER 4u
+#define HALF_OLD      10u /* valves of the server's, some silent */
+#define HALF_NEW      30u /* valves that pair with this bridge */
+#define HALF_N        6u
+static struct {
+    uint8_t zone;                       /* the one it is in in truth */
+    bool    here, spoke, named, paired; /* spoke: said what it is; named: and its zone */
+} old_one[HALF_N], new_one[HALF_N];
+
+static void half_serial(char to[20], uint8_t slot) {
+    snprintf(to, 20, "VA12345678%02u", slot % 100u);
+}
+
+static void half_ports(void) {
+    port_gone = ~((uint64_t)1 << HALF_RECEIVER);
+    for (unsigned i = 0; i < HALF_N; i++) {
+        port_gone &= ~((uint64_t)old_one[i].here << (HALF_OLD + i));
+        port_gone &= ~((uint64_t)new_one[i].here << (HALF_NEW + i));
+    }
+}
+
+static void half_speaks(unsigned i, bool names) {
+    const uint8_t slot = (uint8_t)(HALF_OLD + i);
+    char          serial[20], p[24];
+    if (!old_one[i].here) {
+        return;
+    }
+    half_serial(serial, slot);
+    is_a(slot, serial);
+    system_offset_set(slot, 0);
+    old_one[i].spoke = true;
+    if (names) {
+        const struct bridge_zone *z = bridge_zone_get(old_one[i].zone);
+        holds_true(z == NULL || !zone_config_is_new(z->zone),
+                   "it comes into a zone made for another",
+                   slot,
+                   old_one[i].zone);
+        snprintf(p, sizeof p, "h/7/z/%u/act", old_one[i].zone);
+        acts(slot, p, 1);
+        old_one[i].named = true;
+    }
+    step(names ? "names(%u,%u) " : "speaks(%u) ", slot, old_one[i].zone);
+}
+
+static void half_new(unsigned i) {
+    char          serial[20];
+    const uint8_t slot = (uint8_t)(HALF_NEW + i);
+    half_serial(serial, slot);
+    is_new(slot, serial);
+    new_one[i].spoke = true;
+    step("new(%u) ", slot);
+}
+
+static bool half_known(void) {
+    bool all = true;
+    for (unsigned i = 0; i < HALF_N; i++) {
+        all = all && (!old_one[i].here || old_one[i].named);
+    }
+    return all;
+}
+
+static void half_check(void) {
+    for (unsigned i = 0; i < HALF_N; i++) {
+        const uint8_t d = (uint8_t)(HALF_NEW + i), z = bridge_device_get(d)->zone;
+        const uint8_t o = (uint8_t)(HALF_OLD + i), oz = bridge_device_get(o)->zone;
+        holds_true(oz == 0 || oz == old_one[i].zone, "it was moved", o, oz);
+        holds_true(z == 0 || members_of(z) == 1u, "it is not alone in its zone", d, z);
+        for (unsigned k = 0; k < HALF_N && z != 0; k++) {
+            holds_true(!old_one[k].here || old_one[k].zone != z, "another's zone", d, z);
+        }
+        holds_true(z == 0 || new_one[i].paired, "a zone that nobody asked for", d, z);
+    }
+}
+
+static void half_passes(unsigned n) {
+    while (n--) {
+        uint8_t    was[HALF_N];
+        const bool known = half_known();
+        for (unsigned i = 0; i < HALF_N; i++) {
+            was[i] = bridge_device_get((uint8_t)(HALF_NEW + i))->zone;
+        }
+        now_ms += 1000u;
+        zone_config_poll(now_ms);
+        snapshot_poll(now_ms);
+        for (unsigned i = 0; i < HALF_N; i++) {
+            const uint8_t d = (uint8_t)(HALF_NEW + i), z = bridge_device_get(d)->zone;
+            holds_true(known || z == was[i], "made in a home not fully known", d, z);
+        }
+        half_check();
+    }
+}
+
+/* The receiver reads its document, and then heats what that says. */
+static void half_reads(void) {
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    (void)read_doc(HALF_RECEIVER, "d/BP1234567894/config", held);
+}
+
+/* No device ends in a zone made for another, and a zone that a controller was seen to heat has
+ * that one in the end, whoever speaks first, with restarts and a list that cannot be read. The
+ * owner changes zones too, if the receiver's document was seen: else the bridge does not know what
+ * that has, and gives it one with the zones that are known. A zone whose known devices the owner
+ * all removed is given up: if a silent one was there too, it has no controller. */
+static void half_home(void) {
+    uint8_t    records[2u * HALF_N + 2u] = {0x0D, 0};
+    const bool seen                      = any(3) != 0;
+    unsigned   gave_up                   = 0; /* zones, a bit each */
+    memset(old_one, 0, sizeof old_one);
+    memset(new_one, 0, sizeof new_one);
+    now_ms    = 0;
+    steps_len = 0;
+    steps[0]  = 0;
+    relayed   = true;
+    start();
+    for (unsigned i = 0; i < HALF_N; i++) {
+        old_one[i].zone      = (uint8_t)(1u + any(7));
+        old_one[i].here      = any(4) != 0;
+        records[2u * i + 2u] = 0x02;
+        records[2u * i + 3u] = old_one[i].zone;
+    }
+    half_ports();
+    system_home_read("7");
+    is_a(HALF_RECEIVER, "BP1234567894");
+    number(HALF_RECEIVER, 0x03, "h/7/hvac/codes", 0x015D, 1);
+    if (seen) {
+        source_document(HALF_RECEIVER, records, sizeof records);
+    }
+    step("half %s ", seen ? "seen" : "not seen");
+    zone_config_boot();
+    (void)zone_config_hot_water_set(HALF_RECEIVER);
+    for (unsigned i = 0; i < HALF_N; i++) {
+        if (any(2)) {
+            half_speaks(i, any(4) != 0);
+        }
+    }
+    for (unsigned n = 0; n < STEPS; n++) {
+        const unsigned i = any(HALF_N);
+        const uint8_t  d = (uint8_t)(HALF_NEW + i);
+        uint8_t        z = 0;
+        switch (any(10)) {
+            case 0:
+            case 1:
+                if (!new_one[i].here) {
+                    new_one[i].here = new_one[i].paired = true;
+                    half_ports();
+                    zone_config_device_paired(d);
+                    step("pairs(%u) ", d);
+                }
+                if (any(3)) {
+                    half_new(i);
+                }
+                break;
+            case 2:
+                half_speaks(i, any(4) == 0);
+                break;
+            case 3:
+                if (seen && zone_config_create("Own", d, &z) == ZONE_CONFIG_OK) {
+                    step("create(%u,%u) ", d, z);
+                }
+                break;
+            case 4:
+                if (old_one[i].here && (seen || !old_one[i].named) && any(4) == 0) {
+                    old_one[i].here = false;
+                    /* A naming can be lost with a restart, so it is what the bridge knows. */
+                    gave_up |= members_of(bridge_device_get((uint8_t)(HALF_OLD + i))->zone) == 1u
+                                   ? 1u << old_one[i].zone
+                                   : 0u;
+                    leaves((uint8_t)(HALF_OLD + i), true);
+                    step("remove(%u) ", HALF_OLD + i);
+                }
+                break;
+            case 5:
+                half_passes(1);
+                restart();
+                half_ports();
+                now_ms = 200000;
+                step("restart ");
+                break;
+            case 6:
+                port_gone |= (uint64_t)1 << d; /* the list cannot be read for a pass */
+                zone_config_poll(now_ms += 1000u);
+                half_ports();
+                step("late(%u) ", d);
+                break;
+            case 7:
+                half_reads();
+                step("reads ");
+                break;
+            default:
+                half_passes(1u + any(3));
+        }
+        half_check();
+    }
+    step("| all speak ");
+    for (unsigned i = 0; i < HALF_N; i++) {
+        half_speaks(i, true);
+        if (new_one[i].here) {
+            half_new(i);
+        }
+    }
+    half_passes(4);
+    for (unsigned r = 0; r < 3u; r++) {
+        for (unsigned i = 0; i < HALF_N; i++) {
+            const uint8_t o = (uint8_t)(HALF_OLD + i), d = (uint8_t)(HALF_NEW + i);
+            if (old_one[i].here) {
+                holds_true(bridge_device_get(o)->zone == old_one[i].zone,
+                           "not in its zone",
+                           o,
+                           bridge_device_get(o)->zone);
+                holds_true(link_now(old_one[i].zone) == (int)HALF_RECEIVER
+                               || (gave_up >> old_one[i].zone & 1u),
+                           "its controller is lost",
+                           o,
+                           old_one[i].zone);
+            }
+            if (new_one[i].here) {
+                const uint8_t z = bridge_device_get(d)->zone;
+                holds_true(z != 0 ? link_now(z) == (int)HALF_RECEIVER
+                                  : zone_config_device_wait_get(d) == BRIDGE_WAIT_CONTROLLER_FULL,
+                           "it waits for nothing",
+                           d,
+                           z);
+            }
+        }
+        holds_true(zone_config_device_needs_get(HALF_RECEIVER) == 0,
+                   "it is held back for nothing",
+                   HALF_RECEIVER,
+                   zone_config_device_needs_get(HALF_RECEIVER));
+        half_reads();
+        if (r == 1u) {
+            half_passes(1);
+            restart();
+            half_ports();
+            now_ms = 200000;
+            for (unsigned i = 0; i < HALF_N; i++) { /* and all are heard again */
+                half_speaks(i, true);
+                if (new_one[i].here) {
+                    half_new(i);
+                }
+            }
+        }
+        half_passes(2);
+    }
+}
+
 #ifndef ZONE_RANDOM_MAIN /* config_serve.c has its own */
 #define ZONE_RANDOM_MAIN main
 #endif
@@ -632,6 +1028,7 @@ int ZONE_RANDOM_MAIN(int argc, char **argv) {
         check_heat(true);
         check_told();
         check_own_zones();
+        half_home();
     }
     return TEST_REPORT("test_zone_random");
 }

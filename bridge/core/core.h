@@ -22,6 +22,9 @@ struct core_reader {
     bool (*uplink)(const uint8_t ipv6[16], const uint8_t *coap, size_t len, uint32_t now_ms);
     /* The server's message to a device, before the device gets it. */
     void (*downlink)(const uint8_t ipv6[16], const uint8_t *coap, size_t len);
+    /* This device has just paired, before any message of its own. Only with no server: one is told
+     * by its connection (bridge_server.h). */
+    void (*paired)(const uint8_t ipv6[16]);
 };
 /* Before any message; reader stays in place. Without one they are only passed on. */
 void core_reader_set(const struct core_reader *reader);

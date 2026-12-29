@@ -464,6 +464,30 @@ enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
 uint16_t       bridge_controller_question_get(uint8_t *dev);
 enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes);
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
+/* A device that pairs and is in no zone gets one of its own by itself, once it has said what it is
+ * and nothing is in the way. The zone is called "Zone 3" if the home has two others, or by the next
+ * number that no zone has as its name: it need not be the zone's own number. It calls the home's
+ * only zone controller, or the device itself if that is one. _wait_get(): why a device that has
+ * paired has none yet. A zone that the owner gives it ends that too. It stays over a restart.
+ * BRIDGE_WAIT_NONE also for a device that did not pair with this bridge, as in a home that was
+ * taken over: only the owner gives that one a zone. */
+enum bridge_wait {
+    BRIDGE_WAIT_NONE,
+    BRIDGE_WAIT_NOT_KNOWN,       /* it has not said what it is */
+    BRIDGE_WAIT_CONTROLLER_FULL, /* the zone controller has 10 zones, tado's number */
+    BRIDGE_WAIT_CONTROLLERS,     /* there are several: the owner chooses */
+    /* All zones are in use. Or it is a wall thermostat more than the bridge keeps, which can be in
+     * none. */
+    BRIDGE_WAIT_NO_ZONE,
+    /* A home that a server ran before: a device there has not said yet which zone it is in, or what
+     * it is. A new zone could be taken for its own. It ends once each such device has said so, was
+     * removed or has a zone. Some never say it: docs/pairing-journey.md lists them. */
+    BRIDGE_WAIT_HOME_NOT_KNOWN,
+};
+enum bridge_wait bridge_device_wait_get(uint8_t dev);
+/* The bridge made this zone as a device paired, and the owner is not done with it: _clear(). */
+bool           bridge_zone_is_new(uint8_t zone);
+enum bridge_rc bridge_zone_new_clear(uint8_t zone);
 /* The device's temperature offset, 0.01 C, at most 10 C either way. A wireless sensor's
  * is taken as 0 while bridge_device_offset_get() knows none: the owner is to check it. */
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
@@ -518,7 +542,9 @@ bool bridge_device_is_due(uint8_t dev);
 #define BRIDGE_DEVICE_NEEDS_WATER_MAX 0x02u
 #define BRIDGE_DEVICE_NEEDS_HOT_WATER 0x04u /* bridge_hot_water_device_set() */
 /* The home's number, its offset, or what a device in its zone is: the devices tell it, so wait. Or
- * the one that measures there is lost: bridge_zone_measuring_set(). */
+ * the one that measures there is lost: bridge_zone_measuring_set(). Or it is a controller that
+ * heats a zone by a server's documents, and which device is in that one is not known yet: it would
+ * forget the zone. */
 #define BRIDGE_DEVICE_NEEDS_REPORTS    0x08u
 #define BRIDGE_DEVICE_NEEDS_CONTROLLER 0x10u /* a zone's: bridge_zone_controller_set() */
 /* The home has more wall thermostats and receivers than the bridge keeps, and its zone has one that
@@ -527,7 +553,7 @@ bool bridge_device_is_due(uint8_t dev);
 enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
  * turns false. It still holds the network key until it is reset by its own button, which nothing
- * sent to it can do. Pairing brings it back, in no zone. BRIDGE_BUSY: ask again. */
+ * sent to it can do. Pairing brings it back as a new one. BRIDGE_BUSY: ask again. */
 enum bridge_rc bridge_device_remove(uint8_t dev);
 
 /* --- Keep: a protocol's own state ------------------------------------------ */

@@ -232,6 +232,18 @@ static void test_wired(void) {
     CHECK_EQ(bridge_zone_create("Loft", 1, &y), BRIDGE_OK);
     CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK && needs == 0);
     CHECK(bridge_device_is_due(2) && bridge_device_offset_set(1, 10) == BRIDGE_OK);
+    /* A device that pairs, and the zone that it gets. */
+    port_gone = ~(uint64_t)0x86u;
+    zone_config_device_paired(7);
+    CHECK_EQ(bridge_device_wait_get(7), BRIDGE_WAIT_NOT_KNOWN);
+    CHECK(!bridge_zone_is_new(y) && bridge_zone_new_clear(y) == BRIDGE_OK);
+    says(7, "d/SU1234567897/sen", 0x03);
+    zone_config_poll(1000);
+    const uint8_t own = bridge_device_get(7)->zone;
+    CHECK(own != 0 && bridge_device_wait_get(7) == BRIDGE_WAIT_NONE && bridge_zone_is_new(own));
+    CHECK(strcmp(bridge_zone_get(own)->name, "Zone 3") == 0);
+    CHECK(bridge_zone_new_clear(own) == BRIDGE_OK && !bridge_zone_is_new(own));
+    CHECK_EQ(bridge_zone_new_clear(BRIDGE_ZONE_NUMBER_MAX), BRIDGE_NO_ZONE);
 }
 
 int main(void) {
@@ -313,6 +325,8 @@ int main(void) {
     CHECK(bridge_hot_water_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_hot_water_control_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_device_needs_get(2, &z) == BRIDGE_NOT_HERE && z == 0);
+    CHECK(bridge_device_wait_get(1) == BRIDGE_WAIT_NONE && !bridge_zone_is_new(3));
+    CHECK_EQ(bridge_zone_new_clear(3), BRIDGE_NOT_HERE);
     return TEST_REPORT("test_configure beside a server");
 }
 #endif

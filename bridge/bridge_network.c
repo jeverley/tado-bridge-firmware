@@ -86,6 +86,9 @@ static void devices_check(void) {
             dropped += bridge_device_get(i)->zone != 0 ? 1u : 0u;
             device_forget(i, false);
         } else if (start && device_slot_is_gone(i) && is_forgotten(i)) {
+#if BRIDGE_COORDINATOR
+            zone_config_device_drop(i, true); /* it may be waiting for a zone */
+#endif
             device_slot_clear(i);
         } else if (device_slot_is_gone(i)) {
             if (bridge_device_get(i)->kind != BRIDGE_KIND_NONE) {
@@ -217,8 +220,28 @@ static void downlink_read(const uint8_t ipv6[16], const uint8_t *coap, size_t le
     exchange_downlink_receive(ipv6, coap, len);
 }
 
+#if BRIDGE_COORDINATOR
+static void paired_read(const uint8_t ipv6[16]) {
+    devices_check(); /* what its slot held of another device goes first */
+    int slot = device_slot_find(ipv6 + 8);
+    if (slot < 0) {
+        /* The list may not say yet that it is back. It gets a zone only once it does. */
+        slot = device_slot_find_removed(ipv6 + 8);
+    }
+    if (slot >= 0) {
+        zone_config_device_paired((uint8_t)slot);
+    }
+}
+#endif
+
 void bridge_boot(void) {
-    static const struct core_reader reader = {.uplink = uplink_read, .downlink = downlink_read};
+    static const struct core_reader reader = {
+        .uplink   = uplink_read,
+        .downlink = downlink_read,
+#if BRIDGE_COORDINATOR
+        .paired = paired_read,
+#endif
+    };
     core_reader_set(&reader);
     const unsigned kept = snapshot_load();
 #if BRIDGE_COORDINATOR

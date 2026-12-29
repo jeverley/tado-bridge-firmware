@@ -1916,8 +1916,8 @@ static void test_server_memory(void) {
     CHECK_EQ(controller_of(3), 4);
     /* A zone of that number was the server's, and this is another. */
     start_heated();
-    SOURCE_DOCUMENT(4, 0x0D, 0, 0x0B, 1, 0x02, 2, 0x02, 3);
     CHECK_EQ(zone_config_create("Study", 2, &z), ZONE_CONFIG_OK);
+    SOURCE_DOCUMENT(4, 0x0D, 0, 0x0B, 1, 0x02, 2, 0x02, 3); /* seen before, it gets another */
     CHECK(z == 3 && controller_of(3) == 4); /* the only one */
     LIVE(1, 2, 3, 4, 5);
     is_a(5, "BP1234567895");
@@ -4144,6 +4144,1186 @@ static void test_hot_water_name(void) {
           && strcmp(bridge_zone_get(BRIDGE_ZONES_MAX)->name, name) == 0);
 }
 
+/* --- A zone at pairing ------------------------------------------------------------ */
+#define PAIRED_LEN 12u
+typedef unsigned __int128 zone_bits_t; /* one for each zone number */
+static uint32_t           paired_ms = 400000;
+static void     pass(void) {
+    zone_config_poll(paired_ms += 1000u);
+}
+/* It pairs, and nothing is known of it but its slot. */
+static void pairs(uint8_t slot) {
+    port_gone &= ~((uint64_t)1 << slot);
+    memset(port_serials[slot], 0, sizeof port_serials[slot]);
+    zone_config_device_paired(slot);
+}
+static void pairs_as(uint8_t slot, const char *serial) {
+    pairs(slot);
+    is_new(slot, serial);
+}
+static unsigned members_of(uint8_t zone) {
+    unsigned n = 0;
+    for (uint8_t d = 0; d < BRIDGE_DEVICES_MAX; d++) {
+        n += bridge_device_get(d)->zone == zone;
+    }
+    return n;
+}
+static uint8_t zone_at(uint8_t slot) {
+    return bridge_device_get(slot)->zone;
+}
+/* It has a zone alone, which the bridge made and called "Zone <n>", with this controller. */
+static bool has_own(uint8_t slot, unsigned n, uint8_t controller) {
+    char name[16];
+    snprintf(name, sizeof name, "Zone %u", n);
+    const struct bridge_zone *z = bridge_zone_get(zone_at(slot));
+    return z != NULL && strcmp(z->name, name) == 0 && zone_config_is_new(z->zone)
+           && members_of(z->zone) == 1 && z->measuring == slot
+           && controller_of(z->zone) == controller
+           && zone_config_device_wait_get(slot) == BRIDGE_WAIT_NONE;
+}
+static bool waits_for(uint8_t slot, enum bridge_wait why) {
+    return zone_at(slot) == 0 && zone_config_device_wait_get(slot) == why;
+}
+static uint8_t *paired_record(size_t *len) {
+    const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY);
+    *len             = i < KVS_MAX ? kvs.e[i].len : 0u;
+    return i < KVS_MAX ? kvs.e[i].b : NULL;
+}
+static bool record_is(uint8_t place, uint64_t devs, uint16_t zones) {
+    size_t        len;
+    const uint8_t want[PAIRED_LEN] = {
+        2,
+        place,
+        (uint8_t)devs,
+        (uint8_t)(devs >> 8),
+        (uint8_t)(devs >> 16),
+        (uint8_t)(devs >> 24),
+        (uint8_t)(devs >> 32),
+        (uint8_t)(devs >> 40),
+        (uint8_t)(devs >> 48),
+        (uint8_t)(devs >> 56),
+        (uint8_t)zones,
+        (uint8_t)(zones >> 8),
+    };
+    const uint8_t *b = paired_record(&len);
+    return len == PAIRED_LEN && memcmp(b, want, sizeof want) == 0;
+}
+/* A start with what the store holds now: what was not saved is lost. */
+static void cut(void) {
+    const uint64_t gone = port_gone;
+    fresh();
+    (void)snapshot_load();
+    zone_config_boot();
+    check_devices();
+    port_gone = gone;
+}
+static void saves(void) {
+    snapshot_poll(paired_ms += 100000u);
+    zone_config_poll(paired_ms);
+}
+
+/* The drawing in docs/pairing-journey.md, branch by branch. */
+static void test_pairing(void) {
+    start(); /* 1 to 3 hold no document, and that they paired is not known: it can be lost */
+    pairs(5);
+    CHECK(waits_for(5, BRIDGE_WAIT_NOT_KNOWN));
+    pass();
+    CHECK(waits_for(5, BRIDGE_WAIT_NOT_KNOWN) && record_is(0xFF, 1u << 5, 0));
+    CHECK(bridge_zone_get(1) == NULL);
+    is_new(5, "VA1234567895");
+    memset(port_serials[5], 0, sizeof port_serials[5]); /* its serial is not waited for */
+    CHECK(waits_for(5, BRIDGE_WAIT_NONE));              /* the next pass makes it */
+    pass();
+    /* No controller in the home: none, and nothing is set, so the first that comes takes it. */
+    CHECK(has_own(5, 1, BRIDGE_DEVICE_NONE));
+    CHECK(record_is(0xFF, 0, slot_bit(zone_at(5))));
+    CHECK_EQ(bridge_zone_get(zone_at(5))->target_c100, 2000);
+    pairs_as(6, "SU1234567896");
+    pass();
+    CHECK(has_own(6, 2, BRIDGE_DEVICE_NONE));
+    /* A receiver gets none, and does not wait. */
+    pairs_as(7, "BP1234567897");
+    CHECK(waits_for(7, BRIDGE_WAIT_NONE));
+    pass();
+    CHECK(waits_for(7, BRIDGE_WAIT_NONE) && record_is(0xFF, 0, 0x3));
+    CHECK(controller_of(zone_at(5)) == 7 && controller_of(zone_at(6)) == 7);
+    (void)asked(0);
+    /* The home's one controller. A thermostat beside a receiver only measures. */
+    pairs_as(8, "VA1234567898");
+    pairs_as(9, "RU1234567899");
+    pass();
+    CHECK(has_own(8, 3, 7) && has_own(9, 4, 7));
+    CHECK(bridge_device_is_due(7)); /* it is to read of its new zones */
+    /* Nobody else has one. */
+    for (uint8_t d = 1; d < 4u; d++) {
+        CHECK(waits_for(d, BRIDGE_WAIT_NONE));
+    }
+    restart();
+    CHECK(has_own(5, 1, 7) && has_own(9, 4, 7));
+    pass();
+    CHECK(zone_at(1) == 0 && zone_at(2) == 0 && zone_at(3) == 0);
+    /* Not a slot. */
+    CHECK_EQ(zone_config_device_wait_get(64), BRIDGE_WAIT_NONE);
+    zone_config_device_paired(64);
+    CHECK(!zone_config_is_new(0) && !zone_config_is_new(99));
+}
+
+/* A home that a server ran before, with one receiver. A device that pairs with this bridge calls
+ * that one, and all that was there stays as it was. */
+static void test_pairing_taken_over(void) {
+    start_relay();
+    pass();
+    CHECK(controller_of(2) == 4 && controller_of(3) == BRIDGE_DEVICE_NONE);
+    const struct bridge_zone was[2] = {*bridge_zone_get(2), *bridge_zone_get(3)};
+    pairs_as(7, "VA1234567897");
+    pass();
+    CHECK(has_own(7, 4, 4)); /* the two there are "Zone 2" and "Zone 3" */
+    CHECK(controller_of(2) == 4 && controller_of(3) == BRIDGE_DEVICE_NONE);
+    for (uint8_t i = 0; i < 2u; i++) {
+        const struct bridge_zone *z = bridge_zone_get((uint8_t)(2u + i));
+        CHECK(strcmp(z->name, was[i].name) == 0 && z->measuring == was[i].measuring
+              && z->target_c100 == was[i].target_c100 && z->gen == was[i].gen);
+    }
+    CHECK(!zone_config_is_new(2) && !zone_config_is_new(3));
+    CHECK(zone_config_due_get() == (1u << 4 | 1u << 7)); /* only those two are to read */
+}
+
+/* A thermostat that controls the heating: its zone calls it, whatever else is in the home. The
+ * others of the same pass find it, with its own zone counted. */
+static void test_pairing_thermostat(void) {
+    char serial[20];
+    start();
+    for (uint8_t d = 5; d < 15u; d++) {
+        snprintf(serial, sizeof serial, "VA12345678%02u", d);
+        pairs_as(d, serial);
+    }
+    pairs_as(20, "RU1234567820");
+    pass();
+    CHECK(has_own(20, 1, 20));
+    for (uint8_t d = 5; d < 14u; d++) {
+        CHECK(has_own(d, d - 3u, 20)); /* 2 to 10, each counting those before it */
+    }
+    CHECK(waits_for(14, BRIDGE_WAIT_CONTROLLER_FULL));
+    /* A second one, though the first is full: it calls itself. Then there are several. */
+    pairs_as(21, "RU1234567821");
+    pass();
+    CHECK(has_own(21, 11, 21));
+    CHECK(waits_for(14, BRIDGE_WAIT_CONTROLLERS));
+    /* It only measures from now on: the first is the only one, and still full. */
+    CHECK_EQ(zone_config_controls_set(21, false), ZONE_CONFIG_OK);
+    pass();
+    CHECK(waits_for(14, BRIDGE_WAIT_CONTROLLER_FULL));
+}
+
+/* Ten zones, and no more by itself. The next gets its own once there is room. */
+static void test_pairing_full(void) {
+    char serial[20];
+    for (unsigned way = 0; way < 4u; way++) {
+        uint8_t z = 0;
+        start();
+        LIVE(4);
+        is_new(4, "BP1234567894");
+        for (uint8_t d = 10; d < 22u; d++) { /* 12 at once */
+            snprintf(serial, sizeof serial, "VA12345678%02u", d);
+            pairs_as(d, serial);
+        }
+        pass();
+        for (uint8_t d = 10; d < 20u; d++) {
+            CHECK(has_own(d, d - 9u, 4));
+        }
+        CHECK(waits_for(20, BRIDGE_WAIT_CONTROLLER_FULL)
+              && waits_for(21, BRIDGE_WAIT_CONTROLLER_FULL));
+        restart();
+        pass();
+        CHECK(waits_for(20, BRIDGE_WAIT_CONTROLLER_FULL)
+              && waits_for(21, BRIDGE_WAIT_CONTROLLER_FULL));
+        CHECK(record_is(0xFF, 3u << 20, 0x3FF));
+        if (way == 0) { /* a zone goes with its only device */
+            leaves(12, true);
+        } else if (way == 1) { /* or as two are put together */
+            CHECK_EQ(zone_config_device_set(12, zone_at(11)), ZONE_CONFIG_OK);
+        } else if (way == 2) { /* or one is to call none */
+            CHECK_EQ(zone_config_controller_set(zone_at(12), BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+        } else { /* the owner gives it one: the bridge's limit is not his */
+            CHECK_EQ(zone_config_create("Bath", 20, &z), ZONE_CONFIG_OK);
+            CHECK(controller_of(z) == 4 && !zone_config_is_new(z));
+            CHECK_EQ(zone_config_device_wait_get(20), BRIDGE_WAIT_NONE);
+            pass();
+            CHECK(record_is(0xFF, 1u << 21, 0x3FF));
+            CHECK(waits_for(21, BRIDGE_WAIT_CONTROLLER_FULL));
+            continue;
+        }
+        pass();
+        pass();                    /* an emptied zone goes in one, and the next gets its own then */
+        CHECK(has_own(20, 11, 4)); /* with nine others too, as one of them is "Zone 10" */
+        CHECK(waits_for(21, BRIDGE_WAIT_CONTROLLER_FULL));
+    }
+}
+
+/* "Zone N": one more than there are, or the next number that is no zone's name. */
+static void test_pairing_names(void) {
+    uint8_t z = 0;
+    start();
+    CHECK_EQ(zone_config_create("Lounge", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Bedroom", 2, &z), ZONE_CONFIG_OK);
+    pairs_as(5, "VA1234567895");
+    pass();
+    CHECK(has_own(5, 3, BRIDGE_DEVICE_NONE));
+    /* Three at once, and then one in the middle goes. */
+    pairs_as(6, "VA1234567896");
+    pairs_as(7, "VA1234567897");
+    pairs_as(8, "VA1234567898");
+    pass();
+    CHECK(has_own(6, 4, BRIDGE_DEVICE_NONE) && has_own(7, 5, BRIDGE_DEVICE_NONE)
+          && has_own(8, 6, BRIDGE_DEVICE_NONE));
+    leaves(6, true);
+    pass();
+    pairs_as(9, "VA1234567899"); /* the sixth, and "Zone 6" is there */
+    pass();
+    CHECK(has_own(9, 7, BRIDGE_DEVICE_NONE));
+    /* The names are kept, whatever the count is by then. */
+    leaves(5, true);
+    restart();
+    pass();
+    CHECK(has_own(7, 5, BRIDGE_DEVICE_NONE) && has_own(8, 6, BRIDGE_DEVICE_NONE)
+          && has_own(9, 7, BRIDGE_DEVICE_NONE));
+    /* The owner's own "Zone 3" counts, and one that only looks like it does not. */
+    start();
+    CHECK_EQ(zone_config_create("Zone 3", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("zone 4", 2, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_create("Zone 44", 3, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_name_set(1, "Zone 4"), ZONE_CONFIG_OK);
+    pairs_as(5, "VA1234567895");
+    pass();
+    CHECK(has_own(5, 5, BRIDGE_DEVICE_NONE));
+    CHECK_EQ(zone_config_name_set(1, "Zone 3"), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_name_set(zone_at(5), "Den"), ZONE_CONFIG_OK);
+    leaves(2, true);
+    leaves(3, true);
+    pass();
+    pairs_as(6, "VA1234567896"); /* the third, and that name is taken */
+    pass();
+    CHECK(has_own(6, 4, BRIDGE_DEVICE_NONE));
+    start();
+    CHECK_EQ(zone_config_create("Zone 22", 1, &z), ZONE_CONFIG_OK); /* is not "Zone 2" */
+    pairs_as(5, "VA1234567895");
+    pass();
+    CHECK(has_own(5, 2, BRIDGE_DEVICE_NONE));
+    /* The last of the 16, and the last again with all their numbers taken. */
+    start();
+    for (uint8_t d = 10; d < 26u; d++) {
+        char serial[20];
+        snprintf(serial, sizeof serial, "VA12345678%02u", d);
+        pairs_as(d, serial);
+    }
+    pass();
+    CHECK(has_own(10, 1, BRIDGE_DEVICE_NONE) && has_own(25, 16, BRIDGE_DEVICE_NONE));
+    leaves(12, true);
+    pass();
+    pairs_as(26, "VA1234567826");
+    pass();
+    CHECK(has_own(26, 17, BRIDGE_DEVICE_NONE));
+}
+
+/* Several controllers: the owner chooses, until one of them is removed. One that is only lost may
+ * come back. */
+static void test_pairing_several(void) {
+    start();
+    LIVE(1, 2, 3, 4, 5);
+    is_new(4, "BP1234567894");
+    is_new(5, "BP1234567895");
+    pairs_as(6, "VA1234567896");
+    pass();
+    CHECK(waits_for(6, BRIDGE_WAIT_CONTROLLERS));
+    leaves(5, false);
+    pass();
+    CHECK(waits_for(6, BRIDGE_WAIT_CONTROLLERS));
+    LIVE(1, 2, 3, 4, 5, 6);
+    is_a(5, "BP1234567895");
+    pass();
+    CHECK(waits_for(6, BRIDGE_WAIT_CONTROLLERS));
+    leaves(5, true);
+    pass();
+    CHECK(has_own(6, 1, 4));
+    /* A device that has said nothing yet keeps nobody waiting: it may be a second controller, and
+     * then the zone keeps the first. */
+    pairs(7);
+    pairs_as(8, "VA1234567898");
+    pass();
+    CHECK(has_own(8, 2, 4) && waits_for(7, BRIDGE_WAIT_NOT_KNOWN));
+    is_new(7, "BP1234567897");
+    pass();
+    CHECK(has_own(8, 2, 4) && waits_for(7, BRIDGE_WAIT_NONE));
+}
+
+/* More thermostats and receivers than the bridge has places for. */
+static void test_pairing_no_place(void) {
+    char serial[20];
+    start();
+    LIVE(1, 2, 3, 4);
+    is_new(4, "BP1234567894");
+    for (uint8_t d = 6; d < 14u; d++) { /* with the receiver, nine */
+        snprintf(serial, sizeof serial, "RU12345678%02u", d);
+        pairs_as(d, serial);
+    }
+    pairs_as(14, "VA1234567814");
+    pass();
+    CHECK(waits_for(13, BRIDGE_WAIT_NO_ZONE)); /* it can be in none */
+    /* Whether that one controls anything is not known, so there may be several. */
+    CHECK(waits_for(12, BRIDGE_WAIT_CONTROLLERS) && waits_for(14, BRIDGE_WAIT_CONTROLLERS));
+    leaves(6, true);
+    pass();
+    pass();
+    CHECK(has_own(13, 7, 4) && has_own(14, 8, 4));
+}
+
+/* All zones are in use. */
+static void test_pairing_no_zone(void) {
+    start();
+    (void)zones_fill(); /* no controller, so none has too many */
+    pairs_as(50, "VA1234567850");
+    pairs_as(51, "RU1234567851"); /* nor does one that would call itself get any */
+    pass();
+    CHECK(waits_for(50, BRIDGE_WAIT_NO_ZONE) && waits_for(51, BRIDGE_WAIT_NO_ZONE));
+    leaves(20, true);
+    pass();
+    pass();
+    CHECK(has_own(51, 16, 51) && waits_for(50, BRIDGE_WAIT_NO_ZONE));
+    leaves(21, true);
+    pass();
+    pass(); /* the thermostat has the others' zones too, more than ten by now */
+    CHECK(waits_for(50, BRIDGE_WAIT_CONTROLLER_FULL));
+}
+
+/* It pairs again: a zone that it still has stays as it is, and one that was removed is new. */
+static void test_pairing_again(void) {
+    uint8_t z = 0;
+    start();
+    pairs_as(5, "VA1234567895");
+    pass();
+    z = zone_at(5);
+    CHECK_EQ(zone_config_name_set(z, "Lounge"), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_new_clear(z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
+    saves();
+    const unsigned sets = kvs.sets;
+    pairs_as(5, "VA1234567895");
+    pass();
+    CHECK(zone_at(5) == z && strcmp(bridge_zone_get(z)->name, "Lounge") == 0);
+    CHECK(!zone_config_is_new(z) && kvs.sets == sets && members_of(z) == 2);
+    leaves(5, true);
+    pass();
+    CHECK(members_of(z) == 1 && zone_config_device_wait_get(5) == BRIDGE_WAIT_NONE);
+    pairs_as(5, "VA1234567895");
+    pass();
+    CHECK(has_own(5, 2, BRIDGE_DEVICE_NONE) && zone_at(5) != z);
+}
+
+/* It is removed while it waits, or its slot goes to another device. */
+static void test_pairing_slot(void) {
+    for (unsigned by_owner = 0; by_owner < 2u; by_owner++) {
+        start();
+        LIVE(1, 2, 3, 4, 5);
+        is_new(4, "BP1234567894");
+        is_new(5, "BP1234567895");
+        pairs_as(6, "VA1234567896");
+        pass();
+        CHECK(record_is(0xFF, 1u << 6, 0));
+        leaves(6, by_owner);
+        alt[6] = 1;
+        CHECK_EQ(zone_config_device_wait_get(6), BRIDGE_WAIT_NONE);
+        LIVE(1, 2, 3, 4, 5, 6);
+        is_new(6, "VA1234567846"); /* it did not pair */
+        leaves(5, true);
+        pass();
+        CHECK(record_is(0xFF, 0, 0) && waits_for(6, BRIDGE_WAIT_NONE));
+        restart();
+        pass();
+        CHECK(waits_for(6, BRIDGE_WAIT_NONE));
+        alt[6] = 0;
+    }
+    /* The board's list has it removed already, and the framework did not hear of it before a
+     * restart. */
+    start();
+    pairs(6);
+    pass();
+    port_gone |= 1u << 6;
+    cut();
+    zone_config_device_drop(6, true); /* as bridge/bridge_network.c does then */
+    CHECK_EQ(zone_config_device_wait_get(6), BRIDGE_WAIT_NONE);
+    pass();
+    CHECK(record_is(0xFF, 0, 0));
+}
+
+/* New until the owner is done with it, or it goes. */
+static void test_pairing_new(void) {
+    uint8_t z = 0;
+    start();
+    LIVE(5, 6);
+    pairs_as(5, "VA1234567895");
+    pairs_as(6, "VA1234567896");
+    pass();
+    const uint8_t a = zone_at(5), b = zone_at(6);
+    CHECK(zone_config_is_new(a) && zone_config_is_new(b));
+    CHECK_EQ(zone_config_name_set(a, "Lounge"), ZONE_CONFIG_OK);
+    CHECK(zone_config_is_new(a)); /* only the page's Done ends it */
+    CHECK_EQ(zone_config_new_clear(a), ZONE_CONFIG_OK);
+    CHECK(!zone_config_is_new(a) && zone_config_is_new(b));
+    CHECK_EQ(zone_config_new_clear(a), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_new_clear(77), ZONE_CONFIG_NO_ZONE);
+    restart();
+    CHECK(!zone_config_is_new(a) && zone_config_is_new(b));
+    /* The zone goes as its device joins the other, and the next in its slot is the owner's. */
+    CHECK_EQ(zone_config_device_set(6, a), ZONE_CONFIG_OK);
+    CHECK(bridge_zone_get(b) == NULL && !zone_config_is_new(b));
+    for (uint8_t d = 10; z == 0 || slot_bit(z) != 2u; d++) {
+        char serial[20];
+        port_gone &= ~((uint64_t)1 << d);
+        snprintf(serial, sizeof serial, "VA12345678%02u", d);
+        is_new(d, serial);
+        CHECK_EQ(zone_config_create("Den", d, &z), ZONE_CONFIG_OK);
+        CHECK(!zone_config_is_new(z));
+    }
+    pass();
+    CHECK(record_is(0xFF, 0, 0));
+    /* Not before the network's devices are known. */
+    leaves(10, true);
+    pairs_as(7, "VA1234567897");
+    pass();
+    saves();
+    fresh();
+    (void)snapshot_load();
+    zone_config_boot();
+    CHECK_EQ(zone_config_new_clear(zone_at(7)), ZONE_CONFIG_NO_NETWORK);
+    CHECK_EQ(zone_config_device_wait_get(7), BRIDGE_WAIT_NONE);
+    check_devices();
+    CHECK(zone_config_is_new(zone_at(7)));
+}
+
+/* What was kept: by this image, by the one before it, by none, or damaged. */
+static void test_pairing_record(void) {
+    size_t   len;
+    uint8_t *b, hall = 0;
+    for (unsigned way = 0; way < 7u; way++) {
+        start();
+        LIVE(1, 2, 3, 4);
+        is_new(4, "BP1234567894");
+        CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+        pass();
+        CHECK(paired_record(&len) == NULL); /* nothing to keep, nothing written */
+        leaves(4, true);
+        LIVE(1, 2, 3, 5);
+        is_new(5, "BP1234567895");
+        CHECK_EQ(asked(slot_bit(hall)), 5);
+        pairs(6); /* it waits, and says nothing */
+        pairs_as(7, "VA1234567897");
+        saves();
+        CHECK(has_own(7, 2, 5) && waits_for(6, BRIDGE_WAIT_NOT_KNOWN));
+        const uint8_t den = zone_at(7);
+        b                 = paired_record(&len);
+        CHECK(b != NULL && b[1] != 0xFF && record_is(b[1], 1u << 6, slot_bit(den)));
+        const uint8_t  place = b[1];
+        const unsigned i     = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY);
+        const bool     good = way == 0, one = way == 1;
+        switch (way) {
+            case 0:
+                break;
+            case 1: /* version 1: the question alone */
+                b[0]         = 1;
+                kvs.e[i].len = 2;
+                break;
+            case 2: /* a version to come */
+                b[0] = 3;
+                break;
+            case 3: /* cut short, or a length of the other version */
+                kvs.e[i].len = PAIRED_LEN - 1u;
+                break;
+            case 4:
+                kvs.e[i].len = 2;
+                break;
+            case 5:
+                b[0] = 1;
+                break;
+            default: /* what it names was damaged: another home, for all that is known */
+                kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY)].b[0]++;
+        }
+        cut();
+        const unsigned sets = kvs.sets;
+        CHECK_EQ(asked(good || one ? slot_bit(hall) : 0u), good || one ? 5 : BRIDGE_DEVICE_NONE);
+        CHECK(waits_for(6, good ? BRIDGE_WAIT_NOT_KNOWN : BRIDGE_WAIT_NONE));
+        CHECK_EQ(zone_config_is_new(den), good);
+        if (one) { /* read as it is, and not written until something in it changes */
+            pass();
+            b = paired_record(&len);
+            CHECK(len == 2u && b[0] == 1u && b[1] == place);
+            pairs(8);
+            pass();
+            CHECK(record_is(place, 1u << 8, 0));
+        } else if (good) {
+            CHECK_EQ(kvs.sets, sets);
+        } else { /* written over at the next change of anything here */
+            CHECK_EQ(zone_config_name_set(den, "Den"), ZONE_CONFIG_OK);
+            pass();
+            if (way < 6u) {
+                CHECK(record_is(0xFF, 0, 0));
+            }
+        }
+    }
+}
+
+/* An older image ran in between, and the owner gave the device its zone there. One from before the
+ * question leaves the record alone. The one that has the question's alone takes it for damaged and
+ * writes its own over it: then nobody waits. */
+static void test_pairing_older_image(void) {
+    uint8_t z = 0;
+    for (unsigned writes = 0; writes < 2u; writes++) {
+        start();
+        LIVE(5, 6);
+        pairs(5);
+        pairs(6);
+        saves();
+        CHECK(record_is(0xFF, 3u << 5, 0));
+        const unsigned i      = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY);
+        const uint8_t  one[2] = {1, 0xFF};
+        uint8_t        kept[PAIRED_LEN];
+        memcpy(kept, kvs.e[i].b, sizeof kept);
+        is_new(5, "VA1234567895");
+        CHECK_EQ(zone_config_create("Lounge", 5, &z), ZONE_CONFIG_OK);
+        saves();
+        if (writes) {
+            memcpy(kvs.e[i].b, one, sizeof one);
+            kvs.e[i].len = sizeof one;
+        } else {
+            memcpy(kvs.e[i].b, kept, sizeof kept);
+        }
+        cut();
+        CHECK_EQ(zone_config_device_wait_get(5), BRIDGE_WAIT_NONE);
+        CHECK_EQ(zone_config_device_wait_get(6), writes ? BRIDGE_WAIT_NONE : BRIDGE_WAIT_NOT_KNOWN);
+        pass();
+        CHECK(zone_at(5) == z && strcmp(bridge_zone_get(z)->name, "Lounge") == 0);
+        CHECK(!zone_config_is_new(z));
+        CHECK(writes || record_is(0xFF, 1u << 6, 0));
+        is_new(6, "VA1234567896");
+        pass();
+        CHECK_EQ(zone_at(6) != 0, !writes);
+    }
+}
+
+/* The power goes at any moment: the store is written as a whole (bridge/storage/kvs.c), so what
+ * was not saved is done again, once. */
+static void test_pairing_power_cut(void) {
+    start();
+    LIVE(6);
+    saves();
+    pairs(5);
+    cut(); /* before anything was kept: the owner gives it its zone */
+    is_new(5, "VA1234567895");
+    pass();
+    CHECK(waits_for(5, BRIDGE_WAIT_NONE));
+    pairs(6);
+    pass();
+    cut(); /* it is kept that it waits */
+    CHECK(waits_for(6, BRIDGE_WAIT_NOT_KNOWN));
+    /* The other's entry was lost, so it could be one that a server had in a zone. It is not once it
+     * asks for a document, as one with none does at least each hour. */
+    is_new(6, "VA1234567896");
+    pass();
+    CHECK(waits_for(6, BRIDGE_WAIT_HOME_NOT_KNOWN));
+    const __typeof__(kvs) before = kvs;
+    is_new(5, "VA1234567895");
+    pass();
+    CHECK(waits_for(5, BRIDGE_WAIT_NONE));
+    CHECK(has_own(6, 1, BRIDGE_DEVICE_NONE));
+    kvs = before; /* its zone was made, and not kept */
+    cut();
+    is_new(5, "VA1234567895");
+    CHECK(zone_at(6) == 0);
+    is_new(6, "VA1234567896");
+    pass();
+    CHECK(has_own(6, 1, BRIDGE_DEVICE_NONE));
+    unsigned n = 0;
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        n += bridge_zone_slot_get(i)->used;
+    }
+    CHECK_EQ(n, 1u);
+    saves();
+    cut();
+    pass();
+    CHECK(has_own(6, 1, BRIDGE_DEVICE_NONE));
+}
+
+/* Together with the question: a new zone calls the new controller, and is not asked about. It takes
+ * one of the ten that the question may offer. */
+static void test_pairing_and_question(void) {
+    char serial[20];
+    start();
+    LIVE(4);
+    is_new(4, "BP1234567894");
+    for (uint8_t d = 10; d < 20u; d++) {
+        snprintf(serial, sizeof serial, "VA12345678%02u", d);
+        pairs_as(d, serial);
+    }
+    pass();
+    leaves(4, true);
+    pass();
+    pairs_as(5, "BP1234567895");
+    pass();
+    CHECK_EQ(asked(0x03FF), 5);
+    pairs_as(20, "VA1234567820");
+    pass();
+    CHECK(has_own(20, 11, 5));
+    CHECK_EQ(asked(0x01FF), 5);
+    size_t len;
+    CHECK(record_is(paired_record(&len)[1], 0, 0x07FF));
+    restart();
+    CHECK_EQ(asked(0x01FF), 5);
+    CHECK_EQ(zone_config_question_answer(5, true), ZONE_CONFIG_OK);
+    pairs_as(21, "VA1234567821");
+    pass();
+    CHECK(waits_for(21, BRIDGE_WAIT_CONTROLLER_FULL) && record_is(0xFF, 1u << 21, 0x07FF));
+    /* The answer changed the zones, not that they are new. */
+    CHECK(zone_config_is_new(zone_at(10)) && controller_of(zone_at(10)) == 5);
+    CHECK_EQ(controller_of(zone_at(19)), BRIDGE_DEVICE_NONE);
+}
+
+/* A home that a server ran before. Receiver 4 heats zones a, b and that, by its document. Those of
+ * a and b are known by their valves 1 and 2, and slot 9 has said nothing since. */
+static void start_half(uint8_t a, uint8_t b, uint8_t that) {
+    struct msg m = {0};
+    start();
+    LIVE(1, 2, 4, 9);
+    is_a(4, "BP1234567894");
+    cloud_zone_write(1, a, 0);
+    cloud_zone_write(2, b, 0);
+    number(4, 0x03, "h/7/c/1/act", 0x40A0, 0);
+    number(4, 0x03, "h/7/hvac/codes", 0x015D, 112);
+    tlv(&m, 0x2040, 4800, 2);
+    device_document(4, "h/7/c/1/config", &m);
+    hot_water_report(4, 1);
+    SOURCE_DOCUMENT(4, 0x0D, 0, 0x02, a, 0x02, b, 0x02, that);
+    zone_config_boot();
+    pass();
+    CHECK_EQ(zone_config_device_needs_get(1), 0);
+    CHECK_EQ(zone_config_device_needs_get(2), 0);
+}
+static void names_zone(uint8_t slot, uint8_t zone) {
+    char p[24];
+    snprintf(p, sizeof p, "h/7/z/%u/act", zone);
+    acts(slot, p, 50);
+}
+/* The receiver reads its document, as it does each hour, and that has these zones. */
+static bool heats(const int *zones) {
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    zone_bits_t          has = 0, want = 0;
+    if (!read_doc(4, "d/BP1234567894/config", held)) {
+        return false;
+    }
+    for (size_t i = 0; i + 5u <= doc_len; i += 3u + doc[i + 2u]) {
+        has |= doc[i] == 0x01 && doc[i + 1u] == 0x5E ? (zone_bits_t)1 << doc[i + 4u] : 0u;
+    }
+    for (; *zones >= 0; zones++) {
+        want |= (zone_bits_t)1 << *zones;
+    }
+    return has == (want | 1u); /* and the hot water */
+}
+#define HEATS(...) heats((const int[]){__VA_ARGS__, -1})
+
+/* No zone is made by itself while a device may be in one that is not known here: it would get that
+ * one's number, and the controller would forget the real one. */
+static void test_pairing_half_known(void) {
+    for (unsigned way = 0; way < 2u * 2u * 4u; way++) {
+        const bool    again = way & 1u; /* restarts in between */
+        const uint8_t that = way & 2u ? 7 : 1, end = (uint8_t)(way >> 2);
+        const uint8_t a = that == 1u ? 2 : 1, b = that == 1u ? 3 : 2;
+        relayed = true;
+        start_half(a, b, that);
+        pairs_as(7, "VA1234567897");
+        pairs_as(8, "RU1234567898"); /* one that measures, beside a receiver */
+        pass();
+        CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN) && waits_for(8, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        if (again) {
+            restart();
+            pass();
+        }
+        is_a(9, "VA1234567899"); /* what it is does not say where */
+        pass();
+        CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN) && waits_for(8, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        CHECK(zone_config_device_wait_get(9) == BRIDGE_WAIT_NONE && zone_config_due_get() == 0);
+        if (again) {
+            restart();
+            pass();
+            CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        }
+        const bool stays = end == 0;
+        if (stays) {
+            is_a(9, "VA1234567899");
+            names_zone(9, that);
+        } else if (end == 1u) {
+            leaves(9, true);
+        } else if (end == 2u) { /* it was reset, and asks for a document. The owner places it */
+            is_new(9, "VA1234567899");
+        } else {
+            pairs_as(9, "VA1234567899"); /* or pairs again */
+        }
+        pass();
+        /* The model calls zone 3 "Zone 3", and 7 "Zone 7". */
+        const unsigned n = stays || that == 1u ? 4 : 3;
+        CHECK(has_own(7, n, 4) && has_own(8, n + 1u, 4));
+        CHECK(zone_at(7) != that && zone_at(8) != that);
+        CHECK(stays ? zone_at(9) == that : end == 3u ? has_own(9, n + 2u, 4) : zone_at(9) == 0);
+        for (unsigned i = 0; i < 2u; i++) {
+            is_new(8, "RU1234567898"); /* else it has an interface that it is still to tell */
+            if (stays) {
+                CHECK(members_of(that) == 1 && controller_of(that) == 4);
+                CHECK(HEATS(a, b, that, zone_at(7), zone_at(8)));
+            } else {
+                CHECK(HEATS(a, b, zone_at(7), zone_at(8), end == 3u ? zone_at(9) : 0));
+            }
+            restart();
+            pass();
+        }
+        relayed = false;
+    }
+}
+
+/* The same if the receiver's document was not seen, and with no controller in the home. One that
+ * calls itself waits too. */
+static void test_pairing_nothing_seen(void) {
+    for (unsigned way = 0; way < 4u; way++) {
+        const bool    receiver = way & 1u;
+        const uint8_t c        = receiver ? 4 : 8;
+        start();
+        LIVE(4, 11, 12);
+        is_a(11, "VA1234567811");
+        is_a(12, "VA1234567812");
+        (receiver ? is_a : is_new)(4, receiver ? "BP1234567894" : "VA1234567894");
+        zone_config_boot();
+        names_zone(11, 1);
+        pairs_as(7, "VA1234567897");
+        if (!receiver) {
+            pairs_as(8, "RU1234567898");
+            CHECK(waits_for(8, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        }
+        pass();
+        system_blank_set(4); /* a valve that is new, or the receiver, which counts for nothing */
+        CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        if (way & 2u) {
+            restart();
+            system_blank_set(4);
+        }
+        names_zone(12, 2);
+        pass();
+        CHECK(has_own(7, receiver ? 3 : 4, c) && zone_at(7) != 2 && members_of(2) == 1);
+        CHECK(controller_of(1) == c && controller_of(2) == c);
+        CHECK(receiver || has_own(8, 3, 8));
+    }
+    /* A receiver that has not said what it is, nor paired here. */
+    start();
+    LIVE(4);
+    pairs_as(7, "VA1234567897");
+    is_a(7, "VA1234567897");
+    system_blank_set(7);
+    /* A thermostat in no zone holds nobody back once its document was seen. */
+    LIVE(4, 6, 7);
+    is_a(4, "BP1234567894");
+    is_a(6, "RU1234567896");
+    pass();
+    CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+    SOURCE_DOCUMENT(6, 0x05, 0);
+    pass();
+    CHECK(has_own(7, 1, 4) && zone_at(6) == 0);
+}
+
+/* The owner is not refused: the number is not that of a zone which a controller heats, and that
+ * controller keeps its document until the zone is known. */
+static void test_by_hand_half_known(void) {
+    for (unsigned way = 0; way < 4u; way++) {
+        uint8_t z = 0;
+        relayed   = true;
+        start_half(1, 2, 3);
+        port_gone &= ~((uint64_t)1 << 7);
+        is_new(7, "VA1234567897");
+        is_a(9, "VA1234567899"); /* what it is does not say where */
+        CHECK_EQ(zone_config_create("Study", 7, &z), ZONE_CONFIG_OK);
+        CHECK(z == 4 && controller_of(z) == 4 && zone_config_device_needs_get(7) == 0);
+        pass();
+        for (unsigned i = 0; i < 2u; i++) {
+            CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_REPORTS);
+            CHECK(bridge_device_is_due(4) && !HEATS(1));
+            if (way & 1u) {
+                restart();
+                pass();
+            }
+        }
+        /* A zone that the owner gave up does not count, but that of the silent one still does. */
+        CHECK_EQ(zone_config_device_set(2, 1), ZONE_CONFIG_OK);
+        CHECK(bridge_zone_get(2) == NULL);
+        CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_REPORTS);
+        if (way & 2u) {
+            leaves(9, true);
+        } else {
+            names_zone(9, 3);
+        }
+        pass();
+        CHECK_EQ(zone_config_device_needs_get(4), 0);
+        CHECK(way & 2u ? HEATS(1, 4) : HEATS(1, 3, 4));
+        CHECK((way & 2u) || controller_of(3) == 4);
+        restart();
+        CHECK((way & 2u) || controller_of(3) == 4);
+        relayed = false;
+    }
+    /* Two in one zone, and the owner removes the one that is known. The controller hears that, as
+     * nobody can tell that the other is there. When that one says so, the zone is back, but calls
+     * no boiler until the owner says so. */
+    relayed = true;
+    start_half(1, 2, 2);
+    is_a(9, "VA1234567899");
+    leaves(2, true);
+    pass();
+    CHECK(bridge_zone_get(2) == NULL && zone_config_device_needs_get(4) == 0 && HEATS(1));
+    names_zone(9, 2);
+    pass();
+    CHECK(zone_at(9) == 2 && controller_of(2) == BRIDGE_DEVICE_NONE);
+    CHECK_EQ(zone_config_controller_set(2, 4), ZONE_CONFIG_OK);
+    pass();
+    CHECK(controller_of(2) == 4 && HEATS(1, 2));
+    /* With all known, what the owner gave up holds nothing back. */
+    start_half(1, 2, 7);
+    leaves(9, true);
+    CHECK_EQ(zone_config_device_set(2, 1), ZONE_CONFIG_OK);
+    pass();
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    CHECK(HEATS(1));
+    /* One that has this bridge's document lost what it had of a server's. A device that comes to be
+     * not known does not keep a change from it. */
+    start_half(1, 2, 7);
+    leaves(9, true);
+    LIVE(1, 2, 4, 7);
+    is_new(7, "VA1234567897");
+    uint8_t own = 0;
+    CHECK_EQ(zone_config_create("Study", 7, &own), ZONE_CONFIG_OK);
+    pass();
+    CHECK(HEATS(1, 2, own));
+    LIVE(1, 2, 4, 7, 8);
+    is_a(8, "VA1234567898");
+    leaves(2, false); /* it is lost, and its zone stays */
+    pass();
+    CHECK(system_heats_zone(4, 2) && members_of(2) == 0);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    /* One that was reset has no zone to lose. */
+    start_half(1, 2, 7);
+    CHECK_EQ(zone_config_device_set(2, 1), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_REPORTS);
+    system_blank_set(4);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    relayed = false;
+}
+
+/* The owner takes the last device out of a zone that a server had the receiver heat, while another
+ * device does not say where it is, as a thermostat never does in a zone that a valve measures. The
+ * receiver hears of it, or it could go on with the zone's last call for heat. */
+static void test_given_up_half_known(void) {
+    for (unsigned way = 0; way < 2u * 2u * 2u; way++) {
+        relayed = true;
+        start_half(1, 2, 2);
+        if (way & 1u) {
+            leaves(9, true);
+            port_gone &= ~((uint64_t)1 << 6);
+            is_a(6, "RU1234567896");
+        } /* else 9 is silent */
+        CHECK(system_heats_zone(4, 2));
+        if (way & 2u) {
+            leaves(2, true);
+        } else {
+            CHECK_EQ(zone_config_device_set(2, 1), ZONE_CONFIG_OK);
+        }
+        pass();
+        CHECK(bridge_zone_get(2) == NULL && !system_heats_zone(4, 2));
+        for (unsigned i = 0; i < 2u; i++) {
+            CHECK(zone_config_device_needs_get(4) == 0 && bridge_device_is_due(4));
+            if (way & 4u) {
+                restart();
+                pass();
+            }
+        }
+        CHECK(HEATS(1));
+        relayed = false;
+    }
+}
+
+/* Who never names a heating zone, in a home that a server ran. */
+static void test_pairing_never_names(void) {
+    /* What the hot water is controlled from is in a zone as well, and may name that one later. The
+     * receiver switches the water. */
+    for (unsigned way = 0; way < 2u * 2u * 2u; way++) {
+        const bool heats = way & 1u; /* the receiver's document was seen, with zone 2 */
+        uint8_t    z     = 0;
+        start();
+        LIVE(4, 5, 11);
+        is_a(4, "BP1234567894");
+        is_a(5, "SU1234567895");
+        is_a(11, "VA1234567811");
+        names_zone(11, 1);
+        number(4, 0x03, "h/7/c/1/act", 0x40A0, 0);
+        if (heats) {
+            SOURCE_DOCUMENT(4, 0x0D, 0, 0x0B, 1, 0x02, 2);
+        }
+        zone_config_boot();
+        hot_water_report(4, 1);
+        pairs_as(7, "VA1234567897");
+        pass();
+        CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        hot_water_report(5, 1);
+        CHECK_EQ(bridge_system_hot_water_control_get(), 5);
+        if (way & 4u) {
+            restart();
+        }
+        pass();
+        CHECK(zone_at(5) == 0 && waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        if (way & 2u) {
+            names_zone(5, 2);
+            pass();
+            CHECK(zone_at(5) == 2 && has_own(7, 3, 4) && controller_of(2) == 4);
+        } else { /* it never does, so the owner ends it */
+            CHECK_EQ(zone_config_create("Study", 7, &z), ZONE_CONFIG_OK);
+            pass();
+            CHECK(zone_at(7) == z && z != (heats ? 2 : 0));
+            CHECK_EQ(system_heats_zone(4, 2), heats); /* and it keeps the document that has it */
+            CHECK_EQ(zone_config_device_wait_get(7), BRIDGE_WAIT_NONE);
+        }
+    }
+    /* These wait for the owner. A thermostat in a zone that a valve measures, whose document was
+     * not seen: it reads the zone's, as one does that heats the zone and is not in it. */
+    static const uint8_t held[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+    for (unsigned way = 0; way < 2u * 3u; way++) {
+        uint8_t z = 0;
+        start();
+        LIVE(4, 6, 11);
+        is_a(4, "BP1234567894");
+        is_a(6, "RU1234567896");
+        is_a(11, "VA1234567811");
+        names_zone(11, 1);
+        zone_config_boot();
+        pairs_as(7, "VA1234567897");
+        for (unsigned i = 0; i < 20u; i++) {
+            relayed = true;
+            (void)get(6, "d/RU1234567896/config", held, -1);
+            (void)get(6, "h/7/z/1/config", held, -1);
+            relayed = false;
+            pass();
+        }
+        if (way & 1u) {
+            restart();
+            pass();
+        }
+        CHECK(zone_at(6) == 0 && waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        if (way >> 1 == 0u) {
+            CHECK_EQ(zone_config_device_set(6, 1), ZONE_CONFIG_OK);
+        } else if (way >> 1 == 1u) {
+            leaves(6, true);
+        } else {
+            CHECK_EQ(zone_config_create("Study", 7, &z), ZONE_CONFIG_OK);
+        }
+        pass();
+        CHECK(z != 0 ? zone_at(7) == z : has_own(7, 2, 4));
+        CHECK_EQ(zone_config_device_wait_get(7), BRIDGE_WAIT_NONE);
+    }
+    /* One whose kind is not known, here a receiver. Only the new device can be given its zone. */
+    uint8_t z = 0;
+    start();
+    LIVE(4, 11);
+    is_a(4, "BR1234567894");
+    is_a(11, "VA1234567811");
+    names_zone(11, 1);
+    zone_config_boot();
+    pairs_as(7, "VA1234567897");
+    pass();
+    CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+    CHECK_EQ(zone_config_device_set(4, 1), ZONE_CONFIG_UNKNOWN_KIND);
+    CHECK_EQ(zone_config_create("Study", 7, &z), ZONE_CONFIG_OK);
+    pass();
+    CHECK(zone_at(7) == z && zone_config_device_wait_get(7) == BRIDGE_WAIT_NONE);
+}
+
+/* The board's list cannot be read as a new zone's devices are told: nobody measures there for a
+ * moment. The next pass that can read it chooses again. */
+static void test_measuring_list_late(void) {
+    for (unsigned way = 0; way < 2u * 2u; way++) {
+        uint8_t z = 0;
+        start();
+        pairs_as(4, "BP1234567894");
+        if (way & 1u) {
+            pairs_as(7, "VA1234567897");
+        } else {
+            port_gone &= ~((uint64_t)1 << 7);
+            is_new(7, "VA1234567897");
+            CHECK_EQ(zone_config_create("Study", 7, &z), ZONE_CONFIG_OK);
+        }
+        pass();
+        z = zone_at(7);
+        CHECK(z != 0 && bridge_zone_get(z)->measuring == 7);
+        port_gone |= (uint64_t)1 << 7;
+        pass();
+        pass();
+        CHECK_EQ(bridge_zone_get(z)->measuring, BRIDGE_DEVICE_NONE);
+        if (way & 2u) {
+            restart();
+        }
+        port_gone &= ~((uint64_t)1 << 7);
+        pass();
+        CHECK(zone_at(7) == z && bridge_zone_get(z)->measuring == 7 && bridge_device_is_due(7));
+        CHECK_EQ(zone_config_device_needs_get(7), 0);
+    }
+    /* Not in a zone of a server's. */
+    start();
+    cloud_zone_write(1, 1, 0);
+    (void)zone_measuring_set(1, BRIDGE_DEVICE_NONE);
+    zone_config_boot();
+    pass();
+    CHECK(bridge_zone_get(1)->measuring == BRIDGE_DEVICE_NONE && zone_config_due_get() == 0);
+}
+
+/* A home that this bridge alone has set up never waits for that: whatever happened to a device, and
+ * whether it has spoken. */
+static void test_pairing_own_home(void) {
+    /* But for one that was handed the network's key and never took it. It is in the board's list,
+     * with no report that it paired, and nobody can tell it from a silent one of a server's. */
+    for (unsigned again = 0; again < 2u; again++) {
+        start();
+        LIVE(4);
+        pairs_as(4, "BP1234567894");
+        pairs_as(10, "VA1234567810");
+        pass();
+        port_gone &= ~((uint64_t)1 << 9);
+        pairs_as(11, "VA1234567811");
+        pass();
+        if (again) {
+            restart();
+            pass();
+        }
+        CHECK(waits_for(11, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        leaves(9, true);
+        pass();
+        CHECK(has_own(11, 2, 4));
+    }
+    for (unsigned again = 0; again < 2u; again++) {
+        uint8_t z = 0;
+        start();
+        LIVE(4);
+        pairs_as(4, "BP1234567894");
+        pairs(10);                    /* waits, and has said nothing */
+        pairs_as(11, "RU1234567811"); /* a spare thermostat, then in the owner's zone */
+        pairs_as(12, "VA1234567812");
+        pairs_as(13, "VA1234567813");
+        pairs_as(14, "VA1234567814");
+        pairs(15);
+        pass();
+        CHECK(has_own(11, 1, 4) && has_own(14, 4, 4));
+        CHECK_EQ(zone_config_device_set(12, zone_at(11)), ZONE_CONFIG_OK); /* its zone goes */
+        leaves(13, true);                                                  /* removed */
+        leaves(14, false);                                                 /* lost */
+        leaves(15, true);
+        pass();
+        if (again) {
+            restart();
+            pass();
+        }
+        pairs_as(20, "VA1234567820");
+        pass();
+        CHECK(zone_at(20) != 0 && controller_of(zone_at(20)) == 4);
+        CHECK(waits_for(10, BRIDGE_WAIT_NOT_KNOWN));
+        is_new(10,
+               "VA1234567810"); /* the home's number waits for these: a server may have set one */
+        is_new(4, "BP1234567894");
+        is_new(11, "RU1234567811");
+        pass();
+        CHECK(zone_at(10) != 0);
+        CHECK_EQ(zone_config_device_needs_get(4) & BRIDGE_DEVICE_NEEDS_REPORTS, 0);
+        /* One waits, as there are two controllers: it does not keep the owner from anything. */
+        pairs_as(5, "BP1234567895");
+        pairs_as(21, "VA1234567821");
+        pass();
+        if (again) {
+            restart();
+            pass();
+        }
+        CHECK(waits_for(21, BRIDGE_WAIT_CONTROLLERS));
+        CHECK_EQ(zone_config_create("Hall", 21, &z), ZONE_CONFIG_OK);
+        CHECK_EQ(zone_config_device_needs_get(21) & BRIDGE_DEVICE_NEEDS_REPORTS, 0);
+    }
+}
+
+/* Ten zones of a server's, and it is not known whose they are, as the receiver's document was not
+ * seen and a device has not said what it is. They may all be the receiver's. */
+static void test_pairing_full_unknown(void) {
+    char serial[20];
+    for (unsigned way = 0; way < 8u; way++) {
+        const uint8_t n    = way & 1u ? 10 : 9;
+        const bool    late = way & 2u; /* the receiver says what it is after the valve paired */
+        start();
+        LIVE(4, 40);
+        if (!late) {
+            is_a(4, "BP1234567894");
+        }
+        for (uint8_t d = 10; d < 10u + n; d++) {
+            port_gone &= ~((uint64_t)1 << d);
+            snprintf(serial, sizeof serial, "VA12345678%02u", d);
+            is_a(d, serial);
+            cloud_zone_write(d, (uint8_t)(d - 9u), 0);
+        }
+        zone_config_boot();
+        pass();
+        pairs(40); /* it may be a second controller */
+        pairs_as(7, "VA1234567897");
+        pass();
+        if (late) {
+            CHECK(waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+            if (way & 4u) {
+                restart();
+            }
+            is_a(4, "BP1234567894");
+            pass();
+        } else if (way & 4u) {
+            restart();
+            pass();
+        }
+        uint8_t dev;
+        CHECK_EQ(zone_config_controller_get(1, &dev), ZONE_CONFIG_CONTROLLER_NOT_KNOWN);
+        CHECK(n == 10u ? waits_for(7, BRIDGE_WAIT_CONTROLLER_FULL) : has_own(7, 10, 4));
+        CHECK_EQ(zone_config_question_get(&dev), 0);
+        is_new(40, "VA1234567840"); /* it is none */
+        pass();
+        CHECK_EQ(controller_of(1), 4);
+        CHECK(waits_for(n == 10u ? 7 : 40, BRIDGE_WAIT_CONTROLLER_FULL));
+    }
+}
+
+/* The board's list cannot be read, or does not say yet that a device is back. */
+static void test_pairing_list_late(void) {
+    /* For a pass, while it waits. */
+    for (unsigned again = 0; again < 2u; again++) {
+        start();
+        LIVE(4, 5);
+        is_new(4, "BP1234567894");
+        is_new(5, "BP1234567895");
+        pairs_as(6, "VA1234567896");
+        pass();
+        CHECK(waits_for(6, BRIDGE_WAIT_CONTROLLERS));
+        port_gone |= 1u << 6;
+        pass();
+        CHECK(waits_for(6, BRIDGE_WAIT_NONE) && record_is(0xFF, 1u << 6, 0));
+        port_gone &= ~((uint64_t)1 << 6);
+        if (again) {
+            restart();
+        }
+        pass();
+        CHECK(waits_for(6, BRIDGE_WAIT_CONTROLLERS));
+        leaves(5, true);
+        pass();
+        CHECK(has_own(6, 1, 4) && record_is(0xFF, 0, 1));
+    }
+}
+
 #ifndef ZONE_CONFIG_MAIN /* test_zone_random.c has its own */
 #define ZONE_CONFIG_MAIN main
 #endif
@@ -4237,6 +5417,30 @@ int ZONE_CONFIG_MAIN(void) {
     test_question_not_of_a_server();
     test_question_of_a_thermostat();
     test_question_ten();
+    test_pairing();
+    test_pairing_taken_over();
+    test_pairing_thermostat();
+    test_pairing_full();
+    test_pairing_names();
+    test_pairing_several();
+    test_pairing_no_place();
+    test_pairing_no_zone();
+    test_pairing_again();
+    test_pairing_slot();
+    test_pairing_new();
+    test_pairing_record();
+    test_pairing_older_image();
+    test_pairing_power_cut();
+    test_pairing_and_question();
+    test_pairing_half_known();
+    test_pairing_nothing_seen();
+    test_by_hand_half_known();
+    test_given_up_half_known();
+    test_pairing_never_names();
+    test_measuring_list_late();
+    test_pairing_own_home();
+    test_pairing_full_unknown();
+    test_pairing_list_late();
     test_records();
     test_zone_goes();
     test_needs_zone();

@@ -103,6 +103,11 @@ uint8_t system_circuit_number_get(uint8_t dev);
 bool system_controls_get(uint8_t dev, bool *controls);
 /* It was seen to switch no hot water. */
 bool system_has_no_hot_water(uint8_t dev);
+/* Its document was seen to have it heat the zone with this number, which the model need not have:
+ * bridge_device_zones_heated_get() leaves such a one out. */
+bool system_heats_zone(uint8_t dev, uint8_t zone);
+/* The owner gave the zone up: none of them was seen to heat it any more. */
+void system_zone_forget(uint8_t zone);
 /* The others, and what is still missing: bridge/include/bridge.h. */
 
 /* Every pass of the net task's loop. True when *out should be logged: a

@@ -80,7 +80,7 @@ bridge/
   messaging/            what messages mean
     exchange            reading messages, sending commands until answered
   coordinator/          what is decided, with no server only
-    zone_config         creating and changing zones
+    zone_config         creating and changing zones, and one for each device that pairs
     schedule            setting and running schedules
     request             answering devices' requests
     utc_clock           the time

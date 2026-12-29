@@ -1337,6 +1337,229 @@ static void test_no_hot_water(void) {
 }
 #endif
 
+#if BRIDGE_COORDINATOR
+/* --- A zone at pairing --- */
+static void pairs(uint8_t slot) {
+    CHECK(!has_joiner);
+    memset(&joiner, 0x5A, sizeof joiner);
+    address(joiner.ipv6, slot);
+    has_joiner = true;
+    bridge_uplink_poll(ms);
+    CHECK(!has_joiner);
+}
+/* It asks for its document, and holds none. */
+static void asks(uint8_t slot, const char *serial) {
+    char p[32];
+    snprintf(p, sizeof p, "d/%s/config", serial);
+    make(COAP_GET, p, NULL, 0);
+    (void)up(slot, ms);
+}
+static void starts(void) {
+    list_ready = false;
+    bridge_flash_boot(true);
+    bridge_boot();
+}
+static bool is_named(uint8_t slot, const char *name) { /* the homes before left no zone */
+    const struct bridge_zone *z = bridge_zone_get(bridge_device_get(slot)->zone);
+    return z != NULL && strcmp(z->name, name) == 0;
+}
+static bool is_waiting(uint8_t slot) {
+    return bridge_device_get(slot)->zone == 0
+           && bridge_device_wait_get(slot) == BRIDGE_WAIT_NOT_KNOWN;
+}
+
+/* A removed device pairs again while the board writes its list, which has it as removed until that
+ * is done. The report comes once. */
+static void test_paired_before_list(void) {
+    for (unsigned way = 0; way < 6u; way++) {
+        memset(list, 0, sizeof list);
+        polls(120000);
+        device(30, 0, false);
+        pairs(30);
+        make(COAP_PUT, "d/VA1234567830/sen", NULL, 0x012D, 2100, 0);
+        (void)up(30, ms);
+        polls(1000);
+        const uint8_t z = bridge_device_get(30)->zone;
+        CHECK(is_named(30, "Zone 1"));
+        list[30].d.removed = true;
+        if (way & 1u) { /* else its removal is seen only as it pairs */
+            polls(1000);
+        }
+        pairs(30); /* and the next report is not kept waiting for it */
+        CHECK(bridge_device_get(30)->zone == 0);
+        CHECK_EQ(bridge_device_wait_get(30), BRIDGE_WAIT_NONE);
+        make(COAP_PUT, "d/VA1234567830/sen", NULL, 0x012D, 2100, 0);
+        (void)up(30, ms); /* one that is removed is not listened to */
+        polls(way & 1u ? 10000 : 250);
+        CHECK(bridge_device_get(30)->kind == BRIDGE_KIND_NONE && bridge_device_get(30)->zone == 0);
+        if (way < 2u) {
+            list[30].d.removed = false;
+            CHECK(is_waiting(30));
+            (void)up(30, ms);
+            polls(1000);
+            CHECK(is_named(30, "Zone 1") && bridge_zone_is_new(bridge_device_get(30)->zone));
+        } else if (way < 4u) {
+            /* It is removed again before the list was right, so it stays so, also after a start.
+             * Heard once more, it did not pair. */
+            polls(600000);
+            CHECK(bridge_device_get(30)->zone == 0 && bridge_zone_get(z) == NULL);
+            starts();
+            list_ready = true;
+            polls(1000);
+            list[30].d.removed = false;
+            (void)up(30, ms);
+            polls(1000);
+            CHECK(bridge_device_get(30)->zone == 0);
+            CHECK_EQ(bridge_device_wait_get(30), BRIDGE_WAIT_NONE);
+        } else {
+            /* Its slot goes to another that pairs, which waits for itself. */
+            device(30, 1, true);
+            pairs(30);
+            CHECK(is_waiting(30));
+            make(COAP_PUT, "d/BP1234567830/sen", NULL, 0x012D, 2100, 0);
+            (void)up(30, ms);
+            polls(1000);
+            CHECK_EQ(bridge_device_wait_get(30), BRIDGE_WAIT_NONE);
+            CHECK(bridge_device_get(30)->zone == 0);
+        }
+        list[30].d.removed = true;
+        polls(120000);
+    }
+    /* One that the list does not have at all is nobody. */
+    pairs(31);
+    polls(1000);
+    device(31, 0, false);
+    polls(1000);
+    CHECK_EQ(bridge_device_wait_get(31), BRIDGE_WAIT_NONE);
+    memset(list, 0, sizeof list);
+    polls(1000);
+}
+
+/* From the board to the zone, over the core. The power goes at each point in between. */
+static void test_zone_at_pairing(void) {
+    memset(list, 0, sizeof list);
+    polls(120000);
+    /* A device of a network that was taken over is in the list, and never pairs. */
+    device(20, 0, false);
+    make(COAP_PUT, "d/VA1234567890/sen", NULL, 0x012D, 2100, 0);
+    (void)up(20, ms);
+    device(21, 0, false);
+    pairs(21);
+    CHECK(is_waiting(21));
+    make(COAP_PUT, "d/VA1234567891/sen", NULL, 0x012D, 2100, 0);
+    (void)up(21, ms);
+    polls(1000);
+    /* It holds the other back until its own zone is known, or it asks as one that has none. */
+    CHECK(bridge_device_get(21)->zone == 0);
+    CHECK_EQ(bridge_device_wait_get(21), BRIDGE_WAIT_HOME_NOT_KNOWN);
+    asks(20, "VA1234567890");
+    polls(1000);
+    CHECK(is_named(21, "Zone 1") && bridge_zone_is_new(bridge_device_get(21)->zone));
+    CHECK(bridge_device_get(20)->zone == 0 && bridge_device_wait_get(20) == BRIDGE_WAIT_NONE);
+    list[20].d.removed = true; /* after a start it would have to ask again */
+
+    /* 1. The board's list has it, and the store has nothing of it yet: the entry is lost. */
+    polls(120000);
+    device(22, 0, false);
+    pairs(22);
+    starts();
+    list_ready = true;
+    polls(1000);
+    CHECK(bridge_device_get(22)->zone == 0 && bridge_device_wait_get(22) == BRIDGE_WAIT_NONE);
+    CHECK(is_named(21, "Zone 1"));
+    /* 2. The store has it, and its device has not spoken: it waits on. */
+    pairs(22);
+    polls(10000);
+    starts();
+    CHECK_EQ(bridge_device_wait_get(22), BRIDGE_WAIT_NONE); /* until the list can be read */
+    list_ready = true;
+    polls(1000);
+    CHECK(is_waiting(22));
+    /* 3. Its zone is made, and not in the store yet: it is made again, and once. */
+    make(COAP_PUT, "d/SU1234567892/sen", NULL, 0x012D, 2100, 0);
+    (void)up(22, ms);
+    polls(250);
+    CHECK(is_named(22, "Zone 2"));
+    const uint8_t z = bridge_device_get(22)->zone;
+    starts();
+    CHECK(bridge_zone_get(z) == NULL);
+    list_ready = true;
+    polls(250);
+    (void)up(22, ms);
+    polls(10000);
+    CHECK(is_named(22, "Zone 2") && bridge_device_get(22)->zone == z);
+    starts();
+    list_ready = true;
+    polls(1000);
+    CHECK(is_named(22, "Zone 2") && bridge_zone_is_new(z));
+    /* 4. The store has it, and the board's list has not, or has another device in its slot. */
+    for (unsigned other = 0; other < 2u; other++) {
+        device(23, 0, false);
+        pairs(23);
+        polls(10000);
+        CHECK(is_waiting(23));
+        starts();
+        list[23].used = false;
+        if (other) {
+            device(23, 1, false);
+        }
+        list_ready = true;
+        polls(1000);
+        device(23, 1, false);
+        make(COAP_PUT, "d/VA1234567893/sen", NULL, 0x012D, 2100, 0);
+        (void)up(23, ms);
+        polls(10000);
+        CHECK(bridge_device_get(23)->kind == BRIDGE_KIND_VALVE);
+        CHECK(bridge_device_get(23)->zone == 0 && bridge_device_wait_get(23) == BRIDGE_WAIT_NONE);
+        list[23].d.removed = true;
+        polls(1000);
+    }
+    /* 5. Its removal is in the board's list, and not in the store. */
+    device(24, 0, false);
+    pairs(24);
+    polls(10000);
+    starts();
+    list[24].d.removed = list_ready = true;
+    polls(1000);
+    CHECK_EQ(bridge_device_wait_get(24), BRIDGE_WAIT_NONE);
+    list[24].d.removed = false; /* it is let in again, which is no pairing by itself */
+    polls(1000);
+    CHECK_EQ(bridge_device_wait_get(24), BRIDGE_WAIT_NONE);
+    list[24].d.removed = true;
+
+    /* The slot of one that waits goes to another that pairs, before a pass saw the first one go. */
+    device(25, 0, false);
+    pairs(25);
+    make(COAP_PUT, "d/VA1234567895/sen", NULL, 0x012D, 2100, 0);
+    device(25, 1, true);
+    pairs(25);
+    CHECK(is_waiting(25));
+    polls(1000);
+    CHECK(is_waiting(25)); /* the new one waits, with nothing left of the old */
+    make(COAP_PUT, "d/RU1234567895/sen", NULL, 0x012D, 2100, 0);
+    (void)up(25, ms);
+    polls(1000);
+    CHECK(is_named(25, "Zone 3"));
+    /* A device that pairs again keeps its zone, and one that was removed gets a new one. */
+    CHECK_EQ(bridge_zone_name_set(bridge_device_get(25)->zone, "Hall"), BRIDGE_OK);
+    pairs(25);
+    polls(1000);
+    CHECK(is_named(25, "Hall"));
+    list[25].d.removed = true;
+    polls(1000);
+    list[25].d.removed = false;
+    pairs(25);
+    (void)up(25, ms);
+    polls(1000);
+    CHECK(is_named(25, "Zone 3"));
+    for (uint8_t i = 20; i < 26u; i++) {
+        list[i].d.removed = true;
+    }
+    polls(120000);
+    memset(list, 0, sizeof list);
+}
+#endif
+
 int main(void) {
     test_boot();
 #if !BRIDGE_COORDINATOR
@@ -1357,6 +1580,8 @@ int main(void) {
 #if BRIDGE_COORDINATOR
     test_controller_missing();
     test_no_hot_water();
+    test_zone_at_pairing();
+    test_paired_before_list();
 #endif
 #if BRIDGE_RECORDS || BRIDGE_PROTOCOL_KVS
 #if BRIDGE_PROTOCOL_KVS && !BRIDGE_COORDINATOR

@@ -353,6 +353,20 @@ bool bridge_device_zones_heated_get(uint8_t dev, uint32_t *zone_slots) {
     return r != NULL && (r->seen & SEEN_ZONES);
 }
 
+bool system_heats_zone(uint8_t dev, uint8_t zone) {
+    const struct relay *r = relay_get(dev);
+    return r != NULL && zone != 0 && memchr(r->zones, zone, sizeof r->zones) != NULL;
+}
+
+void system_zone_forget(uint8_t zone) {
+    for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
+        for (unsigned k = 0; k < SYSTEM_HEATED_MAX; k++) {
+            uint8_t *at = &got.relay[i].zones[k];
+            *at         = *at == zone ? 0 : *at;
+        }
+    }
+}
+
 void system_cycle_read(uint8_t dev, uint32_t now_s) {
     const unsigned i = relay_at(dev);
     if (i == SYSTEM_RELAYS_MAX || !(got.relay[i].seen & SEEN_DRIVES) || got.hot == dev) {

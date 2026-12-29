@@ -41,12 +41,14 @@ bool core_message_send(const uint8_t iid[8], uint16_t udp_port, const uint8_t *c
 void bridge_uplink_poll(uint32_t now_ms) {
     struct bridge_joiner j;
     struct board_uplink  u;
-    /* A device that has just paired is one of the home's. Nobody is told: that
-     * is for a server. */
+    /* A device that has just paired is one of the home's. */
     while (board_joiner_peek(&j)) {
+        bridge_log("devices: a device has paired");
+        if (reader != NULL) {
+            reader->paired(j.ipv6);
+        }
         bridge_joiner_wipe(&j);
         board_joiner_pop();
-        bridge_log("devices: a device has paired");
     }
     while (board_uplink_peek(&u)) {
         if (reader != NULL) {

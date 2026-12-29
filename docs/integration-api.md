@@ -57,8 +57,8 @@ In the framework's key-value store, as one record of 173 bytes at most.
 | | Bytes |
 | :--- | ---: |
 | The store in an image with no server | 2,048 |
-| What the framework can need, with all zones, names and controllers | 2,017 |
-| Left | 31 |
+| What the framework can need, with all zones, names and controllers | 2,027 |
+| Left | 21 |
 | Four integrations | 173 |
 
 Worked out from the code's own sizes, compiled **[V host]**. **So the store has no room in the worst case, and must grow by 256 bytes,** in RAM too. If it did not, a home with many zones could no longer save a change.

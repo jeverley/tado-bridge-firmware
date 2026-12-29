@@ -40,6 +40,7 @@ flowchart LR
 - **Taking over changes nothing by itself.** Devices keep the documents they have until the owner changes something.
 - **Settings name a device by its identifier,** not by its slot. If the device list loses a controller, the zones stay its own. The owner can wait for it, or set another or none.
 - **A wall thermostat that controls the heating, or a receiver, is a zone controller.** A home can have up to 8 wall thermostats and receivers. While a setting of one is missing it is held back: it goes on with the set-up it has, and is told nothing. **The zones can still be changed, and the other controllers go on.** Reports cannot be asked for, only waited for.
+- **A controller keeps a server's document** while that names a zone with no known device, and some device has not said where it is. A new document would drop that zone, and the controller would not come back to it by itself. A zone that the owner emptied does not count. It ends when each device has named its zone or was removed ([`pairing-journey.md`](pairing-journey.md), "A home that is only half known") **[V host]**.
 - **A controller waits for a zone's new measuring device** if that one is held back, so that it does not ask a device that does not know yet that it measures. A device that measured there already holds back only itself.
 - **A zone never changed here whose measuring device is lost** holds its controller back until the owner chooses another, as nobody measures there.
 - **A zone's changes do not wait for it.** They are saved, `bridge_device_is_due()` shows that the controller has not read them yet, and it is told once nothing is missing.
@@ -87,7 +88,7 @@ The coordinator sits where the session is. An uplink that the framework gives to
 | Zone state | Follow it, and get a command to the owner | Server, and the zone's owner | H6b |
 | Open window, end of a manual change, away | Functionality, above the framework | Server | Not in this plan |
 | Zones | Create, rename, delete, move a device, choose the measuring device | Server | H6c |
-| New and removed devices | Pairing works; the new device needs a zone, and a removed one leaves a gap | Server | H6c |
+| New and removed devices | Pairing works; the new device needs a zone, which it gets by itself since 2026-12-29 ("Zones and devices"), and a removed one leaves a gap | Server | H6c |
 | Own memory | Zones and roles over a restart; a backup | Server | H6c |
 | Bridge updates and support | Updating the firmware, reading logs | Server | Before H6 leaves the bench |
 | Schedules | The week and the block changes | Server | H7: the bridge runs the week (H7a, built) |
@@ -247,6 +248,8 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | Command | What it does |
 | :--- | :--- |
 | `zone_config_create`, `_name_set`, `_delete` | A zone and its name, which stays in the bridge. It is made with its first device and goes, with its schedule, when the owner moves or removes the last. Only one whose devices were all lost can be deleted. A new zone does not get the number of one that is gone until the numbers run out, as a lost device may come back with it |
+| `zone_config_device_paired` | A device has just paired. If it is in no zone, the next pass makes it one of its own, "Zone 3" beside two others, once it has said what it is and nothing is in the way. `bridge_device_wait_get()` says what is |
+| `zone_config_is_new`, `_new_clear` | Whether a zone was made that way, until the owner is done with it |
 | `zone_config_hot_water_name_set`, `_get` | The hot water's name, which stays in the bridge too |
 | `zone_config_device_set` | Puts a device in a zone, out of the one it was in |
 | `zone_config_measuring_set` | Chooses the measuring device |
@@ -254,6 +257,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 | `zone_config_offset_set` | States a device's temperature offset, where it cannot be learned |
 | `bridge_device_remove` | Takes a device out of the home ("Removing a device") |
 
+- **A device that pairs gets a zone by itself** (built 2026-12-29, [`pairing-journey.md`](pairing-journey.md)) **[V host]**. It calls the home's one controller, up to 10 zones, or itself if it is one. With none in the home nothing is set, so it gets the first that comes. With several, a full one or no free zone it waits, also over a restart. In a home that a server ran, it also waits until the zone of every device there is known, as the new zone could get the number of a real one. A device of a network that was taken over does not pair, so it gets none.
 - **Few edits are refused:** those that are not valid, any before there is a network, the move of a device that has not said what it is, and those in "The bridge decides". What else is not known holds back the devices, not the edit.
 - **A wall thermostat that controls the heating** has a record for every zone it heats, and its tag also covers each zone's owner and the circuit's document (freedo `emu.go`, `measureETagInput()`, `flowETagInput()`). So every edit of those zones reaches it, and its boiler pauses for the seconds it takes to read. Its role is `02` in a zone it only heats, `03` as a member and `0b` as the measuring device, never `05` or `0d`, with which it would ignore the flow limit (`emu.go:4641-4649`) **[D]**. The hot water's record is `0d00`.
 - **A wireless receiver is the same to the bridge as a wall thermostat that controls the heating** (fork owner, 2026-12-23): both switch the boiler when a zone calls for heat. It gets the same documents, as tanoclo gives it ("The wireless receiver"), but is in no zone and has no offset. **Not proven [I]:** no capture has a receiver's own. If it does not take them, it goes on with the old setup, and the boiler could stay on or a zone get no heat. `bridge_device_is_due()` tells whether it has read all it was told, also after a restart, and the config page shows it. That it has read a change does not say that it acts on it. The first change in a home is tried with its owner there.
@@ -372,7 +376,7 @@ What a removal does:
 2. The framework sees the mark, forgets the device's zone, readings and offset, and chooses the zone's measuring device again if it was that one. After a power cut in between it does this at the next start. If it switched the hot water, the home has none until a device reports it again.
 3. The others of the zone get new documents, and so do those of each zone it was the controller of. If those cannot be made yet, the bridge keeps a note of the zone, also over a restart, and tells them once they can be. Until then they keep what they have.
 
-- **Its slot** stays its own. If it pairs again it gets that back, in no zone. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory. The accessory numbers of a slot are two, taken in turn, so a slot's third device has the number of its first.
+- **Its slot** stays its own. If it pairs again it gets that back, in no zone, and a new one is made for it. Once all 64 slots are in use, a device that pairs takes the slot of the one removed longest ago. HomeKit then shows a new accessory. The accessory numbers of a slot are two, taken in turn, so a slot's third device has the number of its first.
 - **Reset the device too, with its button.** Until then it holds the network key and goes on with its last settings, and the bridge still answers it but shows nothing of it, for as long as its slot is its own.
 - **A removed device whose slot went to another** no longer counts as one of the home's (fork owner, 2026-12-27, `memory-savings.md`). If it was not reset it still speaks, but gets no more settings or answers, and pushes none of the 64 out **[I]**. Only the table that finds repeated messages still counts it, so a repeat may now and then be taken as new.
 - **A power cut** within the moment in which a removed device's slot has already gone to a new one, but the framework has not saved the removal, leaves the others of its zone untold. It takes 64 slots in use and a device that pairs right after the removal.
@@ -394,6 +398,7 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 | Which device each slot is about, checked after a start | The framework's store, `snapshot` | 5 B a device |
 | The hot water's settings, each zone's name, measuring device and controller, which devices have this bridge's documents, and which have not read the newest | The framework's store, `zone_config` | 24 B, and 27 B a zone at most |
 | Of each zone controller and wall thermostat its kind, interface and water temperature, whether it controls the heating, and its zones | The same, a record of its own | 121 B |
+| The controller that the owner is asked about, the devices that have paired and wait for a zone, and the zones that are new | The same, a record of its own, only once there was one of them | 12 B |
 | Offsets, the home number, and what was seen of each thermostat and receiver: its interface, its circuit and the zones it heats | The framework's store, `system` | 512 B |
 | Each zone's kind | The framework's store, `exchange` | |
 | Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |

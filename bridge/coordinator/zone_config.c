@@ -82,7 +82,9 @@ static uint8_t link_set[BRIDGE_ZONES_MAX];
 /* The place of a controller that came while zones had none: the owner is asked if they call it. */
 #define NO_QUESTION 0xFFu
 static uint8_t  question = NO_QUESTION;
-static bool     question_unsaved;
+static uint64_t paired;                 /* devices that have paired and have no zone yet */
+static uint16_t made;                   /* zone slots of zones made for those: new to the owner */
+static bool     question_unsaved;       /* one of these three is not in the record */
 static uint64_t due;                    /* devices that have not read the newest yet ... */
 static uint64_t own_read;               /* ... but for the documents that follow their own */
 static uint32_t to_follow[CONTROLLERS]; /* and those a controller still has to read: zone
@@ -262,6 +264,20 @@ static uint8_t control_dev(void) {
     return BRIDGE_DEVICE_NONE;
 }
 
+static void made_set(uint16_t zones) {
+    if (made != zones) {
+        made             = zones;
+        question_unsaved = dirty = true;
+    }
+}
+
+static void paired_set(uint64_t devs) {
+    if (paired != devs) {
+        paired           = devs;
+        question_unsaved = dirty = true;
+    }
+}
+
 /* The slot's zone goes, so what is held of it does. */
 static void slot_clear(size_t slot) {
     const uint16_t keep = (uint16_t) ~(1u << slot);
@@ -270,6 +286,7 @@ static void slot_clear(size_t slot) {
     unread &= keep;
     was_unknown &= keep;
     emptied &= keep;
+    made_set(made & keep);
     link_set[slot] = LINK_AUTO;
 }
 
@@ -546,14 +563,20 @@ static void receiver_joined(uint8_t c) {
     }
 }
 
+/* How many zones call this controller. */
+static unsigned zones_of(uint8_t c) {
+    unsigned n = 0;
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        n += bridge_zone_slot_get(i)->used && zone_link(i) == c;
+    }
+    return n;
+}
+
 /* The zones, a bit per slot, that were set to call no controller and that this one can take. Not
  * those that a server had so, until the owner changes them. */
 static uint16_t zones_for(uint8_t c) {
-    unsigned served_n = 0;
+    unsigned served_n = zones_of(c);
     uint16_t zones    = 0;
-    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
-        served_n += bridge_zone_slot_get(i)->used && zone_link(i) == c;
-    }
     for (size_t i = 0; i < BRIDGE_ZONES_MAX && served_n < ZONE_CONFIG_CONTROLLER_ZONES; i++) {
         if (bridge_zone_slot_get(i)->used && link_set[i] == LINK_NONE
             && zone_link(i) == LINK_NONE) {
@@ -643,6 +666,41 @@ static bool may_hold_others(uint8_t c) {
                || (!system_is_blank(at) && !bridge_device_zones_heated_get(at, &zones)));
 }
 
+/* A device gets its zone first, then its settings. A receiver is in none. */
+static bool needs_zone(uint8_t dev) {
+    return !is_kind(dev, BRIDGE_KIND_RECEIVER) && bridge_device_get(dev)->zone == 0;
+}
+
+/* A device of a home that a server ran has not said yet which zone it is in, or what it is. Not one
+ * that waits here for a zone, nor one that holds no document: if it was lost that a device paired
+ * here, that shows it, once it asks. Nor a thermostat whose document was seen: it is in none. The
+ * one that the hot water is controlled from counts: it is in a zone as well (heating-setup.md). */
+static bool has_unplaced(void) {
+    uint8_t  iid[8], i = 0;
+    uint32_t zones;
+    while (i < BRIDGE_DEVICES_MAX
+           && (!needs_zone(i) || (paired & bit(i)) || system_is_blank(i) || !live(i, iid)
+               || (is_kind(i, BRIDGE_KIND_WALL) && bridge_device_zones_heated_get(i, &zones)))) {
+        i++;
+    }
+    return i < BRIDGE_DEVICES_MAX;
+}
+
+/* The controller heats a zone by a server's document that nobody here is known to be in, and one
+ * that may be is still to say so. A document of this bridge's would not have that zone. */
+static bool may_lose_zone(uint8_t c) {
+    const uint8_t at = controllers[c].at;
+    if ((controllers[c].flags & HAD_OURS) || at >= BRIDGE_DEVICES_MAX || system_is_blank(at)
+        || !has_unplaced()) {
+        return false;
+    }
+    uint8_t z = 1;
+    while (z <= BRIDGE_ZONE_NUMBER_MAX && !(system_heats_zone(at, z) && members(z) == 0)) {
+        z++;
+    }
+    return z <= BRIDGE_ZONE_NUMBER_MAX;
+}
+
 /* The controller has a record of the zone, or may have one, and would go on with its last call
  * for heat once the zone has another. had: the zone's controller before. */
 static bool holds(uint8_t c, size_t slot, uint8_t had) {
@@ -723,7 +781,9 @@ static uint8_t needs(uint8_t c, uint8_t but) {
     n |= !water_is_known(c) ? BRIDGE_DEVICE_NEEDS_WATER_MAX : 0u;
     n |=
         hot == HOT_NOT_SET && !(controllers[c].flags & NO_HOT) ? BRIDGE_DEVICE_NEEDS_HOT_WATER : 0u;
-    n |= !system_home_get(NULL) || !offset_known(dev) ? BRIDGE_DEVICE_NEEDS_REPORTS : 0u;
+    n |= !system_home_get(NULL) || !offset_known(dev) || may_lose_zone(c)
+             ? BRIDGE_DEVICE_NEEDS_REPORTS
+             : 0u;
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r = bridge_zone_slot_get(i);
         if (!r->used || members(r->zone) == 0) {
@@ -1526,7 +1586,25 @@ static enum zone_config_rc device_check(uint8_t dev) {
                                                                           : ZONE_CONFIG_OK;
 }
 
-enum zone_config_rc zone_config_create(const char *name, uint8_t dev, uint8_t *zone) {
+static unsigned zones_used(void) {
+    unsigned n = 0;
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        n += bridge_zone_slot_get(i)->used;
+    }
+    return n;
+}
+
+/* A controller's document has the zone: its device may only not have said so yet. */
+static bool is_heated(uint8_t zone) {
+    uint8_t c = 0;
+    while (c < CONTROLLERS && !(is_used(c) && system_heats_zone(controllers[c].at, zone))) {
+        c++;
+    }
+    return c < CONTROLLERS;
+}
+
+/* link: the zone's controller, unless the device is one itself. LINK_AUTO: nothing is set. */
+static enum zone_config_rc create(const char *name, uint8_t dev, uint8_t link, uint8_t *zone) {
     if (!name_good(name)) {
         return ZONE_CONFIG_NAME;
     }
@@ -1534,27 +1612,23 @@ enum zone_config_rc zone_config_create(const char *name, uint8_t dev, uint8_t *z
         return ZONE_CONFIG_NO_NETWORK;
     }
     begin();
-    const enum zone_config_rc rc   = device_check(dev);
-    unsigned                  used = 0;
-    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
-        used += bridge_zone_slot_get(i)->used;
-    }
-    if (rc != ZONE_CONFIG_OK || used == BRIDGE_ZONES_MAX) {
+    const enum zone_config_rc rc = device_check(dev);
+    if (rc != ZONE_CONFIG_OK || zones_used() == BRIDGE_ZONES_MAX) {
         return rc != ZONE_CONFIG_OK ? rc : ZONE_CONFIG_FULL;
     }
     /* Not the number of one that is gone, for long: a device that was lost comes back with it. */
     for (uint8_t i = 0; i < BRIDGE_ZONE_NUMBER_MAX; i++) {
         const uint8_t z = (uint8_t)((last_zone + i) % BRIDGE_ZONE_NUMBER_MAX + 1u);
-        if (bridge_zone_get(z) == NULL && members(z) == 0 && exchange_state_create(z)) {
+        if (bridge_zone_get(z) == NULL && members(z) == 0 && !is_heated(z)
+            && exchange_state_create(z)) {
             if (zone_add(z, name) == NULL) {
                 return ZONE_CONFIG_FULL;
             }
             slots_check();
             last_zone = z;
             here |= (uint16_t)(1u << slot_of(z));
-            if (controller_of(dev) < CONTROLLERS) {
-                choose(slot_of(z), controller_of(dev)); /* no other has it, or is to hear of it */
-            }
+            /* No other has it, or is to hear of it. */
+            choose(slot_of(z), controller_of(dev) < CONTROLLERS ? controller_of(dev) : link);
             (void)schedule_clear(z); /* another zone had this number */
             *zone = z;
             dirty = true;
@@ -1562,6 +1636,10 @@ enum zone_config_rc zone_config_create(const char *name, uint8_t dev, uint8_t *z
         }
     }
     return ZONE_CONFIG_FULL;
+}
+
+enum zone_config_rc zone_config_create(const char *name, uint8_t dev, uint8_t *zone) {
+    return create(name, dev, LINK_AUTO, zone);
 }
 
 enum zone_config_rc zone_config_name_set(uint8_t zone, const char *name) {
@@ -1589,6 +1667,7 @@ static void remove_empty(uint8_t zone) {
     last_zone = zone > last_zone ? zone : last_zone;
     zone_remove(zone);
     slots_check();
+    system_zone_forget(zone); /* else may_lose_zone() could keep this from the controller */
     exchange_state_delete(zone);
     (void)schedule_clear(zone);
     dirty = true;
@@ -1652,6 +1731,7 @@ enum zone_config_rc zone_config_device_set(uint8_t dev, uint8_t zone) {
         take(slot_of(zone), c);
     }
     device_zone_set(dev, zone, (enum bridge_device_kind)d->kind);
+    paired_set(paired & ~bit(dev));
     if (slot_of(was) < BRIDGE_ZONES_MAX) {
         edited(was);
         if (members(was) == 0) {
@@ -1699,11 +1779,6 @@ enum zone_config_rc zone_config_controller_get(uint8_t zone, uint8_t *dev) {
     *dev = controller_dev(c);
     return c < CONTROLLERS && *dev == BRIDGE_DEVICE_NONE ? ZONE_CONFIG_CONTROLLER_NOT_READY
                                                          : ZONE_CONFIG_OK;
-}
-
-/* A device gets its zone first, then its settings. A receiver is in none. */
-static bool needs_zone(uint8_t dev) {
-    return !is_kind(dev, BRIDGE_KIND_RECEIVER) && bridge_device_get(dev)->zone == 0;
 }
 
 /* The place of a device that is to control the heating. */
@@ -1808,6 +1883,122 @@ enum zone_config_rc zone_config_question_answer(uint8_t dev, bool yes) {
         }
     }
     question_set(NO_QUESTION);
+    return ZONE_CONFIG_OK;
+}
+
+/* --- A zone at pairing ------------------------------------------------------------ */
+void zone_config_device_paired(uint8_t dev) {
+    if (dev < BRIDGE_DEVICES_MAX && bridge_device_get(dev)->zone == 0) {
+        paired_set(paired | bit(dev));
+    }
+}
+
+/* It is still to get a zone: not a receiver, nor one that has a zone since an older image ran, nor
+ * one that the board's list does not have now. */
+static bool wants_zone(uint8_t dev) {
+    uint8_t iid[8];
+    return (paired & bit(dev)) && live(dev, iid) && needs_zone(dev);
+}
+
+/* Whether the home has a wall thermostat or receiver with no place here: that may be a zone's
+ * controller too. */
+static bool has_more_relays(void) {
+    uint8_t iid[8], i = 0;
+    while (i < BRIDGE_DEVICES_MAX && !(is_relay(i) && live(i, iid) && place_of(i) == CONTROLLERS)) {
+        i++;
+    }
+    return i < BRIDGE_DEVICES_MAX;
+}
+
+/* What keeps a zone of its own from the device, and else the controller that this one is to call,
+ * LINK_AUTO with none in the home: it then gets the first that comes. */
+static enum bridge_wait wait_of(uint8_t dev, uint8_t *link) {
+    const enum zone_config_rc rc = device_check(dev);
+    unsigned                  n  = 0;
+    *link                        = LINK_AUTO;
+    if (rc == ZONE_CONFIG_UNKNOWN_KIND) {
+        return BRIDGE_WAIT_NOT_KNOWN;
+    }
+    if (rc != ZONE_CONFIG_OK || zones_used() == BRIDGE_ZONES_MAX) {
+        return BRIDGE_WAIT_NO_ZONE;
+    }
+    if (has_unplaced()) {
+        return BRIDGE_WAIT_HOME_NOT_KNOWN;
+    }
+    if (controller_of(dev) < CONTROLLERS) {
+        return BRIDGE_WAIT_NONE; /* it calls itself */
+    }
+    for (uint8_t c = 0; c < CONTROLLERS; c++) {
+        if (controls(c)) {
+            *link = c;
+            n++;
+        }
+    }
+    /* A zone whose controller is not known can turn out to be its own. */
+    return n > 1u || has_more_relays() ? BRIDGE_WAIT_CONTROLLERS
+           : n == 1u && zones_of(*link) + zones_of(LINK_UNKNOWN) >= ZONE_CONFIG_CONTROLLER_ZONES
+               ? BRIDGE_WAIT_CONTROLLER_FULL
+               : BRIDGE_WAIT_NONE;
+}
+
+/* "Zone 3" beside two others, or by the next number that no zone has as its name. */
+static void new_name_get(char name[BRIDGE_ZONE_NAME_MAX]) {
+    unsigned n = zones_used();
+    size_t   i;
+    do {
+        snprintf(name, BRIDGE_ZONE_NAME_MAX, "Zone %u", ++n);
+        for (i = 0; i < BRIDGE_ZONES_MAX; i++) {
+            const struct bridge_zone *r = bridge_zone_slot_get(i);
+            if (r->used && strcmp(r->name, name) == 0) {
+                break;
+            }
+        }
+    } while (i < BRIDGE_ZONES_MAX);
+}
+
+/* Those that nothing keeps from it any more get their zones. The controllers come first, so that
+ * the others leave them room for their own. One that the board's list does not have stays: that can
+ * be for a moment, and one that left goes with zone_config_device_drop(). */
+static void look_for_paired(void) {
+    for (uint8_t i = 0; paired != 0 && i < 2u * BRIDGE_DEVICES_MAX; i++) {
+        const uint8_t dev = i % BRIDGE_DEVICES_MAX;
+        uint8_t       iid[8], link, zone;
+        char          name[BRIDGE_ZONE_NAME_MAX];
+        if (live(dev, iid) && !needs_zone(dev)) {
+            paired_set(paired & ~bit(dev));
+        } else if (wants_zone(dev) && (i >= BRIDGE_DEVICES_MAX || controller_of(dev) < CONTROLLERS)
+                   && wait_of(dev, &link) == BRIDGE_WAIT_NONE) {
+            new_name_get(name);
+            if (create(name, dev, link, &zone) == ZONE_CONFIG_OK) {
+                made_set((uint16_t)(made | 1u << slot_of(zone)));
+            }
+        }
+    }
+}
+
+enum bridge_wait zone_config_device_wait_get(uint8_t dev) {
+    uint8_t link;
+    begin();
+    return snapshot_is_checked() && dev < BRIDGE_DEVICES_MAX && wants_zone(dev)
+               ? wait_of(dev, &link)
+               : BRIDGE_WAIT_NONE;
+}
+
+bool zone_config_is_new(uint8_t zone) {
+    begin();
+    const size_t slot = slot_of(zone);
+    return snapshot_is_checked() && slot < BRIDGE_ZONES_MAX && (made >> slot & 1u);
+}
+
+enum zone_config_rc zone_config_new_clear(uint8_t zone) {
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
+    begin();
+    if (bridge_zone_get(zone) == NULL) {
+        return ZONE_CONFIG_NO_ZONE;
+    }
+    made_set((uint16_t)(made & ~(1u << slot_of(zone))));
     return ZONE_CONFIG_OK;
 }
 
@@ -2239,13 +2430,14 @@ static void save(uint32_t now_ms) {
         BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_CONTROLLERS_KEY, record, n, now_ms);
     if (question_unsaved) {
         question_unsaved = false;
-        record[0]        = ZONE_CONFIG_QUESTION_VERSION;
-        record[1]        = question;
-        (void)bridge_kvs_set(BRIDGE_KVS_DOMAIN_FRAMEWORK,
-                             ZONE_CONFIG_QUESTION_KEY,
-                             record,
-                             ZONE_CONFIG_QUESTION_LEN,
-                             now_ms);
+        n                = 0;
+        record[n++]      = ZONE_CONFIG_QUESTION_VERSION;
+        record[n++]      = question;
+        save_bits(&n, paired);
+        record[n++] = (uint8_t)made;
+        record[n++] = (uint8_t)(made >> 8);
+        (void)bridge_kvs_set(
+            BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY, record, n, now_ms);
     }
 }
 
@@ -2255,10 +2447,11 @@ static bool saved_get(uint8_t key, size_t *len) {
            && found && *len <= sizeof record && *len != 0 && record[0] == ZONE_CONFIG_SAVE_VERSION;
 }
 
-/* After the controllers, as it names a place of theirs. Without a good one nothing is asked: each
- * zone still shows that it has no controller. One that is not taken is written over at the next
- * save, so that it is never read with the controllers of another set-up. */
-static void question_load(void) {
+/* After the controllers and the zones, as it names places of theirs. home: those were good. Without
+ * a good one nothing is asked, as each zone still shows that it has no controller, and nobody
+ * waits: the owner gives those devices their zones. One that is not taken is written over at the
+ * next save, so that it is never read with the controllers of another set-up. */
+static void question_load(bool home) {
     size_t     len   = 0;
     bool       found = false;
     const bool read  = bridge_kvs_get(BRIDGE_KVS_DOMAIN_FRAMEWORK,
@@ -2268,10 +2461,20 @@ static void question_load(void) {
                                      &len,
                                      &found)
                       && found;
-    const bool good =
+    const bool whole =
         read && len == ZONE_CONFIG_QUESTION_LEN && record[0] == ZONE_CONFIG_QUESTION_VERSION;
+    const bool good =
+        home && (whole || (read && len == ZONE_CONFIG_QUESTION_LEN_1 && record[0] == 1u));
     question         = good && is_used(record[1]) ? record[1] : NO_QUESTION;
     question_unsaved = read && (!good || record[1] != question);
+    if (!good || !whole) {
+        return;
+    }
+    paired = saved_bits(2);
+    made   = (uint16_t)(record[10] | record[11] << 8);
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        made &= (uint16_t)(slot_zone[i] != 0 ? 0xFFFFu : ~(1u << i));
+    }
 }
 
 /* Into controllers[]. False if they do not hold together. */
@@ -2337,6 +2540,8 @@ void zone_config_boot(void) {
     last_zone        = 0;
     others_n         = 0;
     question         = NO_QUESTION;
+    paired           = 0;
+    made             = 0;
     question_unsaved = false;
     memset(slot_zone, 0, sizeof slot_zone);
     memset(told, 0, sizeof told);
@@ -2345,7 +2550,7 @@ void zone_config_boot(void) {
     /* All of it, or nothing. */
     if (!controllers_load() || !saved_get(ZONE_CONFIG_KEY, &len) || !saved_is_good(len)) {
         memset(controllers, ID_NOT_SET, sizeof controllers);
-        question_load();
+        question_load(false);
         return;
     }
     ours = saved_bits(1);
@@ -2376,7 +2581,7 @@ void zone_config_boot(void) {
         here |= flags & SAVE_HERE ? b : 0u;
         link_set[slot] = flags_link(flags);
     }
-    question_load(); /* the last: it is read to where the zones' record was */
+    question_load(true); /* the last: it is read to where the zones' record was */
     placed_tell();
 }
 
@@ -2461,6 +2666,18 @@ static void look_for_gone(void) {
     emptied = 0;
 }
 
+/* A zone made here has a device and nobody who measures, as the board's list could not be read when
+ * that was chosen. */
+static void look_for_measuring(void) {
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        const struct bridge_zone *r = bridge_zone_slot_get(i);
+        if (r->used && (here >> i & 1u) && r->measuring == BRIDGE_DEVICE_NONE
+            && members(r->zone) != 0) {
+            untold |= (uint16_t)(1u << i);
+        }
+    }
+}
+
 /* A zone that this bridge set up with no controller, as there was none, gets the home's first.
  * And one whose thermostat turns out to control the heating has that one, whatever was set. */
 static void look_for_links(void) {
@@ -2534,6 +2751,7 @@ void zone_config_device_drop(uint8_t dev, bool by_owner) {
     const uint8_t zone    = bridge_device_get(dev)->zone;
     uint16_t      unknown = 0;
     slots_check();
+    paired_set(paired & ~bit(dev));
     forget_measuring(dev);
     for (size_t i = 0; by_owner && i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *r = bridge_zone_slot_get(i);
@@ -2619,8 +2837,10 @@ void zone_config_poll(uint32_t now_ms) {
         begin();
         look_for_unknown();
         look_for_links();
+        look_for_measuring();
         look_for_gone();
         look_for_controllers();
+        look_for_paired();
         placed_tell();
         if (question < CONTROLLERS && zones_for(question) == 0) {
             question_set(NO_QUESTION); /* one set to none later is no reason to ask again */

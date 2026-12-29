@@ -48,6 +48,7 @@ flowchart TB
   MI -->|pairing, updates, restart| CR
   SI <-->|raw messages| CR
   ME <--> CR
+  CR -->|who has just paired| CO
   PG -.->|shows| DL
   DL -.->|takes copies| CR
   ST <--> BI
@@ -64,7 +65,7 @@ flowchart TB
 
 The boxes with a blue edge are the interfaces. HomeKit uses the manage interface for its serial and version alone so far, as nothing new shows in it. The status page is not drawn: it reads through `bridge.h`.
 
-**The core carries messages, and messaging understands them.** The core passes on the bytes unchanged. Messaging works out what they say, for the model, and sends commands until they are answered. So the core never uses the parts above it, and the model never uses the coordinator, which `check_layers.sh` checks. That is what makes a part optional. Messaging is told of each message through a small table of functions that it gives the core, and an image without a model has none.
+**The core carries messages, and messaging understands them.** The core passes on the bytes unchanged. Messaging works out what they say, for the model, and sends commands until they are answered. So the core never uses the parts above it, and the model never uses the coordinator, which `check_layers.sh` checks. That is what makes a part optional. Messaging is told of each message through a small table of functions that it gives the core, and an image without a model has none. With no server the coordinator is told in the same way which device has just paired, as there is no server to report it to.
 
 | Part of the target | State |
 | :--- | :--- |
@@ -80,6 +81,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | Each zone's controller, or none | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
 | Changing zones in a home with a wireless receiver | Built 2026-12-23, as with a wall thermostat; not proven with a receiver |
 | The bridge decides the home's set-up, and no longer waits to learn it from a server | Built 2026-12-23 for the bridge with no server; no protocol offers it yet ([`coordinator.md`](coordinator.md), "The bridge decides") |
+| A zone of its own for each device that pairs, or why it waits for one | Built 2026-12-29 for the bridge with no server; the config page is to show it ([`pairing-journey.md`](pairing-journey.md)) |
 | Several Zone Controllers in a home, each with its zones, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
 | A room temperature from outside, such as a Home Assistant sensor | Planned, after the first run on a bridge ([`coordinator.md`](coordinator.md), "A room temperature from outside") |
 | A debug log to share | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)). Not the listener below |
@@ -92,7 +94,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | :--- | :--- | :--- |
 | Core | Passes messages between devices and the server. Knows which devices are the home's. Manages the bridge | `core/` |
 | Model | Zones, devices, readings and commands, and what is kept of them | `model/`, `messaging/`, `storage/` |
-| Coordinator | Runs the home with no server: schedules, the time, setting up zones | `coordinator/` |
+| Coordinator | Runs the home with no server: schedules, the time, setting up zones, one for each device that pairs | `coordinator/` |
 | Status page | Shows the model in a browser, beside a server | `status/` |
 | Config page | Sets up zones and devices in a browser, with no server | `config/` |
 
@@ -267,7 +269,7 @@ With the debug probe attached, for every image, as none has run on a bridge.
 
 ## A message's way
 
-A device's message comes from the board to the core. The core holds it if the server's rule says that the device must wait, lets the model read it, and gives it to the session, which sends it on. The server's message goes the other way: the session, the core, the model reading along, the board. With no server the coordinator answers in the session's place.
+A device's message comes from the board to the core. The core holds it if the server's rule says that the device must wait, lets the model read it, and gives it to the session, which sends it on. The server's message goes the other way: the session, the core, the model reading along, the board. With no server the coordinator answers in the session's place. A device that has just paired is told to it before that device's first message.
 
 ## What a server's connection uses
 
