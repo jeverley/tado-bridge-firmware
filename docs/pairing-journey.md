@@ -68,6 +68,7 @@ So it looks like a small change in the framework, with nothing new to store **[I
 - **Names of devices have capitals** (fork owner, 2026-12-29): "Wall Thermostat", "Temperature Sensor", "Wireless Receiver". In a sentence about any such device they stay small.
 - **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:305`).
 - **The Zone Controller stays a menu on the card,** as today (`bridge/config/config.html:304`). It is called "Controller" there, as the card is a zone's already. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
+- **"Measured by" stays a menu too,** but only for a zone with more than one device (fork owner, 2026-12-29). Today it is on every card (`bridge/config/config.html:303`), also where there is nothing to choose.
 - **"Controller settings",** a button beside "Add a schedule", opens that controller's card under Heating, with its boiler connection and water limit (fork owner, 2026-12-29). It is not there if the zone has no controller.
 - The page's requests follow, such as `zone_name` for `room_name`, and so does a name that the bridge makes up, "Zone 3" for "Room 3". A zone that has a name keeps it.
 
