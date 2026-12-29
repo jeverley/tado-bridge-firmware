@@ -133,12 +133,71 @@ Its downsides **[I]**:
 | 8 | Does the bridge join the demand of further zones? | Not now |
 | 9 | Does the page ask, after a controller was replaced, whether the zones call the new one? | Yes (fork owner, 2026-12-29). It does not do so by itself, as the owner may have wanted none |
 
-## Steps
+## The plan
 
-| Step | Content | Done when |
+Planned 2026-12-29, **not agreed or built**. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
+
+### What changes in each part
+
+| Part | Today **[D]** | Change |
 | :--- | :--- | :--- |
-| 1 | The framework makes the zone | Host tests of each branch in the drawing, a restart while waiting, a device that pairs again, and a home taken over that stays as it was. `fw-reviewer` review, as what devices are sent changes |
-| 2 | The page: "zone" for "room", the question about sharing a room, the offer of a schedule, the reasons for waiting, the warning at 11, the question after a controller was replaced | Tried in a browser at the width of a phone |
-| 3 | A run with the real Matter apps, on a computer | The new zone appears, can be renamed, and goes when it is joined with another |
+| Core, `bridge/core/relay.c:42-49` | Hears that a device paired, logs it and forgets which one | Tells its reader which one, as it does with messages (`struct core_reader`, `bridge/core/core.h:18`). It still knows nothing of zones |
+| Coordinator, `bridge/coordinator/zone_config.c` | Makes a zone when the page asks | Remembers who has just paired, and makes the zone in `zone_config_poll()` once the rules allow it. It also remembers which zones are new, and that a controller joined while zones have none |
+| Interface, `bridge/include/bridge.h` | Has a zone's name, controller and devices | Adds: why a device waits, whether a zone is new, "done" with a new one, and the question about the controller with its answer |
+| Model, `bridge/model/zone.c:118,514` | Makes up "Room 3" | "Zone 3" |
+| Config page, `bridge/config/` | Tabs for rooms, devices, schedules, heating | Most of the work: words, requests, and the cards of the mock-up |
+| Matter, `matter/mt_home.c:63-92` | Names a device "Lounge TRV" | The zone's name alone while it is still named after its device. New zones show by the way that is there already |
 
-That a real device takes its first zone this way can only be shown on hardware.
+```mermaid
+flowchart LR
+  R["Radio: a device pairs"] --> C["Core:<br/>passes on which one"]
+  C --> K["Coordinator:<br/>waits for its kind and serial,<br/>checks the limits,<br/>makes the zone"]
+  K --> M["Model: the zone"]
+  M --> A["Matter: a thermostat"]
+  M --> P["Page: a new card"]
+  K -->|"why it waits,<br/>the question"| P
+```
+
+**Not touched:** the radio, pairing itself, messaging, what is stored and its format, the boards, images with a server, and HomeKit.
+
+### What it remembers, and for how long
+
+All of it is in memory only, so nothing new is stored **[I]**:
+
+| What | After a restart |
+| :--- | :--- |
+| Who has just paired and has no zone yet | It waits on the page, and the owner gives it a zone, as today. Rule 7 does not work for it any more |
+| Which zones are new | The mark is gone, the zone stays |
+| The question after a controller was replaced | It is not asked again. Each zone still says "It calls no boiler", with its menu |
+
+### Steps
+
+Each step works by itself and can be the last one for a while.
+
+| Step | Content | Parts | Done when |
+| :--- | :--- | :--- | :--- |
+| 1 | **The question after a controller is replaced,** and "It calls no boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart. `fw-reviewer` review, as the answer changes what devices are sent |
+| 2 | **The words:** "zone" for "room", capitals, the requests, "Zone 3". No change in what the bridge does | Model, page | The same tests pass with the new words, and the notes that still say "room" follow |
+| 3 | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, the schedule button, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
+| 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |
+| 5 | **The page for it:** the new zone's card, "Same room as another device?", a device that waits, the number on the tab | Page | As step 3, from pairing to a named zone |
+| 6 | **The whole journey with real Matter apps,** on a computer | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
+
+- Step 2 comes before 3 and 5, so that no text is written twice.
+- Step 4 is not for use without step 5, as a device that waits would not say why.
+- `tools/check-all.sh` before each push of code, and the changed notes in the same commit.
+
+### Where the mock-up and the real page differ
+
+| | Mock-up | Real page | Recommendation |
+| :--- | :--- | :--- | :--- |
+| Schedules | A button on the zone's card, for one simple day | A tab of its own, with whole weeks, hot water and the time zone (`bridge/config/config.html:601-629`) | Keep the tab. The button on the card opens that zone's week there |
+| Matter code | Shown at once in an empty home | Made when the owner asks, for a limited time (`bridge/config/config.html:382-384`) | Keep that. In a home with no app, the Zones tab shows "Add an app", which does the same |
+| Warnings, such as a low battery or a pending update | Not shown | On each device (`bridge/config/config.html:283-290`) | Keep them |
+
+### What to watch
+
+- **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, it and its zones are not told of changes (`bridge/include/bridge.h:501-515`) **[D]**. So the first zone can show in the app before its device follows it. The page has to say so on the new card.
+- **The page and the bridge change together.** Both are in one image, so the old requests can go. The scripts of the runs with real apps use them and change as well.
+- **Size.** The page is 49 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 100 KB of flash free with everything built ([`matter.md`](matter.md)). Measure after steps 3 and 5.
+- **Only a computer can show it so far.** That a real device takes its first zone this way, and that a real receiver takes over zones, can only be shown on hardware.
