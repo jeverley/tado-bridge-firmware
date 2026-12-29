@@ -25,7 +25,7 @@ Marks as in the other notes: **[D]** read in a source or in this repository's co
 flowchart TD
   P["A device pairs"] --> Z{"Is it in a room already?"}
   Z -- yes --> K["It stays there"]
-  Z -- no --> W{"Has it said what it is?"}
+  Z -- no --> W{"Has it said what it is,<br/>and its serial?"}
   W -- "not yet" --> W2["Wait for it"] --> W
   W -- receiver --> N["No room, as today"]
   W -- "valve, sensor or wall thermostat" --> C{"Zone Controllers<br/>in the home?"}
@@ -41,14 +41,17 @@ If all 16 rooms are taken it waits on the page as well.
 - **The signal.** The framework hears of each device that has just paired, also with no server, and only logs it (`bridge/core/relay.c:42-49`) **[D]**. A device of a network that was taken over does not come this way, as it does not pair again. So it gets no room by mistake, which could split a real one.
 - **The Zone Controller.** A room with nothing set has the home's only one (`bridge/include/bridge.h`, `bridge_zone_controller_set()`) **[D]**.
 - **A start value.** A new room is on at 20 °C ([`coordinator.md`](coordinator.md)) **[D]**.
-- **Making a room** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1458-1460`) **[D]**. So the bridge has to remember who is waiting. If it restarts first, the device waits on the page, as today **[I]**.
+- **Making a room** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1458-1460`) **[D]**, and its serial is needed for the name. So the bridge has to remember who is waiting. If it restarts first, the device waits on the page, as today **[I]**.
 
 So it looks like a small change in the framework, with nothing new to store **[I]**.
 
 ## Rules
 
 1. **One room for each device,** made by the bridge, also for a wall thermostat or a sensor, as each can measure a room.
-2. **Named "Room 1", "Room 2".** The owner renames it on the page or in a Matter app. Pairing one device at a time shows which is which.
+2. **Named after its device** (fork owner, 2026-12-29), as the page names it already: "TRV VA0123456789" (`bridge/config/config.html:193`). The serial is on the device, so the owner can tell which is which, also after pairing several. That fits the 32 bytes that Matter allows. The room is made once the serial is known.
+   - The owner renames it on the page or in a Matter app.
+   - When a second device joins the room, the page asks for a name, as the room is then no longer that one device.
+   - Matter names a device after its room and kind ([`matter.md`](matter.md)), which would give "TRV VA0123456789 TRV". For such a room it shows the room's name alone.
 3. **The page asks early whether two belong together:** "Is this in the same room as another device?" It is the one thing the bridge cannot know. Until then, two valves of a room have targets of their own, and one can heat while the other is off.
 4. **Putting them together removes a thermostat from the app,** and automations that used it break. So it is best done early, and the page says so. The question about deleting the room can be shorter for one that nobody has named or given a schedule.
 5. **The page shows a room that calls no boiler,** as an app cannot. In a home with nothing that controls the heating, such as district heating, that is complete and no fault ([`heating-setup.md`](heating-setup.md), "Typical homes").
@@ -97,7 +100,7 @@ Its downsides **[I]**:
 | 1 | Does each newly paired device get a room of its own at once? | Yes, with no setting to turn it off. It changes the decision of 2026-12-24 that the owner gives a device its first room |
 | 2 | Also a wall thermostat and a sensor? | Yes |
 | 3 | What happens from the 11th room on a Zone Controller, or with several of them? | The device waits on the page, which says why |
-| 4 | Is "Room 1" good enough as a name? | Yes, as both the page and an app can change it |
+| 4 | What is the room called at first? | After its device, "TRV VA0123456789" (fork owner, 2026-12-29) |
 | 5 | Does the page ask whether a new device shares a room? | Yes |
 | 6 | Is a schedule only offered, for every room and the hot water? | Yes. It replaces the default schedule that was proposed the same day |
 | 7 | Is the limit of 16 rooms kept? | Yes, until somebody needs more |
