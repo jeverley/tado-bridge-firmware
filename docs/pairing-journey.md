@@ -178,7 +178,7 @@ Each step works by itself and can be the last one for a while.
 | :--- | :--- | :--- | :--- |
 | 1 | **The question after a controller is replaced,** and "It calls no boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart. `fw-reviewer` review, as the answer changes what devices are sent |
 | 2 | **The words:** "zone" for "room", capitals, the requests, "Zone 3". No change in what the bridge does | Model, page | The same tests pass with the new words, and the notes that still say "room" follow |
-| 3 | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, the schedule button, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
+| 3 | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
 | 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |
 | 5 | **The page for it:** the new zone's card, "Same room as another device?", a device that waits, the number on the tab | Page | As step 3, from pairing to a named zone |
 | 6 | **The whole journey with real Matter apps,** on a computer | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
@@ -191,9 +191,22 @@ Each step works by itself and can be the last one for a while.
 
 | | Mock-up | Real page | Recommendation |
 | :--- | :--- | :--- | :--- |
-| Schedules | A button on the zone's card, for one simple day | A tab of its own, with whole weeks, hot water and the time zone (`bridge/config/config.html:601-629`) | Keep the tab. The button on the card opens that zone's week there |
+| Schedules | A button on the zone's card, for one simple day | A tab of its own, with whole weeks, hot water and the time zone (`bridge/config/config.html:601-629`) | On the zone's card, with whole weeks, and no tab (fork owner, 2026-12-29). See below |
 | Matter code | Shown at once in an empty home | Made when the owner asks, for a limited time (`bridge/config/config.html:382-384`) | Keep that. In a home with no app, the Zones tab shows "Add an app", which does the same |
 | Warnings, such as a low battery or a pending update | Not shown | On each device (`bridge/config/config.html:283-290`) | Keep them |
+
+### Schedules without a tab
+
+A schedule belongs to its zone, so it is on the zone's card and the tab goes (fork owner, 2026-12-29). The tab lists the zones a second time, and little else is on it:
+
+| On the tab today **[D]** | Its new place **[I]** |
+| :--- | :--- |
+| Each zone's state, "Add a schedule", "Edit", "Resume schedule" | The zone's card |
+| The week of one zone, with days, manual changes, copy and delete | The same editor, opened from the card in place of the list. Save and Cancel lead back to the zone |
+| Hot water | A card of its own after the zones. What controls it stays under Heating |
+| The bridge's time and time zone | Under Bridge. With no time zone, "Add a schedule" asks for it first. With no time, the top of Zones says that schedules are paused |
+
+What the bridge does and stores for schedules stays as it is, and so do the requests, but for the word "zone". Only the page changes, in step 3.
 
 ### What to watch
 
