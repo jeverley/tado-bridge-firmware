@@ -62,14 +62,14 @@ It receives on its network's channel, or without one on 26, a new network's. As 
 
 ### With an SX1262
 
-For Seeed's XIAO ESP32S3 & Wio-SX1262 kit ([`docs/sx1262.md`](../../docs/sx1262.md)). **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
+For Heltec's WiFi LoRa 32 V4, version 4.2 or 4.3 ([`docs/sx1262.md`](../../docs/sx1262.md#hardware)). **Attach the antenna before power.** **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
 
 ```sh
 idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
-    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.xiao_sx1262;sdkconfig.psram;sdkconfig.octal_psram" build
+    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.heltec_v4;sdkconfig.psram" build
 ```
 
-It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the kit's own (GPIO21), and its light GPIO48.
+It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the one marked PRG (GPIO0), and its light the board's LED (GPIO35). The screen stays dark.
 
 ## Test in the emulator
 

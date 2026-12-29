@@ -30,9 +30,11 @@ static bool     begun; /* a frame began, at begun_us */
 static uint32_t begun_us;
 
 /* --- The measurements ----------------------------------------------------------------------- */
-#define HEAD_BYTES  16u   /* what an answer needs of a frame */
-#define STRONG_DBM  (-70) /* from here on frames should be without errors */
-#define FALL_DB     10    /* the signal is gone once it reads so much less */
+#define HEAD_BYTES 16u /* what an answer needs of a frame */
+/* From here on frames should be without errors. About -70 at the antenna, as the board's amplifier
+ * adds about 20 (docs/sx1262.md, "Hardware"). */
+#define STRONG_DBM  (-50)
+#define FALL_DB     10 /* the signal is gone once it reads so much less */
 #define FALL_MAX_US 500u
 #define LISTEN_US   240u /* before an answer, as the IB01 (ACK_CCA_LISTEN_US, src/cc110l.c) */
 

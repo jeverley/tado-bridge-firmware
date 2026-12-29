@@ -14,8 +14,8 @@ menu "Bridge's devices"
         config BRIDGE_DEVICES_SX1262
             bool "An SX1262 radio, for the listener alone"
             help
-                Seeed's XIAO ESP32S3 with the Wio-SX1262 (docs/sx1262.md). Never
-                run on a real board yet. The bridge reaches no device with it.
+                Heltec's WiFi LoRa 32 V4 (docs/sx1262.md). Never run on a real
+                board yet. The bridge reaches no device with it.
 
         config BRIDGE_DEVICES_PRETEND
             bool "Pretend devices, for the emulator"

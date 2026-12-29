@@ -37,7 +37,7 @@ elseif(CONFIG_BRIDGE_DEVICES_SX1262)
     list(TRANSFORM shared PREPEND ${src}/)
     list(TRANSFORM shared APPEND .c)
     set(srcs no_radio.c no_pairing.c ${shared} ${sx126x}/sx126x.c radio/start_listener.c
-        radio/support.c radio/bus.c radio/wio_sx1262.c ${listener_srcs} ${listener}/listen_sx1262.c)
+        radio/support.c radio/bus.c radio/heltec_v4.c ${listener_srcs} ${listener}/listen_sx1262.c)
     set(dirs radio shim ${listener} ${listener}/core ${src} ${src}/../bridge ${src}/../bridge/core
         ${sx126x})
     set(fragment LDFRAGMENTS radio/linker.lf)
