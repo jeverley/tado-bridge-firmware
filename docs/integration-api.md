@@ -110,7 +110,7 @@ Worked out from the code's own sizes, compiled **[V host]**. **So the store has 
 | `hot_water` | Left out if there is none. It has `on`, `follows`, `scheduled`, `ends` and `reach` as a room. With OpenTherm also `target`, `min`, `max` and `temp` |
 
 - **Off is not cold without limit** (fork owner, 2026-12-29). tado does not let a room drop below 5 °C while its heating is off (tado help 3403597) **[D]**. So `target` always says what the room is held at, and `on` tells off from a room that is set to 5 °C. The model does not know this: it keeps the target from before, which `state` must not pass on for a room that is off. Hot water has no frost protection here, so its `target` is left out while it is off.
-- **Who keeps the 5 °C is not known.** The message that turns a room off has no temperature ([`bridge.md`](bridge.md), "Commands"), so it is probably the devices themselves **[I]**. If it were tado's server, a room that is off would have no frost protection with this bridge. To be checked in freedo's notes, and on hardware before anyone relies on it.
+- **The devices themselves appear to keep the 5 °C** **[I]**. The message that turns a room off has no temperature. By freedo's reading of the firmware, the thermostat then sets the room's target to 5.00 °C (`freedo/docs/PROTOCOL.md:1313-1325`), and an "off" in a stored week selects 5 °C (`:536-538`) **[D]**. No capture shows it, so it is to be tested on hardware before anyone relies on it.
 - **What is not known is left out.** The framework does not always say so by itself, and these three would be wrong if passed on as they are **[D]**: a room's target is 20 °C before its first report (`bridge/model/zone.c:80-81`), a battery level is 100 % before the first reading (`bridge.h:217-219`), and a room's demand is 0. The first is known once `bridge_schedule_now_get()` answers, the others from the devices' own fields.
 - **A device goes by its serial,** never by its place. One without is only counted in `unnamed`. Its serial comes with the first messages that name it (`bridge/messaging/exchange.c:769`), so an address in `bridge.h` is not worth adding.
 - **A room goes by tado's zone number.** The number of a room that is gone is not given again until all 99 have been used ([`coordinator.md`](coordinator.md), "Zones and devices").
@@ -191,7 +191,59 @@ Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interfac
 
 **The open window [I].** The bridge answers a device's `PUT h/<home>/z/N/ow` and drops what it says (`bridge/coordinator/request.c:221-223`) **[D]**. The model would get one field for each room and a change bit, with a test. The bridge would still do nothing about it, as that is above the framework ([`coordinator.md`](coordinator.md), "In short"). It is a job of its own and no step here waits for it. Whether devices report a window with the documents that this bridge gives them was not checked, and only hardware can show that they do.
 
-**Not taken:** a time for each reading, as devices send only what changed and an old reading can still be right; three timetables for each room, as one week holds them; home and away, weather and early start, for which the bridge has nothing to go by. The child lock is planned for after H8 (`coordinator.md`).
+**Not taken:** a time for each reading, as devices send only what changed and an old reading can still be right; three timetables for each room, as one week holds them; weather, for which the bridge has nothing to go by; early start, which would need a design of its own, as the bridge would have to learn how fast each room warms up. Home and away is proposed below. The child lock is planned for after H8 (`coordinator.md`).
+
+## Home and away
+
+**Proposed as a later step, not decided or built** (fork owner, 2026-12-29: the schedule should have the same options as tado's). The bridge cannot know who is at home, but an integration can tell it.
+
+### How tado has it
+
+| Layer | In tado's API | Meaning |
+| :--- | :--- | :--- |
+| Home | `presence`, `presenceLocked` | One state for the whole home, set by the phones' location or by hand |
+| Zone | `awayConfiguration` | A room: `minimumAwayTemperature`, 5 °C by default, which means off. Hot water: on or off, and a temperature |
+| Time block | `geolocationOverride` | True: the block applies also while the home is away. False by default |
+
+Sources: the types of `node-tado-client` 1.1.1, tado help 3387209, `tanoclo/ws-server/api/openapi.yaml:7591-7600` **[D]**. Hot water has the same choice for each block as a room (fork owner, from the tado app).
+
+### What the devices are sent
+
+freedo captured tado's cloud at such a switch (`freedo/docs/PROTOCOL.md:204-261`) **[D]**. The cloud works out each zone's target and writes it, one message for each zone, all within about 20 s and to a sleeping valve later:
+
+| Tag | Home | Away, with an away temperature | Away, at the default |
+| :--- | :--- | :--- | :--- |
+| `6160` | 1 | 2 | 2 |
+| `61e0`, on | 1 | 1 | 0 |
+| `6200`, the target | The schedule's | The away temperature | Left out |
+
+- **`6160` looks like a label only.** freedo found no use of it for the target in the thermostat's firmware (`:1325`), by reading alone.
+- **`6440`=1 goes along** when the target of a room with no manual change really changes (`:249-257`), a rule that freedo inferred from 16 messages.
+- **A manual change** that is to stay does stay. One that ends "at the next automatic change" ends at the switch (`:296-306`).
+- **Hot water was off in away** in the captures, except under a manual change (`:380-401`). **Sources conflict:** freedo takes it as having no away setting, while tado's API and app have one. That home probably had it set to off **[I]**.
+- **A block that ignores away is in no capture.** tanoclo stores the choice, and no use of it was found there. freedo does not have it.
+
+### The design
+
+1. **One `away` for the home,** kept over a restart. A program with a key for changes sets it, or the page. The bridge never guesses it.
+2. **Each block says whether it follows away,** yes by default, for rooms and hot water. The page can set it for all blocks of a zone at once.
+3. **Each zone has its away setting.** A room: a temperature, or off, which keeps 5 °C. Hot water: off by default, or on, with a temperature over OpenTherm only.
+4. **Away takes the place of what the schedule says,** and is no manual change. The bridge writes it as it writes a change of block (`bridge/messaging/exchange.h`, `exchange_program_set()`), with `6160`=2 and `6440` where the target changes. Today it always writes `6160`=1.
+5. **A block that ignores away is written as at home,** `6160`=1, for rooms and hot water. It is then an ordinary schedule message. With `6160`=2, it is not verified that the thermostat keeps hot water on without a manual change (`freedo/docs/PROTOCOL.md:400-401`).
+6. **A manual change** that ends at the next block also ends at the switch. One that stays until changed stays.
+7. **A zone with no schedule** ignores away, as it has nothing to return to.
+8. **Matter** shows it as a second preset, "Away", of the type Unoccupied, beside "Schedule". It is active in the zones that are following away. Apps cannot choose it at first, as one room would then switch the whole home. **HomeKit** has nothing for it and shows the target alone.
+
+**Stored form.** A block has three bits to spare (`bridge/include/bridge.h`, "Configure: schedules"), and this takes one, so weeks do not grow. `away` and the zones' settings need a small place of their own, not yet worked out.
+
+**Risks:**
+
+- **An older image refuses a week that uses the bit** (`bridge/coordinator/schedule.c:78-103`), so that zone would run no schedule after going back to one.
+- **A week changed in a Matter app loses the choices,** as Matter has no field for them. Either blocks that start at the same time keep theirs, or the page says that they were reset.
+- **If the program that sets it stops, the home stays away.** The page must show this and be able to end it.
+- **If the bridge fails while the home is away,** devices that hold a week run it after 25 minutes (`freedo/docs/PROTOCOL.md:585-586`), and it has no away setting, so the home probably heats as normal **[I]**.
+
+**When:** after step 5 and its run on a real bridge, as it changes what devices are told. It changes the decision of 2026-12-22 that away stays above the framework ([`coordinator.md`](coordinator.md), "In short"). Left out: preheating before arrival, as a program can end away early, and tado's three stored groupings of the days.
 
 ## Beside `companion.md`
 
@@ -231,6 +283,7 @@ Measured on 2026-12-29 at `ec55491`, with GCC 13.2.1 and the default options **[
 | 3 | This note becomes the reference | Someone can build on it without reading our code |
 | 4 | Signed keys, then the page's changes and schedules | Repeated, changed and old requests refused. Review |
 | 5 | Targets and modes | Only once commands have run on a real bridge, and question 10 is settled, as it decides the form of a command |
+| Later | Home and away, as above | Host tests, a review as storage and what devices are sent change, and a run on a real bridge |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |
 
 Each step is for both boards. Step 4 lets a program change what devices are told, also in a build that sends no commands ("What is there today").
@@ -252,3 +305,4 @@ The target drawing in [`bridge-interfaces.md`](bridge-interfaces.md) gets the in
 | 9 | May the framework's store grow by 256 bytes, with the limit for older images above? | Yes |
 | 10 | Before step 5: may a command say when it ends, also after a time, with the room's setting as the default? | Yes, with the timer in the framework, once for Matter and this API. It reopens the choice to leave a timer out |
 | 11 | Does the model get "open window detected" for each room? | Yes, as a job of its own |
+| 12 | Does the framework get home and away, as designed above? | Yes, after step 5 |
