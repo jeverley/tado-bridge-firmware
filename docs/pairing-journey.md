@@ -213,7 +213,8 @@ Step 4, where the plan left it open **[I]**:
 - **A thermostat that controls the heating always gets its zone,** also as the home's second controller, and beside one that is full. In a pass it comes before the others, so that its own zone is among its 10.
 - **A controller that is only lost still counts,** with its zones, as it may come back. The page cannot remove it, as it is not in the list of devices any more. It says that a controller is not available, and the owner gives each device that waits its zone there.
 - **The limit is for the zones that the bridge makes.** Zones whose controller is not known count too, as they can turn out to be the one controller's. In a home with no controller up to 16 zones call none, and the first that comes takes them all, as before ([`coordinator.md`](coordinator.md)).
-- **With more than 8 thermostats and receivers** the bridge has no place for the ninth. It waits as if no zone were free, with the need "place" that says why (`zone_config_device_needs_get()`), and the others wait as with several controllers.
+- **An eleventh device that controls the heating** gets its zone like any other thermostat, but the zone waits until there is room: 10 is the most ([`coordinator.md`](coordinator.md), "Each zone's controller"). The page says so, and offers to have the thermostat only measure.
+- **With more than 25 thermostats and receivers** the bridge has no place for the next. It waits as if no zone were free, with the need "place" that says why (`zone_config_device_needs_get()`), and the others wait as with several controllers.
 - **A zone is new until the page says "done",** not until it is renamed, as a name can also come from an app.
 - **In a home that was taken over,** a device that pairs with this bridge calls the home's one controller too. That controller is then told of the new zone, so it gets this bridge's documents, as after any edit. The other zones and their devices stay as they are.
 
@@ -276,5 +277,5 @@ What the bridge does and stores for schedules stays as it is, and so do the requ
 
 - **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, that one is not told of changes. Most other devices still are (`bridge/include/bridge.h:536-552`) **[D]**. So a new valve can follow its target while the boiler does not hear of its zone yet **[I]**. The page has to say so on the new card.
 - **The page and the bridge change together.** Both are in one image, so the old requests can go. The scripts of the runs with real apps use them and change as well.
-- **Size.** The page is 57 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 78 KB of flash free with Matter built, and 15 KB with HomeKit in its place (`tools/check-all.sh`, 2026-12-29) ([`matter.md`](matter.md)). Measured after step 5.
+- **Size.** The page is 57 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 75 KB of flash free with Matter built, and 13 KB with HomeKit in its place (`tools/check-all.sh`, 2026-12-29) ([`matter.md`](matter.md)). Measured after step 5.
 - **Only a computer can show it so far.** That a real device takes its first zone this way, and that a real receiver takes over zones, can only be shown on hardware.

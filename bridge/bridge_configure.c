@@ -49,6 +49,8 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_FULL;
         case ZONE_CONFIG_HAS_DEVICES:
             return BRIDGE_HAS_DEVICES;
+        case ZONE_CONFIG_CONTROLLERS_FULL:
+            return BRIDGE_CONTROLLERS_FULL;
         case ZONE_CONFIG_HAS_THERMOSTAT:
             return BRIDGE_HAS_THERMOSTAT;
         case ZONE_CONFIG_NEEDS_ZONE:

@@ -55,9 +55,19 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define SYSTEM_RELAYS_MAX  8u /* wall thermostats and wireless receivers */
-#define SYSTEM_CIRCUIT_MAX 24u
-#define SYSTEM_HEATED_MAX  BRIDGE_ZONES_MAX
+/* Wall thermostats and wireless receivers, and how many of them can heat zones. With no server:
+ * all 25 devices that tado's help allows in a home (3752262), and 10, as a device's table of
+ * circuits ends there (docs/coordinator.md). A server knows its home itself. */
+#if BRIDGE_COORDINATOR
+#define SYSTEM_RELAYS_MAX 25u
+#define SYSTEM_HEATS_MAX  10u
+#else
+#define SYSTEM_RELAYS_MAX SYSTEM_SAVE_RELAYS_5
+#define SYSTEM_HEATS_MAX  SYSTEM_SAVE_RELAYS_5
+#endif
+#define SYSTEM_SAVE_RELAYS_5 8u /* as many as version 5 of the record has */
+#define SYSTEM_CIRCUIT_MAX   24u
+#define SYSTEM_HEATED_MAX    BRIDGE_ZONES_MAX
 
 void system_reset(void);
 
@@ -123,17 +133,28 @@ void system_slots_format(uint64_t bits, char *out, size_t n);
 /* --- Kept over a restart ----------------------------------------------------
  * version u8 | bit 0 home known, bit 1 from a document | home u32 | the hot water's
  * slot u8 (ff unknown, fe none) | the one to control the hot water from (ff none) |
- * offsets known, a bit per slot, u64 | offset i16 per slot | then SYSTEM_RELAYS_MAX
- * times: slot u8 (ff unused) | interface u16 (0 not seen) | the boiler's 0471 u16 (0 not seen) |
- * what was seen of it u8, SEEN_* in system.c | the numbers of the zones it heats, SYSTEM_HEATED_MAX
- * bytes, 0 for none | its circuit u8 (0 none) | the length of that one's document u8 (0 not seen) |
- * the document. Little endian. */
-#define SYSTEM_SAVE_VERSION 5u
-#define SYSTEM_SAVE_HEAD    (1u + 1u + 4u + 2u + 8u + 2u * BRIDGE_DEVICES_MAX)
-#define SYSTEM_SAVE_RELAY   (8u + SYSTEM_HEATED_MAX + SYSTEM_CIRCUIT_MAX)
-#define SYSTEM_SAVE_LEN     (SYSTEM_SAVE_HEAD + SYSTEM_RELAYS_MAX * SYSTEM_SAVE_RELAY)
-void system_save(uint8_t out[SYSTEM_SAVE_LEN]);
-/* False, changing nothing, if it is not a record of this version or does
+ * offsets known, a bit per slot, u64 | offset i16 per slot | then, in version 5, 8 times: slot u8
+ * (ff unused) | interface u16 (0 not seen) | the boiler's 0471 u16 (0 not seen) | what was seen of
+ * it u8, SEEN_* in system.c | the numbers of the zones it heats, SYSTEM_HEATED_MAX bytes, 0 for
+ * none | its circuit u8 (0 none) | the length of that one's document u8 (0 not seen) | the
+ * document. Little endian. A home with more thermostats and receivers than that has version 6:
+ * after the offsets, SYSTEM_RELAYS_MAX times slot | interface | 0471 | what was seen | circuit, and
+ * then SYSTEM_HEATS_MAX times slot | the zones it heats | the length of its circuit's document |
+ * that one. Any other home has version 5, which an older image reads too. */
+#define SYSTEM_SAVE_VERSION_5 5u
+#define SYSTEM_SAVE_VERSION   6u
+#define SYSTEM_SAVE_HEAD      (1u + 1u + 4u + 2u + 8u + 2u * BRIDGE_DEVICES_MAX)
+#define SYSTEM_SAVE_RELAY     (8u + SYSTEM_HEATED_MAX + SYSTEM_CIRCUIT_MAX)
+#define SYSTEM_SAVE_LEN_5     (SYSTEM_SAVE_HEAD + SYSTEM_SAVE_RELAYS_5 * SYSTEM_SAVE_RELAY)
+#define SYSTEM_SAVE_SEEN      7u
+#define SYSTEM_SAVE_HEATS     (2u + SYSTEM_HEATED_MAX + SYSTEM_CIRCUIT_MAX)
+#define SYSTEM_SAVE_LEN_6 \
+    (SYSTEM_SAVE_HEAD + SYSTEM_RELAYS_MAX * SYSTEM_SAVE_SEEN + SYSTEM_HEATS_MAX * SYSTEM_SAVE_HEATS)
+#define SYSTEM_SAVE_LEN \
+    (SYSTEM_RELAYS_MAX > SYSTEM_SAVE_RELAYS_5 ? SYSTEM_SAVE_LEN_6 : SYSTEM_SAVE_LEN_5)
+/* The length of the record. */
+size_t system_save(uint8_t out[SYSTEM_SAVE_LEN]);
+/* False, changing nothing, if it is not a record of either version or does
  * not hold together. */
 bool system_load(const uint8_t *in, size_t len);
 

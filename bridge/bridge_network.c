@@ -484,7 +484,7 @@ bool bridge_flash_is_due(uint32_t now_ms) {
     return framework_is_due(now_ms);
 }
 
-/* A key-value store: one sector erase and a record of at most 2 KB. */
+/* A key-value store: one sector erase and a record of at most 2.5 KB. */
 static void record_run(enum kvs_store s, uint32_t now_ms) {
     const char           *who = s == KVS_FRAMEWORK ? "bridge" : "local protocol";
     uint32_t              seq = 0;

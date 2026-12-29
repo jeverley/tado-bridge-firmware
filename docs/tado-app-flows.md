@@ -201,7 +201,7 @@ Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coor
 
 | Point | The app | This bridge |
 | :--- | :--- | :--- |
-| Devices that drive a boiler or a zone valve | Any number | Up to 8 wall thermostats and receivers in a home |
+| Devices that drive a boiler or a zone valve | Any number | Up to 25 wall thermostats and receivers in a home, 10 of them controlling the heating ([`coordinator.md`](coordinator.md)) |
 | Which device is it? | Never asked: each wired device is one | The same |
 | Does a wall thermostat control the heating? | The owner says so at installation | Seen from what it does, else the owner says so |
 | A second wired thermostat | A Zone Controller like the first | The same |

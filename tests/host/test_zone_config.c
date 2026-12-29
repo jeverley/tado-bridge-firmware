@@ -3510,34 +3510,362 @@ static void test_told_when_back(void) {
 static void test_too_many_thermostats(void) {
     char serial[13];
     start_receiver();
-    port_gone = ~(uint64_t)0xFFFFu;
-    for (uint8_t d = 6; d < 14u; d++) { /* with the receiver, nine */
+    port_gone = ~(uint64_t)0xFFFFFFFFu;
+    for (uint8_t d = 6; d < 31u; d++) { /* with the receiver, one too many */
         snprintf(serial, sizeof serial, "RU12345678%02u", d);
         is_new(d, serial);
     }
-    CHECK_EQ(zone_config_device_set(12, 2), ZONE_CONFIG_OK);
-    CHECK_EQ(zone_config_device_set(13, 2), ZONE_CONFIG_FULL);
-    cloud_zone_write(13, 3, 0);
+    CHECK_EQ(zone_config_device_set(29, 2), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(30, 2), ZONE_CONFIG_FULL);
+    cloud_zone_write(30, 3, 0);
     CHECK_EQ(zone_config_device_needs_get(2) & BRIDGE_DEVICE_NEEDS_PLACE, BRIDGE_DEVICE_NEEDS_PLACE);
-    CHECK_EQ(zone_config_device_needs_get(12) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
-    /* The receiver is lost, and its place goes to the ninth: the others do not take over. */
+    CHECK_EQ(zone_config_device_needs_get(29) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
+    /* The receiver is lost, and its place goes to the last: the others do not take over. */
     bool is = true;
     start_receiver();
     CHECK_EQ(zone_config_hot_water_set(BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
     for (uint8_t zone = 2; zone < 4u; zone++) {
         CHECK_EQ(zone_config_controller_set(zone, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
     }
-    port_gone = ~(uint64_t)0xFFFFu;
-    for (uint8_t d = 6; d < 14u; d++) {
+    port_gone = ~(uint64_t)0xFFFFFFFFu;
+    for (uint8_t d = 6; d < 31u; d++) {
         snprintf(serial, sizeof serial, "RU12345678%02u", d);
-        if (d == 13) {
+        if (d == 30) {
             leaves(4, false);
         }
         is_new(d, serial);
         CHECK(zone_config_controls_get(6, &is) == ZONE_CONFIG_OK && !is);
     }
     uint8_t z = 0;
-    CHECK_EQ(zone_config_create("Den", 13, &z), ZONE_CONFIG_OK); /* it has the place */
+    CHECK_EQ(zone_config_create("Den", 30, &z), ZONE_CONFIG_OK); /* it has the place */
+}
+
+/* Wall thermostats that control the heating, from slot 20 on, each in a zone of its own. */
+static void start_many(uint8_t n) {
+    char    serial[16];
+    uint8_t z;
+    start();
+    for (uint8_t d = 20; d < 20u + n; d++) {
+        port_gone &= ~((uint64_t)1 << d);
+        snprintf(serial, sizeof serial, "RU12345678%02u", d);
+        is_new(d, serial);
+        CHECK_EQ(zone_config_create("Own", d, &z), ZONE_CONFIG_OK);
+        CHECK_EQ(zone_config_interface_set(d, 71), ZONE_CONFIG_OK);
+    }
+    CHECK_EQ(zone_config_hot_water_set(BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+}
+static bool lacks_circuit(uint8_t dev) {
+    return zone_config_device_needs_get(dev) & BRIDGE_DEVICE_NEEDS_CIRCUIT;
+}
+
+/* Ten can control the heating. One more is told nothing, and no zone can call it. */
+static void test_eleventh_controller(void) {
+    char                     serial[16];
+    static const char *const ELEVENTH = "d/RU1234567830/config";
+    uint8_t                  z = 0;
+    start_many(11);
+    for (uint8_t d = 20; d < 30u; d++) {
+        CHECK_EQ(zone_config_device_needs_get(d), 0);
+    }
+    CHECK_EQ(zone_config_device_needs_get(30), BRIDGE_DEVICE_NEEDS_CIRCUIT);
+    CHECK(!get(30, ELEVENTH, NULL, 3) && !get(30, "h/7/z/11/config", NULL, 3));
+    for (uint8_t d = 29; d >= 20u; d--) { /* each the number that it got with its zone */
+        char path[32];
+        snprintf(path, sizeof path, "h/7/z/%u/config", bridge_device_get(d)->zone);
+        CHECK(read_doc(d, path, NULL) && names("s", d));
+        const uint8_t *v;
+        size_t         n;
+        CHECK(tlv_find(doc, doc_len, 0x6060, &v, &n) && n == 1u && *v == d - 19u);
+    }
+    CHECK(lacks_circuit(30));
+    CHECK_EQ(zone_config_create("Hall", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 30), ZONE_CONFIG_CONTROLLERS_FULL);
+    CHECK_EQ(zone_config_hot_water_set(30), ZONE_CONFIG_CONTROLLERS_FULL);
+    /* A device in its zone waits too, and in any other not. */
+    CHECK_EQ(zone_config_device_set(1, bridge_device_get(30)->zone), ZONE_CONFIG_OK);
+    CHECK(lacks_circuit(1) && !get(1, "d/VA1234567891/config", NULL, 3));
+    CHECK_EQ(zone_config_device_set(1, bridge_device_get(29)->zone), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(1), 0);
+    restart();
+    is_new(30, "RU1234567830");
+    CHECK(lacks_circuit(30) && !lacks_circuit(29));
+    /* It only measures: it is told so, and cannot go back beside ten. */
+    CHECK_EQ(zone_config_controls_set(30, false), ZONE_CONFIG_OK);
+    CHECK(!lacks_circuit(30) && read_doc(30, ELEVENTH, NULL));
+    CHECK_EQ(zone_config_controls_set(30, true), ZONE_CONFIG_CONTROLLERS_FULL);
+    /* Nor does one that was lost give up its number, but one that is removed, or controls no more. */
+    leaves(20, false);
+    CHECK_EQ(zone_config_controls_set(30, true), ZONE_CONFIG_CONTROLLERS_FULL);
+    CHECK_EQ(zone_config_controls_set(21, false), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controls_set(30, true), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controls_set(21, true), ZONE_CONFIG_CONTROLLERS_FULL);
+    CHECK(!lacks_circuit(30) && read_doc(30, "h/7/z/11/config", NULL));
+    /* A receiver as the eleventh, which is in no zone. */
+    start_many(10);
+    LIVE(1, 2, 3, 4, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29);
+    is_new(4, "BP1234567894");
+    CHECK_EQ(zone_config_interface_set(4, 71), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_needs_get(4), BRIDGE_DEVICE_NEEDS_CIRCUIT);
+    CHECK(!get(4, "d/BP1234567894/config", NULL, 3) && !lacks_circuit(29));
+    leaves(20, true);
+    CHECK_EQ(zone_config_device_needs_get(4), 0);
+    CHECK(read_doc(4, "d/BP1234567894/config", NULL));
+    /* Nor can it take a zone that another heats, by moving there. One that calls none it can. */
+    start_many(11);
+    CHECK_EQ(zone_config_create("Hall", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 20), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(30, z), ZONE_CONFIG_CONTROLLERS_FULL);
+    CHECK(controller_of(z) == 20 && bridge_device_get(30)->zone != z);
+    CHECK_EQ(zone_config_device_needs_get(1), 0);
+    CHECK_EQ(zone_config_controller_set(z, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_device_set(30, z), ZONE_CONFIG_OK);
+    /* One that got a free number keeps it, though a newcomer has a place before its own. */
+    for (unsigned way = 0; way < 4u; way++) {
+        start_many(11);
+        CHECK_EQ(zone_config_create("Hall", 1, &z), ZONE_CONFIG_OK);
+        CHECK_EQ(zone_config_controller_set(z, 20), ZONE_CONFIG_OK);
+        if (way == 3u) {
+            CHECK_EQ(zone_config_controls_set(30, false), ZONE_CONFIG_OK);
+        }
+        leaves(25, true);
+        CHECK_EQ(way == 0   ? zone_config_controller_set(z, 30)
+                 : way == 1 ? zone_config_device_set(30, z)
+                 : way == 2 ? zone_config_hot_water_set(30)
+                            : zone_config_controls_set(30, true),
+                 ZONE_CONFIG_OK);
+        port_gone &= ~((uint64_t)1 << 40);
+        is_new(40, "RU1234567840");
+        zone_config_poll(5000);
+        CHECK(!lacks_circuit(30) && !lacks_circuit(1) && lacks_circuit(40));
+    }
+    /* Of a new controller that is one too many the owner is not asked. */
+    start_many(11);
+    CHECK_EQ(zone_config_create("Hall", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 25), ZONE_CONFIG_OK);
+    leaves(25, true);
+    CHECK_EQ(zone_config_hot_water_set(30), ZONE_CONFIG_OK); /* the number that was free */
+    zone_config_poll(6000);
+    LIVE(1, 2, 3, 4, 20, 21, 22, 23, 24, 26, 27, 28, 29, 30);
+    is_new(4, "BP1234567894");
+    CHECK_EQ(zone_config_interface_set(4, 71), ZONE_CONFIG_OK);
+    zone_config_poll(7000);
+    uint8_t dev;
+    CHECK(lacks_circuit(4) && controller_of(z) == BRIDGE_DEVICE_NONE);
+    CHECK_EQ(zone_config_question_get(&dev), 0);
+    leaves(20, true); /* and once it can be one, it is */
+    CHECK(zone_config_question_get(&dev) != 0 && dev == 4);
+    /* Eleven of a server's, numbers 11 to 1: the owner sets a zone to the first before any number
+     * was seen, and each keeps its own. */
+    start();
+    for (uint8_t d = 20; d < 31u; d++) {
+        port_gone &= ~((uint64_t)1 << d);
+        snprintf(serial, sizeof serial, "RU12345678%02u", d);
+        is_a(d, serial);
+        number(d, 0x03, "h/7/hvac/codes", 0x015D, 71);
+    }
+    for (uint8_t d = 30; d >= 20u; d--) {
+        CHECK_EQ(zone_config_create("Own", d, &z), ZONE_CONFIG_OK);
+    }
+    CHECK_EQ(zone_config_create("Hall", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 20), ZONE_CONFIG_OK);
+    for (uint8_t d = 20; d < 31u; d++) {
+        system_circuit_read(d, (uint8_t)(31u - d), (const uint8_t *)"\x20\x40\x02\x12\xC0", 5, false);
+    }
+    for (uint8_t d = 20; d < 31u; d++) {
+        CHECK(!lacks_circuit(d));
+    }
+    /* Ten that are only assumed to control. Two are lost, and a receiver joins: all are free. */
+    start();
+    for (uint8_t d = 20; d < 30u; d++) {
+        port_gone &= ~((uint64_t)1 << d);
+        snprintf(serial, sizeof serial, "RU12345678%02u", d);
+        is_new(d, serial);
+        CHECK_EQ(zone_config_create("Own", d, &z), ZONE_CONFIG_OK);
+    }
+    leaves(20, false);
+    leaves(21, false);
+    LIVE(1, 2, 3, 4, 22, 23, 24, 25, 26, 27, 28, 29);
+    is_new(4, "BP1234567894");
+    CHECK_EQ(zone_config_interface_set(4, 71), ZONE_CONFIG_OK);
+    for (uint8_t d = 22; d < 30u; d++) {
+        CHECK_EQ(zone_config_controls_set(d, true), ZONE_CONFIG_OK);
+    }
+    port_gone &= ~((uint64_t)1 << 40);
+    is_new(40, "RU1234567840");
+    CHECK_EQ(zone_config_create("Own", 40, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controls_set(40, true), ZONE_CONFIG_OK);
+    /* 12 of them, and two are removed: those that waited get their numbers. */
+    start_many(12);
+    CHECK(lacks_circuit(30) && lacks_circuit(31));
+    leaves(25, true);
+    CHECK(!lacks_circuit(30) && lacks_circuit(31));
+    leaves(20, true);
+    CHECK(!lacks_circuit(30) && !lacks_circuit(31) && read_doc(31, "h/7/z/12/config", NULL));
+}
+
+static void   cut(void);
+static size_t saved_len(uint8_t key) {
+    return kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, key)].len;
+}
+
+/* A home with up to 8 thermostats and receivers has the records that an older image reads, and one
+ * with more is kept whole. */
+static void test_records_of_many(void) {
+    uint8_t dev, controller[16];
+    start_many(8);
+    for (uint8_t d = 20; d < 28u; d++) {
+        number(d, 0x03, "h/7/hvac/codes", 0x015D, 71);
+    }
+    snapshot_poll(100000);
+    zone_config_poll(100000);
+    CHECK_EQ(saved_len(ZONE_CONFIG_CONTROLLERS_KEY), 121);
+    CHECK_EQ(saved_len(SNAPSHOT_KEY_SYSTEM), 528);
+    CHECK_EQ(kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, SNAPSHOT_KEY_SYSTEM)].b[0], 5);
+    char serial[16];
+    start_many(10);
+    CHECK_EQ(zone_config_name_set(10, "1234567890123456789012345678901234567890"), ZONE_CONFIG_OK);
+    for (uint8_t d = 40; d < 55u; d++) { /* with the ten, 25: receivers, that no zone calls */
+        port_gone &= ~((uint64_t)1 << d);
+        snprintf(serial, sizeof serial, "BP12345678%02u", d);
+        is_new(d, serial);
+        number(d, 0x03, "h/7/hvac/codes", 0x015D, 100u + d);
+    }
+    uint8_t z = 0;
+    CHECK_EQ(zone_config_create("Hall", 1, &z), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controller_set(z, 29), ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_hot_water_set(29), ZONE_CONFIG_OK);
+    system_circuit_read(29, 10, (const uint8_t *)"\x20\x40\x02\x12\xC0", 5, false);
+    for (uint8_t i = 1; i <= z; i++) {
+        CHECK_EQ(zone_config_controller_get(i, &controller[i]), ZONE_CONFIG_OK);
+    }
+    restart();
+    CHECK_EQ(saved_len(ZONE_CONFIG_CONTROLLERS_KEY), ZONE_CONFIG_CONTROLLERS_LEN);
+    CHECK_EQ(saved_len(SNAPSHOT_KEY_SYSTEM), SYSTEM_SAVE_LEN_6);
+    for (uint8_t i = 1; i <= z; i++) {
+        CHECK(zone_config_controller_get(i, &dev) == ZONE_CONFIG_OK && dev == controller[i]);
+    }
+    CHECK(zone_config_hot_water_get(&dev) && dev == 29);
+    CHECK_EQ(strlen(bridge_zone_get(10)->name), 40);
+    for (uint8_t d = 40; d < 55u; d++) {
+        uint16_t id = 0;
+        CHECK(bridge_device_interface_get(d, &id) && id == 100u + d);
+    }
+    const uint8_t *body;
+    size_t         n;
+    CHECK(bridge_device_circuit_get(29, &body, &n) == 10 && n == 5 && body[3] == 0x12);
+    /* The place of the zones' record is above what an older image takes for a name's length. */
+    const int      e  = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_KEY);
+    const uint8_t *at = kvs.e[e].b + ZONE_CONFIG_SAVE_HEAD;
+    for (uint8_t i = 1; i <= z; i++, at += ZONE_CONFIG_SAVE_ZONE + (at[3] & 0x3Fu)) {
+        CHECK_EQ(at[3] >= BRIDGE_ZONE_NAME_MAX, controller[i] >= 28u);
+    }
+    /* Damaged ones are refused whole. */
+    static const struct {
+        uint8_t key;
+        size_t  at, cut; /* cut: bytes that are missing */
+        uint8_t v;
+    } bad[] = {{ZONE_CONFIG_CONTROLLERS_KEY, 0, 1, 0},
+               {ZONE_CONFIG_CONTROLLERS_KEY, 0, 18u * 15u, 0},
+               /* The last zone's flags: none, and still a part of a place. */
+               {ZONE_CONFIG_KEY, ZONE_CONFIG_SAVE_HEAD + 9u * 7u + 44u + 2u, 0, 4},
+               {SNAPSHOT_KEY_SYSTEM, 0, 1, 0},
+               {SNAPSHOT_KEY_SYSTEM, SYSTEM_SAVE_HEAD, 0, BRIDGE_DEVICES_MAX},
+               {SNAPSHOT_KEY_SYSTEM, SYSTEM_SAVE_HEAD + 25u * 7u, 0, 63}, /* it has no place */
+               {SNAPSHOT_KEY_SYSTEM, SYSTEM_SAVE_HEAD + 25u * 7u + 17u, 0, SYSTEM_CIRCUIT_MAX + 1u}};
+    static __typeof__(kvs.e[0]) kept;
+    for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
+        __typeof__(kept) *k = &kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, bad[i].key)];
+        kept                = *k;
+        k->len -= bad[i].cut;
+        k->b[bad[i].at] = bad[i].cut != 0 ? k->b[bad[i].at] : bad[i].v;
+        cut();
+        uint16_t id;
+        if (bad[i].key == SNAPSHOT_KEY_SYSTEM) {
+            CHECK(!bridge_device_interface_get(40, &id));
+        } else {
+            CHECK(strlen(bridge_zone_get(10) != NULL ? bridge_zone_get(10)->name : "") != 40);
+        }
+        *k = kept;
+    }
+    cut();
+    CHECK_EQ(strlen(bridge_zone_get(10)->name), 40);
+}
+
+/* What the bridge knows of zones and circuits is kept of ten. One that only measures makes room. */
+static void test_heats_of_many(void) {
+    const uint8_t rec[] = {0x01, 0x43, 1, 0, 0x01, 0x5D, 2, 0, 71, 0x01, 0x5E, 2, 0x02, 9};
+    uint32_t      zones;
+    start_many(11);
+    for (uint8_t d = 20; d < 31u; d++) {
+        system_document_read(d, rec, sizeof rec);
+        CHECK_EQ(system_heats_zone(d, 9), d != 30);
+        CHECK_EQ(bridge_device_zones_heated_get(d, &zones), d != 30);
+    }
+    system_measures_only_set(24, true);
+    system_document_read(30, rec, sizeof rec);
+    CHECK(system_heats_zone(30, 9) && !system_heats_zone(24, 9));
+    CHECK(bridge_device_zones_heated_get(30, &zones) && !bridge_device_zones_heated_get(24, &zones));
+}
+
+/* Many thermostats and receivers that come and go at random: no two have the same circuit, none has
+ * one above ten, who has none is told nothing, and a restart changes nothing. */
+static void test_many_at_random(void) {
+    uint32_t r = 12345;
+    for (unsigned run = 0; run < 12u; run++) {
+        start();
+        for (unsigned step = 0; step < 60u; step++) {
+            r               = r * 1103515245u + 12345u;
+            const uint8_t d = (uint8_t)(20u + (r >> 16) % 30u);
+            uint8_t       z;
+            char          serial[16];
+            if (port_gone >> d & 1u) {
+                snprintf(serial, sizeof serial, "%s12345678%02u", d % 4u ? "RU" : "BP", d);
+                port_gone &= ~((uint64_t)1 << d);
+                is_new(d, serial);
+                (void)zone_config_create("Own", d, &z);
+                (void)zone_config_interface_set(d, 71);
+            } else if ((r >> 24) % 3u == 0) {
+                leaves(d, (r >> 24) & 1u);
+            } else {
+                (void)zone_config_controls_set(d, (r >> 24) & 1u);
+            }
+            zone_config_poll(step * 1000u);
+            if (step % 8u != 7u) {
+                continue;
+            }
+            uint64_t had = 0;
+            for (unsigned pass = 0; pass < 2u; pass++) {
+                uint32_t taken = 0;
+                uint64_t lacks = 0;
+                for (uint8_t i = 20; i < 50u; i++) {
+                    bool           is = false;
+                    const uint8_t *v;
+                    size_t         n;
+                    char           path[32];
+                    if (port_gone >> i & 1u) {
+                        continue;
+                    }
+                    if (lacks_circuit(i)) {
+                        lacks |= (uint64_t)1 << i;
+                        snprintf(path, sizeof path, "d/RU12345678%02u/config", i);
+                        CHECK(!get(i, path, NULL, 3));
+                    } else if (bridge_device_get(i)->zone != 0
+                               && zone_config_controls_get(i, &is) == ZONE_CONFIG_OK && is
+                               && zone_config_device_needs_get(i) == 0) {
+                        snprintf(path, sizeof path, "h/7/z/%u/config", bridge_device_get(i)->zone);
+                        CHECK(read_doc(i, path, NULL) && tlv_find(doc, doc_len, 0x6060, &v, &n));
+                        CHECK(*v >= 1u && *v <= 10u && !(taken >> *v & 1u));
+                        taken |= 1u << *v;
+                    }
+                }
+                CHECK(pass == 0 || lacks == had);
+                had = lacks;
+                if (pass == 0) {
+                    restart();
+                }
+            }
+        }
+    }
 }
 
 #define HOT_NAME_AT 0xFFFFu /* the last entry's length, before the 4 letters of its name */
@@ -4462,23 +4790,23 @@ static void test_pairing_no_place(void) {
     start();
     LIVE(1, 2, 3, 4);
     is_new(4, "BP1234567894");
-    for (uint8_t d = 6; d < 14u; d++) { /* with the receiver, nine */
+    for (uint8_t d = 6; d < 31u; d++) { /* with the receiver, one too many */
         snprintf(serial, sizeof serial, "RU12345678%02u", d);
         pairs_as(d, serial);
     }
-    pairs_as(14, "VA1234567814");
+    pairs_as(31, "VA1234567831");
     pass();
-    CHECK(waits_for(13, BRIDGE_WAIT_NO_ZONE)); /* it can be in none */
-    CHECK_EQ(zone_config_device_needs_get(13), BRIDGE_DEVICE_NEEDS_PLACE);
+    CHECK(waits_for(30, BRIDGE_WAIT_NO_ZONE)); /* it can be in none */
+    CHECK_EQ(zone_config_device_needs_get(30), BRIDGE_DEVICE_NEEDS_PLACE);
     CHECK_EQ(zone_config_device_needs_get(12) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
-    CHECK_EQ(zone_config_device_needs_get(14), 0);
+    CHECK_EQ(zone_config_device_needs_get(31), 0);
     /* Whether that one controls anything is not known, so there may be several. */
-    CHECK(waits_for(12, BRIDGE_WAIT_CONTROLLERS) && waits_for(14, BRIDGE_WAIT_CONTROLLERS));
+    CHECK(waits_for(12, BRIDGE_WAIT_CONTROLLERS) && waits_for(31, BRIDGE_WAIT_CONTROLLERS));
     leaves(6, true);
     pass();
     pass();
     CHECK(has_own(13, 7, 4) && has_own(14, 8, 4));
-    CHECK_EQ(zone_config_device_needs_get(13) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
+    CHECK_EQ(zone_config_device_needs_get(30) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
 }
 
 /* All zones are in use. */
@@ -5347,6 +5675,10 @@ int ZONE_CONFIG_MAIN(void) {
     test_receiver_joins();
     test_told_when_back();
     test_too_many_thermostats();
+    test_eleventh_controller();
+    test_records_of_many();
+    test_heats_of_many();
+    test_many_at_random();
     test_measuring_moves_out();
     test_kept_for_later();
     test_all_needs();

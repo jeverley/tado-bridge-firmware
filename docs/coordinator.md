@@ -39,7 +39,7 @@ flowchart LR
 - **A first value is taken once.** After that the setting stands, and nothing a device reports changes it. One thing goes above it: a thermostat in the zone that controls the heating.
 - **Taking over changes nothing by itself.** Devices keep the documents they have until the owner changes something.
 - **Settings name a device by its identifier,** not by its slot. If the device list loses a controller, the zones stay its own. The owner can wait for it, or set another or none.
-- **A wall thermostat that controls the heating, or a receiver, is a zone controller.** A home can have up to 8 wall thermostats and receivers. While a setting of one is missing it is held back: it goes on with the set-up it has, and is told nothing. **The zones can still be changed, and the other controllers go on.** Reports cannot be asked for, only waited for.
+- **A wall thermostat that controls the heating, or a receiver, is a zone controller.** A home can have up to 25 wall thermostats and receivers, and 10 of them can control the heating ("Each zone's controller"). While a setting of one is missing it is held back: it goes on with the set-up it has, and is told nothing. **The zones can still be changed, and the other controllers go on.** Reports cannot be asked for, only waited for.
 - **A controller keeps a server's document** while that names a zone with no known device, and some device has not said where it is. A new document would drop that zone, and the controller would not come back to it by itself. A zone that the owner emptied does not count. It ends when each device has named its zone or was removed ([`pairing-journey.md`](pairing-journey.md), "A home that is only half known") **[V host]**.
 - **A controller waits for a zone's new measuring device** if that one is held back, so that it does not ask a device that does not know yet that it measures. A device that measured there already holds back only itself.
 - **A zone never changed here whose measuring device is lost** holds its controller back until the owner chooses another, as nobody measures there.
@@ -320,6 +320,12 @@ While a device in the zone has not said what it is, a zone that was set up here 
 - **Each controller has its own** interface, water temperature, circuit and documents, and is told of its own zones alone. A zone's document names its controller's address and, in `6060`, the number of that one's circuit. The number is the one seen, or the lowest that no other has if none was seen or another has it already.
 - **Its circuit's document is answered whatever else is missing,** as nothing drives the boiler without it (`:639-645`) **[D]**. One with no water temperature waits for the interface, so that the device does not start with none.
 - **More than 10 zones with devices on one controller** are allowed. One of them may not be able to call for heat **[I]**. 10 is what tado's help gives (4689126). A wall thermostat has places for 11 (`:81-82`) **[D]**, one of them for the hot water **[I]**. What it does with a 12th is not known.
+- **At most 25 wall thermostats and receivers, 10 of them controllers** (fork owner, 2026-12-29; was 8 in all, a number of this bridge's own). Host-tested, not on hardware **[V host]**.
+  - 25 is what tado's help gives for all heating devices of a home (3752262), and tanoclo has the same (`ws-server/api/routes/devices.js:465`) **[D]**. So any home that tado supports fits.
+  - 10, as a device's table of circuits has 11 entries, by the circuit's number (freedo `tado/config.go:781-783`) **[D]**, and this bridge numbers from 1. What a device does with a higher number is not known. One that a server gave is left as it is.
+  - An eleventh controller is held back like one with a setting missing, and so are the devices of its zone: `BRIDGE_DEVICE_NEEDS_CIRCUIT`. It goes on with the set-up it has. No other zone, nor the hot water, can be set to it, and it cannot be moved to a zone that another controller heats (`BRIDGE_CONTROLLERS_FULL`). It gets its number once another controller is removed or only measures. The owner can also have a thermostat only measure.
+  - Those that have no number yet get theirs in the order of their places, so a new one can come before one that waits. One that paired here, or whose number was seen, keeps it from when the owner has a zone or the hot water call it. One of a server's whose number was not seen yet waits for that, unless a device of its zone reads its document first: then it gets the lowest that is free. One that is lost keeps its own, unless it was only assumed to control and a receiver joined.
+  - With all 16 zones in use, an eleventh that has no zone yet cannot be set up until the owner frees a zone or removes a controller.
 - **If a controller drops out of its slot** and the owner did not remove it, the zones stay its own, also over a restart, and their documents go on naming it.
 - **A thermostat that controls the heating and moves to another zone** takes that one over, and goes on heating the zone it left. The controller that had the zone hears of it, and so does one that may have had it. The same holds when a thermostat in the zone is said to control the heating or shows that it does.
 - **Two circuits were never captured [I].** The path names the circuit and `6060` binds a zone to it (`:33`, `:1980`) **[D]**, so the protocol provides for it. That a second one runs with these documents is to be seen on hardware.
@@ -397,12 +403,14 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 | Each device's zone and kind, each zone's slot | The framework's store, `snapshot` | 2 B a device or zone |
 | Which device each slot is about, checked after a start | The framework's store, `snapshot` | 5 B a device |
 | The hot water's settings, each zone's name, measuring device and controller, which devices have this bridge's documents, and which have not read the newest | The framework's store, `zone_config` | 24 B, and 27 B a zone at most |
-| Of each zone controller and wall thermostat its kind, interface and water temperature, whether it controls the heating, and its zones | The same, a record of its own | 121 B |
+| Of each zone controller and wall thermostat its kind, interface and water temperature, whether it controls the heating, and its zones | The same, a record of its own | 121 B for up to 8, 15 B for each one more, 376 B at most |
 | The controller that the owner is asked about, the devices that have paired and wait for a zone, and the zones that are new | The same, a record of its own, only once there was one of them | 12 B |
-| Offsets, the home number, and what was seen of each thermostat and receiver: its interface, its circuit and the zones it heats | The framework's store, `system` | 512 B |
+| Offsets, the home number, and what was seen of each thermostat and receiver: its interface, its circuit and the zones it heats | The framework's store, `system` | 528 B for up to 8 of them, 739 B for more |
 | Each zone's kind | The framework's store, `exchange` | |
 | Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |
 | The time zone rule | The framework's store, `schedule` | 47 B at most |
+
+**Older images:** a home that never had more than 8 thermostats and receivers has the same records as before, so an image that knows 8 reads them after a rollback. It takes those of a larger home, or of one that was larger, for damaged, and the owner has to set that home up again there **[V host]** for the records, **[I]** for the older image.
 
 The documents are not kept: they are made from this each time. A backup is this store and the week, without the network key; the owner's own system could hold it.
 

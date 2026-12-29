@@ -79,9 +79,10 @@ const NEEDS = {
   hot_water: "Hot water control not set",
   reports: "Waiting for the device to report its settings. This can take up to an hour. Under Zones, check that each zone has a measuring device.",
   controller: "Select a Zone Controller for its zone.",
-  place: "The bridge supports 8 wall thermostats and wireless receivers, and this home has more. Remove one that is not needed."
+  place: "The bridge supports 25 wall thermostats and wireless receivers, and this home has more. Remove one that is not needed."
 };
 const WHY = {
+  controllers_full: "This home already has 10 devices that control heating, the most that the bridge supports.",
   not_here: "This setting is managed by the server.",
   busy: "The bridge is busy. Try again shortly.",
   no_zone: "The zone no longer exists.",
@@ -194,7 +195,7 @@ const device = id => home.devices.find(d => d.id === id);
 const zone = id => home.zones.find(r => r.id === id);
 const within = id => home.devices.filter(d => d.zone === id && d.kind !== "receiver");
 const label = d => d ? KINDS[d.kind] + (d.serial ? " " + d.serial : "") : "Removed device";
-const controllers = () => home.devices.filter(d => d.controls);
+const controllers = () => home.devices.filter(d => d.controls && !tooMany(d)); /* no zone can call one too many */
 const inZone = d => d.kind === "receiver" || !!zone(d.zone);
 
 async function change(...lines) {
@@ -302,6 +303,8 @@ function silence(d) {
 const lacksConnection = d => d.needs.includes("interface") && (d.interface === undefined || d.controls && d.kind === "thermostat" && d.interface === 200);
 function need(d, n) {
   if (n === "interface" && !lacksConnection(d)) return "Waiting for the thermostat that measures one of its zones. Set the boiler connection of that thermostat.";
+  if (n === "circuit") return !d.controls ? "The controller of its zone is not in use, as this home has more than 10. Select another one for the zone."
+    : "This home has more than 10 devices that control heating, the most that the bridge supports. " + (d.kind === "thermostat" ? "Under Heating, set its function to temperature measurement only, or remove another controller." : "Remove one that is not needed.");
   return (NEEDS[n] || n) + (n !== "interface" && n !== "hot_water" ? "" : tab === "heating" ? "." : ". Set it under Heating.");
 }
 function states(d) {
@@ -336,7 +339,8 @@ async function mayCall(d) {
 /* What the bridge takes: 7 devices in a zone, and one thermostat or sensor. */
 const measures = d => d.kind === "thermostat" || d.kind === "sensor";
 const isStuck = d => d.kind === "unknown" || d.kind === "thermostat" && d.controls === undefined && d.needs.includes("place"); /* the bridge takes these into no zone */
-const fits = (d, r) => d.zone === r.id || within(r.id).length < 7 && !(measures(d) && within(r.id).some(measures));
+const tooMany = d => d.controls && d.needs.includes("circuit"); /* it takes no zone from another controller */
+const fits = (d, r) => d.zone === r.id || within(r.id).length < 7 && !(tooMany(d) && r.controller !== null) && !(measures(d) && within(r.id).some(measures));
 
 /* A Zone Controller came while zones call none, often in place of one that was removed. */
 function drawQuestion() {
@@ -355,7 +359,7 @@ const WAITS = {
   controllers: () => controllers().filter(inZone).length > 1 ? "This home has more than one Zone Controller. Select the one for its new zone, or add the device to a zone."
     : home.devices.some(o => o.needs.includes("place")) ? "This home has more wall thermostats and receivers than the bridge supports, so the bridge does not choose a controller by itself. Select one for the new zone, or add the device to a zone." : WAITS.lost,
   lost: "The bridge cannot choose a controller for a new zone, as one of this home's Zone Controllers is not available. Add the device to a zone, or create one and select its controller.",
-  no_zone: d => d.needs.includes("place") ? NEEDS.place : "All 16 zones are in use. Add the device to one. To free a zone, move its devices to another one.",
+  no_zone: d => d.needs.includes("place") ? NEEDS.place : tooMany(d) ? "All 16 zones are in use, and this home already has 10 devices that control heating. To free a zone, move its devices to another one." : "All 16 zones are in use. Add the device to one. To free a zone, move its devices to another one.",
   home: () => "The bridge first needs to know which zone each device below belongs to. " + (home.devices.some(o => o.unplaced && !isStuck(o))
     ? "Select one to assign it to a zone, or to remove it if it is no longer in use." : "They can take up to an hour to report. If one is no longer in use, select it to remove it.") + " You can also choose a zone for the new device here."
 };

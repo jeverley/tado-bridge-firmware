@@ -25,6 +25,7 @@ const char *config_change_word(enum bridge_rc rc) {
         [BRIDGE_FULL]                 = "full",
         [BRIDGE_HAS_DEVICES]          = "has_devices",
         [BRIDGE_HAS_THERMOSTAT]       = "has_thermostat",
+        [BRIDGE_CONTROLLERS_FULL]     = "controllers_full",
         [BRIDGE_NEEDS_ZONE]           = "needs_zone",
         [BRIDGE_UNKNOWN_KIND]         = "unknown_kind",
         [BRIDGE_NO_NETWORK]           = "no_network",

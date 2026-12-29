@@ -38,9 +38,14 @@ struct relay {
     uint16_t interface; /* 0 not seen */
     uint16_t water_max; /* 0.01 C, 0 not seen */
     uint8_t  seen;
-    uint8_t  zones[SYSTEM_HEATED_MAX]; /* the numbers of those it heats: they can come before the
-                                        * model has the zones */
-    uint8_t circuit, circuit_len;
+    uint8_t  circuit;
+};
+/* And of one that heats zones or reads a circuit's document. */
+struct heats {
+    uint8_t slot;                     /* SLOT_NONE: unused */
+    uint8_t zones[SYSTEM_HEATED_MAX]; /* the numbers of those it heats: they can come before the
+                                       * model has the zones */
+    uint8_t circuit_len;
     uint8_t circuit_doc[SYSTEM_CIRCUIT_MAX];
 };
 static struct {
@@ -50,6 +55,7 @@ static struct {
     int16_t      offset[BRIDGE_DEVICES_MAX];
     uint8_t      hot, control; /* slots */
     struct relay relay[SYSTEM_RELAYS_MAX];
+    struct heats heats[SYSTEM_HEATS_MAX];
 } got;
 static uint64_t blank;
 static uint64_t measures_only;
@@ -75,6 +81,21 @@ static void relay_clear(unsigned i) {
     memset(&got.relay[i], 0, sizeof got.relay[i]);
     memset(&now[i], 0, sizeof now[i]);
     got.relay[i].slot = SLOT_NONE;
+}
+
+/* The device's, or NULL. */
+static struct heats *heats_get(uint8_t dev) {
+    for (unsigned i = 0; dev != SLOT_NONE && i < SYSTEM_HEATS_MAX; i++) {
+        if (got.heats[i].slot == dev) {
+            return &got.heats[i];
+        }
+    }
+    return NULL;
+}
+
+static void heats_clear(struct heats *h) {
+    memset(h, 0, sizeof *h);
+    h->slot = SLOT_NONE;
 }
 
 /* The device's, or SYSTEM_RELAYS_MAX. */
@@ -106,8 +127,35 @@ static struct relay *relay_take(uint8_t dev) {
     return NULL;
 }
 
+/* The device's, taken for it if it has none yet, else from one that controls no heating any more.
+ * NULL if all are taken: then not all is known of it. */
+static struct heats *heats_take(uint8_t dev) {
+    struct heats *h = heats_get(dev);
+    for (unsigned i = 0; h == NULL && i < SYSTEM_HEATS_MAX; i++) {
+        h = got.heats[i].slot == SLOT_NONE ? &got.heats[i] : NULL;
+    }
+    for (unsigned i = 0; h == NULL && i < SYSTEM_HEATS_MAX; i++) {
+        const uint8_t  slot = got.heats[i].slot;
+        const unsigned at   = relay_at(slot);
+        if (measures_only >> slot & 1u) {
+            if (at < SYSTEM_RELAYS_MAX) {
+                got.relay[at].seen &= (uint8_t)~SEEN_ZONES;
+            }
+            h = &got.heats[i];
+            heats_clear(h);
+        }
+    }
+    if (h != NULL) {
+        h->slot = dev;
+    }
+    return h;
+}
+
 void system_reset(void) {
     memset(&got, 0, sizeof got);
+    for (unsigned i = 0; i < SYSTEM_HEATS_MAX; i++) {
+        heats_clear(&got.heats[i]);
+    }
     for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
         relay_clear(i);
     }
@@ -194,9 +242,13 @@ static void heated_read(struct relay *r, const uint8_t *tlv, size_t n, bool driv
         }
     }
     if (records) {
-        memcpy(r->zones, zones, sizeof zones);
+        struct heats *h = heats != 0 ? heats_take(r->slot) : heats_get(r->slot);
+        if (h != NULL) {
+            memcpy(h->zones, zones, sizeof zones);
+        }
+        const bool all = heats == 0 || (heats <= SYSTEM_HEATED_MAX && h != NULL);
         r->seen = (uint8_t)((r->seen & ~SEEN_ZONES) | SEEN_RECORDS | (heats != 0 ? SEEN_HEATS : 0u)
-                            | (heats <= SYSTEM_HEATED_MAX ? SEEN_ZONES : 0u));
+                            | (all ? SEEN_ZONES : 0u));
     }
 }
 
@@ -310,9 +362,12 @@ void system_heats_set(uint8_t dev, uint8_t circuit) {
     }
     r->seen |= SEEN_DRIVES;
     if (circuit != 0 && r->circuit != circuit) {
-        r->circuit     = circuit;
-        r->circuit_len = 0; /* the document kept was of another */
-        memset(r->circuit_doc, 0, sizeof r->circuit_doc);
+        struct heats *h = heats_get(dev);
+        r->circuit      = circuit;
+        if (h != NULL) { /* the document kept was of another */
+            h->circuit_len = 0;
+            memset(h->circuit_doc, 0, sizeof h->circuit_doc);
+        }
     }
 }
 
@@ -343,10 +398,11 @@ void system_hot_water_none(void) {
 
 bool bridge_device_zones_heated_get(uint8_t dev, uint32_t *zone_slots) {
     const struct relay *r = relay_get(dev);
+    const struct heats *h = heats_get(dev);
     *zone_slots           = 0;
-    for (unsigned i = 0; r != NULL && i < BRIDGE_ZONES_MAX; i++) {
+    for (unsigned i = 0; h != NULL && i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *z = bridge_zone_slot_get(i);
-        if (z->used && memchr(r->zones, z->zone, sizeof r->zones) != NULL) {
+        if (z->used && memchr(h->zones, z->zone, sizeof h->zones) != NULL) {
             *zone_slots |= (uint32_t)1 << i;
         }
     }
@@ -354,14 +410,14 @@ bool bridge_device_zones_heated_get(uint8_t dev, uint32_t *zone_slots) {
 }
 
 bool system_heats_zone(uint8_t dev, uint8_t zone) {
-    const struct relay *r = relay_get(dev);
-    return r != NULL && zone != 0 && memchr(r->zones, zone, sizeof r->zones) != NULL;
+    const struct heats *h = heats_get(dev);
+    return h != NULL && zone != 0 && memchr(h->zones, zone, sizeof h->zones) != NULL;
 }
 
 void system_zone_forget(uint8_t zone) {
-    for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
+    for (unsigned i = 0; i < SYSTEM_HEATS_MAX; i++) {
         for (unsigned k = 0; k < SYSTEM_HEATED_MAX; k++) {
-            uint8_t *at = &got.relay[i].zones[k];
+            uint8_t *at = &got.heats[i].zones[k];
             *at         = *at == zone ? 0 : *at;
         }
     }
@@ -425,12 +481,15 @@ void system_circuit_read(uint8_t dev, uint8_t circuit, const uint8_t *tlv, size_
     if (i == SYSTEM_RELAYS_MAX) {
         return;
     }
-    struct relay *r     = &got.relay[i];
+    struct heats *h     = heats_take(dev);
     now[i].circuit_long = more || n > SYSTEM_CIRCUIT_MAX;
+    if (h == NULL) {
+        return;
+    }
     /* The document kept is out of date once a longer one was seen. */
-    memset(r->circuit_doc, 0, sizeof r->circuit_doc);
-    r->circuit_len = now[i].circuit_long ? 0 : (uint8_t)n;
-    memcpy(r->circuit_doc, tlv, r->circuit_len);
+    memset(h->circuit_doc, 0, sizeof h->circuit_doc);
+    h->circuit_len = now[i].circuit_long ? 0 : (uint8_t)n;
+    memcpy(h->circuit_doc, tlv, h->circuit_len);
 }
 
 void system_device_clear(uint8_t dev) {
@@ -447,6 +506,10 @@ void system_device_clear(uint8_t dev) {
     const unsigned i = relay_at(dev);
     if (i < SYSTEM_RELAYS_MAX) {
         relay_clear(i);
+    }
+    struct heats *h = heats_get(dev);
+    if (h != NULL) {
+        heats_clear(h);
     }
 }
 
@@ -520,10 +583,10 @@ uint8_t bridge_system_hot_water_control_get(void) {
 }
 
 uint8_t bridge_device_circuit_get(uint8_t dev, const uint8_t **doc, size_t *n) {
-    const struct relay *r = relay_get(dev);
-    *doc                  = r != NULL ? r->circuit_doc : NULL;
-    *n                    = r != NULL ? r->circuit_len : 0u;
-    return *n != 0 ? r->circuit : 0;
+    const struct heats *h = heats_get(dev);
+    *doc                  = h != NULL ? h->circuit_doc : NULL;
+    *n                    = h != NULL ? h->circuit_len : 0u;
+    return *n != 0 ? system_circuit_number_get(dev) : 0;
 }
 
 uint8_t system_circuit_number_get(uint8_t dev) {
@@ -659,10 +722,29 @@ static uint16_t get16(const uint8_t *p) {
     return (uint16_t)(p[0] | p[1] << 8);
 }
 
-void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
-    uint8_t *p = out;
-    *p++       = SYSTEM_SAVE_VERSION;
-    *p++       = got.home_flags;
+/* The first 6 bytes of a relay in either version. */
+static uint8_t *seen_put(uint8_t *p, const struct relay *r) {
+    *p++ = r->slot;
+    p    = put16(p, r->interface);
+    p    = put16(p, r->water_max);
+    *p++ = r->seen;
+    return p;
+}
+
+static uint8_t *put(uint8_t *p, const uint8_t *from, size_t n) {
+    memcpy(p, from, n);
+    return p + n;
+}
+
+size_t system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
+    unsigned used = 0;
+    for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
+        used += got.relay[i].slot != SLOT_NONE;
+    }
+    const bool many = used > SYSTEM_SAVE_RELAYS_5;
+    uint8_t   *p    = out;
+    *p++            = many ? SYSTEM_SAVE_VERSION : SYSTEM_SAVE_VERSION_5;
+    *p++            = got.home_flags;
     for (unsigned i = 0; i < 4u; i++) {
         *p++ = (uint8_t)(got.home >> (8u * i));
     }
@@ -674,36 +756,110 @@ void system_save(uint8_t out[SYSTEM_SAVE_LEN]) {
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         p = put16(p, (uint16_t)got.offset[i]);
     }
-    for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
-        const struct relay *r = &got.relay[i];
-        *p++                  = r->slot;
-        p                     = put16(p, r->interface);
-        p                     = put16(p, r->water_max);
-        *p++                  = r->seen;
-        memcpy(p, r->zones, SYSTEM_HEATED_MAX);
-        p += SYSTEM_HEATED_MAX;
-        *p++ = r->circuit;
-        *p++ = r->circuit_len;
-        memcpy(p, r->circuit_doc, SYSTEM_CIRCUIT_MAX);
-        p += SYSTEM_CIRCUIT_MAX;
+    if (many) {
+        for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
+            p    = seen_put(p, &got.relay[i]);
+            *p++ = got.relay[i].circuit;
+        }
+        for (unsigned i = 0; i < SYSTEM_HEATS_MAX; i++) {
+            const struct heats *h = &got.heats[i];
+            *p++                  = h->slot;
+            p                     = put(p, h->zones, sizeof h->zones);
+            *p++                  = h->circuit_len;
+            p                     = put(p, h->circuit_doc, sizeof h->circuit_doc);
+        }
+        return (size_t)(p - out);
+    }
+    static const struct heats none = {.slot = SLOT_NONE};
+    static const struct relay free = {.slot = SLOT_NONE};
+    unsigned                  at   = 0;
+    for (unsigned n = 0; n < SYSTEM_SAVE_RELAYS_5; n++, at++) {
+        while (at < SYSTEM_RELAYS_MAX && got.relay[at].slot == SLOT_NONE) {
+            at++;
+        }
+        const struct relay *r = at < SYSTEM_RELAYS_MAX ? &got.relay[at] : &free;
+        const struct heats *h = heats_get(r->slot);
+        h                     = h != NULL ? h : &none;
+        p                     = seen_put(p, r);
+        p                     = put(p, h->zones, sizeof h->zones);
+        *p++                  = r->circuit;
+        *p++                  = h->circuit_len;
+        p                     = put(p, h->circuit_doc, sizeof h->circuit_doc);
+    }
+    return (size_t)(p - out);
+}
+
+/* Of either version's relay. circuit: its number. */
+static bool seen_is_good(const uint8_t *p, uint8_t circuit, uint8_t circuit_len) {
+    return p[0] == SLOT_NONE
+           || (p[0] < BRIDGE_DEVICES_MAX && get16(p + 1) < 0x7FFFu && get16(p + 3) <= 10000u
+               && p[5] <= SEEN_ALL && circuit_len <= SYSTEM_CIRCUIT_MAX
+               && (circuit != 0 || circuit_len == 0));
+}
+
+static void seen_load(const uint8_t *p, uint8_t circuit) {
+    struct relay *r = p[0] != SLOT_NONE ? relay_take(p[0]) : NULL;
+    if (r != NULL) {
+        r->interface = get16(p + 1);
+        r->water_max = get16(p + 3);
+        r->seen      = p[5];
+        r->circuit   = circuit;
     }
 }
 
-#define SAVED_CIRCUIT (6u + SYSTEM_HEATED_MAX) /* where a relay's has its circuit */
+/* A version 5 record has it of every relay, most with nothing in it. */
+static void heats_load(uint8_t slot, const uint8_t *zones, uint8_t len, const uint8_t *doc) {
+    bool any = len != 0;
+    for (unsigned i = 0; i < SYSTEM_HEATED_MAX; i++) {
+        any = any || zones[i] != 0;
+    }
+    struct heats *h = any && slot != SLOT_NONE ? heats_take(slot) : NULL;
+    if (h != NULL) {
+        memcpy(h->zones, zones, sizeof h->zones);
+        h->circuit_len = len;
+        memcpy(h->circuit_doc, doc, sizeof h->circuit_doc);
+    }
+}
+
+#define SAVED_CIRCUIT (6u + SYSTEM_HEATED_MAX) /* where a relay's has its circuit in version 5 */
+#define SAVED_HEATS   (SYSTEM_SAVE_HEAD + SYSTEM_RELAYS_MAX * SYSTEM_SAVE_SEEN)
+/* What heats zones in a version 6 record. */
+static bool heats_are_good(const uint8_t *in) {
+    for (unsigned i = 0; i < SYSTEM_HEATS_MAX; i++) {
+        const uint8_t *h = in + SAVED_HEATS + i * SYSTEM_SAVE_HEATS;
+        if (h[0] == SLOT_NONE) {
+            continue;
+        }
+        const uint8_t *r = in + SYSTEM_SAVE_HEAD;
+        while (r < in + SAVED_HEATS && r[0] != h[0]) {
+            r += SYSTEM_SAVE_SEEN;
+        }
+        if (r == in + SAVED_HEATS || !seen_is_good(r, r[6], h[1u + SYSTEM_HEATED_MAX])) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool system_load(const uint8_t *in, size_t len) {
-    if (len != SYSTEM_SAVE_LEN || in[0] != SYSTEM_SAVE_VERSION
-        || in[1] > (HOME_KNOWN | HOME_DOCUMENT) || (in[6] < NOTHING && in[6] >= BRIDGE_DEVICES_MAX)
+    const bool many =
+        len != 0 && SYSTEM_RELAYS_MAX > SYSTEM_SAVE_RELAYS_5 && in[0] == SYSTEM_SAVE_VERSION;
+    if (len != (many ? SYSTEM_SAVE_LEN_6 : SYSTEM_SAVE_LEN_5)
+        || (!many && in[0] != SYSTEM_SAVE_VERSION_5) || in[1] > (HOME_KNOWN | HOME_DOCUMENT)
+        || (in[6] < NOTHING && in[6] >= BRIDGE_DEVICES_MAX)
         || (in[7] != SLOT_NONE && in[7] >= BRIDGE_DEVICES_MAX)) {
         return false;
     }
-    for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
-        const uint8_t *r = in + SYSTEM_SAVE_HEAD + i * SYSTEM_SAVE_RELAY;
-        if (r[0] != SLOT_NONE
-            && (r[0] >= BRIDGE_DEVICES_MAX || get16(r + 1) >= 0x7FFFu || get16(r + 3) > 10000u
-                || r[5] > SEEN_ALL || r[SAVED_CIRCUIT + 1u] > SYSTEM_CIRCUIT_MAX
-                || (r[SAVED_CIRCUIT] == 0 && r[SAVED_CIRCUIT + 1u] != 0))) {
+    const unsigned relays = many ? SYSTEM_RELAYS_MAX : SYSTEM_SAVE_RELAYS_5;
+    const size_t   each   = many ? SYSTEM_SAVE_SEEN : SYSTEM_SAVE_RELAY;
+    for (unsigned i = 0; i < relays; i++) {
+        const uint8_t *r = in + SYSTEM_SAVE_HEAD + i * each;
+        if (!seen_is_good(r, many ? r[6] : r[SAVED_CIRCUIT], many ? 0u : r[SAVED_CIRCUIT + 1u])) {
             return false;
         }
+    }
+    if (many && !heats_are_good(in)) {
+        return false;
     }
     system_reset();
     got.home_flags = in[1];
@@ -718,20 +874,16 @@ bool system_load(const uint8_t *in, size_t len) {
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         got.offset[i] = (int16_t)get16(in + 16u + 2u * i);
     }
-    for (unsigned i = 0; i < SYSTEM_RELAYS_MAX; i++) {
-        const uint8_t *p = in + SYSTEM_SAVE_HEAD + i * SYSTEM_SAVE_RELAY;
-        struct relay  *r = &got.relay[i];
-        if (p[0] == SLOT_NONE) {
-            continue;
+    for (unsigned i = 0; i < relays; i++) {
+        const uint8_t *r = in + SYSTEM_SAVE_HEAD + i * each;
+        seen_load(r, many ? r[6] : r[SAVED_CIRCUIT]);
+        if (!many) {
+            heats_load(r[0], r + 6, r[SAVED_CIRCUIT + 1u], r + SAVED_CIRCUIT + 2u);
         }
-        r->slot        = p[0];
-        r->interface   = get16(p + 1);
-        r->water_max   = get16(p + 3);
-        r->seen        = p[5];
-        r->circuit     = p[SAVED_CIRCUIT];
-        r->circuit_len = p[SAVED_CIRCUIT + 1u];
-        memcpy(r->zones, p + 6, SYSTEM_HEATED_MAX);
-        memcpy(r->circuit_doc, p + SAVED_CIRCUIT + 2u, SYSTEM_CIRCUIT_MAX);
+    }
+    for (unsigned i = 0; many && i < SYSTEM_HEATS_MAX; i++) {
+        const uint8_t *h = in + SAVED_HEATS + i * SYSTEM_SAVE_HEATS;
+        heats_load(h[0], h + 1, h[1u + SYSTEM_HEATED_MAX], h + 2u + SYSTEM_HEATED_MAX);
     }
     return true;
 }

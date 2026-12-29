@@ -69,21 +69,21 @@ const wall = (id, zone, more) => ({id, kind: "thermostat", serial: "RU" + id, zo
 const zone = (id, controller, more) => ({id, name: "Room " + id, measuring: id + 10, controller, ...more});
 
 const TESTS = {
-  /* The bridge keeps eight thermostats and receivers: the ninth can be in no zone. */
-  async ninth() {
+  /* The bridge keeps 25 thermostats and receivers: one more can be in no zone. */
+  async no_place() {
     const t = open([zone(1, 1)], [receiver(1), valve(11, 1), wall(20, undefined, {controls: undefined, needs: ["place"], wait: "no_zone"}), valve(21, undefined, {wait: "controllers"})]);
     t.draw("zones");
     const c = t.card("RU20");
-    has(c, "supports 8 wall thermostats");
+    has(c, "supports 25 wall thermostats");
     is(c.querySelector("select"), undefined);
     has(t.card("VA21"), "more wall thermostats and receivers than the bridge supports");
     t.draw("devices");
-    has(t.card("RU20"), "supports 8 wall thermostats");
+    has(t.card("RU20"), "supports 25 wall thermostats");
     is(t.menu(t.card("RU20"), "Zone"), undefined);
     is(t.menu(t.card("VA11"), "Zone").disabled, false);
   },
   /* The need is also that of a thermostat with a place that controls the zone of one with none. */
-  async ninth_in_a_zone() {
+  async no_place_in_a_zone() {
     const t = open([zone(1, 12), zone(2, 12)], [wall(11, 1, {controls: undefined, needs: ["place"]}), wall(12, 2, {controls: true, needs: ["place"]})]);
     t.draw("devices");
     is(["RU11", "RU12"].map(s => t.menu(t.card(s), "Zone").disabled), [true, false]);
@@ -99,6 +99,25 @@ const TESTS = {
       is(!!t.menu(ids.list.kids.find(k => k.id === "d12"), "Zone"), can);
     }
   },
+  /* Ten control the heating: one more is said to, and is in no menu. */
+  async eleventh_controller() {
+    const lacks = {needs: ["circuit"]};
+    const t = open([zone(1, 1), zone(2, 12)], [receiver(1), receiver(3, lacks), valve(11, 1), wall(12, 2, {controls: true, ...lacks}), valve(13, 2, lacks)]);
+    t.draw("zones");
+    is(offers(t.menu(ids.list.kids.find(k => k.id === "z1"), "Controller")), ["none", "1 BP1"]);
+    const own = t.menu(ids.list.kids.find(k => k.id === "z2"), "Controller");
+    is([own.disabled, offers(own)], [true, ["12 RU12"]]);
+    t.draw("devices");
+    has(t.card("RU12"), "set its function to temperature measurement only");
+    has(t.card("BP3"), "Remove one that is not needed");
+    has(t.card("VA13"), "Select another one for the zone");
+    is(offers(t.menu(t.card("RU12"), "Zone")).filter(o => o.startsWith("1 ")), []);
+    t.draw("heating");
+    has(t.card("RU12"), "more than 10 devices that control heating");
+    bridge.device_controls = {result: "controllers_full"};
+    await t.choose(t.card("RU12"), "Function", "yes");
+    has({text: t.said()}, "already has 10 devices that control heating");
+  },
   async all_zones_used() {
     const all = Array.from({length: 16}, (_, i) => zone(i + 1, null));
     const t = open(all, [...all.map(z => valve(z.id + 10, z.id)), valve(40, undefined, {wait: "no_zone"})]);
@@ -107,6 +126,11 @@ const TESTS = {
     assert(!t.card("VA40").text.includes("delete a zone"));
     is(offers(t.menu(t.card("VA40"), "Add to zone")).length, 17);
     is(t.menu(t.card("VA40"), "New zone with controller"), undefined);
+    const o = open(all.map(z => ({...z, controller: 1})), [receiver(1), wall(41, undefined, {controls: true, needs: ["circuit"], wait: "no_zone"})]);
+    o.draw("zones");
+    has(o.card("RU41"), "To free a zone");
+    assert(!o.card("RU41").text.includes("Add the device"));
+    is(o.menu(o.card("RU41"), "Add to zone"), undefined);
   },
   async unknown_kind() {
     const t = open([zone(1, null)], [valve(11, 1), {id: 12, kind: "unknown", zone: 1}, {id: 13, kind: "unknown", unplaced: true}]);

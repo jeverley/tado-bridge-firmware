@@ -39,7 +39,7 @@ flowchart LR
 | On the first tab | It has |
 | :--- | :--- |
 | A new zone, first in the list and marked | The card of any zone, with "Same room as another device?", a word if its controller lacks a setting, and "Done". Putting the device in another zone deletes the new one, and the page says so first |
-| A device with no zone yet | Why, a menu to add it to a zone, and one for a new zone by its controller. The name "Zone 5" is filled in. While other devices hold it up, it names them, and each leads to its card under Devices. One that has not said what it is can be removed there but not assigned, as the bridge takes no unknown device into a zone (`device_check()` in `zone_config.c`). The same goes for a ninth wall thermostat, and there the page says that the bridge keeps 8 thermostats and receivers |
+| A device with no zone yet | Why, a menu to add it to a zone, and one for a new zone by its controller. The name "Zone 5" is filled in. While other devices hold it up, it names them, and each leads to its card under Devices. One that has not said what it is can be removed there but not assigned, as the bridge takes no unknown device into a zone (`device_check()` in `zone_config.c`). The same goes for a wall thermostat beyond the 25 thermostats and receivers that the bridge keeps, and there the page says so |
 | A device that has not said what it is | That it gets a zone once it does. Nothing to choose, and it does not count as one to look at |
 | The number in the tab, "Zones (2)" | New zones, devices that wait for the owner, and the question about a Zone Controller |
 
@@ -148,7 +148,7 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | Of | Has |
 | :--- | :--- |
 | A zone | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"`, `new`: true until the owner is done with one that the bridge made as a device paired |
-| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `zone`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place`. `wait`: why one that paired has no zone yet, `kind`, `controller_full`, `controllers`, `no_zone` or `home`. `unplaced`: true for one that `home` waits for |
+| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `zone`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller`, `place` and `circuit` (more than 10 control the heating). `wait`: why one that paired has no zone yet, `kind`, `controller_full`, `controllers`, `no_zone` or `home`. `unplaced`: true for one that `home` waits for |
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
 | The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |

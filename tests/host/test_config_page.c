@@ -776,7 +776,7 @@ static void test_full(void) {
     wall_rc       = BRIDGE_OK;
     controller_rc = BRIDGE_OK;
     controller    = 63;
-    needs         = 0x3Fu;
+    needs         = 0x7Fu;
     waits         = BRIDGE_WAIT_CONTROLLER_FULL;
     is_unplaced = is_new = true;
     for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
@@ -793,7 +793,7 @@ static void test_full(void) {
         n++;
     }
     CHECK_EQ(n, BRIDGE_DEVICES_MAX);
-    CHECK(strstr(s, "\"id\":63,") != NULL && strstr(s, "\"place\"]") != NULL);
+    CHECK(strstr(s, "\"id\":63,") != NULL && strstr(s, "\"place\",\"circuit\"]") != NULL);
     waits       = BRIDGE_WAIT_NONE;
     is_unplaced = is_new = false;
 }

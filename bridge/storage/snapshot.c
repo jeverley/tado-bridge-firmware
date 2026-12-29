@@ -51,12 +51,12 @@ static bool all(bool write, uint32_t now_ms, uint32_t *crc) {
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         device_slot_id_get(i, b + ID_AT(i));
     }
-    c[1]    = bridge_crc32(b, SNAPSHOT_LAYOUT_LEN);
-    differs = keep(SNAPSHOT_KEY_LAYOUT, b, SNAPSHOT_LAYOUT_LEN, write, now_ms) || differs;
-    system_save(b);
-    c[2]    = bridge_crc32(b, SYSTEM_SAVE_LEN);
-    differs = keep(SNAPSHOT_KEY_SYSTEM, b, SYSTEM_SAVE_LEN, write, now_ms) || differs;
-    *crc    = bridge_crc32((const uint8_t *)c, sizeof c);
+    c[1]           = bridge_crc32(b, SNAPSHOT_LAYOUT_LEN);
+    differs        = keep(SNAPSHOT_KEY_LAYOUT, b, SNAPSHOT_LAYOUT_LEN, write, now_ms) || differs;
+    const size_t n = system_save(b);
+    c[2]           = bridge_crc32(b, n);
+    differs        = keep(SNAPSHOT_KEY_SYSTEM, b, n, write, now_ms) || differs;
+    *crc           = bridge_crc32((const uint8_t *)c, sizeof c);
     return differs;
 }
 

@@ -74,6 +74,7 @@ static void needs(struct text *t, uint8_t dev) {
         {BRIDGE_DEVICE_NEEDS_REPORTS, "reports"},
         {BRIDGE_DEVICE_NEEDS_CONTROLLER, "controller"},
         {BRIDGE_DEVICE_NEEDS_PLACE, "place"},
+        {BRIDGE_DEVICE_NEEDS_CIRCUIT, "circuit"},
     };
     uint8_t     bits  = 0;
     const char *comma = "";

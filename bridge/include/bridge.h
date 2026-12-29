@@ -350,6 +350,8 @@ enum bridge_rc {
     BRIDGE_CONTROLLER_NOT_KNOWN,
     /* The zone has one, and it is not in the network. */
     BRIDGE_CONTROLLER_NOT_READY,
+    /* The home has as many devices that control the heating as it can, 10, without this one. */
+    BRIDGE_CONTROLLERS_FULL,
     BRIDGE_NO_APP, /* bridge_apps.h */
 };
 
@@ -503,7 +505,9 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
  * wireless receiver. A receiver always does. Once the owner made a setting of the thermostat as a
  * controller, or it read a document that says so, a receiver that joins changes nothing until the
  * owner says so.
- * _set() to false: its zones get the home's only other controller, else none. */
+ * _set() to false: its zones get the home's only other controller, else none. To true:
+ * BRIDGE_CONTROLLERS_FULL beside 10 others. One that controls by itself as an eleventh is held
+ * back, BRIDGE_DEVICE_NEEDS_CIRCUIT, and no zone can be set to call it. */
 enum bridge_rc bridge_device_controls_set(uint8_t dev, bool controls);
 enum bridge_rc bridge_device_controls_get(uint8_t dev, bool *controls);
 /* How a controller is wired, 015d. A fact, not a choice: a wall thermostat reports
@@ -552,6 +556,10 @@ bool bridge_device_is_due(uint8_t dev);
 /* The home has more wall thermostats and receivers than the bridge keeps, and it is one that is not
  * kept, or its zone has such a one. */
 #define BRIDGE_DEVICE_NEEDS_PLACE 0x20u
+/* The home has more devices that control the heating than it can have, 10, and it is one too many,
+ * or its zone's controller is. Another is to be removed, or a wall thermostat is to control none:
+ * bridge_device_controls_set(). */
+#define BRIDGE_DEVICE_NEEDS_CIRCUIT 0x40u
 enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
  * turns false. It still holds the network key until it is reset by its own button, which nothing

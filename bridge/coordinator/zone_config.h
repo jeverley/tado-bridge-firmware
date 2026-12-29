@@ -81,6 +81,7 @@ enum zone_config_rc {
     ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's, which can be set */
     ZONE_CONFIG_CONTROLLER_NOT_READY, /* it is not in the network */
     ZONE_CONFIG_INVALID,              /* a setting of a controller's or the hot water's */
+    ZONE_CONFIG_CONTROLLERS_FULL,     /* ZONE_CONFIG_CIRCUITS control the heating already */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 7u /* as the tado app has it. A server's zone can have more */
 
@@ -115,7 +116,10 @@ enum zone_config_rc zone_config_new_clear(uint8_t zone);
 enum zone_config_rc zone_config_offset_set(uint8_t dev, int16_t c100);
 
 /* The controllers and the hot water: bridge/include/bridge.h. */
-#define ZONE_CONFIG_CONTROLLERS_MAX 8u /* as SYSTEM_RELAYS_MAX: controlling or not */
+#define ZONE_CONFIG_CONTROLLERS_MAX 25u /* as SYSTEM_RELAYS_MAX: controlling or not */
+/* The numbers of circuits, from 1, and so how many can control the heating: a device's table of
+ * them has 11 entries, by the number (freedo tado/config.go:781-783). */
+#define ZONE_CONFIG_CIRCUITS 10u
 enum zone_config_rc zone_config_controls_set(uint8_t dev, bool controls);
 enum zone_config_rc zone_config_controls_get(uint8_t dev, bool *controls);
 enum zone_config_rc zone_config_interface_set(uint8_t dev, uint16_t id);
@@ -187,16 +191,17 @@ uint64_t zone_config_due_get(void);
  * it was last in u8 | the number that a new zone's comes after u8 | then for each zone: number u8 |
  * measuring device's slot u8 | flags u8: bit 0 its devices are still to hear of a change, bit 1 it
  * was created here, bit 2 its controller is none, bit 3 it is the one at the place in bits 4 to 6,
- * bit 7 its measuring device has yet to read that it is | the name's length u8 | the name; and one
- * with number 0 for the hot water, if it was given a name. The controllers: version u8 | then each
- * place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the highest
- * water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
- * zone_config.c | the slot it was last in u8 (ff: lost) |
- * its kind u8. The question, and what follows a pairing: version u8 | the place of the controller
- * that it is about u8, ff for none | the devices that have paired and have no zone yet, a bit per
- * slot, u64 | the zones that are new, a bit per slot of the model, u16. Version 1 ends after the
- * question. An image with version 1 takes this one for damaged, and writes its own over it with its
- * next change of the zones: then nobody waits. An older one leaves it alone. */
+ * bit 7 its measuring device has yet to read that it is | the name's length u8, and in its bits 6
+ * and 7 the rest of the place: an image that knows 8 places refuses a record with a higher one |
+ * the name; and one with number 0 for the hot water, if it was given a name. The controllers:
+ * version u8 | then each place up to the last in use, at least 8: interface identifier, 8 bytes
+ * (all ff: free) | interface u16 (0 not known) | the highest water temperature u8, C (0 not set) |
+ * its circuit's number u8 (0 none yet) | flags u8, in zone_config.c | the slot it was last in u8
+ * (ff: lost) | its kind u8. The question, and what follows a pairing: version u8 | the place of the
+ * controller that it is about u8, ff for none | the devices that have paired and have no zone yet,
+ * a bit per slot, u64 | the zones that are new, a bit per slot of the model, u16. Version 1 ends
+ * after the question. An image with version 1 takes this one for damaged, and writes its own over
+ * it with its next change of the zones: then nobody waits. An older one leaves it alone. */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
 #define ZONE_CONFIG_QUESTION_KEY    0x06u
@@ -210,6 +215,8 @@ uint64_t zone_config_due_get(void);
 #define ZONE_CONFIG_QUESTION_VERSION 2u
 #define ZONE_CONFIG_QUESTION_LEN     12u
 #define ZONE_CONFIG_QUESTION_LEN_1   2u /* version 1's */
-#define ZONE_CONFIG_CONTROLLERS_LEN  (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
+/* The record has as many places as are in use, but at least the 8 that an older image has. */
+#define ZONE_CONFIG_CONTROLLERS_MIN 8u
+#define ZONE_CONFIG_CONTROLLERS_LEN (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
 
 #endif
