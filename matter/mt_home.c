@@ -330,7 +330,7 @@ enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i
         case 3:
             mt_put_string(a->w,
                           tag,
-                          zone    ? "Room"
+                          zone    ? "Zone"
                           : water ? "Hot water"
                                   : bridge_device_model_get(dev));
             break;

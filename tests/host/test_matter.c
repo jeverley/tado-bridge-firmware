@@ -2764,6 +2764,9 @@ static void test_hot_water(void) {
     look();
     uint16_t water = named("Hot water");
     CHECK(water != 0u && parts_n() == 5);
+    /* What each is, beside its name. */
+    CHECK(read_all(water, ABOUT, 3) == 1 && strcmp(fact(water, ABOUT, 3)->text, "Hot water") == 0);
+    CHECK(read_all(2, ABOUT, 3) == 1 && strcmp(fact(2, ABOUT, 3)->text, "Zone") == 0);
     facts_n = 0;
     CHECK(read_all(water, MT_ANY, MT_ANY) > 20u);
     CHECK_EQ(fact(water, 0x1D, 0)->items, 2);
