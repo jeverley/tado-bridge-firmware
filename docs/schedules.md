@@ -162,4 +162,4 @@ The fork owner took all three as proposed (2026-12-22).
 | S2 | Devices' copy: a step of its own? | Yes, after the bridge runs the week |
 | S3 | A week in UTC for the devices, or the offset in their documents? | UTC |
 
-**Proposed, not decided** (2026-12-29): a room made on the config page gets a default week at once, as with tado. Rooms taken over from tado and the hot water do not, and are only offered one ([`schedule-page.md`](schedule-page.md), "A default schedule for a new room").
+**Proposed, not decided** (2026-12-29): no room gets a schedule by itself. The page offers one when it shows a new room ([`pairing-journey.md`](pairing-journey.md), "Schedules").
