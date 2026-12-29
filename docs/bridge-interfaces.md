@@ -14,7 +14,7 @@ Pairing, updates and a restart are not a server's business alone. HomeKit, Matte
 ```mermaid
 flowchart TB
   HK["HomeKit<br/>optional"]
-  MA["Matter<br/>rooms, devices, hot water, schedules"]
+  MA["Matter<br/>zones, devices, hot water, schedules"]
   SV["tado or tanoclo<br/>sign-in, TLS; or none"]
   PG["Config page<br/>only with no server"]
   subgraph FW["Bridge framework"]
@@ -77,14 +77,14 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | A first run on a bridge | Next |
 | An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the config page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi and the wires to a real CC1101 are built and not tried ([`esp32-radio.md`](esp32-radio.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
 | Removing a device, and its slot for the next one | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
-| Each room's controller, or none | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
-| Changing rooms in a home with a wireless receiver | Built 2026-12-23, as with a wall thermostat; not proven with a receiver |
+| Each zone's controller, or none | Built 2026-12-23 for the bridge with no server; no protocol offers it yet |
+| Changing zones in a home with a wireless receiver | Built 2026-12-23, as with a wall thermostat; not proven with a receiver |
 | The bridge decides the home's set-up, and no longer waits to learn it from a server | Built 2026-12-23 for the bridge with no server; no protocol offers it yet ([`coordinator.md`](coordinator.md), "The bridge decides") |
-| Several Zone Controllers in a home, each with its rooms, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
+| Several Zone Controllers in a home, each with its zones, in place of one boiler device | Built 2026-12-24 for the bridge with no server; no protocol offers it yet ([`tado-app-flows.md`](tado-app-flows.md)) |
 | A room temperature from outside, such as a Home Assistant sensor | Planned, after the first run on a bridge ([`coordinator.md`](coordinator.md), "A room temperature from outside") |
 | A debug log to share | Designed 2026-12-25, not built ([`debug-log.md`](debug-log.md)). Not the listener below |
 | A listener to another tado bridge, on a board that has one | Built 2026-12-27 for the ESP32-S3 and run in an emulator only ([`debug-log.md`](debug-log.md)). It is the board's own, and the config page reaches it through `bridge/include/bridge_listener.h`. No image of the IB01 has it |
-| Matter | Pairing, rooms, devices, hot water, five apps that stay over a restart and their place on the config page, weekly schedules and messages to groups of rooms are built and measured (`MATTER=1`) ([`matter.md`](matter.md)) |
+| Matter | Pairing, zones, devices, hot water, five apps that stay over a restart and their place on the config page, weekly schedules and messages to groups of zones are built and measured (`MATTER=1`) ([`matter.md`](matter.md)) |
 
 ### The parts
 
@@ -94,7 +94,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | Model | Zones, devices, readings and commands, and what is kept of them | `model/`, `messaging/`, `storage/` |
 | Coordinator | Runs the home with no server: schedules, the time, setting up zones | `coordinator/` |
 | Status page | Shows the model in a browser, beside a server | `status/` |
-| Config page | Sets up rooms and devices in a browser, with no server | `config/` |
+| Config page | Sets up zones and devices in a browser, with no server | `config/` |
 
 Four parts and no finer, as each switch doubles the images to test. Commands and storage stay with the model, as HomeKit needs both.
 

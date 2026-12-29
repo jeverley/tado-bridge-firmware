@@ -117,7 +117,7 @@ These are the project's own rules [I]:
 - "The bridge framework" is this code. "The bridge" is the box.
 - The verbs mean one thing each. `get` reads and `set` writes a value. `take` reads what changed and clears it. `receive` hands over a message, `send` sends one. `read` takes in a message or a record. `poll` is called again and again. `load` and `save` are for what is kept over a restart.
 - `coap.h` keeps the names it had, as the rest of the firmware uses it too, and the counters (`exchange_counts()`, `schedule_counts()`) have no verb.
-- A zone is a zone everywhere in the code. "Room" stays only in names that people read, such as "Room 3".
+- A zone is a zone everywhere in the code. "Room" stays only in names that people read, such as "Room 3", and goes there too when the page changes ([`pairing-journey.md`](pairing-journey.md), "What the page says").
 
 ### Where the files came from
 
