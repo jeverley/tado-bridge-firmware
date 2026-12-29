@@ -46,9 +46,9 @@ If all 16 zones are taken it waits on the page as well.
 - **A second one changes nothing.** A zone keeps the controller it has when another joins (`tests/host/test_zone_config.c`, `test_first_controller()`) **[V host]**.
 - **A receiver takes over from a thermostat** that was only assumed to control the heating, but not from one that the owner set ([`heating-setup.md`](heating-setup.md), "What is asked, and what is assumed") **[D]**.
 - **A start value.** A new zone is on at 20 °C ([`coordinator.md`](coordinator.md)) **[D]**.
-- **Making a zone** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1458-1460`) **[D]**, and its serial is needed for the name. So the bridge has to remember who is waiting. If it restarts first, the device waits on the page, as today **[I]**.
+- **Making a zone** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1458-1460`) **[D]**, and its serial is needed for the name. So the bridge has to remember who is waiting, also over a restart (fork owner, 2026-12-29).
 
-So it looks like a small change in the framework, with nothing new to store **[I]**.
+So it looks like a small change in the framework, with one small record to store **[I]**.
 
 ## Rules
 
@@ -142,7 +142,7 @@ Planned 2026-12-29, **not agreed or built**. It touches five parts of the framew
 | Part | Today **[D]** | Change |
 | :--- | :--- | :--- |
 | Core, `bridge/core/relay.c:42-49` | Hears that a device paired, logs it and forgets which one | Tells its reader which one, as it does with messages (`struct core_reader`, `bridge/core/core.h:18`). It still knows nothing of zones |
-| Coordinator, `bridge/coordinator/zone_config.c` | Makes a zone when the page asks | Remembers who has just paired, and makes the zone in `zone_config_poll()` once the rules allow it. It also remembers which zones are new, and that a controller joined while zones have none |
+| Coordinator, `bridge/coordinator/zone_config.c` | Makes a zone when the page asks | Remembers who has just paired, and makes the zone in `zone_config_poll()` once the rules allow it. It also remembers which zones are new, and that a controller joined while zones have none. All of it is stored |
 | Interface, `bridge/include/bridge.h` | Has a zone's name, controller and devices | Adds: why a device waits, whether a zone is new, "done" with a new one, and the question about the controller with its answer |
 | Model, `bridge/model/zone.c:118,514` | Makes up "Room 3" | "Zone 3" |
 | Config page, `bridge/config/` | Tabs for rooms, devices, schedules, heating | Most of the work: words, requests, and the cards of the mock-up |
@@ -158,17 +158,24 @@ flowchart LR
   K -->|"why it waits,<br/>the question"| P
 ```
 
-**Not touched:** the radio, pairing itself, messaging, what is stored and its format, the boards, images with a server, and HomeKit.
+**Not touched:** the radio, pairing itself, messaging, the records that are stored today, the boards, images with a server, and HomeKit.
 
-### What it remembers, and for how long
+### What stays over a restart
 
-All of it is in memory only, so nothing new is stored **[I]**:
+**The list of waiting devices is kept** (fork owner, 2026-12-29), so a restart does not leave a device to be set up by hand. The other two are kept with it, as they cost 3 bytes **[I]**:
 
-| What | After a restart |
-| :--- | :--- |
-| Who has just paired and has no zone yet | It waits on the page, and the owner gives it a zone, as today. Rule 7 does not work for it any more |
-| Which zones are new | The mark is gone, the zone stays |
-| The question after a controller was replaced | It is not asked again. Each zone still says "It calls no boiler", with its menu |
+| What | Bytes |
+| :--- | ---: |
+| Version | 1 |
+| Devices that have paired and have no zone yet, a bit for each slot | 8 |
+| Zones that are new, a bit for each | 2 |
+| The controller that the page asks about, or none | 1 |
+
+- **In a record of its own** in the framework's key-value store, written when one of them changes. The records of zones and controllers keep their format.
+- **It fits.** With all zones, names and controllers 37 bytes of the store are left, and this takes 16 with its header **[V host]**. The integrations' record needs more room anyway ([`integration-api.md`](integration-api.md), "Where it is kept").
+- **An older image** leaves it alone. Its devices then wait on the page, as today. Back on a newer image the list may be out of date, so a device that has a zone by then is dropped from it.
+- **A slot that goes to another device,** or a device that is removed, leaves the list at once.
+- **A power cut in the moment between pairing and the write** can still lose one entry. That device is given its zone on the page.
 
 ### Steps
 
@@ -176,10 +183,10 @@ Each step works by itself and can be the last one for a while.
 
 | Step | Content | Parts | Done when |
 | :--- | :--- | :--- | :--- |
-| 1 | **The question after a controller is replaced,** and "It calls no boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart. `fw-reviewer` review, as the answer changes what devices are sent |
+| 1 | **The question after a controller is replaced,** and "It calls no boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart, a record that is damaged or missing. `fw-reviewer` review, as the record is new and the answer changes what devices are sent |
 | 2 | **The words:** "zone" for "room", capitals, the requests, "Zone 3". No change in what the bridge does | Model, page | The same tests pass with the new words, and the notes that still say "room" follow |
 | 3 | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
-| 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |
+| 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, an older image in between, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |
 | 5 | **The page for it:** the new zone's card, "Same room as another device?", a device that waits, the number on the tab | Page | As step 3, from pairing to a named zone |
 | 6 | **The whole journey with real Matter apps,** on a computer | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
 
