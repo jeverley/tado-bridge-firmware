@@ -78,6 +78,7 @@ enum what {
     ZONE_MEASURING,
     ZONE_CONTROLLER,
     ZONE_NEW,
+    ZONE_DONE,
     CONTROLLER_QUESTION,
     DEVICE_ZONE,
     DEVICE_OFFSET,
@@ -108,6 +109,7 @@ static const struct {
     [ZONE_MEASURING]         = {"zone_measuring", "zd"},
     [ZONE_CONTROLLER]        = {"zone_controller", "zD"},
     [ZONE_NEW]               = {"zone_new", "ds"},
+    [ZONE_DONE]              = {"zone_done", "z"},
     [CONTROLLER_QUESTION]    = {"controller_question", "dy"},
     [DEVICE_ZONE]            = {"device_zone", "dz"},
     [DEVICE_OFFSET]          = {"device_offset", "do"},
@@ -246,6 +248,8 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
             return bridge_zone_controller_set(zone, w->dev);
         case ZONE_NEW:
             return bridge_zone_create(w->name, w->dev, made);
+        case ZONE_DONE:
+            return bridge_zone_new_clear((uint8_t)w->v);
         case CONTROLLER_QUESTION:
             return bridge_controller_question_answer(w->dev, w->yes);
         case DEVICE_ZONE:

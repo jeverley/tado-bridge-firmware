@@ -57,6 +57,9 @@ static void zone(struct text *t, const struct bridge_zone *z) {
     } else {
         add(t, ",\"controller\":\"%s\"", rc == BRIDGE_CONTROLLER_NOT_READY ? "lost" : "unknown");
     }
+    if (bridge_zone_is_new(z->zone)) {
+        add(t, ",\"new\":true");
+    }
     add(t, "}");
 }
 
@@ -83,6 +86,24 @@ static void needs(struct text *t, uint8_t dev) {
         }
     }
     add(t, "]");
+}
+
+/* Why it has no zone yet, and whether others wait for it. */
+static void waits(struct text *t, uint8_t dev) {
+    static const char *const WAITS[] = {
+        [BRIDGE_WAIT_NOT_KNOWN]       = "kind",
+        [BRIDGE_WAIT_CONTROLLER_FULL] = "controller_full",
+        [BRIDGE_WAIT_CONTROLLERS]     = "controllers",
+        [BRIDGE_WAIT_NO_ZONE]         = "no_zone",
+        [BRIDGE_WAIT_HOME_NOT_KNOWN]  = "home",
+    };
+    const enum bridge_wait why = bridge_device_wait_get(dev);
+    if (why != BRIDGE_WAIT_NONE) {
+        add(t, ",\"wait\":\"%s\"", WAITS[why]);
+    }
+    if (bridge_device_is_unplaced(dev)) {
+        add(t, ",\"unplaced\":true");
+    }
 }
 
 static void device(struct text *t, uint8_t dev) {
@@ -118,6 +139,7 @@ static void device(struct text *t, uint8_t dev) {
     add(t, ",\"low\":%s", yes_no(d->flags & BRIDGE_DEVICE_LOW));
     add(t, ",\"due\":%s", yes_no(bridge_device_is_due(dev)));
     needs(t, dev);
+    waits(t, dev);
     if (d->kind == BRIDGE_KIND_WALL || d->kind == BRIDGE_KIND_RECEIVER) {
         if (bridge_device_controls_get(dev, &controls) == BRIDGE_OK) {
             add(t, ",\"controls\":%s", yes_no(controls));

@@ -144,6 +144,9 @@ enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
 enum bridge_wait bridge_device_wait_get(uint8_t dev) {
     return zone_config_device_wait_get(dev);
 }
+bool bridge_device_is_unplaced(uint8_t dev) {
+    return zone_config_is_unplaced(dev);
+}
 bool bridge_zone_is_new(uint8_t zone) {
     return zone_config_is_new(zone);
 }
@@ -322,6 +325,10 @@ enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
 enum bridge_wait bridge_device_wait_get(uint8_t dev) {
     (void)dev;
     return BRIDGE_WAIT_NONE;
+}
+bool bridge_device_is_unplaced(uint8_t dev) {
+    (void)dev;
+    return false;
 }
 bool bridge_zone_is_new(uint8_t zone) {
     (void)zone;

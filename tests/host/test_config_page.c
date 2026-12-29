@@ -266,6 +266,20 @@ uint16_t        bridge_controller_question_get(uint8_t *dev) {
 enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
     return made_is("question %u %d", dev, yes);
 }
+static enum bridge_wait waits;
+static bool             is_unplaced, is_new;
+enum bridge_wait        bridge_device_wait_get(uint8_t dev) {
+    return waits;
+}
+bool bridge_device_is_unplaced(uint8_t dev) {
+    return is_unplaced;
+}
+bool bridge_zone_is_new(uint8_t zone) {
+    return is_new;
+}
+enum bridge_rc bridge_zone_new_clear(uint8_t zone) {
+    return made_is("done %u", zone);
+}
 enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone) {
     return made_is("zone %u %u", dev, zone);
 }
@@ -677,6 +691,31 @@ static void test_question(void) {
     memcpy(zones, was, sizeof was);
 }
 
+/* A device that waits for its zone, and a zone that is new. */
+static void test_new_zones(void) {
+    static const struct {
+        enum bridge_wait why;
+        const char      *text;
+    } WAITS[] = {
+        {BRIDGE_WAIT_NOT_KNOWN, "],\"wait\":\"kind\""},
+        {BRIDGE_WAIT_CONTROLLER_FULL, "],\"wait\":\"controller_full\""},
+        {BRIDGE_WAIT_CONTROLLERS, "],\"wait\":\"controllers\""},
+        {BRIDGE_WAIT_NO_ZONE, "],\"wait\":\"no_zone\""},
+        {BRIDGE_WAIT_HOME_NOT_KNOWN, "],\"wait\":\"home\""},
+    };
+    const char *s = home();
+    CHECK(strstr(s, "\"wait\"") == NULL && strstr(s, "unplaced") == NULL && strstr(s, "\"new\"") == NULL);
+    for (unsigned i = 0; i < sizeof WAITS / sizeof WAITS[0]; i++) {
+        waits = WAITS[i].why;
+        CHECK(strstr(home(), WAITS[i].text) != NULL);
+    }
+    waits       = BRIDGE_WAIT_NONE;
+    is_unplaced = is_new = true;
+    CHECK(strstr(home(), "],\"unplaced\":true") != NULL);
+    CHECK(strstr(home(), ",\"new\":true}") != NULL);
+    is_unplaced = is_new = false;
+}
+
 /* A protocol's apps, only if it has any, and never in what anyone may read. */
 static void test_apps(void) {
     CHECK(strstr(home(), "apps") == NULL);
@@ -738,6 +777,8 @@ static void test_full(void) {
     controller_rc = BRIDGE_OK;
     controller    = 63;
     needs         = 0x3Fu;
+    waits         = BRIDGE_WAIT_CONTROLLER_FULL;
+    is_unplaced = is_new = true;
     for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
         zones[i] = (struct bridge_zone){.used = true, .zone = BRIDGE_ZONE_NUMBER_MAX, .measuring = 63};
         memset(zones[i].name, '"', BRIDGE_ZONE_NAME_MAX - 1u);
@@ -753,6 +794,8 @@ static void test_full(void) {
     }
     CHECK_EQ(n, BRIDGE_DEVICES_MAX);
     CHECK(strstr(s, "\"id\":63,") != NULL && strstr(s, "\"place\"]") != NULL);
+    waits       = BRIDGE_WAIT_NONE;
+    is_unplaced = is_new = false;
 }
 
 /* --- The schedules ------------------------------------------------------------------------ */
@@ -868,6 +911,7 @@ static void test_changes(void) {
         {"zone_measuring\n3\n5 XX0000000005", "measuring 3 5"},
         {"zone_controller\n99\n63 XX0000000063", "controller 99 63"},
         {"zone_controller\n3\nnone", "controller 3 255"},
+        {"zone_done\n99", "done 99"},
         {"device_zone\n0 XX0000000000\n4", "zone 0 4"},
         {"device_offset\n5 XX0000000005\n-150", "offset 5 -150"},
         {"device_remove\n5 XX0000000005", "remove 5"},
@@ -1196,6 +1240,7 @@ int main(void) {
     test_requests();
     test_home();
     test_question();
+    test_new_zones();
     test_apps();
     test_status();
     test_full();

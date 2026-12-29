@@ -203,8 +203,9 @@ async function change(...lines) {
     return draw();
   }
   busy = true;
+  let r = {};
   try {
-    const r = await call("POST", "change", lines.join("\n"));
+    r = await call("POST", "change", lines.join("\n"));
     if (r.state) return door(r.state);
     say(r.result === "ok" ? "Saved" : "Not saved. " + (WHY[lines[0] + " " + r.result] || WHY[r.result] || "Try again."));
   } catch (e) {
@@ -215,18 +216,33 @@ async function change(...lines) {
   shown = "";
   await look();
   again();
+  return r.zone;
 }
 
 /* The last device of a zone takes the zone with it. */
 async function mayLeave(d) {
   const r = zone(d.zone);
-  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the zone. The zone and its schedule will be deleted.", [["yes", "Continue"]]);
+  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the zone. The zone and its schedule will be deleted" + (home.apps ? ", and its thermostat will disappear from your apps." : "."), [["yes", "Continue"]]);
+}
+/* As the bridge names those that it makes. */
+function nextName() {
+  let n = home.zones.length + 1;
+  while (home.zones.some(r => r.name === "Zone " + n)) n++;
+  return "Zone " + n;
+}
+/* A zone for a device that waits. to: the controller it is to have, or "none". */
+async function makeZone(d, to) {
+  if (!await mayCall(home.devices.find(c => who(c) === to))) return draw();
+  const name = await askName("New zone name", nextName());
+  if (!name) return draw();
+  const id = await change("zone_new", who(d), name);
+  if (id && !d.controls && controllers().length) await change("zone_controller", id, to);
 }
 async function move(d, to) {
   if (!await mayLeave(d)) return draw();
   if (to !== "new") return change("device_zone", who(d), to);
   if (!d.controls && controllers().length === 1 && !await mayCall(controllers()[0])) return draw(); /* it gets the only one */
-  const name = await askName("New zone name", "");
+  const name = await askName("New zone name", nextName());
   return name ? change("zone_new", who(d), name) : draw();
 }
 async function remove(d) {
@@ -298,6 +314,7 @@ const chosen = id => id === null ? "none" : device(id) ? who(device(id)) : "?";
 
 /* A card that a button of another one leads to: "d3" of a device, "z3" of a zone. */
 const card = (id, ...kids) => el("section", {id, tabIndex: -1}, ...kids);
+const marked = (id, ...kids) => Object.assign(card(id, ...kids), {className: "new"});
 function show(id, on) {
   tab = on;
   draw();
@@ -325,6 +342,35 @@ function drawQuestion() {
     soft(new Intl.ListFormat("en-GB").format(names) + " currently cannot turn on the boiler." + (left ? " " + count(left, "more zone") + " cannot be included, as tado allows up to 10 for one Zone Controller." : "")),
     keysOf(el("button", {className: "main", textContent: "Yes", onclick: () => answer("yes")}), button("No", () => answer("no"))))];
 }
+/* Why a device that has paired has no zone yet. The bridge gives it one once that is over. */
+const WAITS = {
+  kind: () => "The bridge does not know what kind of device this is yet. The device gets a zone as soon as it reports, which can take up to an hour.",
+  controller_full: () => label(controllers()[0]) + " already controls 10 zones, the most that tado allows. A further zone may not be able to turn on the boiler. Add the device to a zone, or create one anyway.",
+  controllers: () => "This home has more than one Zone Controller. Select the one for its new zone, or add the device to a zone.",
+  no_zone: d => d.needs.includes("place") ? NEEDS.place : "All 16 zones are in use. Add the device to one, or delete a zone.",
+  home: () => "The bridge first needs to know which zone each device below belongs to. Select one to assign it to a zone, or to remove it if it is no longer in use. You can also choose a zone for the new device here."
+};
+const needsLook = d => d.wait && d.wait !== "kind";
+function drawWaiting(d) {
+  const parts = [el("h2", {textContent: label(d) + " has no zone yet"}), soft((WAITS[d.wait] || WAITS.kind)(d), needsLook(d) ? "needs" : "")];
+  if (d.wait === "home") parts.push(row("Waiting for", el("span", {className: "links"}, ...home.devices.filter(o => o.unplaced).map(o => button(label(o), () => show("d" + o.id, "devices"))))));
+  if (d.kind === "unknown") return marked("w" + d.id, ...parts);
+  const zones = home.zones.filter(r => fits(d, r)).map(r => [r.id, r.name]);
+  if (zones.length) parts.push(choose("Add to zone", "?", zones, v => move(d, v), "Select a zone"));
+  if (home.zones.length < 16 && !d.needs.includes("place")) parts.push(choose("New zone with controller", "?", d.controls ? [pick(d)] : pickOrNone(controllers(), "None"), v => makeZone(d, v), "Select a controller"));
+  return marked("w" + d.id, ...parts);
+}
+/* Beside what every zone's card has: the bridge made this one when its device was paired. */
+function drawNew(r) {
+  const inside = within(r.id), d = inside[0], others = home.zones.filter(o => o !== r && d && fits(d, o)), c = device(r.controller);
+  const parts = [soft("New. The bridge created this zone for the device you paired.")];
+  if (c && c.needs.length) parts.push(soft("This zone cannot turn on the boiler until its controller is set up. See Controller settings.", "needs"));
+  if (inside.length === 1 && others.length) parts.push(choose("Same room as another device?", "", [["", "No, keep its own zone"], ...others.map(o => {
+    const [first, ...rest] = within(o.id);
+    return [o.id, "Yes, add it to " + o.name + (first ? " (" + label(first) + (rest.length ? " and " + rest.length + " more" : "") + ")" : "")];
+  })], v => move(d, v)));
+  return parts;
+}
 function drawController(r) {
   const gone = {lost: "Not available", unknown: "Unknown"}[r.controller], own = within(r.id).find(d => d.controls);
   const all = own ? [pick(own)] : pickOrNone(controllers(), "None");
@@ -341,14 +387,16 @@ function drawZones() {
     if (edit.id === 0 ? device(home.hot_water.device) : zone(edit.id)) return drawWeek();
     stopEdit();
   }
-  const cards = home.zones.map(r => {
+  const cards = [...home.zones.filter(r => r.new), ...home.zones.filter(r => !r.new)].map(r => {
     const inside = within(r.id), [text, keys] = drawSchedule(r.id, r.name), c = device(r.controller);
     if (c) keys.push(button("Controller settings", () => show("d" + c.id, "heating")));
-    return card("z" + r.id,
+    if (r.new) keys.unshift(el("button", {className: "main", textContent: "Done", onclick: () => change("zone_done", r.id)}));
+    return (r.new ? marked : card)("z" + r.id,
       el("div", {className: "top"}, el("h2", {textContent: r.name}), button("Rename", async () => {
         const name = await askName("Rename " + r.name, r.name);
         if (name) change("zone_name", r.id, name);
       })),
+      ...(r.new ? drawNew(r) : []),
       soft(text),
       row("Devices", el("span", {className: "links"}, ...inside.map(d => button(label(d), () => show("d" + d.id, "devices"))))),
       ...(inside.length > 1 || !device(r.measuring) ? [choose("Measured by", chosen(r.measuring), inside.map(pick), v => change("zone_measuring", r.id, v), "Nothing")] : []),
@@ -362,8 +410,9 @@ function drawZones() {
   }
   if (plan && plan.time_zone && !plan.time && plan.schedules.some(s => s.schedule === "yes")) cards.unshift(soft("The current time is not available. Schedules are paused.", "needs"));
   if (home.apps && !home.apps.list.length) cards.push(drawApps());
+  cards.unshift(...home.devices.filter(d => d.wait).map(drawWaiting));
   if (home.question) cards.unshift(...drawQuestion());
-  if (!home.zones.length) cards.unshift(soft("No zones. Pair a device, then assign it to a zone under Devices."));
+  if (!home.zones.length) cards.unshift(soft(home.devices.length ? "No zones." : "No zones. To pair a device, hold the button on the bridge. Each device gets a zone when it is paired."));
   return [soft("A zone is one or more devices that share a temperature. Each zone shows as one thermostat in your apps."), ...cards];
 }
 function drawDevices() {
@@ -794,6 +843,8 @@ function draw() {
   showLog();
   if (!home) return;
   document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
+  const n = home.zones.filter(r => r.new).length + home.devices.filter(needsLook).length + (home.question ? 1 : 0);
+  document.querySelector("nav button").textContent = "Zones" + (n ? " (" + n + ")" : "");
   const parts = {zones: drawZones, devices: drawDevices, heating: drawHeating, log: drawLog, bridge: drawBridge}[tab]();
   if (!home.ready && home.devices.length && !listening()) parts.unshift(soft("The bridge is starting. Settings cannot be changed yet.", "needs"));
   $("list").replaceChildren(...parts);

@@ -28,9 +28,9 @@ flowchart LR
 | Fact | Evidence |
 | :--- | :--- |
 | The page's key needs the button, and ends 10 minutes after the last change or after an hour. One browser at a time | `bridge/config/config_lock.h:22-23`, `config_lock.c`, `config_lock_ask()` **[D]** |
-| `GET /api/home` has no temperature, humidity, demand or battery level. It does say whether a battery is low and a device is quiet | `bridge/config/config_home.c:117-118` **[D]** |
+| `GET /api/home` has no temperature, humidity, demand or battery level. It does say whether a battery is low and a device is quiet | `bridge/config/config_home.c:138-139` **[D]** |
 | `GET /api/schedules` has each zone's target, on or off, and whether a manual change stands | `bridge/config/config_schedule.c:62-76` **[D]** |
-| Nothing sets a target. One change does send a command: `schedule_follow` | `bridge/config/config_change.c:123`, [`schedule-page.md`](schedule-page.md) **[D]** |
+| Nothing sets a target. One change does send a command: `schedule_follow` | `bridge/config/config_change.c:127`, [`schedule-page.md`](schedule-page.md) **[D]** |
 | Commands and the schedules' targets are not sent in a default build | `Makefile:93`, `boards/esp32s3/CMakeLists.txt:8`, `bridge/command.c` **[D]** |
 | Changes to the set-up do not depend on that option: the devices are told of them in a default build with no server too | `BRIDGE_SEND` is used in `bridge/command.c` and a log line of `bridge_network.c` alone, not in `bridge/coordinator/zone_config.c` **[D]** |
 | Reading the change bits clears them. HomeKit and Matter both take them | `bridge/include/bridge.h:172`, `src/homekit/hk_app.c:432`, `matter/mt_home.c:187` **[D]** |

@@ -485,6 +485,8 @@ enum bridge_wait {
     BRIDGE_WAIT_HOME_NOT_KNOWN,
 };
 enum bridge_wait bridge_device_wait_get(uint8_t dev);
+/* One of those that BRIDGE_WAIT_HOME_NOT_KNOWN waits for. */
+bool bridge_device_is_unplaced(uint8_t dev);
 /* The bridge made this zone as a device paired, and the owner is not done with it: _clear(). */
 bool           bridge_zone_is_new(uint8_t zone);
 enum bridge_rc bridge_zone_new_clear(uint8_t zone);

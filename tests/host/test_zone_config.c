@@ -5117,6 +5117,10 @@ static void test_pairing_never_names(void) {
             pass();
         }
         CHECK(zone_at(6) == 0 && waits_for(7, BRIDGE_WAIT_HOME_NOT_KNOWN));
+        for (uint8_t d = 0; d < BRIDGE_DEVICES_MAX; d++) {
+            CHECK_EQ(zone_config_is_unplaced(d), d == 6u); /* and not the one that waits for it */
+        }
+        CHECK(!zone_config_is_unplaced(BRIDGE_DEVICE_NONE));
         if (way >> 1 == 0u) {
             CHECK_EQ(zone_config_device_set(6, 1), ZONE_CONFIG_OK);
         } else if (way >> 1 == 1u) {
@@ -5126,6 +5130,7 @@ static void test_pairing_never_names(void) {
         }
         pass();
         CHECK(z != 0 ? zone_at(7) == z : has_own(7, 2, 4));
+        CHECK_EQ(zone_config_is_unplaced(6), z != 0);
         CHECK_EQ(zone_config_device_wait_get(7), BRIDGE_WAIT_NONE);
     }
     /* One whose kind is not known, here a receiver. Only the new device can be given its zone. */

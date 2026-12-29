@@ -6,6 +6,9 @@
  *   ten        ten zones on one receiver, and a sensor and two thermostats in none
  *   tado       a home taken over from tado, with a receiver
  *   receiver   a wireless receiver pairs, two at most
+ *   valve      a valve pairs, and thermostat: a wall thermostat
+ *   mute       a valve pairs and says nothing yet; again, and it speaks
+ *   silent     a valve of the server's home, not heard yet
  *   app        an app pairs with the code that shows
  *   hand       someone changes the first zone at its device
  *   tank       someone switches the hot water at its device
@@ -221,6 +224,24 @@ static void home_ten(void) {
     }
 }
 
+/* Slots 20 on are for devices that pair by a line on stdin. */
+static void one_pairs(const char *kind, bool speaks, bool pairs) {
+    static char    serial[40][13];
+    static uint8_t next;
+    static uint8_t mute;
+    uint8_t        i = mute != 0 && speaks && kind[0] == 'V' ? mute : 20u + next++ % 40u;
+    port_gone &= ~((uint64_t)1 << i);
+    snprintf(serial[i - 20u], sizeof serial[0], "%s99887766%02u", kind, i);
+    if (pairs && i != mute) {
+        zone_config_device_paired(i);
+    }
+    if (speaks) {
+        is_new(i, serial[i - 20u]);
+        system_offset_set(i, 0);
+    }
+    mute = !speaks && pairs ? i : i == mute ? 0 : mute;
+}
+
 static void home_tado(void) {
     memset(devices, 0, sizeof devices);
     start_relay();
@@ -276,6 +297,7 @@ int main(int argc, char **argv) {
         perror("config_serve");
         return 1;
     }
+    setvbuf(stdin, NULL, _IONBF, 0); /* poll() is to see each line */
     memset(schedule_flash, 0xFF, sizeof schedule_flash);
     schedule_store_boot(true);
     schedule_boot();
@@ -320,9 +342,18 @@ int main(int argc, char **argv) {
             } else if (strcmp(line, "receiver\n") == 0) {
                 const uint8_t d = devices[FIRST_CONTROLLER].here ? FIRST_CONTROLLER + 1u : FIRST_CONTROLLER;
                 devices[d].here = devices[d].known = true;
-                ports();
+                port_gone &= ~((uint64_t)1 << d);
+                zone_config_device_paired(d);
                 is_new(d, serials[d]);
                 one_reports(d);
+            } else if (strcmp(line, "valve\n") == 0 || strcmp(line, "thermostat\n") == 0) {
+                one_pairs(line[0] == 'v' ? "VA" : "RU", true, true);
+            } else if (strcmp(line, "mute\n") == 0) {
+                static bool mute;
+                mute = !mute;
+                one_pairs("VA", !mute, true);
+            } else if (strcmp(line, "silent\n") == 0) {
+                one_pairs("VA", false, false);
             } else if (strcmp(line, "hand\n") == 0) {
                 const uint8_t z = bridge_zone_slot_get(0)->zone;
                 (void)command_send(z, BRIDGE_COMMAND_TARGET, 2350);

@@ -675,12 +675,16 @@ static bool needs_zone(uint8_t dev) {
  * that waits here for a zone, nor one that holds no document: if it was lost that a device paired
  * here, that shows it, once it asks. Nor a thermostat whose document was seen: it is in none. The
  * one that the hot water is controlled from counts: it is in a zone as well (heating-setup.md). */
-static bool has_unplaced(void) {
-    uint8_t  iid[8], i = 0;
+static bool is_unplaced(uint8_t dev) {
+    uint8_t  iid[8];
     uint32_t zones;
-    while (i < BRIDGE_DEVICES_MAX
-           && (!needs_zone(i) || (paired & bit(i)) || system_is_blank(i) || !live(i, iid)
-               || (is_kind(i, BRIDGE_KIND_WALL) && bridge_device_zones_heated_get(i, &zones)))) {
+    return needs_zone(dev) && !(paired & bit(dev)) && !system_is_blank(dev) && live(dev, iid)
+           && !(is_kind(dev, BRIDGE_KIND_WALL) && bridge_device_zones_heated_get(dev, &zones));
+}
+
+static bool has_unplaced(void) {
+    uint8_t i = 0;
+    while (i < BRIDGE_DEVICES_MAX && !is_unplaced(i)) {
         i++;
     }
     return i < BRIDGE_DEVICES_MAX;
@@ -1982,6 +1986,11 @@ enum bridge_wait zone_config_device_wait_get(uint8_t dev) {
     return snapshot_is_checked() && dev < BRIDGE_DEVICES_MAX && wants_zone(dev)
                ? wait_of(dev, &link)
                : BRIDGE_WAIT_NONE;
+}
+
+bool zone_config_is_unplaced(uint8_t dev) {
+    begin();
+    return snapshot_is_checked() && dev < BRIDGE_DEVICES_MAX && is_unplaced(dev);
 }
 
 bool zone_config_is_new(uint8_t zone) {

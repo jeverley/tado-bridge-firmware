@@ -106,6 +106,7 @@ uint16_t            zone_config_question_get(uint8_t *dev);
 enum zone_config_rc zone_config_question_answer(uint8_t dev, bool yes);
 /* bridge/include/bridge.h, bridge_device_wait_get(). */
 enum bridge_wait    zone_config_device_wait_get(uint8_t dev);
+bool                zone_config_is_unplaced(uint8_t dev);
 bool                zone_config_is_new(uint8_t zone);
 enum zone_config_rc zone_config_new_clear(uint8_t zone);
 /* The device's temperature offset, 0.01 C, where it cannot be learned: a
