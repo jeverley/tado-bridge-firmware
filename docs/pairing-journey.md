@@ -85,7 +85,7 @@ Its downsides **[I]**:
 | A fault of ours can heat or not heat | Today the bridge passes a demand on. Then it would work one out |
 | After a restart it knows no demand | Devices report changes, so a room that wants heat may say nothing for a while. The bridge must ask each one first, and guess neither 0 nor 100 |
 | A silent device needs a rule | The bridge has to decide how long its last demand counts. Too long heats for nothing, too short leaves a room cold |
-| The thermostat no longer knows these rooms one by one | It takes a target and a temperature from one lead room (`:2458-2460`) **[D]**. The joined room must not become that one, and what else it uses of a room is not fully known |
+| The thermostat no longer knows these rooms one by one | It takes a target and a temperature from one lead room (`:2459-2461`) **[D]**. The joined room must not become that one, and what else it uses of a room is not fully known |
 | It differs from tado | A receiver was never captured, so whether one takes it is not known. With a server it cannot be used, as the server writes the documents |
 
 - **So:** only for homes that need it, and only once the rest has run on hardware.
