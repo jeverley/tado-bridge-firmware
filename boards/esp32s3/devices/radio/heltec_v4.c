@@ -6,6 +6,7 @@
 #include "timebase.h"
 
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "esp_intr_alloc.h"
 #include "hal/gpio_ll.h"
 
@@ -25,36 +26,33 @@
 static TaskHandle_t      task;
 static volatile uint32_t edge_us;
 
-static void amp_set(bool on) {
-    gpio_ll_set_level(&GPIO, PIN_AMP_POWER, on ? 1 : 0);
-    gpio_ll_set_level(&GPIO, PIN_AMP_ON, on ? 1 : 0);
-}
-
-/* Which it is, for the log alone: by itself the GC1109 holds the pin low and the KCT8103L high. */
-static void amp_name(void) {
-    const gpio_config_t in = {.pin_bit_mask = BIT64(PIN_AMP_ON), .mode = GPIO_MODE_INPUT};
-    ESP_ERROR_CHECK(gpio_config(&in));
+static void pins_start(void) {
+    /* In reset and the amplifier without power, then the pins are switched on. */
+    gpio_ll_set_level(&GPIO, PIN_RESET, 0);
+    gpio_ll_set_level(&GPIO, PIN_AMP_GAIN, 0);
+    gpio_ll_set_level(&GPIO, PIN_AMP_WAY, 0);
+    gpio_ll_set_level(&GPIO, PIN_AMP_POWER, 0);
+    gpio_ll_set_level(&GPIO, PIN_AMP_ON, 0);
+    const gpio_config_t out = {.pin_bit_mask = BIT64(PIN_RESET) | BIT64(PIN_AMP_GAIN)
+                                               | BIT64(PIN_AMP_WAY) | BIT64(PIN_AMP_POWER),
+                               .mode = GPIO_MODE_OUTPUT};
+    gpio_config_t       amp = {.pin_bit_mask = BIT64(PIN_AMP_ON), .mode = GPIO_MODE_INPUT};
+    ESP_ERROR_CHECK(gpio_config(&out));
+    ESP_ERROR_CHECK(gpio_config(&amp));
+    /* The software that the board came with may have locked these for its sleep, and a restart
+     * alone may not free them. */
+    ESP_ERROR_CHECK(rtc_gpio_hold_dis(PIN_AMP_WAY));
+    ESP_ERROR_CHECK(rtc_gpio_hold_dis(PIN_AMP_ON));
+    ESP_ERROR_CHECK(rtc_gpio_hold_dis(PIN_AMP_POWER));
+    /* Its power stays on from here. Which it is, for the log alone: by itself the GC1109 holds the
+     * pin low, and the KCT8103L high, which receives meanwhile. */
     gpio_ll_set_level(&GPIO, PIN_AMP_POWER, 1);
     delay_us(AMP_START_US);
     LOG("board: amplifier %s",
         gpio_ll_get_level(&GPIO, PIN_AMP_ON) != 0 ? "KCT8103L, version 4.3"
                                                   : "GC1109, version 4.2, or none");
-}
-
-static void pins_start(void) {
-    /* In reset and the amplifier off, then the pins are switched on. */
-    gpio_ll_set_level(&GPIO, PIN_RESET, 0);
-    gpio_ll_set_level(&GPIO, PIN_AMP_GAIN, 0);
-    gpio_ll_set_level(&GPIO, PIN_AMP_WAY, 0);
-    amp_set(false);
-    const gpio_config_t out = {.pin_bit_mask = BIT64(PIN_RESET) | BIT64(PIN_AMP_GAIN)
-                                               | BIT64(PIN_AMP_WAY) | BIT64(PIN_AMP_POWER),
-                               .mode = GPIO_MODE_OUTPUT};
-    ESP_ERROR_CHECK(gpio_config(&out));
-    amp_name();
-    amp_set(false);
-    const gpio_config_t on = {.pin_bit_mask = BIT64(PIN_AMP_ON), .mode = GPIO_MODE_OUTPUT};
-    ESP_ERROR_CHECK(gpio_config(&on));
+    amp.mode = GPIO_MODE_OUTPUT;
+    ESP_ERROR_CHECK(gpio_config(&amp));
     /* With no chip there it reads "busy". */
     const gpio_config_t busy = {
         .pin_bit_mask = BIT64(PIN_BUSY), .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE};
@@ -65,7 +63,7 @@ static void pins_start(void) {
     ESP_ERROR_CHECK(gpio_config(&dio1));
 }
 
-/* The amplifier is on only while the chip is out of reset. */
+/* The amplifier is on while the chip is out of reset. */
 void sx1262_board_reset(bool on) {
     static bool ready;
     if (!ready) {
@@ -73,7 +71,7 @@ void sx1262_board_reset(bool on) {
         pins_start();
     }
     gpio_ll_set_level(&GPIO, PIN_RESET, on ? 0 : 1);
-    amp_set(!on);
+    gpio_ll_set_level(&GPIO, PIN_AMP_ON, on ? 0 : 1);
 }
 
 bool sx1262_board_is_busy(void) {

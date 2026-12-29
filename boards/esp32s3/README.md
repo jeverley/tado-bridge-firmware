@@ -69,6 +69,8 @@ idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
     "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.heltec_v4;sdkconfig.psram" build
 ```
 
+Delete `build/sx1262` and `build/sx1262.sdkconfig` first if they are from another board or an older version, as the old settings would win.
+
 It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the one marked PRG (GPIO0), and its light the board's LED (GPIO35). The screen stays dark.
 
 ## Test in the emulator
