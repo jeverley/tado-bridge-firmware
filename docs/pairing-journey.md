@@ -72,21 +72,22 @@ These were checked in a mock-up, from start to end for each kind of home and dev
 **"Zone" in place of "room"** (fork owner, 2026-12-29). A device that has just paired has a zone of its own, which need not be a room, and two valves in one large room can be two zones. It also keeps them apart from the rooms in an app.
 
 - The tab "Rooms" becomes "Zones", with one line at its top: "A zone is one or more devices that share a temperature. Each zone shows as one thermostat in your apps."
+- **The page looks the same in every home** (fork owner, 2026-12-29). A new zone has the same card as any other, first in the list and marked, with "Same room as another device?" and "Done" added. A device that waits always gets the same two menus: a zone to join, or the controller of a new zone. The menus are left out only when there is nothing to choose, or all 16 zones are in use. All of it is under the tab "Zones", which shows how many need a look, "Zones (1)" **[I]**.
 - "Room" stays where the real room is meant: "Is this in the same room as another device?"
 - **Names of devices have capitals** (fork owner, 2026-12-29): "Wall Thermostat", "Temperature Sensor", "Wireless Receiver". In a sentence about any such device they stay small.
 - **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:305`).
-- **The Zone Controller stays a menu on the card,** as today (`bridge/config/config.html:304`). It is called "Controller" there, as the card is a zone's already. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
+- **The Zone Controller stays a menu on the card,** as today (`bridge/config/config.html:304`). It is called "Controller" there, as the card is a zone's already. If it cannot be changed, because the zone's own thermostat controls it or the home has no controller, the menu is there but fixed **[I]**. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
 - **"Measured by" stays a menu too,** but only for a zone with more than one device (fork owner, 2026-12-29). Today it is on every card (`bridge/config/config.html:303`), also where there is nothing to choose.
 - **"Controller settings",** a button beside "Add a schedule", opens that controller's card under Heating, with its boiler connection and water limit (fork owner, 2026-12-29). It is not there if the zone has no controller.
 - **A menu of zones shows only those that can take the device:** not one with 7 devices, nor one with a thermostat or sensor for a second one **[I]**.
-- **What it says of a new zone fits its devices:** "the valve still opens and closes" only if there is one, and "on the thermostat" not for a sensor **[I]**.
+- **What it says of a zone fits its devices:** "Its valves still open and close" only if there is one **[I]**.
 - The page's requests follow, such as `zone_name` for `room_name`, and so does a name that the bridge makes up, "Zone 3" for "Room 3". A zone that has a name keeps it.
 
 ## Schedules
 
 **None by itself.** With one, a target that is set in an app would end at the next block, at 22:30 for example, and the owner would never have made that schedule. Without one, the zone keeps what was set.
 
-The page offers one when it shows a new zone: "It keeps the temperature you set, on the thermostat or in an app", with "Add a schedule" and "Done". The proposal of 20 °C and 17 °C is filled in, and nothing counts before Save, as decided on 2026-12-25. It is the same for the hot water and for zones taken over from tado.
+The page offers one on the card of a new zone: "No schedule. It keeps the temperature you set: 20 °C", with "Add a schedule" and "Done". The proposal of 20 °C and 17 °C is filled in, and nothing counts before Save, as decided on 2026-12-25. It is the same for the hot water and for zones taken over from tado.
 
 **The price:** a zone without a schedule has no "Schedule" preset in Matter, nor the proposed "Away" ([`integration-api.md`](integration-api.md), "Home and away"). The app can set a lower target instead.
 
