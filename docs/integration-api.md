@@ -88,7 +88,7 @@ Worked out from the code's own sizes, compiled **[V host]**. **So the store has 
 ### The state
 
 ```json
-{"rooms":[{"id":3,"name":"Lounge","temp":2051,"humidity":4830,"on":true,"target":2100,"follows":true,"demand":35,"reach":"heard"}],
+{"rooms":[{"id":3,"name":"Lounge","temp":2051,"humidity":4830,"on":true,"target":2100,"min":500,"max":2500,"follows":false,"scheduled":{"on":true,"target":1900},"ends":"next","demand":35,"reach":"heard"}],
  "devices":[{"serial":"VA0000000000","kind":"valve","room":3,"temp":2051,"humidity":4830,"demand":35,"battery":80,"low":false,"reach":"heard","heard_s":412}],
  "unnamed":0,
  "hot_water":{"on":true,"reach":"heard"},
@@ -98,12 +98,16 @@ Worked out from the code's own sizes, compiled **[V host]**. **So the store has 
 | Name | Is |
 | :--- | :--- |
 | `temp`, `target` | 0.01 °C. `humidity` is in 0.01 % |
-| `on`, `follows` | Two answers in place of one `mode`: a room can follow its schedule and be off by it |
+| `on`, `target` | What is set now. `target` is left out while the room is off |
+| `min`, `max` | The targets that it takes. Left out for hot water that is only on or off |
+| `follows` | It follows its schedule, under no manual change. Not one `mode` with `on`, as a room can follow its schedule and be off by it |
+| `scheduled` | What the schedule says now, in the same form (`bridge_schedule_now_get()`) |
+| `ends` | When a manual change ends: `next`, at the schedule's next change, or `changed`, once somebody changes it (`bridge_schedule_until_changed_get()`). Only while there is one and the room has a schedule |
 | `demand`, `battery` | 0 to 100 % |
 | `reach` | `heard`, `quiet` or `unknown`, by the framework's one rule (`local-apps.md`, C) |
 | `heard_s` | Seconds since the device's last message |
 | `unnamed` | Devices whose serial is not known yet |
-| `hot_water` | Left out if there is none. With OpenTherm also `target` and `temp` |
+| `hot_water` | Left out if there is none. It has `on`, `follows`, `scheduled`, `ends` and `reach` as a room. With OpenTherm also `target`, `min`, `max` and `temp` |
 
 - **What is not known is left out.** The framework does not always say so by itself, and these three would be wrong if passed on as they are **[D]**: a room's target is 20 °C before its first report (`bridge/model/zone.c:80-81`), a battery level is 100 % before the first reading (`bridge.h:217-219`), and a room's demand is 0. The first is known once `bridge_schedule_now_get()` answers, the others from the devices' own fields.
 - **A device goes by its serial,** never by its place. One without is only counted in `unnamed`. Its serial comes with the first messages that name it (`bridge/messaging/exchange.c:769`), so an address in `bridge.h` is not worth adding.
@@ -171,6 +175,22 @@ What the core integration and Tado CE each need beyond that library was not read
 
 **What we take from it** is the zone numbers, which are the same, so a program can match rooms. If somebody wants tado's form after all, a small program on a computer can translate from this API. For Home Assistant a small integration of its own is less work than an imitation. And an owner who wants tado's API on their own network has tanoclo, with a server.
 
+## What tado's API teaches
+
+Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interface/api/my_tado.py`), not from tado's own documentation **[D]**.
+
+| tado's API | Here |
+| :--- | :--- |
+| A manual change lies over the schedule and says how it ends | In `state`: `on` and `target`, `scheduled`, `ends`. The framework has all three already |
+| Power and temperature are apart, and a zone that is off need have no temperature | `target` is left out while a room is off |
+| Each zone says what it can do | `min` and `max` |
+| Each manual change can have its own end: the next block, a timer, or none. The zone has a default | One setting for each room, and no timer ([`schedule-page.md`](schedule-page.md), "Left out"). Matter runs its own for a boost of the hot water. **Open, for step 5:** question 10 |
+| An open window is part of a zone's state: detected, and apart from that active | **Proposed, not built:** "detected" in the model |
+
+**The open window [I].** The bridge answers a device's `PUT h/<home>/z/N/ow` and drops what it says (`bridge/coordinator/request.c:221-223`) **[D]**. The model would get one field for each room and a change bit, with a test. The bridge would still do nothing about it, as that is above the framework ([`coordinator.md`](coordinator.md), "In short"). It is a job of its own and no step here waits for it. Whether devices report a window with the documents that this bridge gives them was not checked, and only hardware can show that they do.
+
+**Not taken:** a time for each reading, as devices send only what changed and an old reading can still be right; three timetables for each room, as one week holds them; home and away, weather and early start, for which the bridge has nothing to go by. The child lock is planned for after H8 (`coordinator.md`).
+
 ## Beside `companion.md`
 
 That draft has schedules entered from Home Assistant over its HomeKit connection ([`companion.md`](companion.md)).
@@ -208,7 +228,7 @@ Measured on 2026-12-29 at `ec55491`, with GCC 13.2.1 and the default options **[
 | 2 | `info` and `state`, and the next client waits on the IB01 | Host tests of each field while it is not known, and of a page and an integration at once. A small Python example that reads a home from `config_serve`. Memory and time measured |
 | 3 | This note becomes the reference | Someone can build on it without reading our code |
 | 4 | Signed keys, then the page's changes and schedules | Repeated, changed and old requests refused. Review |
-| 5 | Targets and modes | Only once commands have run on a real bridge |
+| 5 | Targets and modes | Only once commands have run on a real bridge, and question 10 is settled, as it decides the form of a command |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |
 
 Each step is for both boards. Step 4 lets a program change what devices are told, also in a build that sends no commands ("What is there today").
@@ -228,3 +248,5 @@ The target drawing in [`bridge-interfaces.md`](bridge-interfaces.md) gets the in
 | 7 | Do images with a server get the readings? | Not now |
 | 8 | Does it take the form of tado's own server API? | No |
 | 9 | May the framework's store grow by 256 bytes, with the limit for older images above? | Yes |
+| 10 | Before step 5: may a command say when it ends, also after a time, with the room's setting as the default? | Yes, with the timer in the framework, once for Matter and this API. It reopens the choice to leave a timer out |
+| 11 | Does the model get "open window detected" for each room? | Yes, as a job of its own |
