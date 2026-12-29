@@ -41,6 +41,25 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 
 **When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. The tado app has a timer as well **[D]**. It is left out.
 
+## A default schedule for a new room
+
+**Proposed, not decided or built** (2026-12-29). A tado account comes with a default schedule already set up (tado help 3387209) **[D]**, and tanoclo gives each new room one, 20 °C all day (`tanoclo/ws-server/api/routes/zones/base.js:220-238`) **[D]**. tado's own default values were not found. Here a new room has none until the owner adds and saves one.
+
+| Case | Proposed | Why |
+| :--- | :--- | :--- |
+| A room made on the page | It gets one at once | As with tado. It can then use away and Matter's "Schedule" preset from the start |
+| A room of a tado network that the bridge took over | None. The card offers one | The bridge does not have the week that tado's cloud held, and another one would change the heating of a home in use |
+| Hot water | None. The card offers one | A wrong guess leaves the home without hot water, or heats it for nothing |
+
+- **The week** is the one the page proposes now: 20 °C from 06:30 and 17 °C from 22:30, every day.
+- **The page says so** when it makes the room: "This room starts with a standard schedule. Change it here."
+- **The page does it,** by saving the week right after it has made the room, with the requests there are. The framework and the stored form need not change **[I]**.
+- **The time zone comes first,** as the bridge refuses a week without it (`bridge/coordinator/schedule.c:160-162`). If it is not set, the page asks for it before it makes the room.
+- **If the week is refused,** the room stays without one, and its card offers it as today. The bridge refuses one while another waits to be stored (`:163-165`), so the page tries again first.
+- **Delete stays.** A room can still be without a schedule.
+
+It changes one thing decided on 2026-12-25, for new rooms only: "Nothing counts before Save" (below).
+
 ## The time zone
 
 Without one the bridge refuses a schedule, so that no home heats an hour out. So the tab first says "Set the time zone of the bridge to use schedules" and then offers the browser's own.
@@ -105,7 +124,7 @@ sequenceDiagram
 
 ## Left out
 
-- **Home and away, starting early, a timer, several schedules for one room.** The tado app has these. The bridge does not know who is at home, and has no such functions.
+- **Home and away, starting early, a timer, several schedules for one room.** The tado app has these. The bridge does not know who is at home, and has no such functions. Home and away is proposed as a later step ([`integration-api.md`](integration-api.md), "Home and away").
 - **A copy of the week on the devices,** for when the bridge is off. That is a step of its own (`schedules.md`, H7b).
 - **Turning a target or a mode.** That stays with HomeKit and Matter.
 
