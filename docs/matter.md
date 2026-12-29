@@ -287,7 +287,7 @@ So rooms can be in four different groups for each app in all, where the standard
 - "Add an app", and the list of apps with a way to remove one.
 - Schedules for rooms and hot water: the Schedules tab is built (`schedule-page.md`).
 
-Pairing a TRV stays with the bridge's button, and firmware updates with the update tool. Matter 1.7 is a draft and nothing here depends on it.
+Pairing a TRV stays with the bridge's button, and firmware updates with the update tool. Nothing here depends on Matter 1.7 ("Matter 1.7").
 
 ## Weekly schedules
 
@@ -710,6 +710,51 @@ The same `matter/` folder would run there, with another port, so M1 is not waste
 - Matter runs on the first core, as the radio has the second (`esp32-radio.md`). Changes would then be handed to the framework's task through a queue.
 - An image with Matter sets `BRIDGE_RECORDS` to 1 and `BRIDGE_PROTOCOL_KVS` to 0 in `boards/esp32s3/CMakeLists.txt`. Both at 1 do not compile.
 
+## Matter 1.7
+
+**Nothing is built for it, and the direction stays as it is.** Read on 29 December 2026, by comparing the public data model of 1.7 with 1.6.1 and 1.4 (S11). That lists the parts and their rules, not the standard's text. No announcement or date for 1.7 was found, so it is treated as a draft that can change.
+
+### What it has for a thermostat
+
+| Part | Since | What it would be here |
+| :--- | :--- | :--- |
+| Sensors: a list of them, which ones count, and a schedule for them (`Thermostat.xml:119`, `:670`, `:1204-1251`) **[D]** | 1.7 | "Measured by" in an app, see below |
+| "Thermostat Mode", with tags such as Vacation, Night and Low energy (`Mode_Thermostat.xml:82-88`). Optional **[D]** | 1.7 | Overlaps with presets. Wait for what the apps use |
+| `CriticalFreezeProtection`, a yes or no that can only be read (`Thermostat.xml:1190`) **[D]** | 1.7 | Could show that frost protection is at work **[I]** |
+| Events of the thermostat: provisional in 1.6 and 1.6.1, no longer in 1.7 **[D]** | 1.6 | Optional, and not needed |
+| Suggestions: an app suggests a preset for 30 minutes to 24 hours (`:1312-1337`). The thermostat can say why it does not follow, such as a hold (`:1183`). Only with presets (`:114`) **[D]** | 1.6 | An app says that people are away, and the room decides, as with "follows away" ([`integration-api.md`](integration-api.md), "Home and away") |
+
+Away is still told to each thermostat: no state for a whole home that is empty was found. Schedules and the kinds of preset are unchanged from 1.6.1, and so are the parts for a bridge.
+
+### Sensors of a room
+
+Rooms and devices are separate here ("How the home shows in Matter"), and that is what 1.7 links: an entry of a thermostat's list can name the endpoint of a sensor.
+
+| In 1.7 | Here |
+| :--- | :--- |
+| `Sensors` and `AvailableSensorHandles` | The room's devices, with the temperature sensors they have already |
+| `EnabledSensorHandles` | "Measured by", which only the config page shows and changes today |
+| `SensorSchedule` | Nothing. It may be possible to keep none, as the data model sets no least number (`:1244`) **[I]** |
+
+- **The room stays the only thermostat.** A TRV in the list is a sensor. TRVs with controls of their own are possible in every version, but all devices of a room share one target, so an app would show several controls for one thing.
+- **One device measures here, and Matter allows several.** The bridge would take exactly one and refuse the rest. How apps take that is not known.
+- **Sensors of other makes** can be named too. The bridge would have to read them and pass the value on. Left out.
+- **It can be added later** with no change to any endpoint, so no automation breaks.
+
+### With an older app
+
+**All that the bridge does today should go on working.** This is from the data model and was not tried with an app **[I]**. The new parts are optional, and an app that does not know them does not show them. What 1.7 removed since 1.4 is setback, the first kind of weekly schedule and a few others, and the bridge has none of them (`matter/mt_room.c:35-53`).
+
+1. **Nothing that is needed goes only into a new part.** "Measured by" stays on the config page, and away is a preset.
+2. **What the bridge does by itself shows in the old parts too.** If it follows a suggestion, the target and the active preset change with it.
+
+**The bridge says that it is a device of 1.4** (`matter/mt_root.c:194`). It stays so until a part of a newer version is wanted.
+
+- **Single newer parts on 1.4** would be less work, but not by the standard, and an app may ignore them **[I]**.
+- **To say 1.7,** the bridge must meet all of its rules. Among them are three commands for its certificates that 1.4 does not have (`OperationalCredentialCluster.xml:537-575`) **[D]**. Test first that Home Assistant and the official controller accept the higher number.
+
+**Look at it again** when 1.7 is final and an app uses one of these parts.
+
 ## The owner's answers
 
 Q1 to Q5 are of 24 December 2026, Q6 to Q8 came after M1.
@@ -740,3 +785,4 @@ Q1 to Q5 are of 24 December 2026, Q6 to Q8 came after M1.
 | S8 | [rs-matter](https://github.com/project-chip/rs-matter), `README.md:77-78` | 24 December 2026 |
 | S9 | [esp-matter](https://github.com/espressif/esp-matter), its release branches' `README.md`, issues [923](https://github.com/espressif/esp-matter/issues/923) and [1929](https://github.com/espressif/esp-matter/issues/1929) | `8d5d1267` |
 | S10 | [connectedhomeip, change 73700](https://github.com/project-chip/connectedhomeip/pull/73700) | Merged 16 October 2026 |
+| S11 | [The standard's data model, 1.7](https://github.com/project-chip/connectedhomeip/tree/master/data_model/1.7), beside `1.4`, `1.6` and `1.6.1`: `Thermostat.xml`, `Mode_Thermostat.xml`, `OperationalCredentialCluster.xml`, and the device types | `8f6d273` |

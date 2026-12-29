@@ -247,6 +247,7 @@ Matter's presets are set for each thermostat, and "Unoccupied" is defined as "Th
 8. **A zone with no schedule** cannot be set to away, as it has nothing to return to. The action for the whole home leaves it out. A new room has none until the owner adds one ([`pairing-journey.md`](pairing-journey.md), "Schedules").
 9. **Matter** gets a second preset, "Away", of the type Unoccupied, beside "Schedule", for each zone that has a schedule. Choosing it sets that zone alone, and "Schedule" ends it. There is no preset of the type Vacation, as it would suggest the whole home. How hot water shows it is open, as it has modes in place of presets ([`matter.md`](matter.md)). **HomeKit** has nothing for it and shows the target alone.
 10. **In Home Assistant** an "away" preset then changes its own room only. In its tado integration it switches the whole home (fork owner, 2026-12-29).
+11. **"An app says that people are away" and "this zone follows away" are kept apart in the code.** Matter's suggestions, which came with 1.6, work that way: an app suggests a preset and the thermostat decides. They can then be added later with no new design ([`matter.md`](matter.md), "Matter 1.7").
 
 **Stored form.** A block has three bits to spare (`bridge/include/bridge.h`, "Configure: schedules"), and this takes one, so weeks do not grow. Each zone's state and setting need a small place of their own, not yet worked out.
 
