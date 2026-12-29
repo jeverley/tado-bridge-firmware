@@ -81,6 +81,15 @@ case $1 in
         sleep 3
         node "$H/page.cjs" > /out/pair.txt 2>&1
         ;;
+    pairing)
+        mkfifo /dev/shm/button /dev/shm/do
+        exec 6<> /dev/shm/button 7<> /dev/shm/do
+        page
+        server --disable-dashboard --log-level debug
+        python "$H/page_apps.py" < /dev/shm/do > /out/ctl.txt 2>&1 &
+        sleep 3
+        node "$H/pairing.cjs" > /out/pair.txt 2>&1
+        ;;
     schedules)
         mkfifo /dev/shm/button
         exec 6<> /dev/shm/button

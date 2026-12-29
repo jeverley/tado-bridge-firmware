@@ -11,7 +11,7 @@ W=$(cd "$1" && pwd)
 shift
 H=$(cd "$(dirname "$0")" && pwd)
 # The longest first, so that it is not left alone at the end.
-RUNS="five_apps schedules devices_ha devices_sdk page groups five_weeks full_home"
+RUNS="five_apps pairing schedules devices_ha devices_sdk page groups five_weeks full_home"
 [ $# -gt 0 ] || { echo "runs: all, or $RUNS"; exit 2; }
 [ "$1" = all ] && set -- $RUNS
 for run; do

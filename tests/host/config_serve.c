@@ -43,8 +43,9 @@ int zone_random_main(int argc, char **argv);
 
 static uint64_t leaving;
 bool            board_device_remove(const uint8_t iid[8]) {
-    for (uint8_t d = 1; d < DEVICES; d++) {
-        if (devices[d].here && memcmp(slot_ids[d], iid + 3, DEVICE_SLOT_ID_LEN) == 0) {
+    for (uint8_t d = 1; d < BRIDGE_DEVICES_MAX; d++) {
+        const bool here = d < DEVICES ? devices[d].here : !(port_gone >> d & 1u);
+        if (here && memcmp(slot_ids[d], iid + 3, DEVICE_SLOT_ID_LEN) == 0) {
             leaving |= (uint64_t)1 << d;
             return true;
         }
@@ -384,9 +385,11 @@ int main(int argc, char **argv) {
             }
             serve(accept(l, NULL, NULL));
         }
-        for (uint8_t d = 1; d < DEVICES; d++) {
+        for (uint8_t d = 1; d < BRIDGE_DEVICES_MAX; d++) {
             if (leaving >> d & 1u) {
-                devices[d].here = false;
+                if (d < DEVICES) {
+                    devices[d].here = false;
+                }
                 leaves(d, true);
             }
         }

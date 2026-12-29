@@ -1,6 +1,6 @@
 # From pairing to a working zone
 
-**Agreed, and built in part** (steps 1 to 5 of "The plan" below; 2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
+**Agreed and built** ("The plan" below; 2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
 
 A **zone** is one or more devices that share a target, and shows as one thermostat in an app. "Room" here is a real room of the house.
 
@@ -145,7 +145,7 @@ Its downsides **[I]**:
 
 ## The plan
 
-Agreed by the fork owner on 2026-12-29. **Steps 1 to 5 are built,** the rest is not. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
+Agreed by the fork owner on 2026-12-29. **All six steps are built,** and none has run on hardware. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
 
 ### What changes in each part
 
@@ -200,7 +200,7 @@ Each step works by itself and can be the last one for a while.
 | 3, built | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
 | 4, built | **A zone at pairing.** Host-tested 2026-12-29, not on hardware **[V host]** | Core, coordinator, interface | Host tests of each branch in the drawing at the top, a restart while waiting, an older image in between, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was, also one that is only half known, at random too. The new code broken on purpose. `fw-reviewer` review |
 | 5, built | **The page for it:** the new zone's card, "Same room as another device?", a device that waits, the number on the tab | Page, interface | As step 3, from pairing to a named zone: a first valve, one put in with another, an 11th zone, two controllers, a device that says nothing yet, and a home that is only half known |
-| 6 | **The whole journey with real Matter apps,** on a computer | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
+| 6, built | **The whole journey with real Matter apps,** on a computer: the run `pairing` ([`tests/host/matter/README.md`](../tests/host/matter/README.md)). No change in the bridge was needed **[V host]** | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
 
 - Step 2 comes before 3 and 5, so that no text is written twice.
 - `tools/check-all.sh` before each push of code, and the changed notes in the same commit.
