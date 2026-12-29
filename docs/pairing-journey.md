@@ -1,6 +1,6 @@
 # From pairing to a working zone
 
-**A proposal, not decided or built** (2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page.
+**A proposal, not built** (2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
 
 A **zone** is one or more devices that share a target, and shows as one thermostat in an app. "Room" here is a real room of the house.
 
@@ -63,7 +63,7 @@ So it looks like a small change in the framework, with nothing new to store **[I
 6. **What the owner has set is never changed.** A device that pairs again and still has its zone keeps it. One that was removed comes back as a new one.
 
 7. **A device that waits gets its zone by itself** once nothing is in the way any more, for example when a zone was deleted.
-8. **After a controller is replaced, the page asks once** whether the zones that call no boiler should call the new one. Today they stay without one: removing a controller sets them to none, and a new receiver does not change that (tried on a computer with the real framework, 2026-12-29) **[V host]**. New zones do call it, so the heating looks as if it works while the old zones stay cold. The question names the zones, and leaves out what would go beyond 10.
+8. **After a controller is replaced, the page asks once** (fork owner, 2026-12-29) whether the zones that call no boiler should call the new one. Today they stay without one: removing a controller sets them to none, and a new receiver does not change that (tried on a computer with the real framework, 2026-12-29) **[V host]**. New zones do call it, so the heating looks as if it works while the old zones stay cold. The question names the zones, and leaves out what would go beyond 10.
 
 These were checked in a mock-up, from start to end for each kind of home and device (2026-12-29). It follows the rules, but is not the real page.
 
@@ -131,7 +131,7 @@ Its downsides **[I]**:
 | 6 | Is a schedule only offered, for every zone and the hot water? | Yes. It replaces the default schedule that was proposed the same day |
 | 7 | Is the limit of 16 zones kept? | Yes, until somebody needs more |
 | 8 | Does the bridge join the demand of further zones? | Not now |
-| 9 | Does the page ask, after a controller was replaced, whether the zones call the new one? | Yes. It does not do so by itself, as the owner may have wanted none |
+| 9 | Does the page ask, after a controller was replaced, whether the zones call the new one? | Yes (fork owner, 2026-12-29). It does not do so by itself, as the owner may have wanted none |
 
 ## Steps
 
