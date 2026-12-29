@@ -65,13 +65,21 @@ static esp_err_t open_it(esp_lcd_panel_handle_t *out) {
     return e != ESP_OK ? e : esp_lcd_panel_mirror(*out, true, true);
 }
 
+/* For good, and dark: it would go on showing what it had. Neither pin needs an answer from it. */
+static void give_up(const char *what, esp_err_t e) {
+    ESP_LOGW("screen", "%s: %s", what, esp_err_to_name(e));
+    panel = NULL;
+    (void)gpio_set_level(PIN_RESET, 0);
+    (void)gpio_set_level(PIN_POWER, 1);
+}
+
 void screen_start(void) {
     esp_lcd_panel_handle_t p = NULL;
     const esp_err_t        e = open_it(&p);
     if (e == ESP_OK) {
         panel = p;
     } else {
-        ESP_LOGW("screen", "none: %s", esp_err_to_name(e));
+        give_up("none", e);
     }
 }
 
@@ -141,7 +149,6 @@ void screen_poll(uint32_t now_ms) {
         lit = on;
     }
     if (e != ESP_OK) {
-        ESP_LOGW("screen", "stopped: %s", esp_err_to_name(e));
-        panel = NULL;
+        give_up("stopped", e);
     }
 }
