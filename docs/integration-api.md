@@ -98,7 +98,7 @@ Worked out from the code's own sizes, compiled **[V host]**. **So the store has 
 | Name | Is |
 | :--- | :--- |
 | `temp`, `target` | 0.01 °C. `humidity` is in 0.01 % |
-| `on`, `target` | What is set now. `target` is left out while the room is off |
+| `on`, `target` | What is set now. **A room that is off has `target` 500,** its frost protection (below). `scheduled` has the same while it says off |
 | `min`, `max` | The targets that it takes. Left out for hot water that is only on or off |
 | `follows` | It follows its schedule, under no manual change. Not one `mode` with `on`, as a room can follow its schedule and be off by it |
 | `scheduled` | What the schedule says now, in the same form (`bridge_schedule_now_get()`) |
@@ -109,6 +109,8 @@ Worked out from the code's own sizes, compiled **[V host]**. **So the store has 
 | `unnamed` | Devices whose serial is not known yet |
 | `hot_water` | Left out if there is none. It has `on`, `follows`, `scheduled`, `ends` and `reach` as a room. With OpenTherm also `target`, `min`, `max` and `temp` |
 
+- **Off is not cold without limit** (fork owner, 2026-12-29). tado does not let a room drop below 5 °C while its heating is off (tado help 3403597) **[D]**. So `target` always says what the room is held at, and `on` tells off from a room that is set to 5 °C. The model does not know this: it keeps the target from before, which `state` must not pass on for a room that is off. Hot water has no frost protection here, so its `target` is left out while it is off.
+- **Who keeps the 5 °C is not known.** The message that turns a room off has no temperature ([`bridge.md`](bridge.md), "Commands"), so it is probably the devices themselves **[I]**. If it were tado's server, a room that is off would have no frost protection with this bridge. To be checked in freedo's notes, and on hardware before anyone relies on it.
 - **What is not known is left out.** The framework does not always say so by itself, and these three would be wrong if passed on as they are **[D]**: a room's target is 20 °C before its first report (`bridge/model/zone.c:80-81`), a battery level is 100 % before the first reading (`bridge.h:217-219`), and a room's demand is 0. The first is known once `bridge_schedule_now_get()` answers, the others from the devices' own fields.
 - **A device goes by its serial,** never by its place. One without is only counted in `unnamed`. Its serial comes with the first messages that name it (`bridge/messaging/exchange.c:769`), so an address in `bridge.h` is not worth adding.
 - **A room goes by tado's zone number.** The number of a room that is gone is not given again until all 99 have been used ([`coordinator.md`](coordinator.md), "Zones and devices").
@@ -182,7 +184,7 @@ Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interfac
 | tado's API | Here |
 | :--- | :--- |
 | A manual change lies over the schedule and says how it ends | In `state`: `on` and `target`, `scheduled`, `ends`. The framework has all three already |
-| Power and temperature are apart, and a zone that is off need have no temperature | `target` is left out while a room is off |
+| Power and temperature are apart, and a zone that is off need have no temperature | `on` and `target` are apart too. A room that is off has its frost protection as `target` |
 | Each zone says what it can do | `min` and `max` |
 | Each manual change can have its own end: the next block, a timer, or none. The zone has a default | One setting for each room, and no timer ([`schedule-page.md`](schedule-page.md), "Left out"). Matter runs its own for a boost of the hot water. **Open, for step 5:** question 10 |
 | An open window is part of a zone's state: detected, and apart from that active | **Proposed, not built:** "detected" in the model |
