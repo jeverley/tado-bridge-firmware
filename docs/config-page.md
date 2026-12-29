@@ -31,6 +31,8 @@ flowchart LR
 
 **The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no room and no device.
 
+**A question after a Zone Controller is replaced** (fork owner, 2026-12-29). Built and host-tested, and tried in a browser over the real framework, not on hardware **[V host]**. When one is removed, its rooms call no boiler from then on. Rooms that are made later call the new one, so without a word the old ones would stay cold unnoticed. So the first tab asks once, "Should your rooms call Wireless receiver BP...?", and names the rooms, up to the 10 that tado allows for one ([`coordinator.md`](coordinator.md), "Each zone's controller"). Each room with no Zone Controller also says "It calls no boiler".
+
 **The heating is separate from rooms and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, the room rules, and what of it is built.
 
 **Rooms follow the tado app** (fork owner, 2026-12-24): a room is made with its first device and goes with its last. So there is no empty room, and no button to delete one.
@@ -83,6 +85,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `room_name` | Room, name | `bridge_zone_name_set()`, or `bridge_hot_water_name_set()` for room 0 |
 | `room_measuring` | Room, device | `bridge_zone_measuring_set()` |
 | `room_controller` | Room, device or none | `bridge_zone_controller_set()` |
+| `controller_question` | The Zone Controller that the question is about, `yes` or `no` | `bridge_controller_question_answer()` |
 | `device_room` | Device, room | `bridge_device_zone_set()` |
 | `device_offset` | Device, offset | `bridge_device_offset_set()` |
 | `device_remove` | Device | `bridge_device_remove()` |

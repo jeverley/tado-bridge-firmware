@@ -307,6 +307,12 @@ While a device in the zone has not said what it is, a zone that was set up here 
 - **What was seen is kept apart from what was set.** What a server had never replaces a zone that was set up here. A server's document that names no zone counts too: that device heats none.
 - **Once this bridge has made a zone's documents,** its controller is kept as if it had been set. A second controller that comes later does not put it in question.
 - **A zone set up here before there was a controller** gets the first one that comes.
+- **A controller that comes while zones were set to none** changes nothing by itself, as the owner may have wanted that. Often it replaces one that was removed, so the owner is asked once whether those zones call it (`bridge_controller_question_get()`, built 2026-12-29) **[V host]**.
+  - Also a thermostat, once it has its zone, and one that is set to control the heating.
+  - Also if the new one paired before the old one was removed, as long as it is the only other one in the network. With more, the owner chooses in each zone.
+  - One question at a time. A controller that comes later does not replace it, unless the one asked about controls nothing any more or has left the network.
+  - Not for a zone that a server had set up with no controller, until something in that zone is changed here or a controller of the home is lost. From then on it counts as set to none.
+  - It ends with an answer, once no such zone is left, or when the controller is removed. Over a restart it stays, in a record of its own (`bridge/coordinator/zone_config.h`), which is written only when it changes.
 - **Each controller has its own** interface, water temperature, circuit and documents, and is told of its own zones alone. A zone's document names its controller's address and, in `6060`, the number of that one's circuit. The number is the one seen, or the lowest that no other has if none was seen or another has it already.
 - **Its circuit's document is answered whatever else is missing,** as nothing drives the boiler without it (`:639-645`) **[D]**. One with no water temperature waits for the interface, so that the device does not start with none.
 - **More than 10 zones with devices on one controller** are allowed. One of them may not be able to call for heat **[I]**. 10 is what tado's help gives (4689126). A wall thermostat has places for 11 (`:81-82`) **[D]**, one of them for the hot water **[I]**. What it does with a 12th is not known.

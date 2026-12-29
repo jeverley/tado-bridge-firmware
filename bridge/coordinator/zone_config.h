@@ -100,6 +100,10 @@ enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev);
 /* bridge/include/bridge.h, bridge_zone_controller_set(). */
 enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev);
 enum zone_config_rc zone_config_controller_get(uint8_t zone, uint8_t *dev);
+/* bridge/include/bridge.h, bridge_controller_question_get(). */
+#define ZONE_CONFIG_CONTROLLER_ZONES 10u /* as tado's help has it. The owner can set more */
+uint16_t            zone_config_question_get(uint8_t *dev);
+enum zone_config_rc zone_config_question_answer(uint8_t dev, bool yes);
 /* The device's temperature offset, 0.01 C, where it cannot be learned: a
  * wireless sensor's readings do not tell it. A device that has its documents
  * from here gets it; any other keeps what it has. */
@@ -177,16 +181,20 @@ uint64_t zone_config_due_get(void);
  * place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the highest
  * water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
  * zone_config.c | the slot it was last in u8 (ff: lost) |
- * its kind u8. */
+ * its kind u8. The question: version u8 | the place of the controller that it is about u8, ff for
+ * none. An older image leaves that one alone. */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
+#define ZONE_CONFIG_QUESTION_KEY    0x06u
 #define ZONE_CONFIG_SAVE_VERSION    11u
 #define ZONE_CONFIG_SAVE_HEAD       25u
 #define ZONE_CONFIG_SAVE_ZONE       4u /* and its name */
 #define ZONE_CONFIG_SAVE_MAX \
     (ZONE_CONFIG_SAVE_HEAD   \
      + (BRIDGE_ZONES_MAX + 1u) * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
-#define ZONE_CONFIG_CONTROLLER_LEN  15u
-#define ZONE_CONFIG_CONTROLLERS_LEN (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
+#define ZONE_CONFIG_CONTROLLER_LEN   15u
+#define ZONE_CONFIG_QUESTION_VERSION 1u
+#define ZONE_CONFIG_QUESTION_LEN     2u
+#define ZONE_CONFIG_CONTROLLERS_LEN  (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
 
 #endif

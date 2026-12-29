@@ -78,6 +78,7 @@ enum what {
     ROOM_MEASURING,
     ROOM_CONTROLLER,
     ROOM_NEW,
+    CONTROLLER_QUESTION,
     DEVICE_ROOM,
     DEVICE_OFFSET,
     DEVICE_REMOVE,
@@ -107,6 +108,7 @@ static const struct {
     [ROOM_MEASURING]         = {"room_measuring", "rd"},
     [ROOM_CONTROLLER]        = {"room_controller", "rD"},
     [ROOM_NEW]               = {"room_new", "ds"},
+    [CONTROLLER_QUESTION]    = {"controller_question", "dy"},
     [DEVICE_ROOM]            = {"device_room", "dr"},
     [DEVICE_OFFSET]          = {"device_offset", "do"},
     [DEVICE_REMOVE]          = {"device_remove", "d"},
@@ -244,6 +246,8 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
             return bridge_zone_controller_set(zone, w->dev);
         case ROOM_NEW:
             return bridge_zone_create(w->name, w->dev, room);
+        case CONTROLLER_QUESTION:
+            return bridge_controller_question_answer(w->dev, w->yes);
         case DEVICE_ROOM:
             return bridge_device_zone_set(w->dev, zone);
         case DEVICE_OFFSET:

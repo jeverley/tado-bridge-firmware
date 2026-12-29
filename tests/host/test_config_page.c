@@ -258,6 +258,14 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev) {
 enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev) {
     return made_is("controller %u %u", zone, dev);
 }
+static uint16_t question;
+uint16_t        bridge_controller_question_get(uint8_t *dev) {
+    *dev = question != 0 ? 63 : BRIDGE_DEVICE_NONE;
+    return question;
+}
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
+    return made_is("question %u %d", dev, yes);
+}
 enum bridge_rc bridge_device_zone_set(uint8_t dev, uint8_t zone) {
     return made_is("zone %u %u", dev, zone);
 }
@@ -637,6 +645,30 @@ static void test_home(void) {
     CHECK(strstr(home(), "\"controller\":\"lost\"") != NULL);
 }
 
+/* The rooms that call no Zone Controller, and one that came since: only for the owner. */
+static void test_question(void) {
+    struct bridge_zone was[BRIDGE_ZONES_MAX];
+    memcpy(was, zones, sizeof was);
+    CHECK(strstr(home(), "question") == NULL);
+    for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        zones[i].used = true;
+        zones[i].zone = (uint8_t)(100u + i);
+    }
+    question = 0x0005;
+    CHECK(strstr(home(), "},\"question\":{\"device\":63,\"rooms\":[100,102]}}\n") != NULL);
+    has_apps = true;
+    CHECK(strstr(home(), "]},\"question\":{\"device\":63,\"rooms\":[100,102]}}\n") != NULL);
+    has_apps = false;
+    question = 0xFFFF; /* the longest there can be */
+    CHECK(strstr(home(), ",114,115]}}\n") != NULL);
+    ask("GET /api/home", HOST, "none");
+    CHECK(has("403") && !has("question"));
+    ask_in("GET /api/status HTTP/1.1\r\n\r\n", 5);
+    CHECK(has("200 OK") && !has("question"));
+    question = 0;
+    memcpy(zones, was, sizeof was);
+}
+
 /* A protocol's apps, only if it has any, and never in what anyone may read. */
 static void test_apps(void) {
     CHECK(strstr(home(), "apps") == NULL);
@@ -825,6 +857,8 @@ static void test_changes(void) {
         {"device_room\n0 XX0000000000\n4", "zone 0 4"},
         {"device_offset\n5 XX0000000005\n-150", "offset 5 -150"},
         {"device_remove\n5 XX0000000005", "remove 5"},
+        {"controller_question\n5 XX0000000005\nyes", "question 5 1"},
+        {"controller_question\n5 XX0000000005\nno", "question 5 0"},
         {"device_controls\n5 XX0000000005\nyes", "controls 5 1"},
         {"device_controls\n5 XX0000000005\nno", "controls 5 0"},
         {"boiler_interface\n5 XX0000000005\n71", "interface 5 71"},
@@ -1145,6 +1179,7 @@ int main(void) {
     test_lock_rests();
     test_requests();
     test_home();
+    test_question();
     test_apps();
     test_status();
     test_full();

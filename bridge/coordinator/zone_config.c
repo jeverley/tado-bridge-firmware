@@ -55,7 +55,8 @@ _Static_assert(ZONE_CONFIG_SAVE_HEAD == 1u + 8u + 8u + 1u + DEVICE_SLOT_ID_LEN +
 #if BRIDGE_COORDINATOR /* an image for a server never has the zones' record */
 /* Each value has a header of 4. */
 _Static_assert(3u * 4u + EXCHANGE_SAVE_LEN + SNAPSHOT_LAYOUT_LEN + SYSTEM_SAVE_LEN + 51u + 4u
-                       + ZONE_CONFIG_SAVE_MAX + 4u + ZONE_CONFIG_CONTROLLERS_LEN
+                       + ZONE_CONFIG_SAVE_MAX + 4u + ZONE_CONFIG_CONTROLLERS_LEN + 4u
+                       + ZONE_CONFIG_QUESTION_LEN
                    <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
 #endif
@@ -77,7 +78,11 @@ static uint8_t  slot_zone[BRIDGE_ZONES_MAX]; /* the zones these are of */
 #define LINK_AUTO    0xFFu /* nothing: zone_link() works it out */
 #define LINK_NONE    0xFEu
 #define LINK_UNKNOWN 0xFDu /* zone_link()'s alone */
-static uint8_t  link_set[BRIDGE_ZONES_MAX];
+static uint8_t link_set[BRIDGE_ZONES_MAX];
+/* The place of a controller that came while zones had none: the owner is asked if they call it. */
+#define NO_QUESTION 0xFFu
+static uint8_t  question = NO_QUESTION;
+static bool     question_unsaved;
 static uint64_t due;                    /* devices that have not read the newest yet ... */
 static uint64_t own_read;               /* ... but for the documents that follow their own */
 static uint32_t to_follow[CONTROLLERS]; /* and those a controller still has to read: zone
@@ -259,7 +264,7 @@ static uint8_t control_dev(void) {
 
 /* The slot's zone goes, so what is held of it does. */
 static void slot_clear(size_t slot) {
-    const uint16_t keep = (uint16_t)~(1u << slot);
+    const uint16_t keep = (uint16_t) ~(1u << slot);
     here &= keep;
     untold &= keep;
     unread &= keep;
@@ -386,6 +391,7 @@ static void first_values_take(uint8_t c) {
  * of it. */
 static void home_number_make(void);
 static void receiver_joined(uint8_t c);
+static void controller_joined(uint8_t c);
 static void begin(void) {
     uint8_t iid[8], dev;
     if (!snapshot_is_checked()) {
@@ -401,7 +407,8 @@ static void begin(void) {
         while (c < CONTROLLERS && memcmp(controllers[c].iid, iid, sizeof iid) != 0) {
             c++;
         }
-        if (c == CONTROLLERS && is_relay(i) && (c = place_free()) < CONTROLLERS) {
+        const bool is_new = c == CONTROLLERS;
+        if (is_new && is_relay(i) && (c = place_free()) < CONTROLLERS) {
             memset(&controllers[c], 0, sizeof controllers[c]);
             memcpy(controllers[c].iid, iid, sizeof iid);
             controllers[c].at = BRIDGE_DEVICE_NONE;
@@ -413,6 +420,9 @@ static void begin(void) {
             first_values_take(c);
             if (!was && is_receiver(c)) {
                 receiver_joined(c);
+            }
+            if (is_new) {
+                controller_joined(c);
             }
         } else if (is_relay(i) || is_kind(i, BRIDGE_KIND_NONE)) {
             others_n++;
@@ -534,6 +544,57 @@ static void receiver_joined(uint8_t c) {
             untold |= (uint16_t)(1u << i);
         }
     }
+}
+
+/* The zones, a bit per slot, that were set to call no controller and that this one can take. Not
+ * those that a server had so, until the owner changes them. */
+static uint16_t zones_for(uint8_t c) {
+    unsigned served_n = 0;
+    uint16_t zones    = 0;
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        served_n += bridge_zone_slot_get(i)->used && zone_link(i) == c;
+    }
+    for (size_t i = 0; i < BRIDGE_ZONES_MAX && served_n < ZONE_CONFIG_CONTROLLER_ZONES; i++) {
+        if (bridge_zone_slot_get(i)->used && link_set[i] == LINK_NONE
+            && zone_link(i) == LINK_NONE) {
+            zones |= (uint16_t)(1u << i);
+            served_n++;
+        }
+    }
+    return zones;
+}
+
+static void question_set(uint8_t c) {
+    if (question != c) {
+        question         = c;
+        question_unsaved = dirty = true;
+    }
+}
+
+/* It may take the place of one that was removed. Zones that were set to none, by that or by the
+ * owner, stay so by themselves. One that is asked about already stays so while it is there. */
+static void controller_joined(uint8_t c) {
+    const bool asked = controls(question) && controllers[question].at < BRIDGE_DEVICES_MAX;
+    if (!asked && controls(c) && zones_for(c) != 0) {
+        question_set(c);
+    }
+}
+
+/* c controls nothing any more. If one other is in the network, that may be what replaced it. */
+static void question_after(uint8_t c) {
+    if (question == c) {
+        question_set(NO_QUESTION);
+    }
+    uint8_t next = NO_QUESTION;
+    for (uint8_t i = 0; i < CONTROLLERS; i++) {
+        if (i != c && controls(i) && controllers[i].at < BRIDGE_DEVICES_MAX) {
+            if (next != NO_QUESTION) {
+                return;
+            }
+            next = i;
+        }
+    }
+    controller_joined(next);
 }
 
 static bool switches_hot_water(uint8_t c) {
@@ -780,13 +841,13 @@ static void put_u16(struct sink *s, uint16_t tag, uint16_t v) {
 static void put_iid_uri(struct sink *s, uint16_t tag, const uint8_t d[8], const char *what) {
     char t[56];
     int  n = snprintf(t,
-                      sizeof t,
-                      "coap://[fe80:0:0:0:%x:%x:%x:%x]/z/%s",
-                      (unsigned)(d[0] << 8 | d[1]),
-                      (unsigned)(d[2] << 8 | d[3]),
-                      (unsigned)(d[4] << 8 | d[5]),
-                      (unsigned)(d[6] << 8 | d[7]),
-                      what);
+                     sizeof t,
+                     "coap://[fe80:0:0:0:%x:%x:%x:%x]/z/%s",
+                     (unsigned)(d[0] << 8 | d[1]),
+                     (unsigned)(d[2] << 8 | d[3]),
+                     (unsigned)(d[4] << 8 | d[5]),
+                     (unsigned)(d[6] << 8 | d[7]),
+                     what);
     put_tlv(s, tag, t, (size_t)n);
 }
 
@@ -1139,7 +1200,7 @@ static void read_done(uint8_t dev, uint8_t what) {
     if (c == CONTROLLERS || to_follow[c] == 0) {
         const size_t slot = slot_of(bridge_device_get(dev)->zone);
         if (slot < BRIDGE_ZONES_MAX && bridge_zone_slot_get(slot)->measuring == dev) {
-            unread &= (uint16_t)~(1u << slot);
+            unread &= (uint16_t) ~(1u << slot);
         }
         due &= ~bit(dev);
         told[dev]   = 0;
@@ -1232,7 +1293,7 @@ answer_document(uint8_t dev, uint8_t what, const struct coap_msg *m, uint8_t *ou
                 links_keep(c);
             }
         } else {
-            f &= (uint8_t)~(HAD_OURS | OWED);
+            f &= (uint8_t) ~(HAD_OURS | OWED);
             f |= controllers[c].interface == 0 ? NO_INTERFACE : 0u;
         }
         dirty                = dirty || controllers[c].flags != f;
@@ -1716,6 +1777,40 @@ enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev) {
     return ZONE_CONFIG_OK;
 }
 
+uint16_t zone_config_question_get(uint8_t *dev) {
+    uint8_t c;
+    *dev = BRIDGE_DEVICE_NONE;
+    if (!snapshot_is_checked()) {
+        return 0;
+    }
+    begin();
+    const uint8_t  at    = question < CONTROLLERS ? controller_dev(question) : BRIDGE_DEVICE_NONE;
+    const uint16_t zones = setting_place(at, &c) == ZONE_CONFIG_OK ? zones_for(c) : 0u;
+    *dev                 = zones != 0 ? at : BRIDGE_DEVICE_NONE;
+    return zones;
+}
+
+enum zone_config_rc zone_config_question_answer(uint8_t dev, bool yes) {
+    uint8_t        asked;
+    const uint16_t zones = zone_config_question_get(&asked);
+    if (!snapshot_is_checked()) {
+        return ZONE_CONFIG_NO_NETWORK;
+    }
+    if (zones == 0 || asked != dev) {
+        return ZONE_CONFIG_INVALID; /* answered already, or there is nothing to ask any more */
+    }
+    for (size_t i = 0; yes && i < BRIDGE_ZONES_MAX; i++) {
+        const enum zone_config_rc rc =
+            zones >> i & 1u ? zone_config_controller_set(bridge_zone_slot_get(i)->zone, dev)
+                            : ZONE_CONFIG_OK;
+        if (rc != ZONE_CONFIG_OK) {
+            return rc;
+        }
+    }
+    question_set(NO_QUESTION);
+    return ZONE_CONFIG_OK;
+}
+
 enum zone_config_rc zone_config_controls_get(uint8_t dev, bool *is) {
     uint8_t                   c;
     const enum zone_config_rc rc = controller_place(dev, &c);
@@ -1786,6 +1881,7 @@ enum zone_config_rc zone_config_controls_set(uint8_t dev, bool is) {
             others_let_go(slot, c, had);
             untold |= (uint16_t)(1u << slot);
         }
+        controller_joined(c);
         return ZONE_CONFIG_OK;
     }
     const uint8_t next = link_after(c);
@@ -1803,6 +1899,9 @@ enum zone_config_rc zone_config_controls_set(uint8_t dev, bool is) {
     }
     controllers[c].flags = (uint8_t)((flags & ~SET_CONTROLS) | SET_MEASURES | NO_HOT | OWED);
     untold |= (uint16_t)(slot < BRIDGE_ZONES_MAX ? 1u << slot : 0u); /* its zone's tells it */
+    if (question == c) {
+        question_after(c);
+    }
     placed_tell();
     dirty = true;
     return ZONE_CONFIG_OK;
@@ -2138,12 +2237,41 @@ static void save(uint32_t now_ms) {
     }
     (void)bridge_kvs_set(
         BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_CONTROLLERS_KEY, record, n, now_ms);
+    if (question_unsaved) {
+        question_unsaved = false;
+        record[0]        = ZONE_CONFIG_QUESTION_VERSION;
+        record[1]        = question;
+        (void)bridge_kvs_set(BRIDGE_KVS_DOMAIN_FRAMEWORK,
+                             ZONE_CONFIG_QUESTION_KEY,
+                             record,
+                             ZONE_CONFIG_QUESTION_LEN,
+                             now_ms);
+    }
 }
 
 static bool saved_get(uint8_t key, size_t *len) {
     bool found = false;
     return bridge_kvs_get(BRIDGE_KVS_DOMAIN_FRAMEWORK, key, record, sizeof record, len, &found)
            && found && *len <= sizeof record && *len != 0 && record[0] == ZONE_CONFIG_SAVE_VERSION;
+}
+
+/* After the controllers, as it names a place of theirs. Without a good one nothing is asked: each
+ * zone still shows that it has no controller. One that is not taken is written over at the next
+ * save, so that it is never read with the controllers of another set-up. */
+static void question_load(void) {
+    size_t     len   = 0;
+    bool       found = false;
+    const bool read  = bridge_kvs_get(BRIDGE_KVS_DOMAIN_FRAMEWORK,
+                                     ZONE_CONFIG_QUESTION_KEY,
+                                     record,
+                                     sizeof record,
+                                     &len,
+                                     &found)
+                      && found;
+    const bool good =
+        read && len == ZONE_CONFIG_QUESTION_LEN && record[0] == ZONE_CONFIG_QUESTION_VERSION;
+    question         = good && is_used(record[1]) ? record[1] : NO_QUESTION;
+    question_unsaved = read && (!good || record[1] != question);
 }
 
 /* Into controllers[]. False if they do not hold together. */
@@ -2204,10 +2332,12 @@ void zone_config_boot(void) {
     memset(to_follow, 0, sizeof to_follow);
     memset(controllers, ID_NOT_SET, sizeof controllers);
     memset(control, ID_NOT_SET, sizeof control);
-    hot        = HOT_NOT_SET;
-    control_at = BRIDGE_DEVICE_NONE;
-    last_zone  = 0;
-    others_n   = 0;
+    hot              = HOT_NOT_SET;
+    control_at       = BRIDGE_DEVICE_NONE;
+    last_zone        = 0;
+    others_n         = 0;
+    question         = NO_QUESTION;
+    question_unsaved = false;
     memset(slot_zone, 0, sizeof slot_zone);
     memset(told, 0, sizeof told);
     tell_timed = looked = dirty = due_unsaved = refused = false;
@@ -2215,6 +2345,7 @@ void zone_config_boot(void) {
     /* All of it, or nothing. */
     if (!controllers_load() || !saved_get(ZONE_CONFIG_KEY, &len) || !saved_is_good(len)) {
         memset(controllers, ID_NOT_SET, sizeof controllers);
+        question_load();
         return;
     }
     ours = saved_bits(1);
@@ -2245,6 +2376,7 @@ void zone_config_boot(void) {
         here |= flags & SAVE_HERE ? b : 0u;
         link_set[slot] = flags_link(flags);
     }
+    question_load(); /* the last: it is read to where the zones' record was */
     placed_tell();
 }
 
@@ -2320,7 +2452,7 @@ static void look_for_gone(void) {
             || (r->used && members(r->zone) == 0 && zone_link(k) == LINK_UNKNOWN)) {
             continue;
         }
-        untold &= (uint16_t)~(1u << k);
+        untold &= (uint16_t) ~(1u << k);
         dirty = true;
         if (r->used) {
             edited(r->zone);
@@ -2357,17 +2489,18 @@ static void settle_beside(uint8_t c) {
 
 static void controller_drop(uint8_t c, bool by_owner) {
     const uint8_t dev = controllers[c].at;
-    uint16_t      own = 0;
+    uint16_t      own = 0, left = 0; /* left: with none, and not gone with this device */
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         own |= (uint16_t)(bridge_zone_slot_get(i)->used && zone_link(i) == c ? 1u << i : 0u);
     }
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         if (own >> i & 1u) {
             hand_over(i, by_owner ? LINK_NONE : c, c);
-            untold |=
+            left |=
                 (uint16_t)(by_owner && members(bridge_zone_slot_get(i)->zone) != 0 ? 1u << i : 0u);
         }
     }
+    untold |= left;
     dirty = true;
     if (!by_owner) {
         /* Nor what it was seen not to heat. */
@@ -2392,6 +2525,9 @@ static void controller_drop(uint8_t c, bool by_owner) {
         link_set[i] = link_set[i] == c ? LINK_NONE : link_set[i];
     }
     memset(&controllers[c], ID_NOT_SET, sizeof controllers[c]);
+    if (left != 0 || question == c) { /* else what was answered before would be asked again */
+        question_after(c);
+    }
 }
 
 void zone_config_device_drop(uint8_t dev, bool by_owner) {
@@ -2486,6 +2622,9 @@ void zone_config_poll(uint32_t now_ms) {
         look_for_gone();
         look_for_controllers();
         placed_tell();
+        if (question < CONTROLLERS && zones_for(question) == 0) {
+            question_set(NO_QUESTION); /* one set to none later is no reason to ask again */
+        }
     }
     if (dirty) {
         dirty = false;

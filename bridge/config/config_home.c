@@ -149,6 +149,24 @@ static void hot_water(struct text *t) {
     add(t, "}");
 }
 
+/* The rooms that call no Zone Controller, and one that came since. */
+static void question(struct text *t) {
+    uint8_t        dev;
+    const uint16_t zones = bridge_controller_question_get(&dev);
+    const char    *comma = "";
+    if (zones == 0) {
+        return;
+    }
+    add(t, ",\"question\":{\"device\":%u,\"rooms\":[", dev);
+    for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
+        if (zones >> i & 1u) {
+            add(t, "%s%u", comma, bridge_zone_slot_get(i)->zone);
+            comma = ",";
+        }
+    }
+    add(t, "]}");
+}
+
 static void apps_start(struct text *t, const struct bridge_apps *apps) {
     char           code[BRIDGE_APP_CODE_MAX] = "";
     const uint32_t open_s                    = apps->window_get(code);
@@ -161,7 +179,8 @@ static void apps_start(struct text *t, const struct bridge_apps *apps) {
     add(t, ",\"list\":[");
 }
 
-/* The pieces: the start, each room, the join, each device, the hot water, the apps and the end. */
+/* The pieces: the start, each room, the join, each device, the hot water, the apps, the question
+ * and the end. */
 #define ROOMS   1u
 #define JOIN    (ROOMS + BRIDGE_ZONES_MAX)
 #define DEVICES (JOIN + 1u)
@@ -198,7 +217,9 @@ size_t config_home_next(unsigned *at, char *out) {
         } else if (i == WATER) {
             hot_water(&t);
         } else if (i == LAST) {
-            add(&t, "%s}\n", apps != NULL ? "]}" : "");
+            add(&t, "%s", apps != NULL ? "]}" : "");
+            question(&t);
+            add(&t, "}\n");
         } else if (apps != NULL && i < APPS) {
             apps_start(&t, apps);
             more = false;

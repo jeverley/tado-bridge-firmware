@@ -3,6 +3,7 @@
  *   (nothing)  the bridge's button, pressed briefly
  *   new        the same devices, none of them in a room yet
  *   none       nothing paired
+ *   receiver   a wireless receiver pairs, two at most
  *   app        an app pairs with the code that shows
  *   hand       someone changes the first room at its device
  *   tank       someone switches the hot water at its device
@@ -282,6 +283,12 @@ int main(int argc, char **argv) {
                 apps[apps_n++] = (struct bridge_app){(uint16_t)++app_id, "New app"};
                 window_at      = 0;
 #endif
+            } else if (strcmp(line, "receiver\n") == 0) {
+                const uint8_t d = devices[FIRST_CONTROLLER].here ? FIRST_CONTROLLER + 1u : FIRST_CONTROLLER;
+                devices[d].here = devices[d].known = true;
+                ports();
+                is_new(d, serials[d]);
+                one_reports(d);
             } else if (strcmp(line, "hand\n") == 0) {
                 const uint8_t z = bridge_zone_slot_get(0)->zone;
                 (void)command_send(z, BRIDGE_COMMAND_TARGET, 2350);

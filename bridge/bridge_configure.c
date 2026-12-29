@@ -135,6 +135,12 @@ enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev) {
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
     return zones_rc(zone_config_controller_get(zone, dev));
 }
+uint16_t bridge_controller_question_get(uint8_t *dev) {
+    return zone_config_question_get(dev);
+}
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
+    return zones_rc(zone_config_question_answer(dev, yes));
+}
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
 }
@@ -294,6 +300,15 @@ enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
     (void)zone;
     *dev = BRIDGE_DEVICE_NONE;
     return BRIDGE_NOT_KNOWN;
+}
+uint16_t bridge_controller_question_get(uint8_t *dev) {
+    *dev = BRIDGE_DEVICE_NONE;
+    return 0;
+}
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
+    (void)dev;
+    (void)yes;
+    return BRIDGE_NOT_HERE;
 }
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)dev;

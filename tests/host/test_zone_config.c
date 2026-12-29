@@ -2222,6 +2222,371 @@ static void test_first_controller(void) {
     CHECK_EQ(controller_of(z), 4);
 }
 
+static uint8_t asked(uint16_t zones) {
+    uint8_t dev;
+    CHECK_EQ(zone_config_question_get(&dev), zones);
+    CHECK((dev == BRIDGE_DEVICE_NONE) == (zones == 0));
+    return dev;
+}
+static uint16_t slot_bit(uint8_t zone) {
+    size_t i = 0;
+    while (bridge_zone_slot_get(i)->zone != zone) {
+        i++;
+    }
+    return (uint16_t)(1u << i);
+}
+
+/* A receiver is replaced: its rooms call none, so the owner is asked if they call the new one. */
+static void test_question(void) {
+    uint8_t hall = 0, den = 0, bath = 0;
+    for (unsigned way = 0; way < 6u; way++) {
+        start();
+        LIVE(1, 2, 3, 4);
+        is_new(4, "BP1234567894");
+        CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+        CHECK(zone_config_create("Den", 2, &den) == ZONE_CONFIG_OK);
+        zone_config_poll(1000);
+        (void)asked(0); /* the first there is, or one that rooms have already */
+        leaves(4, true);
+        zone_config_poll(2000);
+        (void)asked(0);
+        CHECK_EQ(zone_config_question_answer(4, true), ZONE_CONFIG_INVALID);
+        LIVE(1, 2, 3, 5);
+        is_new(5, "BP1234567895");
+        zone_config_poll(3000);
+        const uint16_t both = slot_bit(hall) | slot_bit(den);
+        CHECK_EQ(asked(both), 5);
+        CHECK(controller_of(hall) == BRIDGE_DEVICE_NONE && controller_of(den) == BRIDGE_DEVICE_NONE);
+        /* A new room has it, and is not asked about. */
+        CHECK(zone_config_create("Bath", 3, &bath) == ZONE_CONFIG_OK);
+        CHECK_EQ(controller_of(bath), 5);
+        CHECK_EQ(asked(both), 5);
+        restart();
+        CHECK_EQ(asked(both), 5);
+        CHECK_EQ(zone_config_question_answer(1, true), ZONE_CONFIG_INVALID);
+        CHECK_EQ(asked(both), 5);
+        if (way == 0) {
+            CHECK_EQ(zone_config_question_answer(5, true), ZONE_CONFIG_OK);
+            CHECK(controller_of(hall) == 5 && controller_of(den) == 5);
+            CHECK(bridge_device_is_due(1) && bridge_device_is_due(2) && bridge_device_is_due(5));
+        } else if (way == 1) {
+            CHECK_EQ(zone_config_question_answer(5, false), ZONE_CONFIG_OK);
+            CHECK(controller_of(hall) == BRIDGE_DEVICE_NONE);
+        } else if (way == 2) { /* set one by one, and the last to none again later */
+            CHECK_EQ(zone_config_controller_set(hall, 5), ZONE_CONFIG_OK);
+            CHECK_EQ(asked(slot_bit(den)), 5);
+            CHECK_EQ(zone_config_controller_set(den, 5), ZONE_CONFIG_OK);
+            zone_config_poll(4000);
+            CHECK_EQ(zone_config_controller_set(den, BRIDGE_DEVICE_NONE), ZONE_CONFIG_OK);
+        } else if (way == 3) { /* it goes as well, and no other is asked about in its place */
+            leaves(5, true);
+            zone_config_poll(4000);
+            CHECK_EQ(kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY)].b[1],
+                     0xFF);
+        } else if (way == 4) { /* out of reach of the network: nothing is asked until it is back */
+            LIVE(1, 2, 3);
+            (void)asked(0);
+            LIVE(1, 2, 3, 5);
+            CHECK_EQ(asked(both), 5);
+            continue;
+        } else { /* the record is of a version that is not known, or damaged */
+            zone_config_poll(5000);
+            const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY);
+            CHECK(i < KVS_MAX);
+            kvs.e[i].b[0]++;
+            fresh();
+            (void)snapshot_load();
+            zone_config_boot();
+            check_devices();
+            LIVE(1, 2, 3, 5);
+        }
+        (void)asked(0);
+        restart();
+        (void)asked(0);
+    }
+}
+
+static uint8_t question_saved(void) {
+    zone_config_poll(300000);
+    const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY);
+    return i < KVS_MAX ? kvs.e[i].b[1] : 0xFF;
+}
+
+/* More than one controller at a time. */
+static void test_question_of_several(void) {
+    uint8_t hall = 0;
+    for (unsigned way = 0; way < 7u; way++) {
+        start();
+        LIVE(1, 2, 3, 4);
+        is_new(4, "BP1234567894");
+        CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+        zone_config_poll(1000);
+        LIVE(1, 2, 3, 4, 5);
+        is_new(5, "BP1234567895");
+        zone_config_poll(2000);
+        (void)asked(0);
+        if (way == 0) { /* there were two others: the owner chooses in the room */
+            LIVE(1, 2, 3, 4, 5, 6);
+            is_new(6, "BP1234567896");
+            zone_config_poll(3000);
+            leaves(4, true);
+            (void)asked(0);
+            continue;
+        }
+        leaves(4, true); /* after the new one had paired */
+        CHECK(controller_of(hall) == BRIDGE_DEVICE_NONE);
+        CHECK_EQ(asked(slot_bit(hall)), 5);
+        if (way == 1) {
+            CHECK_EQ(zone_config_question_answer(5, true), ZONE_CONFIG_OK);
+            CHECK_EQ(controller_of(hall), 5);
+            continue;
+        }
+        if (way == 2) { /* a thermostat that only measures is not asked about, also later */
+            LIVE(1, 2, 3, 5, 6);
+            is_new(6, "RU1234567896");
+            zone_config_poll(3000);
+            CHECK_EQ(asked(slot_bit(hall)), 5);
+            CHECK_EQ(zone_config_question_answer(5, false), ZONE_CONFIG_OK);
+            LIVE(1, 2, 3, 5, 6, 7);
+            is_new(7, "RU1234567897");
+            zone_config_poll(4000);
+            CHECK_EQ(question_saved(), 0xFF);
+            continue;
+        }
+        LIVE(1, 2, 3, 5, 6);
+        is_new(6, "BP1234567896");
+        zone_config_poll(3000);
+        CHECK_EQ(asked(slot_bit(hall)), 5);
+        if (way == 3) {
+            leaves(6, true);
+            CHECK_EQ(asked(slot_bit(hall)), 5);
+        } else if (way == 4) {
+            leaves(5, true);
+            CHECK_EQ(asked(slot_bit(hall)), 6);
+        } else if (way == 5) { /* no is not asked again as one goes that no room called */
+            CHECK_EQ(zone_config_question_answer(5, false), ZONE_CONFIG_OK);
+            leaves(6, true);
+            (void)asked(0);
+        } else { /* the one asked about is lost, and another comes */
+            leaves(5, false);
+            LIVE(1, 2, 3, 6, 7);
+            is_new(7, "BP1234567897");
+            zone_config_poll(4000);
+            CHECK_EQ(asked(slot_bit(hall)), 7);
+        }
+    }
+}
+
+/* A no holds as a thermostat goes together with the one zone that it had. */
+static void test_question_no_holds(void) {
+    uint8_t hall = 0, bath = 0;
+    start();
+    LIVE(1, 2, 3, 4);
+    is_new(4, "BP1234567894");
+    CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    leaves(4, true);
+    LIVE(1, 2, 3, 5, 6);
+    is_new(5, "BP1234567895");
+    is_new(6, "RU1234567896");
+    zone_config_poll(2000);
+    CHECK_EQ(zone_config_question_answer(5, false), ZONE_CONFIG_OK);
+    CHECK(zone_config_create("Bath", 6, &bath) == ZONE_CONFIG_OK);
+    CHECK_EQ(zone_config_controls_set(6, true), ZONE_CONFIG_OK);
+    if (question_saved() != 0xFF) {
+        CHECK_EQ(zone_config_question_answer(6, false), ZONE_CONFIG_OK);
+    }
+    leaves(6, true);
+    (void)asked(0);
+    zone_config_poll(400000);
+    (void)asked(0);
+}
+
+/* One that is lost is not what replaced another. */
+static void test_question_beside_a_lost_one(void) {
+    uint8_t hall = 0;
+    for (unsigned both = 0; both < 2u; both++) {
+        start();
+        LIVE(1, 2, 3, 4);
+        is_new(4, "BP1234567894");
+        zone_config_poll(1000);
+        leaves(4, false);
+        LIVE(1, 2, 3, 5);
+        is_new(5, "BP1234567895");
+        zone_config_poll(2000);
+        CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+        CHECK_EQ(zone_config_controller_set(hall, 5), ZONE_CONFIG_OK);
+        if (both) {
+            LIVE(1, 2, 3, 5, 6);
+            is_new(6, "BP1234567896");
+            zone_config_poll(3000);
+        }
+        leaves(5, true);
+        CHECK(controller_of(hall) == BRIDGE_DEVICE_NONE);
+        if (both) {
+            CHECK_EQ(asked(slot_bit(hall)), 6);
+        } else {
+            CHECK_EQ(question_saved(), 0xFF);
+        }
+    }
+}
+
+/* Of two thermostats the one asked about is said to measure alone: the other is asked about. */
+static void test_question_moves_on(void) {
+    uint8_t hall = 0, den = 0, bath = 0;
+    start();
+    LIVE(1, 2, 3, 4);
+    is_new(4, "BP1234567894");
+    CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    leaves(4, true);
+    LIVE(1, 2, 3, 6, 7);
+    is_new(6, "RU1234567896");
+    is_new(7, "RU1234567897");
+    zone_config_poll(2000);
+    CHECK(zone_config_create("Den", 6, &den) == ZONE_CONFIG_OK);
+    CHECK(zone_config_create("Bath", 7, &bath) == ZONE_CONFIG_OK);
+    CHECK_EQ(asked(slot_bit(hall)), 6);
+    CHECK_EQ(zone_config_controls_set(6, false), ZONE_CONFIG_OK);
+    CHECK_EQ(asked(slot_bit(hall)), 7);
+}
+
+/* The record names a place that nobody has, or that there is not: who takes it is not asked about. */
+static void test_question_of_a_free_place(void) {
+    static const uint8_t places[] = {1, 7, 8, 0xFE};
+    uint8_t              hall     = 0;
+    for (unsigned n = 0; n < sizeof places; n++) {
+        start();
+        LIVE(1, 2, 3, 4);
+        is_new(4, "BP1234567894");
+        CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+        zone_config_poll(1000);
+        leaves(4, true);
+        LIVE(1, 2, 3, 5);
+        is_new(5, "BP1234567895");
+        CHECK_EQ(asked(slot_bit(hall)), 5);
+        snapshot_poll(100000);
+        zone_config_poll(100000);
+        kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY)].b[1] = places[n];
+        fresh();
+        (void)snapshot_load();
+        zone_config_boot();
+        check_devices();
+        LIVE(1, 2, 3, 5);
+        (void)asked(0);
+        CHECK_EQ(zone_config_name_set(hall, "Hallway"), ZONE_CONFIG_OK); /* any change saves it */
+        CHECK_EQ(question_saved(), 0xFF);
+    }
+}
+
+/* The home's records are damaged: a question from before is not asked of who is there then. */
+static void test_question_of_a_lost_home(void) {
+    uint8_t hall = 0;
+    start();
+    LIVE(1, 2, 3, 4);
+    is_new(4, "BP1234567894");
+    CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+    zone_config_poll(1000);
+    leaves(4, true);
+    LIVE(1, 2, 3, 5);
+    is_new(5, "BP1234567895");
+    CHECK_EQ(asked(slot_bit(hall)), 5);
+    snapshot_poll(100000);
+    zone_config_poll(100000);
+    kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_CONTROLLERS_KEY)].b[0]++;
+    fresh();
+    (void)snapshot_load();
+    zone_config_boot();
+    check_devices();
+    LIVE(1, 2, 3, 5);
+    (void)asked(0);
+    zone_config_poll(200000);
+    CHECK_EQ(kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, ZONE_CONFIG_QUESTION_KEY)].b[1], 0xFF);
+}
+
+/* What a server left with no controller is no reason to ask: neither as the home is taken over,
+ * with all of it seen, nor as a receiver comes later. */
+static void test_question_not_of_a_server(void) {
+    start_relay();
+    CHECK(controller_of(2) == 4 && controller_of(3) == BRIDGE_DEVICE_NONE);
+    zone_config_poll(1000);
+    (void)asked(0);
+    /* A room that the owner's removal left with none is asked about, the server's is not. */
+    LIVE(1, 2, 3, 4, 5);
+    is_new(5, "BP1234567895");
+    zone_config_poll(2000);
+    (void)asked(0);
+    leaves(4, true);
+    CHECK_EQ(asked(slot_bit(2)), 5);
+    start_heated();
+    SOURCE_DOCUMENT(4, 0x0D, 0, 0x0B, 1);
+    CHECK_EQ(controller_of(2), BRIDGE_DEVICE_NONE);
+    LIVE(1, 2, 3, 4, 5);
+    is_new(5, "BP1234567895");
+    zone_config_poll(1000);
+    (void)asked(0);
+}
+
+/* A thermostat in place of one that was removed: once it has its room, as it can have none
+ * before. And one that only measured, which the owner sets to control. */
+static void test_question_of_a_thermostat(void) {
+    uint8_t hall = 0, den = 0;
+    for (unsigned set = 0; set < 2u; set++) {
+        start();
+        LIVE(1, 2, 3, 4);
+        is_new(4, set ? "BP1234567894" : "RU1234567894");
+        CHECK(zone_config_create("Hall", 1, &hall) == ZONE_CONFIG_OK);
+        CHECK_EQ(controller_of(hall), 4);
+        if (set) {
+            LIVE(1, 2, 3, 4, 5);
+            is_new(5, "RU1234567895");
+        }
+        leaves(4, true);
+        zone_config_poll(1000);
+        LIVE(1, 2, 3, 5);
+        is_new(5, "RU1234567895");
+        zone_config_poll(2000);
+        (void)asked(0);
+        CHECK(zone_config_create("Den", 5, &den) == ZONE_CONFIG_OK);
+        if (set) {
+            (void)asked(0);
+            CHECK_EQ(zone_config_controls_set(5, true), ZONE_CONFIG_OK);
+        }
+        CHECK_EQ(asked(slot_bit(hall)), 5);
+        CHECK_EQ(zone_config_question_answer(5, true), ZONE_CONFIG_OK);
+        CHECK(controller_of(hall) == 5 && controller_of(den) == 5);
+    }
+}
+
+/* 10 rooms at most, those that call it already counted. */
+static void test_question_ten(void) {
+    uint8_t z[13] = {0};
+    char    serial[16], name[8];
+    start();
+    LIVE(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 20);
+    is_new(20, "BP1234567820");
+    for (uint8_t d = 1; d <= 12u; d++) {
+        snprintf(serial, sizeof serial, "VA12345678%02u", d + 30u);
+        snprintf(name, sizeof name, "Z%u", d);
+        if (d > 3u) {
+            is_new(d, serial);
+        }
+        CHECK(zone_config_create(name, d, &z[d]) == ZONE_CONFIG_OK);
+    }
+    zone_config_poll(1000);
+    leaves(20, true);
+    zone_config_poll(2000);
+    LIVE(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 21);
+    is_new(21, "BP1234567821");
+    zone_config_poll(3000);
+    CHECK_EQ(asked(0x03FF), 21);
+    CHECK_EQ(zone_config_controller_set(z[12], 21), ZONE_CONFIG_OK);
+    CHECK_EQ(asked(0x01FF), 21);
+    CHECK_EQ(zone_config_question_answer(21, true), ZONE_CONFIG_OK);
+    CHECK(controller_of(z[9]) == 21 && controller_of(z[10]) == BRIDGE_DEVICE_NONE);
+    (void)asked(0);
+}
+
 /* A receiver that was reset gets its documents with no edit. The rooms that they name are its own
  * from then on, also once another comes. */
 static void test_links_of_reset(void) {
@@ -3860,6 +4225,16 @@ int ZONE_CONFIG_MAIN(void) {
     test_wired_put_right();
     test_eleventh_room();
     test_first_controller();
+    test_question();
+    test_question_of_a_lost_home();
+    test_question_of_several();
+    test_question_moves_on();
+    test_question_no_holds();
+    test_question_beside_a_lost_one();
+    test_question_of_a_free_place();
+    test_question_not_of_a_server();
+    test_question_of_a_thermostat();
+    test_question_ten();
     test_records();
     test_room_goes();
     test_needs_room();

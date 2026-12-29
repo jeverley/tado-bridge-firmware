@@ -1,6 +1,6 @@
 # From pairing to a working zone
 
-**A proposal, not built** (2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
+**Agreed, and built in part** (step 1 of "The plan" below; 2026-12-29, after an idea of the fork owner), for a bridge with no server. A device that pairs gets a zone of its own at once, so that it works in a Matter app without a visit to the config page. What the fork owner has decided is marked so; the rest is open.
 
 A **zone** is one or more devices that share a target, and shows as one thermostat in an app. "Room" here is a real room of the house.
 
@@ -63,7 +63,7 @@ So it looks like a small change in the framework, with one small record to store
 6. **What the owner has set is never changed.** A device that pairs again and still has its zone keeps it. One that was removed comes back as a new one.
 
 7. **A device that waits gets its zone by itself** once nothing is in the way any more, for example when a zone was deleted.
-8. **After a controller is replaced, the page asks once** (fork owner, 2026-12-29) whether the zones that call no boiler should call the new one. Today they stay without one: removing a controller sets them to none, and a new receiver does not change that (tried on a computer with the real framework, 2026-12-29) **[V host]**. New zones do call it, so the heating looks as if it works while the old zones stay cold. The question names the zones, and leaves out what would go beyond 10.
+8. **After a controller is replaced, the page asks once** (fork owner, 2026-12-29) whether the zones that call no boiler should call the new one. Built 2026-12-29 **[V host]**. By themselves they stay without one: removing a controller sets them to none, and a new receiver does not change that. It asks in either order, also if the new one paired before the old one was removed, unless more than one other is then in the network ([`coordinator.md`](coordinator.md)). New zones do call it, so the heating looks as if it works while the old zones stay cold. The question names the zones, and leaves out what would go beyond 10.
 
 These were checked in a mock-up, from start to end for each kind of home and device (2026-12-29). It follows the rules, but is not the real page.
 
@@ -135,7 +135,7 @@ Its downsides **[I]**:
 
 ## The plan
 
-Planned 2026-12-29, **not agreed or built**. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
+Agreed by the fork owner on 2026-12-29. **Step 1 is built,** the rest is not. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
 
 ### What changes in each part
 
@@ -167,12 +167,12 @@ flowchart LR
 | What | Bytes |
 | :--- | ---: |
 | Version | 1 |
+| The controller that the page asks about: its place, or none | 1 |
 | Devices that have paired and have no zone yet, a bit for each slot | 8 |
 | Zones that are new, a bit for each | 2 |
-| The controller that the page asks about, or none | 1 |
 
-- **In a record of its own** in the framework's key-value store, written when one of them changes. The records of zones and controllers keep their format.
-- **It fits.** With all zones, names and controllers 37 bytes of the store are left, and this takes 16 with its header **[V host]**. The integrations' record needs more room anyway ([`integration-api.md`](integration-api.md), "Where it is kept").
+- **In a record of its own** in the framework's key-value store. Step 1 has built it with the first two (`ZONE_CONFIG_QUESTION_KEY`), and step 4 adds the others with a new version. It is written when one of them changes. The records of zones and controllers keep their format.
+- **It fits.** With all zones, names and controllers 31 bytes of the store are left beside what step 1 has built, and step 4 adds 10 **[V host]**. The integrations' record needs more room anyway ([`integration-api.md`](integration-api.md), "Where it is kept").
 - **An older image** leaves it alone. Its devices then wait on the page, as today. Back on a newer image the list may be out of date, so a device that has a zone by then is dropped from it.
 - **A slot that goes to another device,** or a device that is removed, leaves the list at once.
 - **A power cut in the moment between pairing and the write** can still lose one entry. That device is given its zone on the page.
@@ -183,7 +183,7 @@ Each step works by itself and can be the last one for a while.
 
 | Step | Content | Parts | Done when |
 | :--- | :--- | :--- | :--- |
-| 1 | **The question after a controller is replaced,** and "It calls no boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart, a record that is damaged or missing. `fw-reviewer` review, as the record is new and the answer changes what devices are sent |
+| 1, built | **The question after a controller is replaced,** and "It calls no boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart, a record that is damaged or missing. `fw-reviewer` review, as the record is new and the answer changes what devices are sent |
 | 2 | **The words:** "zone" for "room", capitals, the requests, "Zone 3". No change in what the bridge does | Model, page | The same tests pass with the new words, and the notes that still say "room" follow |
 | 3 | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
 | 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, an older image in between, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |

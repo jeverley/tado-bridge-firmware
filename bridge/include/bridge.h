@@ -455,6 +455,14 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
  * bridge_device_is_due() says whether it has read what it was told.
  * _set() is kept also while the one before cannot be told: it goes on until it has read that. */
 enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
+/* A controller that came to the home, or a thermostat that was set to control the heating, while
+ * zones were set to call none: often one was replaced. Those zones stay as they are, as the owner
+ * may have wanted that, so the owner is asked once whether they call it. _get(): the device, and
+ * the zones it is about, a bit for each slot of bridge_zone_slot_get(), as many as it can take
+ * beside its own (10 in all, tado's number). 0 if there is nothing to ask. It stays over a restart
+ * until it is answered or no such zone is left. _answer(): yes makes them call the device. */
+uint16_t       bridge_controller_question_get(uint8_t *dev);
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes);
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
 /* The device's temperature offset, 0.01 C, at most 10 C either way. A wireless sensor's
  * is taken as 0 while bridge_device_offset_get() knows none: the owner is to check it. */

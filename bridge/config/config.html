@@ -33,6 +33,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;
 .soft{color:var(--soft);font-size:.9rem;overflow-wrap:anywhere}
 .code{font-size:1.5rem;letter-spacing:.05em}
 .needs{color:var(--bad)}
+.new{border:2px solid var(--main)}
 .keys{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
 section.top{flex-wrap:wrap}
 .line{display:grid;grid-template-columns:minmax(0,9rem) minmax(0,7.5rem) 2.75rem;gap:.4rem;align-items:center;margin-top:.5rem}
@@ -292,6 +293,16 @@ const pick = d => [who(d), label(d)];
 const pickOrNone = (list, none) => [["none", none], ...list.map(pick)];
 const chosen = id => id === null ? "none" : device(id) ? who(device(id)) : "?";
 
+/* A Zone Controller came while rooms call none, often in place of one that was removed. */
+function drawQuestion() {
+  const q = home.question, d = device(q.device), names = q.rooms.map(room).filter(Boolean).map(r => r.name);
+  if (!d || !names.length) return []; /* the list was sent just before that changed */
+  const full = names.length + home.rooms.filter(r => r.controller === d.id).length >= 10, left = full ? home.rooms.filter(r => r.controller === null).length - names.length : 0;
+  const answer = yes => change("controller_question", who(d), yes);
+  return [el("section", {className: "new"}, el("h2", {textContent: "Should your rooms call " + label(d) + "?"}),
+    soft("These rooms call no boiler: " + names.join(", ") + "." + (left ? " " + left + " more would exceed 10 rooms, the most that tado allows for one Zone Controller." : "")),
+    keysOf(el("button", {className: "main", textContent: "Yes", onclick: () => answer("yes")}), button("No, leave them", () => answer("no"))))];
+}
 function drawRooms() {
   const cards = home.rooms.map(r => {
     const gone = {lost: "Not available", unknown: "Unknown"}[r.controller];
@@ -302,8 +313,10 @@ function drawRooms() {
       })),
       choose("Measured by", chosen(r.measuring), within(r.id).map(pick), v => change("room_measuring", r.id, v), "Nothing"),
       choose("Zone Controller", gone ? "?" : chosen(r.controller), pickOrNone(controllers(), "None"), v => change("room_controller", r.id, v), gone),
+      ...(r.controller === null ? [soft("It calls no boiler." + (within(r.id).some(d => d.kind === "valve") ? " Its valves still open and close." : "") + (controllers().length ? "" : " Pair the device that is wired to the boiler."), "needs")] : []),
       row("Devices", el("span", {className: "soft", textContent: within(r.id).map(label).join(", ")})));
   });
+  if (home.question) cards.unshift(...drawQuestion());
   return cards.length ? cards : [soft("No rooms. Pair a device, then assign it to a room under Devices.")];
 }
 function drawDevices() {
