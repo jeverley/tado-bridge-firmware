@@ -507,6 +507,10 @@ void config_page_press(void) {
     pressed = true;
 }
 
+bool config_page_is_waiting(void) {
+    return waiting;
+}
+
 bool config_page_light_is_on(uint32_t now_ms) {
     const uint32_t t = now_ms % 2000u;
     return waiting && (t < 200u || (t >= 400u && t < 600u));

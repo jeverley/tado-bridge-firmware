@@ -7,9 +7,12 @@ if(CONFIG_BRIDGE_NETWORK_EMULATOR)
 else()
     list(APPEND srcs network_wifi.c)
 endif()
+if(CONFIG_BRIDGE_SCREEN)
+    list(APPEND srcs screen.c screen_text.c)
+endif()
 # WHOLE_ARCHIVE: the framework calls back into this component, which the linker
 # would otherwise have passed by then.
 idf_component_register(SRCS ${srcs} PRIV_INCLUDE_DIRS . ${ib01}
-    PRIV_REQUIRES bridge bootloader_support devices esp_driver_gpio esp_app_format esp_eth esp_event esp_http_server esp_netif
+    PRIV_REQUIRES bridge bootloader_support devices esp_driver_gpio esp_driver_i2c esp_app_format esp_eth esp_event esp_http_server esp_lcd esp_netif
         esp_partition esp_timer esp_wifi lwip mbedtls nvs_flash
     WHOLE_ARCHIVE)

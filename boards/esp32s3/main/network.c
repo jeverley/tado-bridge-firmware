@@ -7,18 +7,39 @@
 #include "esp_log.h"
 #include "esp_netif.h"
 
+#include <stdatomic.h>
+
 #define SETUP_MS   600000u /* then back to the home network, if there is one */
 #define RESTART_MS 2000u   /* for the page to be sent */
 
 static bool     started, setup, setup_ends, setup_over;
 static uint32_t saved_ms, over_ms;
 
+static atomic_uint address; /* as lwIP has it, 0 for none */
+
+void network_is_lost(void) {
+    atomic_store(&address, 0u);
+}
+void network_address_get(char out[NETWORK_ADDRESS_MAX]) {
+    const esp_ip4_addr_t a = {.addr = atomic_load(&address)};
+    out[0]                 = '\0';
+    if (a.addr != 0) {
+        (void)esp_ip4addr_ntoa(&a, out, NETWORK_ADDRESS_MAX);
+    }
+}
+bool network_setup_is_on(void) {
+    return started && setup;
+}
+
 static void on_address(void *arg, esp_event_base_t base, int32_t id, void *data) {
     (void)arg, (void)base;
     if (id == IP_EVENT_STA_GOT_IP || id == IP_EVENT_ETH_GOT_IP) {
         const ip_event_got_ip_t *e = data;
         ESP_LOGI("network", "address " IPSTR, IP2STR(&e->ip_info.ip));
+        atomic_store(&address, e->ip_info.ip.addr);
         time_client_ask();
+    } else if (id == IP_EVENT_STA_LOST_IP || id == IP_EVENT_ETH_LOST_IP) {
+        network_is_lost();
     }
 }
 

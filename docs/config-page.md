@@ -226,9 +226,28 @@ stateDiagram-v2
 | Button | The pair button | The BOOT button that most development boards have, on GPIO0 **[I]**. It is a setting (`BRIDGE_CONFIG_BUTTON`), as a board may have none |
 | Light | The pairing LED | A pin that is set (`BRIDGE_CONFIG_LIGHT`), or none. Without one the page alone shows that somebody waits |
 
+The Heltec V4 has a screen as well, see below.
+
 The BOOT button can be used like any other once the board runs. Held while the power comes on, it starts the board's loader instead of the bridge **[I]**.
 
 A board with no button cannot unlock the page. There is no other way in until one is decided on.
+
+### The screen
+
+Heltec's V4 has a small one, 128 by 64 dots, on which four lines of 16 signs fit (fork owner, 2026-12-29). It is in the build for that board alone (`BRIDGE_SCREEN`). What it says is tested on a computer (`tests/host/test_screen_text.c`), the screen itself never ran.
+
+| When | It says |
+| :--- | :--- |
+| The board's own Wi-Fi is on, for the set-up | That network's name and password, and the address to open then |
+| A browser waits for the button | To press PRG |
+| Else | The board's address or "No Wi-Fi", whether it listens, how many messages it could read, and how long ago it last heard a frame of any tado network |
+
+- **It lights for a minute** after a start, a new address and a short press of the button, and as long as a browser waits. In the set-up it is 10 minutes. Its dots wear, and it may disturb the radio **[I]**, so it is dark the rest of the time.
+- **To find a good place for the board,** carry it about and look at "Last ... ago". A device reports about every half hour, so give each place time.
+- **It never shows a key, a serial number or a room's name.** The password is that of the board's own Wi-Fi, which is on only for the set-up and is also in the log. Whoever can read the screen can hold the button too.
+- **If it does not answer** the log says so, and the bridge runs on without it until the next start.
+
+The code is `boards/esp32s3/main/screen.c`, with Espressif's driver, and `screen_text.c`. The font is `font8x8`, in the public domain.
 
 ## Schedules
 

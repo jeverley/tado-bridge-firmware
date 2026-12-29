@@ -7,6 +7,7 @@
 #include "config_page.h"
 #include "devices.h"
 #include "network.h"
+#include "screen.h"
 #include "settings.h"
 
 #include "bootloader_random.h"
@@ -38,6 +39,7 @@ void app_main(void) {
     devices_start();
     network_start();
     config_button_start();
+    screen_start();
     ESP_LOGI("bridge", "started");
 
     uint32_t minute = now_ms();
@@ -47,6 +49,7 @@ void app_main(void) {
         network_poll(now);
         config_page_poll(now);
         config_button_poll(now);
+        screen_poll(now);
         bridge_uplink_poll(now);
         if (board_devices_is_ready()) {
             bridge_poll(now);

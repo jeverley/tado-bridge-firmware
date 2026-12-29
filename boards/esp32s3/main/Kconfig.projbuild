@@ -61,4 +61,12 @@ menu "Bridge"
         help
             Flashes while a browser waits for the button. High is on. -1: none.
 
+    config BRIDGE_SCREEN
+        bool "The screen of Heltec's WiFi LoRa 32 V4"
+        default n
+        help
+            Shows how to join the setup's Wi-Fi, the board's address and what the
+            listener hears (docs/config-page.md, "The screen"). For no other
+            board, as its pins are fixed.
+
 endmenu

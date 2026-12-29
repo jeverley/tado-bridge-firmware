@@ -31,7 +31,7 @@ Work in `boards/esp32s3`. There are two images, one for each radio, and both hav
 
 ### Wi-Fi
 
-1. With no Wi-Fi details the board opens a network of its own, `bridge-setup`. The log over USB (`idf.py monitor`) has its password, which is made up at the first start and stays. Write it down if the board goes somewhere else.
+1. With no Wi-Fi details the board opens a network of its own, `bridge-setup`. The log over USB (`idf.py monitor`) has its password, which is made up at the first start and stays. Heltec's V4 has it on its screen. Write it down if the board goes somewhere else.
 2. Join it with a phone and open `http://192.168.4.1/`. Choose your Wi-Fi, which has to be a 2.4 GHz one, and give its password.
 3. The board restarts and joins it. Your router lists it as `bridge`, with its address.
 
@@ -71,7 +71,7 @@ idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
 
 Delete `build/sx1262` and `build/sx1262.sdkconfig` first if they are from another board or an older version, as the old settings would win.
 
-It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the one marked PRG (GPIO0), and its light the board's LED (GPIO35). The screen stays dark.
+It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the one marked PRG (GPIO0), and its light the board's LED (GPIO35). The screen has the set-up's password, the board's address and what it hears, for a minute after a start or a press of PRG ([`docs/config-page.md`](../../docs/config-page.md#the-screen)).
 
 ## Test in the emulator
 
