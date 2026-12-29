@@ -1,4 +1,4 @@
-/* A room as an app sees it: a thermostat with a sensor of humidity. What it can
+/* A zone as an app sees it: a thermostat with a sensor of humidity. What it can
  * be set to, and whether it can be, is for the framework to say (bridge.h). */
 #include "mt_home.h"
 
@@ -8,7 +8,7 @@ static enum mt_status sent(bool ok) {
     return ok ? MT_S_OK : MT_S_FAILURE;
 }
 
-/* What the schedule sets the room to at this time; MT_NO_PLAN if it has none. Off
+/* What the schedule sets the zone to at this time; MT_NO_PLAN if it has none. Off
  * is shown as the least that can be set. */
 int16_t mt_planned(const struct bridge_zone *z) {
     struct bridge_schedule_now s;
@@ -59,7 +59,7 @@ static int16_t target_of(const struct bridge_zone *z) {
 }
 
 static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    const struct bridge_zone *z = mt_room_at(a->spot);
+    const struct bridge_zone *z = mt_zone_at(a->spot);
     struct mt_writer         *w = a->w;
     switch (id) {
         case 0:
@@ -109,8 +109,8 @@ static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, u
             break;
         default: /* the schedule's */
             return mt_week(a, id, tag, i);
-        case 0x50: { /* none in a room that has no schedule */
-            int16_t plan = mt_plans[a->spot - MT_ROOMS_AT];
+        case 0x50: { /* none in a zone that has no schedule */
+            int16_t plan = mt_plans[a->spot - MT_ZONES_AT];
             if (i != 0u || plan == MT_NO_PLAN) {
                 return MT_S_END;
             }
@@ -129,7 +129,7 @@ static enum mt_status thermostat(const struct mt_ask *a, uint16_t id, int tag, u
 
 static enum mt_status
 thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v) {
-    const struct bridge_zone *z = mt_room_at(a->spot);
+    const struct bridge_zone *z = mt_zone_at(a->spot);
     if (id == MT_SCHEDULES) {
         return mt_week_write(a, v);
     }
@@ -149,7 +149,7 @@ thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v)
     if (v->value != OFF && v->value != HEAT) {
         return MT_S_CONSTRAINT;
     }
-    /* What it is already changes nothing: a room that follows its schedule goes
+    /* What it is already changes nothing: a zone that follows its schedule goes
      * on doing so when a scene of the app writes all that it knows. */
     bool heat = v->value == HEAT;
     return heat == z->heat || bridge_command_send(z->zone, BRIDGE_COMMAND_MODE, heat ? 1 : 0)
@@ -158,7 +158,7 @@ thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v)
 }
 
 static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
-    const struct bridge_zone *z = mt_room_at(c->ask.spot);
+    const struct bridge_zone *z = mt_zone_at(c->ask.spot);
     struct mt_reader          r;
     if (command == 5u || command == MT_ATOMIC) {
         return mt_week_do(c, command);
@@ -181,7 +181,7 @@ static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
         return MT_S_INVALID_COMMAND;
     }
     if (r.type == MT_NULL) {
-        /* No longer the schedule: the room stays as it is until it is changed. */
+        /* No longer the schedule: the zone stays as it is until it is changed. */
         return !z->follows ? MT_S_OK
                : z->heat   ? sent(bridge_command_send(z->zone, BRIDGE_COMMAND_TARGET, target_of(z)))
                            : sent(bridge_command_send(z->zone, BRIDGE_COMMAND_MODE, 0));
@@ -196,7 +196,7 @@ static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
 static const uint16_t about_a[] = {
     3, 5 | MT_WRITE(MT_MANAGE) | MT_TELLS(MT_C_ABOUT), MT_ABOUT_REST};
 
-const struct mt_cluster mt_room[] = {
+const struct mt_cluster mt_zone[] = {
     MT_HOME_FIRST,
     MT_IN_GROUPS,
     MT_ABOUT(about_a, mt_about_write),
@@ -215,4 +215,4 @@ const struct mt_cluster mt_room[] = {
      thermostat_write},
     MT_HUMIDITY,
 };
-const uint8_t mt_room_n = MT_N(mt_room);
+const uint8_t mt_zone_n = MT_N(mt_zone);

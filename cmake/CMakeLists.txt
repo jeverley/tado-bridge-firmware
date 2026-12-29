@@ -792,7 +792,7 @@ if(MATTER)
         ../matter/mt_mdns.c
         ../matter/mt_msg.c
         ../matter/mt_pase.c
-        ../matter/mt_room.c
+        ../matter/mt_zone.c
         ../matter/mt_root.c
         ../matter/mt_rules.c
         ../matter/mt_sub.c

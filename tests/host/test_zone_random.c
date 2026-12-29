@@ -1,11 +1,12 @@
 /* Host test for bridge/coordinator/zone_config.c: a home changed at random. Edits by the owner,
  * devices that are lost, come back, are reset or removed, and restarts, in any order. After each
  * step this must hold: a change is refused only as it is not valid, never as something is not known
- * yet, and a controller that heats a room which is not its own any more is to hear of it, once
+ * yet, and a controller that heats a zone which is not its own any more is to hear of it, once
  * nothing is missing for it. And once all is known and read, every device has what
  * was set and nothing is left.
  *
- * It prints the seed and the steps of a run that fails. That run alone: test_zone_random <seed> 1 */
+ * It prints the seed and the steps of a run that fails. That run alone: test_zone_random <seed> 1
+ */
 #define ZONE_CONFIG_MAIN zone_config_main
 int zone_config_main(void);
 #include "test_zone_config.c"
@@ -13,7 +14,7 @@ int zone_config_main(void);
 #include <stdarg.h>
 #include <stdlib.h>
 
-typedef unsigned __int128 room_bits; /* one for each room number */
+typedef unsigned __int128 zone_bits; /* one for each zone number */
 
 #define SEEDS   600u /* some seconds */
 #define STEPS   30u
@@ -31,15 +32,15 @@ static struct {
     bool     holds;                /* it has a document, whose ETag is tag */
     bool     read_ours;
     uint8_t  tag[8];
-    uint8_t  measures; /* the room that its document says it measures, else 0 */
+    uint8_t   measures; /* the zone that its document says it measures, else 0 */
     bool     says_no;  /* a thermostat whose owner said that it controls nothing */
-    room_bits heats;   /* the rooms in the document it has, a bit for each number */
+    zone_bits heats;    /* the zones in the document it has, a bit for each number */
     uint16_t interface; /* of a thermostat, in its store: 0 none */
     uint8_t  water;    /* the highest water temperature that the owner set, plus 1: 0 not set */
 } devices[DEVICES];
 static bool     controls(uint8_t d);
 static void     holds_true(bool ok, const char *what, unsigned dev, uint8_t zone);
-static room_bits told_rooms; /* rooms whose devices have a document of this bridge's */
+static zone_bits told_zones; /* zones whose devices have a document of this bridge's */
 static uint32_t now_ms;
 static int      link_now(uint8_t zone);
 static uint64_t seed, state;
@@ -65,8 +66,12 @@ static void holds_true(bool ok, const char *what, unsigned dev, uint8_t zone) {
     t_checks++;
     if (!ok) {
         t_failed++;
-        printf("FAIL seed %llu: %s, device %u, room %u\n  %s\n", (unsigned long long)seed, what,
-               dev, zone, steps);
+        printf("FAIL seed %llu: %s, device %u, zone %u\n  %s\n",
+               (unsigned long long)seed,
+               what,
+               dev,
+               zone,
+               steps);
     }
 }
 
@@ -79,15 +84,15 @@ static bool in_use(uint8_t zone) {
     return false;
 }
 
-/* The room of a device that its owner moved or removed goes when nobody is left there. */
+/* The zone of a device that its owner moved or removed goes when nobody is left there. */
 static void check_emptied(uint8_t zone) {
     bool left = false;
     for (uint8_t d = 1; d < DEVICES; d++) {
         left = left || bridge_device_get(d)->zone == zone;
     }
     if (zone != 0 && !left) {
-        holds_true(bridge_zone_get(zone) == NULL, "an empty room is left", 0, zone);
-        told_rooms &= ~((room_bits)1 << zone);
+        holds_true(bridge_zone_get(zone) == NULL, "an empty zone is left", 0, zone);
+        told_zones &= ~((zone_bits)1 << zone);
     }
 }
 
@@ -133,21 +138,24 @@ static void reads_all(uint8_t d) {
         devices[d].interface = interface;
         for (size_t i = 0; i + 5u <= doc_len; i += 3u + doc[i + 2u]) {
             if (doc[i] == 0x01 && doc[i + 1u] == 0x5E && doc[i + 4u] != 0) {
-                devices[d].heats |= controller && controls(d) ? (room_bits)1 << doc[i + 4u] : 0u;
+                devices[d].heats |= controller && controls(d) ? (zone_bits)1 << doc[i + 4u] : 0u;
                 holds_true(d < FIRST_WALL || controls(d) || doc[i + 3u] == 0x09 || doc[i + 3u] == 0x03,
                            "a role of another kind", d, doc[i + 4u]);
                 devices[d].measures = doc[i + 3u] & 8u ? doc[i + 4u] : devices[d].measures;
             }
         }
-        told_rooms |= controller ? 0u : (room_bits)1 << bridge_device_get(d)->zone;
+        told_zones |= controller ? 0u : (zone_bits)1 << bridge_device_get(d)->zone;
         step("reads(%u) ", d);
     }
     /* The hot water's for all: only those that have to do with it get it. */
-    const room_bits rooms = 1u | (controller && controls(d) ? devices[d].heats : (room_bits)1 << bridge_device_get(d)->zone);
+    const zone_bits zones =
+        1u
+        | (controller && controls(d) ? devices[d].heats
+                                     : (zone_bits)1 << bridge_device_get(d)->zone);
     uint32_t       home  = 0;
     (void)system_home_get(&home);
     for (unsigned z = 0; z <= BRIDGE_ZONE_NUMBER_MAX; z++) {
-        if (rooms >> z & 1u) {
+        if (zones >> z & 1u) {
             snprintf(p, sizeof p, "h/%u/z/%u/config", (unsigned)home, z);
             (void)read_doc(d, p, NULL);
         }
@@ -191,7 +199,7 @@ static void comes(uint8_t d) {
     if (blank && d >= FIRST_CONTROLLER && d < FIRST_WALL) {
         reports(d);
     }
-    /* A valve goes on saying that it measures its old room, by the document that it holds. */
+    /* A valve goes on saying that it measures its old zone, by the document that it holds. */
     if (!blank && d < FIRST_CONTROLLER && devices[d].measures != 0 && any(2)) {
         char     p[32];
         uint32_t home = 7;
@@ -218,7 +226,7 @@ static void restarts(void) {
 /* A home of three devices, that a server may have run with one receiver, seen or not. */
 static void home(void) {
     memset(devices, 0, sizeof devices);
-    told_rooms = 0;
+    told_zones = 0;
     now_ms     = 0;
     steps_len  = 0;
     steps[0]   = 0;
@@ -236,8 +244,8 @@ static void home(void) {
     step("server %u ", (unsigned)server);
     if (server != 0) {
         system_home_read("7");
-        cloud_room_write(1, 2, 0);
-        cloud_room_write(2, 3, 0);
+        cloud_zone_write(1, 2, 0);
+        cloud_zone_write(2, 3, 0);
         devices[1].holds = devices[2].holds = devices[3].holds = true;
         is_a(1, serials[1]);
         is_a(2, serials[2]);
@@ -248,12 +256,12 @@ static void home(void) {
         ports();
         is_a(4, serials[4]);
         if (server != 3u || any(2)) {
-            static const uint8_t rooms[] = {0x02, 2, 0x02, 3};
-            source_document(4, rooms, server == 1u ? 2u : 4u);
+            static const uint8_t zones[] = {0x02, 2, 0x02, 3};
+            source_document(4, zones, server == 1u ? 2u : 4u);
             step("seen(4) ");
         }
         reports(4);
-        if (any(3)) { /* and a thermostat in a room */
+        if (any(3)) { /* and a thermostat in a zone */
             const uint8_t z = (uint8_t)(2u + any(2));
             devices[6].here = devices[6].known = devices[6].holds = true;
             devices[6].interface                                  = 71;
@@ -262,7 +270,7 @@ static void home(void) {
             if (any(2)) {
                 system_offset_set(6, 0);
             }
-            cloud_room_write(6, z, 0);
+            cloud_zone_write(6, z, 0);
             devices[6].measures = bridge_zone_get(z)->measuring == 6 ? z : 0;
             step("in %u ", z);
         }
@@ -295,17 +303,17 @@ static void check_heat(bool settled) {
             }
             const int  link  = link_now(z->zone);
             const bool heats = devices[d].heats >> z->zone & 1u;
-            /* One in no room has no document to hear it by, and one that is only taken to control
+            /* One in no zone has no document to hear it by, and one that is only taken to control
              * nothing is left to its server until its owner says so. */
             const bool hears = controls(d) || (bridge_device_get(d)->zone != 0 && devices[d].says_no);
             if (heats && devices[d].here && hears && link >= 0 && link != d
-                && (settled || link == 0 || told_rooms >> z->zone & 1u)) {
+                && (settled || link == 0 || told_zones >> z->zone & 1u)) {
                 holds_true(bridge_device_is_due(d),
                            "it goes on heating and is not to hear", d, z->zone);
             }
             if (settled && devices[d].here && link == d) {
-                holds_true(heats || bridge_device_is_due(d), "it does not heat its room", d,
-                           z->zone);
+                holds_true(
+                    heats || bridge_device_is_due(d), "it does not heat its zone", d, z->zone);
                 const uint8_t m = z->measuring;
                 holds_true(bridge_device_is_due(d) || m >= DEVICES || !devices[m].here
                                || devices[m].measures == z->zone,
@@ -315,7 +323,9 @@ static void check_heat(bool settled) {
         for (uint8_t z = 1; settled && devices[d].here && controls(d) && z <= BRIDGE_ZONE_NUMBER_MAX; z++) {
             holds_true(!(devices[d].heats >> z & 1u) || bridge_zone_get(z) != NULL
                            || bridge_device_is_due(d),
-                       "it heats a room that is gone and is not to hear", d, z);
+                       "it heats a zone that is gone and is not to hear",
+                       d,
+                       z);
         }
         uint8_t water = 0;
         if (devices[d].here && controls(d) && devices[d].water != 0) {
@@ -348,15 +358,15 @@ static bool has_other_thermostat(uint8_t zone, uint8_t but) {
 }
 
 static void changes(void) {
-    uint8_t       rooms[BRIDGE_ZONES_MAX], n = 0;
+    uint8_t       zones[BRIDGE_ZONES_MAX], n = 0;
     const uint8_t d = (uint8_t)(1u + any(DEVICES - 1u));
     const uint8_t c = (uint8_t)(FIRST_CONTROLLER + any(DEVICES - FIRST_CONTROLLER));
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         if (bridge_zone_slot_get(i)->used) {
-            rooms[n++] = bridge_zone_slot_get(i)->zone;
+            zones[n++] = bridge_zone_slot_get(i)->zone;
         }
     }
-    uint8_t z = n != 0 ? rooms[any(n)] : 0;
+    uint8_t z = n != 0 ? zones[any(n)] : 0;
     switch (any(22)) {
     case 0:
     case 1: {
@@ -395,7 +405,7 @@ static void changes(void) {
         break;
     case 20:
     case 21:
-        z = bridge_device_get(d)->zone; /* of its own room, else it is refused */
+        z = bridge_device_get(d)->zone; /* of its own zone, else it is refused */
         if (z != 0 && devices[d].here) {
             const enum zone_config_rc rc = zone_config_measuring_set(z, d);
             holds_true(rc == ZONE_CONFIG_OK, "a valid choice is refused", d, z);
@@ -408,10 +418,13 @@ static void changes(void) {
     {
         const uint8_t             was = bridge_device_get(d)->zone;
         const enum zone_config_rc rc  = zone_config_create("New", d, &z);
-        holds_true(rc == (!devices[d].here ? ZONE_CONFIG_NO_DEVICE
-                          : d >= FIRST_CONTROLLER && d < FIRST_WALL ? ZONE_CONFIG_NOT_FOR_ZONE
-                                                                    : ZONE_CONFIG_OK),
-                   "a room for it", d, z);
+        holds_true(rc
+                       == (!devices[d].here                          ? ZONE_CONFIG_NO_DEVICE
+                           : d >= FIRST_CONTROLLER && d < FIRST_WALL ? ZONE_CONFIG_NOT_FOR_ZONE
+                                                                     : ZONE_CONFIG_OK),
+                   "a zone for it",
+                   d,
+                   z);
         if (rc == ZONE_CONFIG_OK) {
             step("create(%u,%u) ", d, z);
             holds_true(bridge_device_get(d)->zone == z && z != was, "it is not there", d, z);
@@ -421,7 +434,7 @@ static void changes(void) {
         break;
     case 6:
         if (z != 0 && zone_config_delete(z) == ZONE_CONFIG_OK) {
-            told_rooms &= ~((room_bits)1 << z);
+            told_zones &= ~((zone_bits)1 << z);
             step("delete(%u) ", z);
         }
         break;
@@ -523,7 +536,7 @@ static void changes(void) {
 /* The owner answers what is asked, and every device reads. */
 static void settles(void) {
     step("| settles ");
-    for (uint8_t d = 1; d < DEVICES; d++) { /* each in a room, before its settings */
+    for (uint8_t d = 1; d < DEVICES; d++) { /* each in a zone, before its settings */
         uint8_t z = 0;
         if (devices[d].here && bridge_device_get(d)->zone == 0) {
             (void)zone_config_create("Its own", d, &z);
@@ -582,15 +595,17 @@ static void check_told(void) {
     }
 }
 
-/* Every controller has read all that it is to: each heats its own rooms and no other. */
-static void check_own_rooms(void) {
+/* Every controller has read all that it is to: each heats its own zones and no other. */
+static void check_own_zones(void) {
     for (uint8_t d = FIRST_CONTROLLER; d < DEVICES; d++) {
         for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
             const struct bridge_zone *z = bridge_zone_slot_get(i);
             if (z->used && in_use(z->zone) && devices[d].here && controls(d) && devices[d].read_ours
                 && !bridge_device_is_due(d) && link_now(z->zone) >= 0) {
                 holds_true(!(devices[d].heats >> z->zone & 1u) || link_now(z->zone) == d,
-                           "it heats another's room", d, z->zone);
+                           "it heats another's zone",
+                           d,
+                           z->zone);
             }
         }
     }
@@ -616,7 +631,7 @@ int ZONE_RANDOM_MAIN(int argc, char **argv) {
         settles();
         check_heat(true);
         check_told();
-        check_own_rooms();
+        check_own_zones();
     }
     return TEST_REPORT("test_zone_random");
 }

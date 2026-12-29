@@ -63,7 +63,7 @@ The app shows a temperature if the server says that the home's hot water can hav
 **This bridge** (2026-12-26) **[V host]** gives the hot water a temperature if the device that switches it reports 71, OpenTherm. A relay stays on and off, as does another digital connection such as eBUS: a temperature from a server stays there, and cannot be set here.
 
 - **The limits** are 30 to 65 °C, or up to the boiler's own limit if that is lower: `0471` in the device's `hvac/config` report (`freedo/docs/PROTOCOL.md:1909`) **[D]**. It is kept over a restart.
-- **Setting it by hand** is the manual change of a room with the hot water's zone, `6240`=2, `6260`=1 and the temperature in `6280`, as captured from the cloud (`:376-388`) **[D]**.
+- **Setting it by hand** is the manual change of a zone, with the hot water's zone, `6240`=2, `6260`=1 and the temperature in `6280`, as captured from the cloud (`:376-388`) **[D]**.
 - **Plain "on"** takes the last temperature, else the schedule's, else 55 °C, the cloud's in a capture (`:208`) **[D]**. The last one is forgotten when the bridge restarts.
 - **A schedule** made before the limit was known is kept, and run at the limit.
 - **Every message is held to this.** A temperature from before is lowered to the limit in the next one, and left out once the device is a relay.
@@ -81,7 +81,7 @@ The app shows a temperature if the server says that the home's hot water can hav
    | It is not connected to the boiler. Only for a thermostat that only measures | 200 |
    | Something else, such as eBUS or EMS, or not sure | Nothing. What the device reports is kept |
 
-   It is asked of the device that lacks it. A Zone Controller also waits for the thermostat that measures one of its rooms, and then says so.
+   It is asked of the device that lacks it. A Zone Controller also waits for the thermostat that measures one of its zones, and then says so.
 
    What it has already is not offered again. So a device with another relay number, such as 6, keeps it.
 

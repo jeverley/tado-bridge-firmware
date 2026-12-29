@@ -1,8 +1,8 @@
 #define _GNU_SOURCE /* memmem() */
 /* The Matter stack (matter/): its cryptography and certificates against the
  * public test data of the Matter SDK, and all of it against a small app that
- * pairs, connects, reads, sets rooms, is told of changes and sends nonsense.
- * The rooms are in the framework's own tables (matter/home.h). That real controllers pair with
+ * pairs, connects, reads, sets zones, is told of changes and sends nonsense.
+ * The zones are in the framework's own tables (matter/home.h). That real controllers pair with
  * it is checked by hand, with matter/tap.c. */
 #include "bridge.h"
 #include "bridge_apps.h"
@@ -1432,7 +1432,7 @@ static void test_lossy(void) {
     busy = 0;
 }
 
-/* --- The rooms ------------------------------------------------------------- */
+/* --- The zones ------------------------------------------------------------- */
 #define THERMOSTAT 0x201u
 #define ABOUT      0x39u
 #define TARGET     0x12u
@@ -1458,10 +1458,10 @@ static uint64_t parts(uint16_t endpoint) {
     return f != NULL ? f->set : 0u;
 }
 
-static void test_rooms(void) {
-    CHECK(home_do("room 1 Lounge") && home_do("temp 1 1950") && home_do("humidity 1 4510")
+static void test_zones(void) {
+    CHECK(home_do("zone 1 Lounge") && home_do("temp 1 1950") && home_do("humidity 1 4510")
           && home_do("plan 1 1800"));
-    CHECK(home_do("room 2 Kitchen"));
+    CHECK(home_do("zone 2 Kitchen"));
     settle();
     CHECK(connect(true));
     facts_n = 0;
@@ -1489,7 +1489,7 @@ static void test_rooms(void) {
     CHECK_EQ(is_now(3, THERMOSTAT, PRESET), -1);
     CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 0);
     /* 40 bytes are the framework's most, 32 an app's: cut between two letters. */
-    CHECK(home_do("room 2 Bedroom of the two children a\xc3\xa9\xc3\xa9"));
+    CHECK(home_do("zone 2 Bedroom of the two children a\xc3\xa9\xc3\xa9"));
     CHECK_EQ(read_all(3, ABOUT, 5), 1);
     CHECK(strcmp(fact(3, ABOUT, 5)->text, "Bedroom of the two children a\xc3\xa9") == 0);
     CHECK_EQ(write_name(3, "Bedroom of the two children a\xc3\xa9"), 0);
@@ -1522,7 +1522,7 @@ static unsigned warmer(uint16_t endpoint, unsigned mode, int tenths) {
 }
 
 /* What an app sets reaches the framework, and what the framework refuses the
- * app hears of. Room 1 is endpoint 2 and follows its schedule at 18. */
+ * app hears of. Zone 1 is endpoint 2 and follows its schedule at 18. */
 static void test_setting(void) {
     unsigned n = home_sent;
     /* What it already is does not end the schedule. */
@@ -1581,7 +1581,7 @@ static void test_setting(void) {
     CHECK_EQ(preset(2, "schedule"), MT_S_FAILURE);
     CHECK(zone(1)->target_c100 == 500 && zone(1)->heat);
     home_refuse = false;
-    /* Everywhere at once: each room that has it. */
+    /* Everywhere at once: each zone that has it. */
     CHECK_EQ(write_int(MT_ANY_EP, THERMOSTAT, TARGET, 1900), 0);
     CHECK(zone(1)->target_c100 == 1900 && zone(2)->target_c100 == 1900);
     /* An app that may only set does not rename, and one that only looks does neither. */
@@ -1648,9 +1648,9 @@ static void test_told(void) {
     CHECK_EQ(hear(70000), 0);
 }
 
-/* A room that is made, renamed and removed while the app watches. */
-static void test_rooms_change(void) {
-    CHECK(home_do("room 3 Study") && home_do("temp 3 1800"));
+/* A zone that is made, renamed and removed while the app watches. */
+static void test_zones_change(void) {
+    CHECK(home_do("zone 3 Study") && home_do("temp 3 1800"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(0), 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 4);
@@ -1658,7 +1658,7 @@ static void test_rooms_change(void) {
     CHECK_EQ(is_now(4, THERMOSTAT, 0), 1800);
     CHECK_EQ(fact(4, THERMOSTAT, 0xFFFB)->items, 22);
     CHECK(fact(2, THERMOSTAT, 0) == NULL);
-    CHECK(home_do("room 3 Office"));
+    CHECK(home_do("zone 3 Office"));
     CHECK_EQ(hear(1000), 2);
     CHECK(strcmp(fact(4, ABOUT, 5)->text, "Office") == 0);
     CHECK_EQ(write_name(4, "Den"), 0);
@@ -1672,13 +1672,13 @@ static void test_rooms_change(void) {
     CHECK_EQ(refused, 1);
     CHECK_EQ(write_int(4, THERMOSTAT, TARGET, 2000), MT_S_NO_ENDPOINT);
     CHECK_EQ(preset(4, NULL), MT_S_NO_ENDPOINT);
-    /* The next room, in the same slot and even with the same number, is a new
+    /* The next zone, in the same slot and even with the same number, is a new
      * one: the app must not take it for the old one. */
-    CHECK(home_do("room 3 Study"));
+    CHECK(home_do("zone 3 Study"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 5);
     /* Made and removed between two looks. */
-    CHECK(home_do("gone 3") && home_do("room 4 Attic"));
+    CHECK(home_do("gone 3") && home_do("zone 4 Attic"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
     CHECK(strcmp(fact(6, ABOUT, 5)->text, "Attic") == 0);
@@ -1686,7 +1686,7 @@ static void test_rooms_change(void) {
     CHECK(home_do("leave 4"));
     CHECK(hear(1000) > 0);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
-    CHECK(home_do("room 4 Attic"));
+    CHECK(home_do("zone 4 Attic"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
     CHECK(home_do("gone 4"));
@@ -1694,23 +1694,23 @@ static void test_rooms_change(void) {
     /* A full home. */
     char line[40];
     for (unsigned i = 3; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room number %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone number %u", i, i);
         CHECK(home_do(line));
     }
-    CHECK(!home_do("room 17 Too many"));
+    CHECK(!home_do("zone 17 Too many"));
     CHECK(hear(1000) > 14 * 40);
     CHECK_EQ(fact(1, 0x1D, 3)->items, 16);
     CHECK_EQ(subscribe(60) != 0u, 1);
     CHECK_EQ(fact(0, 0x1D, 3)->items, 17);
     /* One takes the slot of another between two looks. */
     long last = is_now(1, 0x1D, 3);
-    CHECK(home_do("gone 16") && home_do("room 17 Cellar"));
+    CHECK(home_do("gone 16") && home_do("zone 17 Cellar"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(is_now(1, 0x1D, 3), last + 1);
     CHECK(strcmp(fact((uint16_t)(last + 1), ABOUT, 5)->text, "Cellar") == 0);
     CHECK(home_do("gone 17"));
     /* What changes while a long report goes out comes with the next. */
-    CHECK(home_do("room 16 Shed"));
+    CHECK(home_do("zone 16 Shed"));
     settle();
     CHECK(news.n != 0u);
     CHECK(home_do("temp 1 1234"));
@@ -1800,7 +1800,7 @@ static void test_subscriptions(void) {
     CHECK_EQ(last_value, 2050);
     /* It goes in the middle of a long report. */
     CHECK(subscribe(60) != 0u);
-    CHECK(home_do("room 5 Hall") && home_do("room 6 Bath"));
+    CHECK(home_do("zone 5 Hall") && home_do("zone 6 Bath"));
     settle();
     CHECK(news.n != 0u);
     answer_news(MT_OP_ACK, all_right, 0);
@@ -1867,8 +1867,8 @@ static long parts_n(void) {
 
 static void test_devices(void) {
     CHECK(connect(true) && subscribe(60) != 0u);
-    CHECK_EQ(parts_n(), 2); /* the two rooms */
-    CHECK(home_do("room 1 Lounge") && home_do("valve 20 1") && home_do("serial 20 VA0123456789"));
+    CHECK_EQ(parts_n(), 2); /* the two zones */
+    CHECK(home_do("zone 1 Lounge") && home_do("valve 20 1") && home_do("serial 20 VA0123456789"));
     CHECK(hear_all() > 40);
     look();
     uint16_t trv = named("Lounge TRV");
@@ -1885,7 +1885,7 @@ static void test_devices(void) {
     CHECK(is_now(trv, ABOUT, 0x11) == 1);
     CHECK(fact(trv, POWER, 0x1F)->items == 1u && is_now(trv, POWER, 0x1F) == trv);
     CHECK_EQ(is_now(trv, POWER, 0xFFFC), 2);
-    /* Its own readings, which are not the room's. */
+    /* Its own readings, which are not the zone's. */
     CHECK(home_do("temp 20 2215") && home_do("humidity 20 3900"));
     CHECK_EQ(hear(1000), 2);
     CHECK(is_now(trv, TEMPERATURE, 0) == 2215 && is_now(trv, HUMIDITY, 0) == 3900);
@@ -1917,26 +1917,26 @@ static void test_devices(void) {
     look();
     CHECK(named("Lounge wall thermostat") == wall
           && strcmp(fact(wall, ABOUT, 0xF)->text, "RU0123456789") == 0);
-    /* A second of a kind has a number, and a name follows the room's. */
+    /* A second of a kind has a number, and a name follows the zone's. */
     CHECK(home_do("valve 22 1") && home_do("serial 22 VA1123456789") && hear_all() > 40);
     look();
     uint16_t second = named("Lounge TRV 2");
     CHECK(second != 0u && named("Lounge TRV") == trv);
-    CHECK(home_do("room 1 Bedroom of the two children a\xc3\xa9\xc3\xa9") && hear_all() > 0);
+    CHECK(home_do("zone 1 Bedroom of the two children a\xc3\xa9\xc3\xa9") && hear_all() > 0);
     look();
     CHECK(named("Bedroom of the two childre TRV 2") == second);
     CHECK(named("Bedroom of the t wall thermostat") == wall);
-    CHECK(home_do("room 1 Bedroom of the two children \xc3\xa9\xc3\xa9"));
-    CHECK(home_do("room 1 123456789012345678901234 \xc3\xa9\xc3\xa9") && hear_all() > 0);
+    CHECK(home_do("zone 1 Bedroom of the two children \xc3\xa9\xc3\xa9"));
+    CHECK(home_do("zone 1 123456789012345678901234 \xc3\xa9\xc3\xa9") && hear_all() > 0);
     look();
     CHECK(named("123456789012345678901234 TRV 2") == second);
-    CHECK(home_do("room 1 Lounge") && hear_all() > 0);
-    /* It moves to another room: the same device under another name. */
+    CHECK(home_do("zone 1 Lounge") && hear_all() > 0);
+    /* It moves to another zone: the same device under another name. */
     CHECK(home_do("valve 22 2") && hear_all() > 0);
     look();
     CHECK(strcmp(fact(second, ABOUT, 5)->text, zone(2)->name) != 0 && parts_n() == 5);
     CHECK(strstr(fact(second, ABOUT, 5)->text, " TRV") != NULL);
-    /* In no room for a time, and back. */
+    /* In no zone for a time, and back. */
     CHECK(home_do("loose 22") && hear_all() > 0 && parts_n() == 4);
     CHECK(home_do("temp 22 2000") && home_do("valve 22 1") && hear_all() > 40);
     look();
@@ -1965,7 +1965,7 @@ static void test_devices(void) {
     CHECK(home_do("leave 22") && hear_all() > 0);
 }
 
-/* Quiet by the framework's rule: the device goes, and its room only once it has
+/* Quiet by the framework's rule: the device goes, and its zone only once it has
  * no device that speaks. */
 static void test_quiet(void) {
     look();
@@ -2806,9 +2806,9 @@ static void test_hot_water(void) {
     CHECK(home_do("heard 40") && hear(1000) > 0);
     CHECK_EQ(is_now(water, ABOUT, 0x11), 1);
     (void)hear_all();
-    /* A room that is gone has the number 0, which is the hot water's: an app
-     * that still knows the room does not reach it. */
-    CHECK(home_do("room 3 Study") && home_do("plan 3 1900") && home_do("wall 3 3")
+    /* A zone that is gone has the number 0, which is the hot water's: an app
+     * that still knows the zone does not reach it. */
+    CHECK(home_do("zone 3 Study") && home_do("plan 3 1900") && home_do("wall 3 3")
           && hear_all() > 40);
     look();
     uint16_t study = named("Study");
@@ -2829,12 +2829,12 @@ static void test_hot_water(void) {
     CHECK_EQ(named("Cylinder"), water);
 }
 
-/* All that a home can have: 16 rooms, 64 devices less the one that no line can
+/* All that a home can have: 16 zones, 64 devices less the one that no line can
  * name, and hot water. An app reads it and is told of a change. */
 static void test_full_home(void) {
     char line[40];
     for (unsigned i = 1; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room number %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone number %u", i, i);
         CHECK(home_do(line));
     }
     for (unsigned i = 1; i < BRIDGE_DEVICES_MAX; i++) {
@@ -2853,7 +2853,7 @@ static void test_full_home(void) {
     CHECK(facts_n > 80u * 40u && first_count > facts_n); /* a list is told by its items */
     CHECK_EQ(fact(1, 0x1D, 3)->items, 80);
     CHECK_EQ(fact(0, 0x1D, 3)->items, 81);
-    uint16_t last = named("Room number 15 TRV 3");
+    uint16_t last = named("Zone number 15 TRV 3");
     CHECK(last != 0u && is_now(last, TEMPERATURE, 0) == 1563);
     unsigned same = 0;
     for (unsigned i = 0; i < facts_n; i++) { /* each has a name and a text of its own */
@@ -2876,8 +2876,8 @@ static void test_full_home(void) {
     CHECK_EQ(parts_n(), 0);
 }
 
-/* Messages of a room that are changed at random. */
-static void test_rooms_nonsense(void) {
+/* Messages of a zone that are changed at random. */
+static void test_zones_nonsense(void) {
     static const uint8_t set[] = {0x15, 0x28, 0x00, 0x28, 0x01, 0x36, 0x02, 0x15, 0x37, 0x01, 0x24,
                                   0x02, 0x02, 0x25, 0x03, 0x01, 0x02, 0x24, 0x04, 0x12, 0x18, 0x21,
                                   0x02, 0xD0, 0x07, 0x18, 0x18, 0x28, 0x03, 0x24, 0xff, 0x0c, 0x18};
@@ -2903,7 +2903,7 @@ static void test_rooms_nonsense(void) {
         }
         n -= dice(4) == 0u ? dice((uint32_t)n) : 0u;
         if (dice(8) == 0u) {
-            (void)home_do(dice(2) != 0u ? "room 7 Loft" : "gone 7");
+            (void)home_do(dice(2) != 0u ? "zone 7 Loft" : "gone 7");
         }
         const uint8_t *p = say(true, true, 1, of[k].op, m, n, &op);
         while (p != NULL && op == 5u && dice(8) != 0u) {
@@ -3097,8 +3097,8 @@ static int label(const char *s) {
 
 static void home_first(void) {
     home_reset();
-    CHECK(home_do("room 1 Lounge") && home_do("valve 1 1") && home_do("serial 1 VA0123456789")
-          && home_do("temp 1 2000") && home_do("room 2 Kitchen") && home_do("wall 2 2")
+    CHECK(home_do("zone 1 Lounge") && home_do("valve 1 1") && home_do("serial 1 VA0123456789")
+          && home_do("temp 1 2000") && home_do("zone 2 Kitchen") && home_do("wall 2 2")
           && home_do("serial 2 RU0123456780") && home_do("valve 3 1")
           && home_do("serial 3 VA0123456781") && home_do("water on"));
 }
@@ -3119,8 +3119,8 @@ static void test_restart(void) {
     CHECK_EQ(write_rules(3, MT_OPERATE, 0x77, 2), 0);
     CHECK_EQ(rules_count(0), 3);
     CHECK(read_all(1, 0x1D, 3) != 0u);
-    unsigned rooms = fact(1, 0x1D, 3)->items;
-    CHECK_EQ(rooms, 6); /* two rooms, three devices and the hot water */
+    unsigned zones = fact(1, 0x1D, 3)->items;
+    CHECK_EQ(zones, 6); /* two zones, three devices and the hot water */
     struct mt_app  a        = mt_apps[0];
     struct mt_rule rules[4] = {{.privilege = 0}};
     memcpy(rules, mt_rules[0], sizeof rules);
@@ -3142,10 +3142,10 @@ static void test_restart(void) {
     CHECK(memcmp(was, mt_places, sizeof was) == 0);
     CHECK(connect(true));
     CHECK(read_all(1, 0x1D, 3) != 0u);
-    CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, zones);
     CHECK(read_all(0, 0x3E, MT_ANY) > 10u); /* its certificates among them */
     /* A bridge that lost its radio network: the wait ends, nothing is forgotten,
-     * and its rooms and devices are the same once they are there again. */
+     * and its zones and devices are the same once they are there again. */
     home_unknown = true;
     restart();
     now += 11000;
@@ -3157,7 +3157,7 @@ static void test_restart(void) {
     now += 1000;
     settle();
     CHECK(read_all(1, 0x1D, 3) != 0u);
-    CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, zones);
     CHECK(memcmp(was, mt_places, sizeof was) == 0);
     /* The power fails in a boost: the start ends it, once the hot water has spoken. */
     look();
@@ -3237,9 +3237,9 @@ static void test_restart(void) {
         }
         CHECK(home_do("leave 3") && home_do("gone 2"));
         settle();
-        CHECK(home_do("valve 3 1") && home_do("serial 3 VA0123456700") && home_do("room 2 Study"));
+        CHECK(home_do("valve 3 1") && home_do("serial 3 VA0123456700") && home_do("zone 2 Study"));
         settle();
-        CHECK(mt_places[1].endpoint > last && mt_places[MT_ROOMS + 3u].endpoint > last);
+        CHECK(mt_places[1].endpoint > last && mt_places[MT_ZONES + 3u].endpoint > last);
         memcpy(was, mt_places, sizeof was);
         restart();
         CHECK(memcmp(was, mt_places, sizeof was) == 0);
@@ -3268,16 +3268,16 @@ static uint16_t newest_endpoint(void) {
 
 static void test_power_cut(void) {
     unsigned whole = 0, none = 0;
-    /* An app may have seen a new room before the table with it was written. The
-     * number of that room is not given to another one after the power cut. */
+    /* An app may have seen a new zone before the table with it was written. The
+     * number of that zone is not given to another one after the power cut. */
     start_anew();
     uint16_t old = newest_endpoint();
     budget       = 0;
-    CHECK(home_do("room 3 Study"));
+    CHECK(home_do("zone 3 Study"));
     settle();
     uint16_t seen = newest_endpoint();
     CHECK(seen > old);
-    CHECK(home_do("gone 3") && home_do("room 4 Attic"));
+    CHECK(home_do("gone 3") && home_do("zone 4 Attic"));
     budget = UINT32_MAX;
     restart();
     CHECK(newest_endpoint() > seen);
@@ -3586,7 +3586,7 @@ static void test_rules_written(void) {
     CHECK_EQ(rules_count(0), 1);
     CHECK_EQ(write_rules(2, MT_VIEW, 1, MT_TARGETS + 1u), MT_S_EXHAUSTED);
     CHECK_EQ(write_uint(0, 0x1F, 2, 1), MT_S_NO_WRITE);
-    /* The rules are what counts: a room to look at, and no more. */
+    /* The rules are what counts: a zone to look at, and no more. */
     CHECK_EQ(write_rules(2, MT_OPERATE, 0x77, 1), 0);
     mt_rules[0][0].subjects[0] = 0x99;
     mt_rules[0][1].subjects[0] = OURS;
@@ -4291,12 +4291,12 @@ int MATTER_MAIN(void) {
     test_lossy();
     window_open();
     pair_and_connect();
-    test_rooms();
+    test_zones();
     test_setting();
     test_told();
-    test_rooms_change();
+    test_zones_change();
     test_subscriptions();
-    test_rooms_nonsense();
+    test_zones_nonsense();
     test_told_lossy();
     news.n = 0;
     test_devices();

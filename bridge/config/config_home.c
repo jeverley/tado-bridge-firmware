@@ -46,7 +46,7 @@ static void add_device(struct text *t, const char *name, uint8_t dev) {
     }
 }
 
-static void room(struct text *t, const struct bridge_zone *z) {
+static void zone(struct text *t, const struct bridge_zone *z) {
     uint8_t              dev = BRIDGE_DEVICE_NONE;
     const enum bridge_rc rc  = bridge_zone_controller_get(z->zone, &dev);
     add(t, "{\"id\":%u,\"name\":", z->zone);
@@ -106,7 +106,7 @@ static void device(struct text *t, uint8_t dev) {
         add_text(t, serial);
     }
     if (d->zone != 0) {
-        add(t, ",\"room\":%u", d->zone);
+        add(t, ",\"zone\":%u", d->zone);
     }
     if (bridge_device_offset_get(dev, &offset)) {
         add(t, ",\"offset\":%d", offset);
@@ -149,7 +149,7 @@ static void hot_water(struct text *t) {
     add(t, "}");
 }
 
-/* The rooms that call no Zone Controller, and one that came since. */
+/* The zones that call no Zone Controller, and one that came since. */
 static void question(struct text *t) {
     uint8_t        dev;
     const uint16_t zones = bridge_controller_question_get(&dev);
@@ -157,7 +157,7 @@ static void question(struct text *t) {
     if (zones == 0) {
         return;
     }
-    add(t, ",\"question\":{\"device\":%u,\"rooms\":[", dev);
+    add(t, ",\"question\":{\"device\":%u,\"zones\":[", dev);
     for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
         if (zones >> i & 1u) {
             add(t, "%s%u", comma, bridge_zone_slot_get(i)->zone);
@@ -179,10 +179,10 @@ static void apps_start(struct text *t, const struct bridge_apps *apps) {
     add(t, ",\"list\":[");
 }
 
-/* The pieces: the start, each room, the join, each device, the hot water, the apps, the question
+/* The pieces: the start, each zone, the join, each device, the hot water, the apps, the question
  * and the end. */
-#define ROOMS   1u
-#define JOIN    (ROOMS + BRIDGE_ZONES_MAX)
+#define ZONES   1u
+#define JOIN    (ZONES + BRIDGE_ZONES_MAX)
 #define DEVICES (JOIN + 1u)
 #define WATER   (DEVICES + BRIDGE_DEVICES_MAX)
 #define APPS    (WATER + 2u) /* after their start */
@@ -196,13 +196,13 @@ size_t config_home_next(unsigned *at, char *out) {
         struct text    t    = {out, 0};
         bool           more = *at & MORE;
         if (i == 0) {
-            add(&t, "{\"ready\":%s,\"rooms\":[", yes_no(bridge_zones_check() == BRIDGE_OK));
+            add(&t, "{\"ready\":%s,\"zones\":[", yes_no(bridge_zones_check() == BRIDGE_OK));
             more = false;
         } else if (i < JOIN) {
-            const struct bridge_zone *z = bridge_zone_slot_get(i - ROOMS);
+            const struct bridge_zone *z = bridge_zone_slot_get(i - ZONES);
             if (z != NULL && z->used) {
                 add(&t, "%s", more ? "," : "");
-                room(&t, z);
+                zone(&t, z);
                 more = true;
             }
         } else if (i == JOIN) {

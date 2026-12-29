@@ -1,5 +1,5 @@
 /* Host tests for the model (bridge/model/device.h, model/zone.h):
- * one copy of each value, change bits only on a change, where a room's values
+ * one copy of each value, change bits only on a change, where a zone's values
  * come from, commands, names, serials, batteries and the configuration
  * hash. */
 #include "bridge_internal.h"
@@ -44,8 +44,8 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     return !cmd.refuse;
 }
 
-/* --- Rooms ----------------------------------------------------------------------------- */
-static void test_rooms(void) {
+/* --- Zones ----------------------------------------------------------------------------- */
+static void test_zones(void) {
     zone_reset();
     device_reset();
     CHECK(zone_add(0, "none") == NULL);
@@ -55,13 +55,13 @@ static void test_rooms(void) {
     CHECK(r->measuring == BRIDGE_DEVICE_NONE && r->demand == 0 && !r->heating && r->gen == 0);
     CHECK(zone_add(3, "Lounge") == r && strcmp(r->name, "Lounge") == 0);
     /* A long name is cut to BRIDGE_ZONE_NAME_MAX - 1 characters. */
-    r = zone_add(4, "A room with a name far too long for the tado app");
+    r = zone_add(4, "A zone with a name far too long for the tado app");
     CHECK(r && strlen(r->name) == BRIDGE_ZONE_NAME_MAX - 1u);
     for (uint8_t z = 5; z < 5 + BRIDGE_ZONES_MAX - 2u; z++) {
-        CHECK(zone_add(z, "Room") != NULL);
+        CHECK(zone_add(z, "Zone") != NULL);
     }
     CHECK(bridge_zone_get(0) == NULL && bridge_zone_slot_get(BRIDGE_ZONES_MAX) == NULL);
-    /* Full: a room with no device gives up its slot, which flips its
+    /* Full: a zone with no device gives up its slot, which flips its
      * generation so the new zone gets other aids. Zone 3 has a device and
      * keeps its slot. */
     CHECK(device_zone_set(0, 3, BRIDGE_KIND_VALVE));
@@ -75,7 +75,7 @@ static void test_rooms(void) {
     }
     CHECK(zone_add(91, "One too many") == NULL);
     CHECK(bridge_zone_get(91) == NULL);
-    /* Shown: a room with a device, under its slot. */
+    /* Shown: a zone with a device, under its slot. */
     CHECK(bridge_zone_is_shown(0) && bridge_zone_is_shown(1));
     CHECK(!bridge_zone_is_shown(BRIDGE_ZONES_MAX));
     zone_reset();
@@ -86,7 +86,7 @@ static void test_rooms(void) {
     CHECK(bridge_zone_is_shown(0));
 }
 
-static void test_room_changes(void) {
+static void test_zone_changes(void) {
     zone_reset();
     device_reset();
     zone_add(2, "Bedroom");
@@ -105,11 +105,11 @@ static void test_room_changes(void) {
     CHECK(zone_hot_water_set(true) && bridge_hot_water_changes_take() == 0);
 }
 
-/* A room's temperature, humidity and demand: from its measuring device,
+/* A zone's temperature, humidity and demand: from its measuring device,
  * else the zone's own temperature, else its first device in slot order
- * (bridge/model/device.h). A room's change bits are its own, apart from
+ * (bridge/model/device.h). A zone's change bits are its own, apart from
  * its devices'. */
-static void test_room_values(void) {
+static void test_zone_values(void) {
     zone_reset();
     device_reset();
     zone_add(4, "Lounge");
@@ -128,7 +128,7 @@ static void test_room_values(void) {
     CHECK_EQ(bridge_device_changes_take(1), BRIDGE_CHANGE_TEMP);
     CHECK(device_temp_set(0, 1690) && r->temp_c100 == 1690); /* slot 0 comes first */
     CHECK_EQ(bridge_zone_changes_take(0), BRIDGE_CHANGE_TEMP);
-    /* A reading of another device changes nothing of the room's. */
+    /* A reading of another device changes nothing of the zone's. */
     CHECK(device_temp_set(1, 1800) && bridge_zone_changes_take(0) == 0);
     CHECK_EQ(bridge_device_changes_take(1), BRIDGE_CHANGE_TEMP);
     /* The zone's own temperature comes before a member's... */
@@ -147,7 +147,7 @@ static void test_room_values(void) {
     /* The owner changes: the new one's readings. */
     CHECK(zone_measuring_set(4, 0) && r->temp_c100 == 1690 && r->humidity_p100 == 6200);
     CHECK_EQ(bridge_zone_changes_take(0), BRIDGE_CHANGE_TEMP | BRIDGE_CHANGE_HUMIDITY);
-    /* The measuring device leaves the room: the zone's own temperature
+    /* The measuring device leaves the zone: the zone's own temperature
      * again; the humidity keeps the last reading. */
     CHECK(device_zone_set(0, 6, BRIDGE_KIND_VALVE));
     CHECK(r->temp_c100 == 2010 && bridge_zone_temp_source_get(4) == BRIDGE_TEMP_FROM_ZONE);
@@ -177,7 +177,7 @@ static void test_room_values(void) {
     CHECK(!device_demand_set(BRIDGE_DEVICES_MAX, 10));
     CHECK(device_clear(0) && bridge_device_get(0)->demand == BRIDGE_DEMAND_NONE);
 
-    /* Devices that reported before their room came: the room takes their
+    /* Devices that reported before their zone came: the zone takes their
      * values when it is made. */
     zone_reset();
     device_reset();
@@ -201,7 +201,8 @@ static void test_commands(void) {
     /* The same value again still goes out: the devices may not have it. */
     CHECK(bridge_command_send(2, BRIDGE_COMMAND_TARGET, 2250) && cmd.n == 2);
     CHECK(!bridge_command_send(7, BRIDGE_COMMAND_MODE, 1) && cmd.n == 2);
-    CHECK(!bridge_command_send(0, BRIDGE_COMMAND_TARGET, 2000) && cmd.n == 2); /* zone 0 is no room */
+    CHECK(!bridge_command_send(0, BRIDGE_COMMAND_TARGET, 2000)
+          && cmd.n == 2); /* zone 0 is no zone */
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1) && cmd.n == 2);   /* no hot water */
     zone_hot_water_add();
     CHECK(bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1) && cmd.n == 3 && cmd.zone == 0);
@@ -217,7 +218,7 @@ static void test_commands(void) {
     CHECK(!bridge_command_send(2, BRIDGE_COMMAND_MODE, !heat) && bridge_zone_get(2)->heat == heat);
     bool on = bridge_hot_water_get()->on;
     CHECK(!bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, !on) && bridge_hot_water_get()->on == on);
-    /* A room on its week, until it is told otherwise; a refused command
+    /* A zone on its week, until it is told otherwise; a refused command
      * leaves it there, and a refused return leaves it off it. */
     CHECK(!bridge_command_send(2, BRIDGE_COMMAND_RESUME, 0) && !bridge_zone_get(2)->follows);
     cmd.refuse = false;
@@ -241,7 +242,7 @@ static void test_commands(void) {
 }
 
 /* --- Devices --------------------------------------------------------------------------- */
-/* A room of several devices: two valves and a wall thermostat. */
+/* A zone of several devices: two valves and a wall thermostat. */
 static void test_devices(void) {
     zone_reset();
     device_reset();
@@ -284,13 +285,13 @@ static void test_devices(void) {
     CHECK(device_battery_set(1, 3000, 2) && bridge_device_changes_take(1) == BRIDGE_CHANGE_BATTERY);
     CHECK(!(bridge_device_get(1)->flags & BRIDGE_DEVICE_LOW));
 
-    /* A device's readings change its own bits; a room's go to the room
-     * only (test_room_values()). */
+    /* A device's readings change its own bits; a zone's go to the zone
+     * only (test_zone_values()). */
     CHECK(zone_target_set(4, 2200));
     CHECK_EQ(bridge_device_changes_take(2), 0);
     CHECK_EQ(bridge_zone_changes_take(0) & BRIDGE_CHANGE_TARGET, BRIDGE_CHANGE_TARGET);
 
-    /* A device moved to another room takes its readings with it. */
+    /* A device moved to another zone takes its readings with it. */
     CHECK(device_zone_set(0, 6, BRIDGE_KIND_VALVE));
     CHECK(bridge_device_get(0)->temp_c100 == 1690);
     CHECK_EQ(bridge_zone_get(6)->temp_c100, 1690);
@@ -300,7 +301,7 @@ static void test_names(void) {
     zone_reset();
     device_reset();
     zone_add(4, "Lounge");
-    zone_add(5, "A room with a name far too long for the tado app");
+    zone_add(5, "A zone with a name far too long for the tado app");
     device_zone_set(0, 4, BRIDGE_KIND_VALVE);
     device_zone_set(1, 5, BRIDGE_KIND_VALVE);
     device_zone_set(2, 4, BRIDGE_KIND_WALL);
@@ -311,7 +312,7 @@ static void test_names(void) {
     char name[BRIDGE_DEVICE_NAME_MAX];
     bridge_device_name_get(0, name, sizeof name);
     CHECK(strcmp(name, "Lounge valve") == 0);
-    /* The second and third of a kind in a room are numbered, in slot order. */
+    /* The second and third of a kind in a zone are numbered, in slot order. */
     bridge_device_name_get(3, name, sizeof name);
     CHECK(strcmp(name, "Lounge valve 2") == 0);
     bridge_device_name_get(9, name, sizeof name);
@@ -320,9 +321,9 @@ static void test_names(void) {
     CHECK(strcmp(name, "Lounge wall thermostat") == 0);
     bridge_device_name_get(5, name, sizeof name);
     CHECK(strcmp(name, "Lounge sensor") == 0);
-    /* The longest room name with the longest label and a number fits. */
+    /* The longest zone name with the longest label and a number fits. */
     bridge_device_name_get(1, name, sizeof name);
-    CHECK(strcmp(name, "A room with a name far too long for the  valve") == 0);
+    CHECK(strcmp(name, "A zone with a name far too long for the  valve") == 0);
     CHECK(BRIDGE_ZONE_NAME_MAX - 1u + strlen(" wall thermostat 99") < sizeof name);
     /* Not shown: no name. */
     bridge_device_name_get(6, name, sizeof name);
@@ -411,7 +412,7 @@ static void test_config_hash(void) {
     device_reset();
     uint32_t empty = bridge_layout_hash_get();
     zone_add(2, "Bedroom");
-    CHECK_EQ(bridge_layout_hash_get(), empty); /* a room without devices shows nothing */
+    CHECK_EQ(bridge_layout_hash_get(), empty); /* a zone without devices shows nothing */
     device_zone_set(0, 2, BRIDGE_KIND_VALVE);
     uint32_t h = bridge_layout_hash_get();
     CHECK(h != empty);
@@ -428,7 +429,7 @@ static void test_config_hash(void) {
     device_zone_set(1, 2, BRIDGE_KIND_VALVE);
     uint32_t more = bridge_layout_hash_get();
     CHECK(more != kind);
-    device_zone_set(7, 3, BRIDGE_KIND_VALVE); /* not shown: no room 3 */
+    device_zone_set(7, 3, BRIDGE_KIND_VALVE); /* not shown: no zone 3 */
     CHECK_EQ(bridge_layout_hash_get(), more);
     zone_hot_water_add();
     CHECK(bridge_layout_hash_get() != more);
@@ -604,7 +605,7 @@ static void test_reach(void) {
     CHECK_EQ(bridge_device_changes_take(1), BRIDGE_CHANGE_REACH);
     CHECK(!device_heard_get(1, t + BRIDGE_QUIET_S + 59u, &ago)); /* it never spoke */
     CHECK(z->reach == BRIDGE_REACH_HEARD && bridge_zone_changes_take(0) == 0);
-    /* The first too, by the clock alone: now the room is quiet. */
+    /* The first too, by the clock alone: now the zone is quiet. */
     t += BRIDGE_QUIET_S;
     device_reach_update(t + BRIDGE_QUIET_S - 1u);
     CHECK_EQ(reach(0), BRIDGE_REACH_HEARD);
@@ -622,7 +623,7 @@ static void test_reach(void) {
     t += 3u * BRIDGE_QUIET_S;
     device_clear(0);
     device_reach_update(t);
-    CHECK_EQ(z->reach, BRIDGE_REACH_UNKNOWN); /* a room with no device */
+    CHECK_EQ(z->reach, BRIDGE_REACH_UNKNOWN); /* a zone with no device */
     t += 5u * BRIDGE_QUIET_S;
     device_zone_set(0, 1, BRIDGE_KIND_WALL);
     device_reach_update(t);
@@ -635,9 +636,9 @@ static void test_reach(void) {
 int main(void) {
     test_battery();
     test_reach();
-    test_rooms();
-    test_room_changes();
-    test_room_values();
+    test_zones();
+    test_zone_changes();
+    test_zone_values();
     test_commands();
     test_devices();
     test_names();

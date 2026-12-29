@@ -31,7 +31,7 @@ enum asks {
     ASKS_HOME,
     ASKS_CHANGE,
     ASKS_SCHEDULES,
-    ASKS_SCHEDULE, /* one room's */
+    ASKS_SCHEDULE, /* one zone's */
     ASKS_PAGE
 };
 enum answer {
@@ -50,13 +50,13 @@ enum answer {
 enum header { NOT_SEEN, GOOD, BAD };
 
 /* --- The request ------------------------------------------------------------- */
-/* The room at the end of "GET /api/schedule/12 ". */
-static bool room_read(const char *s, uint8_t *room) {
+/* The zone at the end of "GET /api/schedule/12 ". */
+static bool zone_read(const char *s, uint8_t *zone) {
     unsigned v = 0, digits = 0;
     for (; *s >= '0' && *s <= '9' && digits < 3u; s++, digits++) {
         v = v * 10u + (unsigned)(*s - '0');
     }
-    *room = (uint8_t)v;
+    *zone = (uint8_t)v;
     return digits != 0 && *s == ' ' && v <= BRIDGE_ZONE_NUMBER_MAX;
 }
 
@@ -69,7 +69,7 @@ static bool place_read(const char *s, uint64_t *place) {
     return digits != 0 && *s == ' ';
 }
 
-static uint8_t asks_for(const char *line, uint8_t *room, uint64_t *place) {
+static uint8_t asks_for(const char *line, uint8_t *zone, uint64_t *place) {
     static const struct {
         const char *start;
         uint8_t     asks;
@@ -94,7 +94,7 @@ static uint8_t asks_for(const char *line, uint8_t *room, uint64_t *place) {
     if (strncmp(line, LOG, sizeof LOG - 1u) == 0 && place_read(line + sizeof LOG - 1u, place)) {
         return ASKS_LOG_FROM;
     }
-    return strncmp(line, ONE, sizeof ONE - 1u) == 0 && room_read(line + sizeof ONE - 1u, room)
+    return strncmp(line, ONE, sizeof ONE - 1u) == 0 && zone_read(line + sizeof ONE - 1u, zone)
                ? ASKS_SCHEDULE
                : ASKS_OTHER;
 }
@@ -170,7 +170,7 @@ static void line_take(struct config_page_request *r) {
     const char *v;
     if (!r->started) {
         r->started = true;
-        r->asks    = asks_for(r->line, &r->room, &r->log_from);
+        r->asks    = asks_for(r->line, &r->zone, &r->log_from);
         r->is_1_1  = !r->is_cut && r->n > 9u && strcmp(r->line + r->n - 9u, " HTTP/1.1") == 0;
     } else if ((v = value_of(r->line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
@@ -197,14 +197,14 @@ static void change(struct config_page_request *r) {
     }
     r->answer = RESULT;
     r->word   = out.word;
-    r->room   = out.room;
+    r->zone   = out.zone;
 }
 
 /* Read once, so that a piece sent again is the same. */
 static void schedule(struct config_page_request *r) {
     size_t n  = 0;
-    r->word   = config_schedule_read(r->room, (uint8_t *)r->body, &n);
-    r->room   = 0;
+    r->word   = config_schedule_read(r->zone, (uint8_t *)r->body, &n);
+    r->zone   = 0;
     r->body_n = (uint16_t)n;
     r->answer = strcmp(r->word, "ok") == 0 ? SCHEDULE : RESULT;
 }
@@ -408,7 +408,7 @@ static size_t state(const struct config_page_request *r, char *out) {
 static size_t result(const struct config_page_request *r, char *out) {
     const int n = snprintf(out, PAGE_PIECE_MAX, "{\"result\":\"%s\"", r->word);
     const int m =
-        r->room != 0 ? snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"room\":%u", r->room) : 0;
+        r->zone != 0 ? snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"zone\":%u", r->zone) : 0;
     return (size_t)(n + m) + text(out + n + m, "}\n");
 }
 

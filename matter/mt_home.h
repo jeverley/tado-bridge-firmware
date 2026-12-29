@@ -1,7 +1,7 @@
 #ifndef MT_HOME_H
 #define MT_HOME_H
 
-/* What mt_home.c, mt_room.c, mt_device.c and mt_water.c share: the parts of the home, by
+/* What mt_home.c, mt_zone.c, mt_device.c and mt_water.c share: the parts of the home, by
  * the framework's bridge.h. */
 
 #include "bridge.h"
@@ -9,17 +9,17 @@
 
 #define MT_NAME_MAX 32u /* an app's most, without an end */
 
-/* The target of a room's schedule at this time, 0.01 C. */
+/* The target of a zone's schedule at this time, 0.01 C. */
 #define MT_NO_PLAN INT16_MIN
-extern int16_t                          mt_plans[MT_ROOMS]; /* as last looked at */
+extern int16_t                          mt_plans[MT_ZONES]; /* as last looked at */
 int16_t                                 mt_planned(const struct bridge_zone *z);
-static inline const struct bridge_zone *mt_room_at(unsigned spot) {
-    return bridge_zone_slot_get(spot - MT_ROOMS_AT);
+static inline const struct bridge_zone *mt_zone_at(unsigned spot) {
+    return bridge_zone_slot_get(spot - MT_ZONES_AT);
 }
-/* A report that waited for the flash asks again whether the spot still has its room. */
-bool mt_room_is_there(unsigned spot);
+/* A report that waited for the flash asks again whether the spot still has its zone. */
+bool mt_zone_is_there(unsigned spot);
 
-/* mt_week.c: the schedule of a room, or of the hot water, the framework's zone 0. */
+/* mt_week.c: the schedule of a zone, or of the hot water, the framework's zone 0. */
 #define MT_ATOMIC    0xFEu /* the command that begins and ends the writing of one */
 #define MT_SCHEDULES 0x51u /* the attribute that has it */
 bool           mt_week_is_there(uint8_t zone);
@@ -39,8 +39,8 @@ void mt_water_limits(int16_t *least, int16_t *most);
 /* It has reported its battery, or that it is low. */
 bool mt_battery_is_known(const struct bridge_device *d);
 
-extern const struct mt_cluster mt_room[], mt_device[], mt_water[];
-extern const uint8_t           mt_room_n, mt_device_n, mt_water_n;
+extern const struct mt_cluster mt_zone[], mt_device[], mt_water[];
+extern const uint8_t           mt_zone_n, mt_device_n, mt_water_n;
 
 /* The clusters that they have in common, as lines of those tables. */
 extern const uint16_t mt_parts_a[4], mt_identify_a[2], mt_humidity_a[3];
@@ -52,7 +52,7 @@ enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i
 enum mt_status mt_about_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v);
 enum mt_status mt_humidity(const struct mt_ask *a, uint16_t id, int tag, unsigned i);
 
-/* mt_group.c: the groups that a room or the hot water is in. */
+/* mt_group.c: the groups that a zone or the hot water is in. */
 extern const uint16_t mt_groups_a[1];
 extern const uint8_t  mt_groups_c[6], mt_groups_g[4];
 enum mt_status        mt_groups_read(const struct mt_ask *a, uint16_t id, int tag, unsigned i);

@@ -135,7 +135,7 @@ static void start(uint32_t t) {
     utc                          = t;
     port_gone                    = 0;
     zone_add(3, "Lounge");
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     boot();
     second();
     CHECK_EQ(schedule_time_zone_set(LONDON, now_ms), SCHEDULE_OK);
@@ -513,7 +513,7 @@ static void test_not_yet(void) {
     CHECK_EQ(set(6, USUAL, 2), SCHEDULE_OK);
     seconds(5);
     CHECK_EQ(writes, 0);
-    cloud_room_write(8, 6, 0);
+    cloud_zone_write(8, 6, 0);
     second();
     CHECK(writes == 1 && is(6, 210));
 }
@@ -571,7 +571,7 @@ static void test_owner_disagrees(void) {
     unsigned w = writes;
     for (unsigned s = 0; s < 3600u; s++) {
         second();
-        cloud_room_write(5, 3, 0);
+        cloud_zone_write(5, 3, 0);
     }
     CHECK(writes - w >= 6u && writes - w <= 7u);
 }
@@ -599,7 +599,7 @@ static void test_time_lost(void) {
     seconds(3);
     const unsigned w = writes;
     no_time          = true;
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     seconds(700);
     CHECK_EQ(writes, w);
     no_time = false;
@@ -675,7 +675,7 @@ static void test_hot_water_schedule(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=7", NULL, 0);
     down(2, &m);
-    CHECK_EQ(set(0, USUAL, 2), SCHEDULE_INVALID); /* a room's temperatures */
+    CHECK_EQ(set(0, USUAL, 2), SCHEDULE_INVALID); /* a zone's temperatures */
     CHECK_EQ(set(0, W, 1), SCHEDULE_OK);
     seconds(3);
     CHECK(!bridge_hot_water_get()->on);
@@ -750,7 +750,7 @@ static void test_hot_water_limit(void) {
     seconds(3);
     CHECK(prog(0).manual);
     CHECK_EQ(set(0, L, 1), SCHEDULE_OK);
-    /* A room's has nothing to do with it. */
+    /* A zone's has nothing to do with it. */
     zone_hot_water_max_set(3000);
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_BUSY);
     seconds(3);
@@ -1046,8 +1046,8 @@ static void test_factory_reset(void) {
 static void test_all_zones(void) {
     start(AT(0, 8, 0));
     for (uint8_t z = 1; z <= BRIDGE_ZONES_MAX; z++) {
-        (void)zone_add(z, "Room");
-        cloud_room_write((uint8_t)(20u + z), z, 0);
+        (void)zone_add(z, "Zone");
+        cloud_zone_write((uint8_t)(20u + z), z, 0);
         CHECK_EQ(set(z, USUAL, 2), SCHEDULE_OK);
         seconds(2);
     }

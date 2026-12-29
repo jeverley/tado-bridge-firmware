@@ -50,7 +50,7 @@
  * says and at 6200; with an overlay (6240 1-3) it is on as 6260 says and
  * at 6280 (PROTOCOL.md:1301-1320).
  *
- * Zones take the name "Room <N>" until the bridge learns tado's names;
+ * Zones take the name "Zone <N>" until the bridge learns tado's names;
  * the Home app can rename them. */
 
 #include "model/device.h"

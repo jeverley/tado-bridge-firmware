@@ -1,6 +1,6 @@
 # Entering schedules from Home Assistant
 
-**An early draft, not a decision** (fork owner, 2026-12-24). Setting up rooms is now planned as a page on the bridge ([`config-page.md`](config-page.md)), and schedules may follow it there.
+**An early draft, not a decision** (fork owner, 2026-12-24). Setting up zones is now planned as a page on the bridge ([`config-page.md`](config-page.md)), and schedules may follow it there.
 
 Design, 2026-12-22, step H7c of `schedules.md`. **Nothing here is built.** It answers question Q6 of `homekit.md`: a companion integration can share the pairing Home Assistant already has. It is for `SERVER_MODE=none` alone, as only then does the bridge own the weeks.
 
@@ -10,13 +10,13 @@ Marks as in the other notes: **[D]** read in the source of Home Assistant (`dev`
 
 - The bridge stays paired once, with Home Assistant's own HomeKit integration. The companion sends its messages over that connection, so there is no second pairing, no second session and no login.
 - The bridge gets one small HomeKit service with three characteristics: a request, its answer, and a number that says something changed.
-- This replaces the earlier plan of one custom characteristic for each room.
+- This replaces the earlier plan of one custom characteristic for each zone.
 - The messages belong to the bridge framework. HomeKit only carries them, and Matter could carry the same ones.
 
 ```mermaid
 flowchart LR
   subgraph ha["Home Assistant"]
-    U["Actions, a room's options"] --> C["Companion integration"]
+    U["Actions, a zone's options"] --> C["Companion integration"]
     C --> K["HomeKit Device integration"]
     T["Climate entities"] --> K
   end
@@ -42,13 +42,13 @@ flowchart LR
 
 A second pairing is possible but worse. A paired bridge refuses pair setup (`HAPPairingPairSetup.c:161`) **[D]**, so the first controller would have to add the second. The two would then compete for the one session, or a second one would cost about 3.5 KB of RAM. Tado CE pairs by itself (`homekit_client.py`) **[D]**, so it and Home Assistant's HomeKit integration cannot both pair with a bridge in the usual way.
 
-**What the owner needs:** the bridge paired with Home Assistant, not with the Home app. Rooms can still be shown in the Home app through Home Assistant's own HomeKit Bridge.
+**What the owner needs:** the bridge paired with Home Assistant, not with the Home app. Zones can still be shown in the Home app through Home Assistant's own HomeKit Bridge.
 
-## Why not one characteristic for each room
+## Why not one characteristic for each zone
 
 - **Answers would get lost.** Home Assistant's `put_characteristics()` drops the result of each write **[D]**, so the companion would never learn that a week was refused, or why.
 - **Every start would read every week.** Home Assistant polls each readable characteristic when it starts **[D]**. That is up to 17 flash reads, most of which would answer "busy".
-- **It does not grow.** Zone set-up would need another handful for each room and device.
+- **It does not grow.** Zone set-up would need another handful for each zone and device.
 
 ## The service
 
@@ -74,7 +74,7 @@ A controller that pairs directly is an admin **[D]**, so Home Assistant can use 
 | Choose when a manual change ends | At the next block, or when changed | None |
 | Set the time zone | The rule as text | None |
 
-Results are those of `bridge_schedule_set()` (no such zone, no week, not valid, no time zone, busy, not kept, not sent), and "unknown command" and "unknown version". The week is in the bridge's own format, 266 bytes at most. Resuming the schedule needs no command, as Auto on the room's thermostat does it.
+Results are those of `bridge_schedule_set()` (no such zone, no week, not valid, no time zone, busy, not kept, not sent), and "unknown command" and "unknown version". The week is in the bridge's own format, 266 bytes at most. Resuming the schedule needs no command, as Auto on the zone's thermostat does it.
 
 **One exchange:**
 
@@ -89,7 +89,7 @@ Results are those of `bridge_schedule_set()` (no such zone, no week, not valid, 
 
 - **The messages:** `bridge/protocol_command.[ch]`, plain bytes in and out, on the net task like the other schedule calls. It calls the configure part of `bridge.h` (built 2026-12-22) and knows no HomeKit.
 - **HomeKit:** the service, and two callbacks that pass bytes on.
-- **Learning of the service:** Home Assistant caches the accessory's services until the configuration number rises. `config_hash_of()` in `hk_app.c` covers rooms and devices, not our own services, so it must change with this step.
+- **Learning of the service:** Home Assistant caches the accessory's services until the configuration number rises. `config_hash_of()` in `hk_app.c` covers zones and devices, not our own services, so it must change with this step.
 - **Cost:** about 0.6 KB of RAM (one 288 byte buffer, four more HomeKit attributes) and 2 to 3 KB of code **[I]**. The image with no server has 7.0 KB above its reserve. To be measured.
 - **Nothing new is sent by radio and no stored format changes.** A week that is set does lead to writes to the devices, which is H7a's code and still needs its `fw-reviewer` verdict before a flash.
 
@@ -98,13 +98,13 @@ Results are those of `bridge_schedule_set()` (no such zone, no week, not valid, 
 A custom integration in its own repository, installed through HACS or by hand, that depends on `homekit_controller`.
 
 - **Set-up:** it looks for a paired accessory with our service and offers it. There is nothing to type in.
-- **Rooms:** an accessory's serial number ends in `-Z` and the zone's number, which ties each climate entity to its zone.
+- **Zones:** an accessory's serial number ends in `-Z` and the zone's number, which ties each climate entity to its zone.
 - **Time zone:** it takes Home Assistant's own setting and sends the rule at set-up and when it changes. The rule is the last line of the zone's file in the `tzdata` package. **All 598 places in it pass the bridge's parser**, the longest rule being 44 of 47 characters **[V host]**.
-- **Actions:** set, get and clear a room's schedule, aimed at the climate entity. Days and blocks are written as times and temperatures, and a refused week names the block that is wrong where the companion can tell.
-- **A switch for each room:** hold a manual change until it is changed.
-- **Editing by hand:** a room's options can name one of Home Assistant's Schedule helpers, which has a weekly editor. Each period's target comes from its additional data and the time between periods gets a set temperature. The companion copies it to the bridge whenever it is edited, and the bridge runs it from then on.
+- **Actions:** set, get and clear a zone's schedule, aimed at the climate entity. Days and blocks are written as times and temperatures, and a refused week names the block that is wrong where the companion can tell.
+- **A switch for each zone:** hold a manual change until it is changed.
+- **Editing by hand:** a zone's options can name one of Home Assistant's Schedule helpers, which has a weekly editor. Each period's target comes from its additional data and the time between periods gets a set temperature. The companion copies it to the bridge whenever it is edited, and the bridge runs it from then on.
 
-**The bridge owns the week.** The companion keeps no copy of its own, and Home Assistant may be off for as long as it likes. Where a room follows a helper, the helper is the original and the companion sends it again if the bridge's differs.
+**The bridge owns the week.** The companion keeps no copy of its own, and Home Assistant may be off for as long as it likes. Where a zone follows a helper, the helper is the original and the companion sends it again if the bridge's differs.
 
 **When Home Assistant changes its internals:** all of the access sits in one small file, with a test against the current and the beta release. If it breaks, the companion says that it cannot reach the bridge, the weeks keep running, and the climate entities keep working.
 
@@ -129,6 +129,6 @@ Only hardware can show how long a request takes beside the radio.
 
 | # | Question | Recommendation |
 | :--- | :--- | :--- |
-| C1 | One request and answer for the bridge, or a characteristic for each room? | Request and answer |
+| C1 | One request and answer for the bridge, or a characteristic for each zone? | Request and answer |
 | C2 | Edit weeks with the Schedule helper, or a card of our own? | The helper. A card is far more work and can come later |
 | C3 | Where does the companion live? | Its own repository, as HACS expects, with a name of its own |

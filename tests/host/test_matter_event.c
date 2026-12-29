@@ -453,7 +453,7 @@ static void reach(void) {
     CHECK_EQ(told_in(3), 1);
     CHECK(is(0, trv, ABOUT, 3) && has(0, 0, 0) && heard[0].priority == 1u);
     CHECK(home_do("quiet 3"));
-    CHECK_EQ(told_in(3), 2); /* and with it the room */
+    CHECK_EQ(told_in(3), 2); /* and with it the zone */
     CHECK(has(0, 0, 0) && has(1, 0, 0) && (heard[0].endpoint == 2u || heard[1].endpoint == 2u));
     CHECK(home_do("heard 1"));
     CHECK_EQ(told_in(3), 2);
@@ -559,7 +559,7 @@ static void numbers(void) {
         heard_n = 0;
         if (k % 2u != 0u) {
             water_waits(1);
-            CHECK_EQ(heard_n, 4); /* it is the only one in its room */
+            CHECK_EQ(heard_n, 4); /* it is the only one in its zone */
             for (unsigned i = 0; i < 4u; i++) {
                 CHECK_EQ(heard[i].number, ++last);
             }

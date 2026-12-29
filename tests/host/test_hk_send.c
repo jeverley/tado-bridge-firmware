@@ -22,7 +22,7 @@ int main(void) {
     zone_reset();
     device_reset();
     CHECK(zone_add(5, "Office") == bridge_zone_slot_get(0));
-    device_zone_set(7, 5, BRIDGE_KIND_VALVE); /* a room is shown once it has a device */
+    device_zone_set(7, 5, BRIDGE_KIND_VALVE); /* a zone is shown once it has a device */
     CHECK(zone_target_set(5, 2000) && zone_mode_set(5, true));
 
     const HAPAccessory                *z = &hk_zone_accessories[0];

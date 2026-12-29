@@ -1,4 +1,4 @@
-/* Messages to a group of rooms: the keys and the groups that an app sets up, what a message to
+/* Messages to a group of zones: the keys and the groups that an app sets up, what a message to
  * them does, and that a wrong, an old or a forbidden one does nothing. Each test runs in a
  * process of its own: test_matter_group [name's start]. */
 #ifndef MATTER_MAIN
@@ -277,7 +277,7 @@ static void sender_is(uint64_t node, unsigned a) {
         from.fabric = from.fabric << 8 | mt_apps[a].compressed[i];
     }
 }
-/* An app, and both rooms and the hot water in one group. */
+/* An app, and both zones and the hot water in one group. */
 static uint16_t water;
 static void     an_app(void) {
     epochs();
@@ -367,7 +367,7 @@ static void known_values(void) {
     CHECK(memcmp(got, cover, 16) == 0);
 }
 
-static void to_all_rooms(void) {
+static void to_all_zones(void) {
     an_app();
     set_up();
     CHECK(write_int(2, THERMOSTAT, TARGET, 1900) == 0u
@@ -395,7 +395,7 @@ static void to_all_rooms(void) {
     group_write(THERMOSTAT, TARGET, 1800);
     CHECK_EQ(zone(1)->target_c100, 1800);
     CHECK_EQ(zone(2)->target_c100, 2150);
-    /* A value that no room takes, a command that there is not, and none of the devices. */
+    /* A value that no zone takes, a command that there is not, and none of the devices. */
     was = home_sent;
     group_write(THERMOSTAT, TARGET, 9900);
     group_write(THERMOSTAT, 0x7777, 1);
@@ -406,12 +406,12 @@ static void to_all_rooms(void) {
     CHECK_EQ(zone(2)->target_c100, 1700);
 }
 
-/* All sixteen rooms and the hot water by one message. */
+/* All sixteen zones and the hot water by one message. */
 static void full_house(void) {
     char line[24];
     an_app();
     for (unsigned i = 3; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone %u", i, i);
         CHECK(home_do(line));
     }
     settle();
@@ -428,12 +428,12 @@ static void full_house(void) {
     for (unsigned i = 1; i <= 16u; i++) {
         CHECK_EQ(zone(i)->target_c100, 2200);
     }
-    /* Every room in every group is within what may be kept in ten minutes. */
+    /* Every zone in every group is within what may be kept in ten minutes. */
     CHECK_EQ(set_one(43), 0);
     const uint16_t map[4][2] = {{GROUP, 42}, {7, 43}, {8, 43}, {9, 42}};
     CHECK_EQ(map_write(4, map), 0);
     for (unsigned g = 7; g <= 9u; g++) {
-        for (unsigned i = MT_ROOMS_AT; i < MT_DEVICES_AT; i++) {
+        for (unsigned i = MT_ZONES_AT; i < MT_DEVICES_AT; i++) {
             CHECK_EQ(add(mt_endpoint_at(i), g), 0);
         }
         CHECK_EQ(add(water, g), 0);
@@ -658,7 +658,7 @@ static void new_keys(void) {
     from.epoch = epoch[2];
     group_write(THERMOSTAT, TARGET, 2300);
     CHECK(both_at(2300));
-    /* Without its key set the group hears nothing, and its rooms stay in it. */
+    /* Without its key set the group hears nothing, and its zones stay in it. */
     CHECK_EQ(with_id(0, KEYS, 3, 42).status, 0);
     was = home_sent;
     group_write(THERMOSTAT, TARGET, 2400);
@@ -739,7 +739,7 @@ static void maps_and_members(void) {
     CHECK_EQ(add(2, GROUP), 0);
     CHECK_EQ(add(2, GROUP), 0); /* it is in it */
     CHECK_EQ(add(2, 0), MT_S_CONSTRAINT);
-    CHECK_EQ(add(4, GROUP), -(int)MT_S_NO_CLUSTER); /* a TRV is in no group: its room is */
+    CHECK_EQ(add(4, GROUP), -(int)MT_S_NO_CLUSTER); /* a TRV is in no group: its zone is */
     CHECK_EQ(result(with_id(2, GROUPS, 1, GROUP)), 0);
     CHECK_EQ(result(with_id(3, GROUPS, 1, GROUP)), MT_S_NOT_FOUND);
     CHECK_EQ(take_out(3, GROUP), MT_S_NOT_FOUND);
@@ -748,7 +748,7 @@ static void maps_and_members(void) {
     const uint16_t five[5][2]  = {{1, 42}, {2, 42}, {3, 42}, {4, 42}, {5, 42}},
                    twice[2][2] = {{1, 42}, {1, 43}};
     CHECK_EQ(map_write(2, twice), MT_S_EXHAUSTED);
-    /* A map that is too long: those that fit, beside the one with a room. */
+    /* A map that is too long: those that fit, beside the one with a zone. */
     CHECK_EQ(map_write(5, five), MT_S_EXHAUSTED);
     CHECK_EQ(map_write(3, five), 0);
     CHECK_EQ(result(with_id(2, GROUPS, 1, GROUP)), 0);
@@ -884,14 +884,14 @@ static void power_cut(void) {
     busy   = 0;
 }
 
-/* A room that goes leaves its groups, so that the next one in its place is in none. */
-static void gone_room(void) {
+/* A zone that goes leaves its groups, so that the next one in its place is in none. */
+static void gone_zone(void) {
     an_app();
     set_up();
     CHECK(home_do("gone 2"));
     settle();
     CHECK_EQ(group_of(0)->members, 1u << 16 | 1u);
-    CHECK(home_do("room 4 Attic") && home_do("valve 4 4"));
+    CHECK(home_do("zone 4 Attic") && home_do("valve 4 4"));
     settle();
     int16_t was = zone(4)->target_c100;
     group_write(THERMOSTAT, TARGET, 2350);
@@ -1001,7 +1001,7 @@ static void full_tables(void) {
         restart();
         CHECK_EQ(matter_apps_count(), 3);
     }
-    /* One goes, and the third one has its room. */
+    /* One goes, and the third one has its zone. */
     be(0);
     CHECK(connect(true));
     struct mt_writer *w = fields();
@@ -1072,7 +1072,7 @@ static void while_others_talk(void) {
         group_write(THERMOSTAT, TARGET, 2100 + 50 * (int)i);
     }
     settle();
-    CHECK_EQ(home_sent, was + 10u); /* one at work and four that wait, for two rooms */
+    CHECK_EQ(home_sent, was + 10u); /* one at work and four that wait, for two zones */
     CHECK(both_at(2300));
 }
 
@@ -1256,7 +1256,7 @@ static void request_while_busy(void) {
         settle();
         /* The last one stays. A short one has a place of its own, and is worked on first. */
         CHECK_EQ(zone(1)->target_c100, more != 0u ? 2300 : to);
-        if (more != 0u) { /* two rooms for each, and the app's own */
+        if (more != 0u) { /* two zones for each, and the app's own */
             CHECK_EQ(home_sent - was, 2u * more + (way == BEFORE_GROUP || names == 0u));
         }
         CHECK_EQ(zone(2)->target_c100, way == ALONE || way == AFTER_SHORT ? 1000 : 2300);
@@ -1435,14 +1435,14 @@ static const struct {
     const char *name;
     void (*run)(void);
 } tests[] = {
-    T(known_values),     T(to_all_rooms),
+    T(known_values),     T(to_all_zones),
     T(full_house),       T(only_by_a_rule),
     T(nothing_else),     T(once_only),
     T(proven),           T(hidden),
     T(new_keys),         T(sets),
     T(another_set),      T(addresses),
     T(maps_and_members), T(after_a_restart),
-    T(power_cut),        T(gone_room),
+    T(power_cut),        T(gone_zone),
     T(two_apps),         T(while_others_talk),
     T(many_senders),     T(request_while_busy),
     T(full_tables),      T(slider_while_busy),

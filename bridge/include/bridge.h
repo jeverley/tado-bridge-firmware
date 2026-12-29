@@ -69,7 +69,7 @@
 #define BRIDGE_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
 #define BRIDGE_DEMAND_NONE 0xFFu /* no demand reported yet */
 
-/* A room's target, 0.01 C, as in the tado app. */
+/* A zone's target, 0.01 C, as in the tado app. */
 #define BRIDGE_TARGET_C100_MIN 500
 #define BRIDGE_TARGET_C100_MAX 2500
 
@@ -93,7 +93,7 @@ struct bridge_zone {
     bool     follows;     /* it follows its schedule, under no manual change; never with a server */
     uint8_t  demand;      /* 0-100 %, the measuring device's 40a0; 0 until reported */
     uint8_t  measuring;   /* the zone's owner, its measuring device; BRIDGE_DEVICE_NONE */
-    uint8_t  flags;       /* ZONE_ROOM_* */
+    uint8_t  flags;       /* BRIDGE_ZONE_HAS_* */
     uint8_t  reach;       /* enum bridge_reach: quiet only if all its devices are */
     int16_t  target_c100; /* 0.01 °C */
     int16_t  temp_c100;   /* from the measuring device, see bridge_zone_temp_source_get() */

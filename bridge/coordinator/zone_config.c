@@ -691,7 +691,7 @@ static bool lacks_interface(uint8_t dev) {
 
 /* What is missing for a device's documents as one of a zone: its own, or its zone's. A new document
  * first empties its store, so it must hold all that the device had. */
-static uint8_t room_needs(uint8_t dev, uint8_t zone) {
+static uint8_t zone_needs(uint8_t dev, uint8_t zone) {
     const struct bridge_zone *r = bridge_zone_get(zone);
     uint8_t n = !system_home_get(NULL) || !offset_known(dev) || r == NULL || !is_measured(r)
                     ? BRIDGE_DEVICE_NEEDS_REPORTS
@@ -734,7 +734,7 @@ static uint8_t needs(uint8_t c, uint8_t but) {
             n |= BRIDGE_DEVICE_NEEDS_REPORTS;
         } else if (link == c && r->zone != but && (unread >> i & 1u) && knows[i] != r->measuring) {
             /* Else it would ask a device that does not know yet that it measures. */
-            n |= room_needs(r->measuring, r->zone);
+            n |= zone_needs(r->measuring, r->zone);
         }
         if (link == LINK_UNKNOWN && may_hold_others(c)) {
             n |= BRIDGE_DEVICE_NEEDS_CONTROLLER;
@@ -748,7 +748,7 @@ static uint8_t needs(uint8_t c, uint8_t but) {
 static uint8_t waits(uint8_t dev) {
     const uint8_t c = controller_of(dev), zone = bridge_device_get(dev)->zone;
     return (uint8_t)((c < CONTROLLERS ? needs(c, 0) : 0u)
-                     | (zone != 0 ? room_needs(dev, zone) : 0u));
+                     | (zone != 0 ? zone_needs(dev, zone) : 0u));
 }
 
 /* The home needs a number. One that a server ran has its own, which a thermostat or a receiver
@@ -2302,7 +2302,7 @@ static bool controllers_load(void) {
     return true;
 }
 
-/* The rooms' record holds together, in itself and with controllers[]. */
+/* The zones' record holds together, in itself and with controllers[]. */
 static bool saved_is_good(size_t len) {
     if (len < SAVE_HEAD || record[24] > BRIDGE_ZONE_NUMBER_MAX
         || record[17] >= HOT_FIRST + CONTROLLERS

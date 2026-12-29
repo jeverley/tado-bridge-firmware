@@ -27,7 +27,7 @@ This project is not affiliated with tado. tado is a trademark of its owner. The 
 
 ## What it is
 
-- **The framework** ([`bridge/`](docs/bridge-framework.md)) knows the home: its rooms, devices, hot water and schedules. It can stand beside a server, or run the home by itself. It needs nothing of the board but the functions of one header.
+- **The framework** ([`bridge/`](docs/bridge-framework.md)) knows the home: its zones, devices, hot water and schedules. It can stand beside a server, or run the home by itself. It needs nothing of the board but the functions of one header.
 - **The protocols** connect it to others: tanoclo or tado's cloud ([`src/server/`](docs/server-api.md)), [Matter](docs/matter.md) and [HomeKit](docs/homekit.md).
 - **The boards** bring the radio, the storage and the network.
 

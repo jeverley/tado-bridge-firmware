@@ -53,7 +53,7 @@ void radio_request_factory_reset(void);
 #if HOMEKIT || MATTER
 /* The reset button was released after its shorter hold (src/app.c): at its
  * next quiet moment the radio task clears the keys and pairings of HomeKit
- * or Matter, keeps HomeKit's setup code, the network, the rooms and the device
+ * or Matter, keeps HomeKit's setup code, the network, the zones and the device
  * list, and restarts the MCU, as stock's HomeKit reset (docs/homekit.md "Setup
  * code and QR code"). Any task. */
 void radio_request_local_reset(void);

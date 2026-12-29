@@ -339,7 +339,7 @@ static void test_reports(void) {
     /* ... and the serial it names itself by. */
     char sn[BRIDGE_SERIAL_MAX];
     CHECK(bridge_device_serial_get(3, sn, sizeof sn) && strcmp(sn, "VA1234567890") == 0);
-    /* h/<home>/z/<N>/act: its zone, its room made, the device the zone's
+    /* h/<home>/z/<N>/act: its zone, its zone made, the device the zone's
      * owner and so its measuring device, the zone's demand and its own
      * temperature (4060). */
     tlv(&m, 0x40A0, 37, 1);
@@ -349,7 +349,7 @@ static void test_reports(void) {
     CHECK(bridge_device_is_shown(3));
     CHECK_EQ(d->zone, 4);
     const struct bridge_zone *r = bridge_zone_get(4);
-    CHECK(r && strcmp(r->name, "Room 4") == 0);
+    CHECK(r && strcmp(r->name, "Zone 4") == 0);
     CHECK_EQ(r->measuring, 3);
     CHECK(d->demand == 37 && r->demand == 37 && r->heating);
     CHECK(r->zone_temp_c100 == 2140 && (r->flags & BRIDGE_ZONE_HAS_ZONE_TEMP));
@@ -580,7 +580,7 @@ static void test_hot_water(void) {
     down(5, &m);
     CHECK_EQ(bridge_device_get(5)->zone, 1);
     /* The hot water zone's write to the wall thermostat: the hot water,
-     * not its room. */
+     * not its zone. */
     CHECK(bridge_hot_water_get() == NULL);
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6020, 2, 1);
@@ -600,7 +600,7 @@ static void test_hot_water(void) {
     CHECK(!bridge_hot_water_get()->on);
 }
 
-static void test_rooms_full(void) {
+static void test_zones_full(void) {
     fresh();
     struct msg m = {0};
     for (uint8_t i = 0; i < BRIDGE_ZONES_MAX + 2u; i++) {
@@ -642,7 +642,7 @@ static void test_layout(void) {
     const size_t devs = 2u + 2u * BRIDGE_ZONES_MAX;
     CHECK_EQ(b[0], ZONE_LAYOUT_VERSION);
     CHECK_EQ(b[1], 1);
-    /* Rooms by slot: the zone, then used (2) and the generation (1). */
+    /* Zones by slot: the zone, then used (2) and the generation (1). */
     CHECK(b[2] == 3 && b[3] == 2u && b[4] == 7 && b[5] == 2u && b[6] == 0 && b[7] == 0);
     CHECK(b[devs + 2 * 1] == 3 && b[devs + 1 + 2 * 1] == BRIDGE_KIND_VALVE);
     CHECK(b[devs + 2 * 40] == 7 && b[devs + 1 + 2 * 40] == BRIDGE_KIND_WALL);
@@ -653,7 +653,7 @@ static void test_layout(void) {
     CHECK_EQ(bridge_layout_hash_get(), h);
     CHECK(bridge_device_is_shown(1) && bridge_device_is_shown(40));
     CHECK(bridge_hot_water_get() != NULL);
-    CHECK(strcmp(bridge_zone_get(7)->name, "Room 7") == 0);
+    CHECK(strcmp(bridge_zone_get(7)->name, "Zone 7") == 0);
     CHECK(bridge_zone_slot_get(0)->zone == 3 && bridge_zone_slot_get(1)->zone == 7);
     CHECK(bridge_zone_is_shown(0) && bridge_zone_is_shown(1) && !bridge_zone_is_shown(2));
     /* A slot's generation and a freed slot's zone come back too. */
@@ -687,7 +687,7 @@ static void test_layout(void) {
     memcpy(c, b, sizeof c);
     c[devs + 1 + 2 * 5] = BRIDGE_KIND_RECEIVER + 1u;
     CHECK(!zone_layout_load(c, sizeof c));
-    /* ... a room's zone out of range, a flag unknown, a used slot of zone
+    /* ... a zone's zone out of range, a flag unknown, a used slot of zone
      * 0, a zone in two slots. */
     memcpy(c, b, sizeof c);
     c[2] = BRIDGE_ZONE_NUMBER_MAX + 1u;
@@ -805,8 +805,8 @@ static void test_offline_schedule(void) {
 }
 
 /* --- Commands (H3 step B) ---------------------------------------------------------- */
-/* The cloud's write of a room block to its owner (PROTOCOL.md:197-201). */
-static void cloud_room_write(uint8_t slot, uint8_t zone, uint8_t overlay) {
+/* The cloud's write of a zone block to its owner (PROTOCOL.md:197-201). */
+static void cloud_zone_write(uint8_t slot, uint8_t zone, uint8_t overlay) {
     struct msg m = {0};
     char       q[8];
     snprintf(q, sizeof q, "id=%u", (unsigned)zone);
@@ -860,12 +860,12 @@ static bool push_is(uint8_t slot, const char *query, const uint8_t *body, size_t
            && m.payload_len == bl && memcmp(m.payload, body, bl) == 0;
 }
 
-static void test_command_room(void) {
+static void test_command_zone(void) {
     fresh();
     zone_add(3, "Lounge");
     /* Nothing known of the zone yet: nothing is sent. */
     CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 10) && sent.n == 0);
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 10) && sent.n == 1);
     /* 6160 6180 6020 61e0 6200 6240=2 6260=1 6280=21.50 62e0, no 6440. */
     static const uint8_t set[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
@@ -879,7 +879,7 @@ static void test_command_room(void) {
                                   1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07, 0xD0, 0x62,
                                   0x40, 1,    2,    0x62, 0x60, 1,    0,    0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", off, sizeof off));
-    /* On again at the room's setpoint, as the model holds it. */
+    /* On again at the zone's setpoint, as the model holds it. */
     zone_target_set(3, 2050);
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 12) && sent.n == 3);
     static const uint8_t on[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
@@ -891,7 +891,7 @@ static void test_command_room(void) {
     CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 499, 13) && sent.n == 3);
     CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2501, 13) && sent.n == 3);
     zone_add(12, "Study");
-    cloud_room_write(6, 12, 2);
+    cloud_zone_write(6, 12, 2);
     CHECK(exchange_command_send(12, BRIDGE_COMMAND_TARGET, 1800, 14) && sent.n == 4);
     static const uint8_t study[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                     1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
@@ -948,7 +948,7 @@ static void test_command_owner(void) {
     CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, 25) && sent.n == 3);
     CHECK(device_slot_iid_get(9, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* An owner whose device was removed since has no address. */
-    cloud_room_write(61, 4, 0);
+    cloud_zone_write(61, 4, 0);
     CHECK(!exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, 27) && sent.n == 3);
 }
 
@@ -976,7 +976,7 @@ static void test_command_hot_water(void) {
 static void test_command_answer(void) {
     fresh();
     zone_add(3, "Lounge");
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 100));
     struct coap_msg p;
     CHECK(coap_parse(sent.b, sent.len, &p));
@@ -1040,7 +1040,7 @@ static void test_command_answer(void) {
 }
 
 /* The wall thermostat owns the hot water's zone too: its reports for it
- * neither move it into a room of that zone nor give its room the hot
+ * neither move it into a zone of that zone nor give its zone the hot
  * water's demand (review finding, 2026-12-21). */
 static void test_hot_water_owner(void) {
     fresh();
@@ -1066,7 +1066,7 @@ static void test_hot_water_owner(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=2", (const uint8_t *)"\x05", 1);
     down(40, &m);
-    /* Its reports for it: no room, no demand for its own room. */
+    /* Its reports for it: no zone, no demand for its own zone. */
     tlv(&m, 0x40A0, 80, 1);
     tlv(&m, 0x4060, 5500, 2);
     request(&m, 0x03, "h/1/z/2/act", NULL, NULL, 0);
@@ -1112,7 +1112,7 @@ static void cloud_hot_water_write(uint8_t slot, uint8_t z) {
 }
 
 /* A wireless receiver (BP) drives the hot water: it is never shown, and
- * its reports for a zone of no known kind take it into no room. */
+ * its reports for a zone of no known kind take it into no zone. */
 static void test_receiver_hot_water(void) {
     fresh();
     struct msg m = {0};
@@ -1140,7 +1140,7 @@ static void test_saved_kinds(void) {
     e[0] = EXCHANGE_SAVE_VERSION;
     CHECK(memcmp(b, e, sizeof b) == 0);
     cloud_hot_water_write(40, 2);
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     exchange_save(b);
     CHECK(b[1] == 2 && b[2] == 2 && b[3] == 2 && b[4] == 3 && b[5] == 1 && b[6] == 0);
 
@@ -1170,7 +1170,7 @@ static void test_saved_kinds(void) {
 
     /* A kind heard before the record is read stays. */
     fresh();
-    cloud_room_write(5, 2, 0);
+    cloud_zone_write(5, 2, 0);
     CHECK(exchange_load(b, sizeof b));
     uint8_t c[EXCHANGE_SAVE_LEN];
     exchange_save(c);
@@ -1184,7 +1184,7 @@ static void test_saved_kinds(void) {
     CHECK(!exchange_load(bad, sizeof bad));
     CHECK(!exchange_load(b, sizeof b - 1u));
     memcpy(bad, b, sizeof bad);
-    bad[3] = 1; /* the hot water's zone is a room */
+    bad[3] = 1; /* the hot water's zone is a zone */
     CHECK(!exchange_load(bad, sizeof bad));
     memcpy(bad, b, sizeof bad);
     bad[4] = 2; /* a zone twice */
@@ -1425,7 +1425,7 @@ static void test_learn(void) {
     fresh();
     CHECK(bridge_system_missing_get(&w) && w.devices == 0 && w.home && !w.circuit);
 
-    /* A valve and a wall thermostat in room 5, heard by their reports. */
+    /* A valve and a wall thermostat in zone 5, heard by their reports. */
     request(&m, 0x03, "d/VA1234567890/sen", NULL, NULL, 0);
     up(3, &m, 1);
     request(&m, 0x03, "d/RU1234567890/sen", NULL, NULL, 0);
@@ -1627,7 +1627,7 @@ static void test_learn_hot_water(void) {
     request(&m, 0x01, "d/RU1234567890/config", NULL, NULL, 0);
     up(4, &m, 10u + SYSTEM_CYCLE_S);
     CHECK(bridge_system_hot_water_device_get(&hot) && hot == BRIDGE_DEVICE_NONE);
-    /* A request for it tells otherwise, and no room of its number is made. */
+    /* A request for it tells otherwise, and no zone of its number is made. */
     request(&m, 0x03, "h/7/z/0/act", NULL, NULL, 0);
     up(4, &m, 5000);
     CHECK(bridge_system_hot_water_device_get(&hot) && hot == 4);
@@ -1687,7 +1687,7 @@ static void test_hot_water_roles(void) {
     hot_water_report(5, 1);
     CHECK(!bridge_system_hot_water_device_get(&hot));
     CHECK_EQ(bridge_system_hot_water_control_get(), 5);
-    /* Its document puts it in a room: it is no longer that one. */
+    /* Its document puts it in a zone: it is no longer that one. */
     tlv(&m, 0x0143, 0, 1);
     tlv(&m, 0x015E, 0x0503, 2);
     request(&m, 0x03, "d/config", NULL, NULL, 0);
@@ -1734,8 +1734,8 @@ static void test_learn_heated(void) {
     up(4, &m, 1);
     CHECK(bridge_system_missing_get(&w) && w.source && !w.zone && !w.offset && w.circuit
           && w.interface == 0x10u);
-    cloud_room_write(1, 2, 0);
-    cloud_room_write(2, 3, 0);
+    cloud_zone_write(1, 2, 0);
+    cloud_zone_write(2, 3, 0);
     request(&m, 0x03, "h/7/c/1/act", NULL, NULL, 0);
     up(4, &m, 1);
     CHECK(bridge_system_missing_get(&w) && !w.source);
@@ -1775,7 +1775,7 @@ static void test_learn_heated(void) {
     many[1] = 3;
     source_document(4, many, sizeof many);
     CHECK(heated_by(4, 3, &heated) && heated && !heated_by(4, 2, &heated));
-    /* What it asks and tells of a room it heats puts it in none. */
+    /* What it asks and tells of a zone it heats puts it in none. */
     request(&m, 0x01, "h/7/z/2/s", NULL, NULL, 0);
     up(4, &m, 2);
     request(&m, 0x03, "h/7/z/2/act", NULL, NULL, 0);
@@ -1807,8 +1807,8 @@ static void test_learn_heated_order(void) {
     bool       heated;
     for (uint8_t last = 4; last <= 5; last++) {
         fresh();
-        cloud_room_write(1, 2, 0);
-        cloud_room_write(2, 3, 0);
+        cloud_zone_write(1, 2, 0);
+        cloud_zone_write(2, 3, 0);
         request(&m, 0x03, "d/BP1234567890/sen", NULL, NULL, 0);
         up(4, &m, 1);
         request(&m, 0x03, "d/RU1234567895/sen", NULL, NULL, 0);
@@ -1992,7 +1992,7 @@ static void test_push(void) {
  * nothing, in the device or here. */
 static void test_empty_state(void) {
     fresh();
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     struct msg m = {0};
     request(&m, 0x01, "h/1234/z/3/s", NULL, (const uint8_t *)"\x01\x02", 2);
     up(5, &m, 10);
@@ -2018,7 +2018,7 @@ static bool answer_code(uint8_t slot, uint16_t mid, uint8_t code, uint32_t t) {
 
 static void test_resend(void) {
     fresh();
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 100) && sent.n == 1);
     uint8_t  first[128];
     size_t   fl = sent.len;
@@ -2074,7 +2074,7 @@ static void test_resend(void) {
     CHECK_EQ(sent.n, 12);
     /* So does the server's own write. */
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1600) && sent.n == 13);
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     exchange_poll(1700, false);
     CHECK_EQ(sent.n, 13);
     /* A refusal gives it up at once; a full radio queue only waits. */
@@ -2107,7 +2107,7 @@ static void test_command_state(void) {
     CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN); /* no such zone */
     cloud_hot_water_write(0, 2);
-    cloud_room_write(1, 3, 0);
+    cloud_zone_write(1, 3, 0);
     CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
 
     /* It arrives. An answer to the one before it says nothing. */
@@ -2148,7 +2148,7 @@ static void test_command_state(void) {
     exchange_poll(3230, false);
     CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, true) && hot_state(BRIDGE_COMMAND_GIVEN_UP, false));
 
-    /* Refused; the hot water's changes do not tell of a room's. */
+    /* Refused; the hot water's changes do not tell of a zone's. */
     CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 4000));
     sent_ids(&mid, tok);
     CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
@@ -2320,13 +2320,13 @@ static void test_command_repeated(void) {
         CHECK_EQ(sent.n, last);
     }
 
-    /* A room, by its target: 20 again is old, and 21 is somebody's. */
+    /* A zone, by its target: 20 again is old, and 21 is somebody's. */
     for (int new = 0; new < 2; new++) {
         struct msg m = {0};
         uint16_t   mid;
         uint8_t    tok[4];
         fresh();
-        cloud_room_write(1, 3, 0);
+        cloud_zone_write(1, 3, 0);
         CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2000, 10));
         sent_ids(&mid, tok);
         CHECK(answer_code(1, mid, 0x44, 11));
@@ -2341,8 +2341,8 @@ static void test_command_repeated(void) {
     }
 }
 
-/* The owner in this slot reports a room's target, 0 for none named. */
-static void room_says(uint8_t slot, uint16_t c100, uint32_t t) {
+/* The owner in this slot reports a zone's target, 0 for none named. */
+static void zone_says(uint8_t slot, uint16_t c100, uint32_t t) {
     struct msg m = {0};
     if (c100 != 0) {
         tlv(&m, 0x6280, c100, 2);
@@ -2495,25 +2495,25 @@ static void test_command_mistaken(void) {
         CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
     }
 
-    /* A room whose target was not named before: any that is named now is new. */
+    /* A zone whose target was not named before: any that is named now is new. */
     fresh();
-    cloud_room_write(1, 3, 0);
-    room_says(1, 0, 10);
+    cloud_zone_write(1, 3, 0);
+    zone_says(1, 0, 10);
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
-    room_says(1, 2500, 105);
+    zone_says(1, 2500, 105);
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
 
-    /* Another device measures the room now: what the one before it had says nothing. */
+    /* Another device measures the zone now: what the one before it had says nothing. */
     fresh();
-    cloud_room_write(1, 3, 0);
-    room_says(1, 2000, 10);
+    cloud_zone_write(1, 3, 0);
+    zone_says(1, 2000, 10);
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
-    room_says(2, 2000, 105);
+    zone_says(2, 2000, 105);
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
     /* Also if that one was removed. */
     CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 200));
     exchange_device_drop(2);
-    room_says(1, 2000, 205);
+    zone_says(1, 2000, 205);
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
 }
 
@@ -2870,9 +2870,9 @@ int main(void) {
     test_zone_state();
     test_hot_water();
     test_hot_water_reach();
-    test_rooms_full();
+    test_zones_full();
     test_layout();
-    test_command_room();
+    test_command_zone();
     test_command_owner();
     test_command_hot_water();
     test_command_answer();

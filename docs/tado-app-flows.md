@@ -2,6 +2,8 @@
 
 What the tado app does when a device is added or removed, and for rooms, the measuring device and the Zone Controller (2026-12-24), compared with this bridge ([`coordinator.md`](coordinator.md)).
 
+The app and its help say "room" where this bridge says "zone": the devices that share a target.
+
 **[D]** what the tado app does or its help articles say, **[I]** our own inference. "Help N" is `https://support.tado.com/en/articles/N`. `:N` alone is a line of `freedo/docs/PROTOCOL.md`.
 
 - **Only V3+ and older devices** are described, the ones this bridge talks to. tado X has other pages.
@@ -12,7 +14,7 @@ What the tado app does when a device is added or removed, and for rooms, the mea
 - **There is no "boiler device" in the app.** Each device wired to the heating drives a heating circuit of its own, and each room is linked to one of them, its Zone Controller, or to none. A home can have several.
 - **The app never guesses which device is wired.** The owner says so once, for that device, when installing it.
 - **Hardly anything is refused.** The app tells what follows and lets the owner go on. What cannot be chosen is mostly not offered.
-- **Our bridge does the same** since 2026-12-24, with no server: a Zone Controller for each room, or none. See "What this means here".
+- **Our bridge does the same** since 2026-12-24, with no server: a Zone Controller for each zone, or none. See "What this means here".
 
 ## Adding a device
 
@@ -131,7 +133,7 @@ flowchart TD
 **A change made on the device**
 
 - **On the device,** a second press of the button leads to the hot water, and the arrows change its temperature or turn it on and off (help 3405564) **[D]**. No timer for it is named there.
-- **How long it lasts is a setting of the hot water,** the same as a room has **[D]**: until the next automatic change, for a time of 1 minute or more, or until someone ends it. More changes do not start the time again. What a new home has is up to the server. This bridge has two choices, for hot water with a schedule as for a room: until the next block, or until changed ([`schedules.md`](schedules.md)).
+- **How long it lasts is a setting of the hot water,** the same as a room has **[D]**: until the next automatic change, for a time of 1 minute or more, or until someone ends it. More changes do not start the time again. What a new home has is up to the server. This bridge has two choices, for hot water with a schedule as for a zone: until the next block, or until changed ([`schedules.md`](schedules.md)).
 
 **Offline**
 
@@ -189,8 +191,8 @@ flowchart TD
 | Rooms of a removed Zone Controller | Independent | Independent |
 | Room with a wired thermostat | Keeps that one | The same |
 | Measuring device | Owner chooses one. Who chooses when it leaves is not known | Owner chooses one, the bridge when it leaves |
-| Empty room | Deleted | The same (`heating-setup.md`, "Room rules") |
-| Moving a wired thermostat | Not offered | Allowed, on purpose. It goes on controlling the rooms it had |
+| Empty room | Deleted | The same (`heating-setup.md`, "Zone rules") |
+| Moving a wired thermostat | Not offered | Allowed, on purpose. It goes on controlling the zones it had |
 | Boiler that may stay on | Not said | Said. The app has a server that can always reach the device later; here the owner should know |
 
 ### Zone Controllers, built 2026-12-24
@@ -205,7 +207,7 @@ Built and host-tested, not on hardware yet **[V host]**. The rules are in [`coor
 | A second wired thermostat | A Zone Controller like the first | The same |
 | A thermostat that only measures | Known | Works like a sensor (`heating-setup.md`) |
 | Rooms of one Zone Controller | 10 by the help pages, not checked | More are allowed, and the owner hears what may follow |
-| A room whose Zone Controller is not known | Does not happen, the server knows it | Changes are saved. That room asks, its devices wait for the answer, and the others go on |
+| A room whose Zone Controller is not known | Does not happen, the server knows it | Changes are saved. That zone asks, its devices wait for the answer, and the others go on |
 
 ```mermaid
 flowchart TD
@@ -221,7 +223,7 @@ flowchart TD
   E -->|several| Q[Not known: asked for this room only.<br/>Until then its devices<br/>keep what they have]
 ```
 
-**Why the question belongs to the room, not to the home.** With two wired thermostats, a floor each, there is no right answer for the home. One device for all rooms would have the upper floor's valves call the ground floor's zone valve: the upper floor would stay cold while the ground floor was heated.
+**Why the question belongs to the zone, not to the home.** With two wired thermostats, a floor each, there is no right answer for the home. One device for all rooms would have the upper floor's valves call the ground floor's zone valve: the upper floor would stay cold while the ground floor was heated.
 
 **For a home with one receiver or one wired thermostat** nothing is asked.
 
@@ -237,7 +239,7 @@ Found in the review of 0c97aec, all in `bridge/coordinator/zone_config.c`. Each 
 | Fault | Now |
 | :--- | :--- |
 | Asking what a removal does could itself set the boiler device | There is no such question any more |
-| Removing the receiver or thermostat heard first set "none" for the home, though another was there | Only its own rooms get none |
+| Removing the receiver or thermostat heard first set "none" for the home, though another was there | Only its own zones get none |
 | With two of them and none set, the boiler device no longer got its circuit's document | Each gets its own, whatever is not known |
 | A wrong choice could not be taken back once any device had this bridge's documents | It can until that device itself has read one |
 | If the boiler device was missing at a start, the bridge forgot that it still had changes to hear | It hears them when it is back |

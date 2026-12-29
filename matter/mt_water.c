@@ -171,7 +171,7 @@ static int16_t whole(int32_t c100) {
     int32_t near = (c100 + 50) / 100 * 100;
     return (int16_t)(c100 == target() ? c100 : near > top() ? top() : near);
 }
-/* A new target turns it on, as in a room. The present one changes nothing. */
+/* A new target turns it on, as in a zone. The present one changes nothing. */
 static enum mt_status target_set(int32_t c100) {
     c100 = whole(c100);
     if (c100 == target()) {
@@ -369,14 +369,14 @@ thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v)
     if (v->value != OFF && v->value != HEAT) {
         return MT_S_CONSTRAINT;
     }
-    /* As with a room, what it already is does not end its schedule, nor a boost. After a start
+    /* As with a zone, what it already is does not end its schedule, nor a boost. After a start
      * it is not known until its device has spoken, though the framework has it as off. */
     bool on = v->value == HEAT, manual;
     return is_manual(&manual) && on == bridge_hot_water_get()->on ? MT_S_OK : turn(on);
 }
 
 /* Warmer or colder, by tenths, and by one degree at least. A relay's stays at its one target, and
- * water that is off stays off: this can be a message to all rooms of a group. */
+ * water that is off stays off: this can be a message to all zones of a group. */
 static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
     struct mt_reader r;
     if (command != 0u) {

@@ -6,7 +6,7 @@
 
 #include <string.h>
 
-/* The longest is a week, two digits for each byte: "schedule_set", a room and the week. */
+/* The longest is a week, two digits for each byte: "schedule_set", a zone and the week. */
 _Static_assert(CHANGE_TEXT_MAX > 13u + 3u + 2u * BRIDGE_SCHEDULE_MAX, "it fits");
 
 const char *config_change_word(enum bridge_rc rc) {
@@ -15,20 +15,20 @@ const char *config_change_word(enum bridge_rc rc) {
         [BRIDGE_NOT_HERE]             = "not_here",
         [BRIDGE_NOT_KNOWN]            = "not_known",
         [BRIDGE_BUSY]                 = "busy",
-        [BRIDGE_NO_ZONE]              = "no_room",
+        [BRIDGE_NO_ZONE]              = "no_zone",
         [BRIDGE_NO_SCHEDULE]          = "no_schedule",
         [BRIDGE_NO_DEVICE]            = "no_device",
         [BRIDGE_NO_TIME_ZONE]         = "no_time_zone",
         [BRIDGE_INVALID]              = "invalid",
         [BRIDGE_NOT_KEPT]             = "not_kept",
-        [BRIDGE_NOT_IN_ZONE]          = "not_in_room",
+        [BRIDGE_NOT_IN_ZONE]          = "not_in_zone",
         [BRIDGE_FULL]                 = "full",
         [BRIDGE_HAS_DEVICES]          = "has_devices",
         [BRIDGE_HAS_THERMOSTAT]       = "has_thermostat",
-        [BRIDGE_NEEDS_ZONE]           = "needs_room",
+        [BRIDGE_NEEDS_ZONE]           = "needs_zone",
         [BRIDGE_UNKNOWN_KIND]         = "unknown_kind",
         [BRIDGE_NO_NETWORK]           = "no_network",
-        [BRIDGE_NOT_FOR_ZONE]         = "not_for_room",
+        [BRIDGE_NOT_FOR_ZONE]         = "not_for_zone",
         [BRIDGE_CONTROLLER_NOT_KNOWN] = "controller_not_known",
         [BRIDGE_CONTROLLER_NOT_READY] = "controller_not_ready",
         [BRIDGE_NO_APP]               = "no_app",
@@ -74,12 +74,12 @@ static bool device_read(char *s, uint8_t *dev) {
 }
 
 enum what {
-    ROOM_NAME,
-    ROOM_MEASURING,
-    ROOM_CONTROLLER,
-    ROOM_NEW,
+    ZONE_NAME,
+    ZONE_MEASURING,
+    ZONE_CONTROLLER,
+    ZONE_NEW,
     CONTROLLER_QUESTION,
-    DEVICE_ROOM,
+    DEVICE_ZONE,
     DEVICE_OFFSET,
     DEVICE_REMOVE,
     DEVICE_CONTROLS,
@@ -98,18 +98,18 @@ enum what {
     LISTEN_FORGET,
 };
 
-/* What each is made with: r a room's number, d a device, D a device or "none", s a name, y "yes" or
+/* What each is made with: z a zone's number, d a device, D a device or "none", s a name, y "yes" or
  * "no", o an offset, i an interface, w a temperature, O "open" or "close",
  * a an app's number, h a week in hexadecimal digits. */
 static const struct {
     const char *name, *with;
 } CHANGES[] = {
-    [ROOM_NAME]              = {"room_name", "rs"},
-    [ROOM_MEASURING]         = {"room_measuring", "rd"},
-    [ROOM_CONTROLLER]        = {"room_controller", "rD"},
-    [ROOM_NEW]               = {"room_new", "ds"},
+    [ZONE_NAME]              = {"zone_name", "zs"},
+    [ZONE_MEASURING]         = {"zone_measuring", "zd"},
+    [ZONE_CONTROLLER]        = {"zone_controller", "zD"},
+    [ZONE_NEW]               = {"zone_new", "ds"},
     [CONTROLLER_QUESTION]    = {"controller_question", "dy"},
-    [DEVICE_ROOM]            = {"device_room", "dr"},
+    [DEVICE_ZONE]            = {"device_zone", "dz"},
     [DEVICE_OFFSET]          = {"device_offset", "do"},
     [DEVICE_REMOVE]          = {"device_remove", "d"},
     [DEVICE_CONTROLS]        = {"device_controls", "dy"},
@@ -119,10 +119,10 @@ static const struct {
     [HOT_WATER_CONTROL]      = {"hot_water_control", "D"},
     [APP_WINDOW]             = {"app_window", "O"},
     [APP_REMOVE]             = {"app_remove", "a"},
-    [SCHEDULE_SET]           = {"schedule_set", "rh"},
-    [SCHEDULE_CLEAR]         = {"schedule_clear", "r"},
-    [SCHEDULE_UNTIL_CHANGED] = {"schedule_until_changed", "ry"},
-    [SCHEDULE_FOLLOW]        = {"schedule_follow", "r"},
+    [SCHEDULE_SET]           = {"schedule_set", "zh"},
+    [SCHEDULE_CLEAR]         = {"schedule_clear", "z"},
+    [SCHEDULE_UNTIL_CHANGED] = {"schedule_until_changed", "zy"},
+    [SCHEDULE_FOLLOW]        = {"schedule_follow", "z"},
     [TIME_ZONE]              = {"time_zone", "s"},
     [LISTEN]                 = {"listen", "y"},
     [LISTEN_FORGET]          = {"listen_forget", ""},
@@ -133,7 +133,7 @@ struct with {
     uint8_t        dev;
     bool           gone; /* the device is another one by now */
     bool           yes;
-    int32_t        v; /* the room, or the number */
+    int32_t        v; /* the zone, or the number */
     const char    *name;
     const uint8_t *week;
     size_t         week_n;
@@ -180,7 +180,7 @@ static bool with_read(char as, char *s, struct with *w) {
             return w->yes || strcmp(s, "no") == 0;
         case 'h':
             return week_read(s, w);
-        case 'r':
+        case 'z':
             return number_read(s, 0, (int32_t)BRIDGE_ZONE_NUMBER_MAX, &w->v);
         case 'o':
             return number_read(s, INT16_MIN, INT16_MAX, &w->v);
@@ -234,21 +234,21 @@ static enum bridge_rc follow(uint8_t zone) {
     return bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0) ? BRIDGE_OK : BRIDGE_BUSY;
 }
 
-static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms, uint8_t *room) {
+static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms, uint8_t *made) {
     const uint8_t zone = (uint8_t)w->v;
     switch (what) {
-        case ROOM_NAME: /* room 0 is the hot water */
+        case ZONE_NAME: /* zone 0 is the hot water */
             return zone == 0 ? bridge_hot_water_name_set(w->name)
                              : bridge_zone_name_set(zone, w->name);
-        case ROOM_MEASURING:
+        case ZONE_MEASURING:
             return bridge_zone_measuring_set(zone, w->dev);
-        case ROOM_CONTROLLER:
+        case ZONE_CONTROLLER:
             return bridge_zone_controller_set(zone, w->dev);
-        case ROOM_NEW:
-            return bridge_zone_create(w->name, w->dev, room);
+        case ZONE_NEW:
+            return bridge_zone_create(w->name, w->dev, made);
         case CONTROLLER_QUESTION:
             return bridge_controller_question_answer(w->dev, w->yes);
-        case DEVICE_ROOM:
+        case DEVICE_ZONE:
             return bridge_device_zone_set(w->dev, zone);
         case DEVICE_OFFSET:
             return bridge_device_offset_set(w->dev, (int16_t)w->v);
@@ -315,14 +315,14 @@ bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) 
     if (rest != NULL) {
         return false; /* more than it takes */
     }
-    out->room = 0;
+    out->zone = 0;
     if (is_only_listening((enum what)i)) {
         out->word = "listening";
         return true;
     }
     const enum bridge_rc rc =
-        w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->room);
+        w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->zone);
     out->word = config_change_word(rc);
-    out->room = rc == BRIDGE_OK ? out->room : 0;
+    out->zone = rc == BRIDGE_OK ? out->zone : 0;
     return true;
 }

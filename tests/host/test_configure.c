@@ -62,7 +62,7 @@ static void test_schedule(void) {
     seconds(3);
     CHECK(bridge_schedule_changes_take(3) && !bridge_schedule_changes_take(3) && !bridge_schedule_changes_take(4));
     CHECK(bridge_schedule_get(3, got, &m) == BRIDGE_OK && m == n && memcmp(got, w, n) == 0);
-    CHECK(is(3, 210)); /* and the room follows it */
+    CHECK(is(3, 210)); /* and the zone follows it */
 
     CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_OK && !on);
     CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_OK);
@@ -260,11 +260,11 @@ static void test_schedule_now(void) {
     CHECK_EQ(bridge_schedule_now_get(0, &s), BRIDGE_NO_ZONE);
     zone_add(3, "Lounge");
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_NOT_KNOWN && !s.on && !s.c100_known);
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.on && s.c100_known && s.c100 == 2000);
     CHECK(!s.manual);
     /* A manual change to 19.0 stands over it. */
-    cloud_room_write(5, 3, 2);
+    cloud_zone_write(5, 3, 2);
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2000);
     CHECK_EQ(bridge_zone_get(3)->target_c100, 1900);
     zone_hot_water_add();

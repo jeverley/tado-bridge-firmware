@@ -7,7 +7,7 @@
 
 #include <stdio.h>
 
-/* Whether the bridge can run the rooms' schedules. */
+/* Whether the bridge can run the zones' schedules. */
 static const char *schedules(void) {
     char rule[BRIDGE_TIME_ZONE_MAX];
     return bridge_schedule_count_get() == 0          ? "none"

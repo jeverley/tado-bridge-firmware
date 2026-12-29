@@ -212,7 +212,7 @@ flowchart LR
 | From the bridge or a server to a device | The core, `core_message_send()` | All pass here but the radio code's own few, such as pairing **[D]** |
 | **From one device to another,** which the bridge passes on | The radio code, `zone_forward()` in `src/link.c` | **The framework never sees them** **[D]** |
 
-Pairing shows as an event. The third row matters most for a receiver, as a room's heat demand can reach its Zone Controller that way (`zone-controller-flows.md`). So the board interface needs a queue for copies of them. The radio task puts one in after the answer has gone out, and never waits: if the queue is full, it counts a loss.
+Pairing shows as an event. The third row matters most for a receiver, as a zone's heat demand can reach its Zone Controller that way (`zone-controller-flows.md`). So the board interface needs a queue for copies of them. The radio task puts one in after the answer has gone out, and never waits: if the queue is full, it counts a loss.
 
 ## Private details
 
@@ -222,7 +222,7 @@ Pairing shows as an event. The third row matters most for a receiver, as a room'
 | :--- | :--- |
 | Network key, pairing keys, sign-ins, tokens (`0007`, `0012`, `0261`, `025e`, `0262` and the like), the token and options of a message | Never. A pairing message shows its path, code and tags with no value |
 | Serials, radio and IP addresses, the network's number | `valve 1`, `thermostat 1`, `receiver 1`, `bridge` |
-| Home id, room numbers, room names | `home`, `room 1`. Names are never recorded |
+| Home id, zone numbers, zone names | `home`, `zone 1`. Names are never recorded |
 | Known tags with a harmless value, such as a temperature or a demand | Shown |
 | A known tag that can hold any of the above | The label |
 | Unknown tags | The tag and its length |
@@ -253,7 +253,7 @@ tado-bridge log 1, firmware 1a2b3c4, IB01, SERVER_MODE=none, up 1 d 2 h
 0.00     log started, unknown values hidden
 12.41    valve 1 > bridge       PUT d/valve 1/sen  0162=2874 0135=512 ?0199[2]
 12.43    bridge > valve 1       2.04
-15.80    thermostat 1 > receiver 1   PUT z/p?lid=room 1  4060=35
+15.80    thermostat 1 > receiver 1   PUT z/p?lid=zone 1  4060=35
          3 entries lost
 ```
 

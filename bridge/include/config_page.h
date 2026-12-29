@@ -1,7 +1,7 @@
 #ifndef CONFIG_PAGE_H
 #define CONFIG_PAGE_H
 
-/* The config page (docs/config-page.md): rooms, devices and heating in a browser, with no server.
+/* The config page (docs/config-page.md): zones, devices and heating in a browser, with no server.
  * The board has the connection on port 80, the button and the light; what is asked and answered
  * is here. With a server the status page is in its place (status_page.h).
  *
@@ -37,11 +37,11 @@ struct config_page_request {
     bool        is_in;               /* all of it */
     bool        has_more;            /* something came after it */
     bool        keeps;               /* the answer leaves the connection open */
-    char        body[PAGE_BODY_MAX]; /* or a room's week, to be answered */
+    char        body[PAGE_BODY_MAX]; /* or a zone's week, to be answered */
     bool        is_done;             /* what it asks for, once */
     uint8_t     answer;
     uint8_t     state;            /* of the lock, for the answer */
-    uint8_t     room;             /* asked for, or a new one's */
+    uint8_t     zone;             /* asked for, or a new one's */
     uint64_t    log_from, log_to; /* the listener's log, its part that is asked for */
     const char *word;
 };

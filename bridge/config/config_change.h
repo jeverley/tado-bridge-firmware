@@ -14,7 +14,7 @@
 
 struct config_result {
     const char *word; /* "ok", or why not */
-    uint8_t     room; /* a new one's number, else 0 */
+    uint8_t     zone; /* a new one's number, else 0 */
 };
 /* text is taken apart. False if it is no change of ours: then nothing was done. */
 bool config_change_make(char *text, uint32_t now_ms, struct config_result *out);

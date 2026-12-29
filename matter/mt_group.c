@@ -1,5 +1,5 @@
-/* Group messages: one message to many rooms, which nobody answers. An app first gives the bridge
- * a key, says which group uses it, and puts rooms and the hot water in the group. Here are those
+/* Group messages: one message to many zones, which nobody answers. An app first gives the bridge
+ * a key, says which group uses it, and puts zones and the hot water in the group. Here are those
  * tables, their clusters, and opening such a message. What it asks for is done by mt_im.c. */
 #include "mt_home.h"
 
@@ -8,10 +8,10 @@
 struct mt_group  mt_groups[MT_GROUP_ROWS];
 struct mt_keyset mt_keysets[MT_KEYSET_ROWS];
 
-_Static_assert(MT_ROOMS < 32u, "a bit for each room and one for the hot water");
+_Static_assert(MT_ZONES < 32u, "a bit for each zone and one for the hot water");
 static uint32_t bit_of(unsigned spot) {
-    return spot == MT_WATER_AT                           ? 1u << MT_ROOMS
-           : spot >= MT_ROOMS_AT && spot < MT_DEVICES_AT ? 1u << (spot - MT_ROOMS_AT)
+    return spot == MT_WATER_AT                           ? 1u << MT_ZONES
+           : spot >= MT_ZONES_AT && spot < MT_DEVICES_AT ? 1u << (spot - MT_ZONES_AT)
                                                          : 0u;
 }
 
@@ -55,7 +55,7 @@ static struct mt_keyset *set_new(uint8_t app) {
     return n < MT_KEYSETS ? k : NULL;
 }
 
-/* A group with neither a key nor a room leaves its place to another. */
+/* A group with neither a key nor a zone leaves its place to another. */
 static void changed(uint8_t app) {
     for (unsigned i = 0; i < MT_GROUP_ROWS; i++) {
         if (mt_groups[i].set == 0u && mt_groups[i].members == 0u) {
@@ -299,7 +299,7 @@ enum mt_status mt_keys(const struct mt_ask *a, uint16_t id, int tag, unsigned i)
             mt_put_uint(a->w, 2, g->set);
         } else {
             mt_put_start(a->w, 2, MT_ARRAY);
-            for (unsigned spot = MT_ROOMS_AT; spot < MT_SPOTS; spot++) {
+            for (unsigned spot = MT_ZONES_AT; spot < MT_SPOTS; spot++) {
                 if ((g->members & bit_of(spot)) != 0u && mt_endpoint_at(spot) != MT_ANY_EP) {
                     mt_put_uint(a->w, MT_ANON, mt_endpoint_at(spot));
                 }
@@ -364,7 +364,7 @@ enum mt_status mt_keys_write(const struct mt_ask *a, uint16_t id, const struct m
     if (!mt_keep_groups_have_turn()) {
         return MT_S_BUSY;
     }
-    /* Those with rooms keep their place, and their rooms. */
+    /* Those with zones keep their place, and their zones. */
     for (unsigned i = 0; i < MT_GROUP_ROWS; i++) {
         mt_groups[i].set = mt_groups[i].app == app ? 0u : mt_groups[i].set;
     }
@@ -529,7 +529,7 @@ enum mt_status mt_keys_do(struct mt_command *c, uint8_t command) {
     return s == MT_S_OK ? MT_S_AGAIN : s;
 }
 
-/* --- Groups, of a room or the hot water ------------------------------------------- */
+/* --- Groups, of a zone or the hot water ------------------------------------------- */
 const uint16_t mt_groups_a[1] = {0};
 const uint8_t  mt_groups_c[6] = {0, 1, 2, 3, 4, 5}, mt_groups_g[4] = {0, 1, 2, 3};
 

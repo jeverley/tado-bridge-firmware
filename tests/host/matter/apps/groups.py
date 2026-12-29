@@ -1,4 +1,4 @@
-# Run groups: the official controller sets up a group and sets its rooms and the hot water by
+# Run groups: the official controller sets up a group and sets its zones and the hot water by
 # multicast. The keys are a pattern made up for this.
 import asyncio, os, sys, time
 import chip.native
@@ -47,7 +47,7 @@ async def main():
     r=(await ctl.ReadAttribute(N,[(0,K)]))[0][K]; say(r)
     await asyncio.sleep(2); say('GROUP')
     ctl.WriteGroupAttribute(g,[(A.OccupiedHeatingSetpoint(2250),0)] if False else [(A.OccupiedHeatingSetpoint(2250),)])
-    await until('both rooms at 22.5',lambda: got.get((L,'OccupiedHeatingSetpoint'))==2250 and got.get((Ki,'OccupiedHeatingSetpoint'))==2250)
+    await until('both zones at 22.5',lambda: got.get((L,'OccupiedHeatingSetpoint'))==2250 and got.get((Ki,'OccupiedHeatingSetpoint'))==2250)
     ctl.SendGroupCommand(g,T.Commands.SetpointRaiseLower(mode=0,amount=-10))
     await until('both a degree lower',lambda: got.get((L,'OccupiedHeatingSetpoint'))==2150 and got.get((Ki,'OccupiedHeatingSetpoint'))==2150)
     ctl.WriteGroupAttribute(g,[(A.SystemMode(0),)]); await until("all off",lambda: [got.get((x,"SystemMode"),0) for x in (L,Ki,W)]==[0,0,0] and (L,"SystemMode") in got); ctl.WriteGroupAttribute(g,[(A.SystemMode(4),)]); await until("all on",lambda: [got.get((x,"SystemMode")) for x in (L,Ki,W)]==[4,4,4])

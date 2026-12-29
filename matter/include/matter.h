@@ -32,7 +32,7 @@ void matter_mdns_receive(const struct matter_addr *from, const void *data, size_
 /* The interface has other addresses than before: tells the network again. */
 void matter_address_changed(void);
 
-/* The addresses that messages to groups of rooms go to: false once there are no more. The
+/* The addresses that messages to groups of zones go to: false once there are no more. The
  * interface has to join them. */
 #define MATTER_GROUP_ADDRESSES 8u
 bool matter_group_address(unsigned i, uint8_t ip[16]);

@@ -406,7 +406,7 @@ static void test_reads_and_events(void) {
     CHECK(read_float(z, 0x34, &v) == kHAPError_None && NEAR(v, 21.50f));
 
     /* Power and target in one request, as a controller sends them to turn
-     * an off room on (Tado CE does, as the stock bridge refuses a second
+     * an off zone on (Tado CE does, as the stock bridge refuses a second
      * write within seconds): the ADK calls each handler in turn, and both
      * go out and both are read back. */
     const HAPUInt8Characteristic      *ts  = (const void *)find_char(z->services, 0x32, &svc);
@@ -428,7 +428,7 @@ static void test_reads_and_events(void) {
     CHECK(read_float(z, 0x34, &v) == kHAPError_None && NEAR(v, 19.00f));
 
     /* Auto is the week. With a server it is not offered (the test's own
-     * build says which), and a port with no week for the room refuses it. */
+     * build says which), and a port with no week for the zone refuses it. */
     CHECK_EQ(ts->constraints.validValues[2] != NULL, SERVER_MODE_NONE);
     CHECK(ts->callbacks.handleWrite(
               NULL, &mrq, kHAPCharacteristicValue_TargetHeatingCoolingState_Auto, NULL)
@@ -458,7 +458,7 @@ static void test_reads_and_events(void) {
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 20.0f, NULL) != kHAPError_None && cmd.n == 7);
     wrq.accessory = empty;
     CHECK(sp->callbacks.handleWrite(NULL, &wrq, 20.0f, NULL) != kHAPError_None && cmd.n == 7);
-    /* Auto for a room that is gone must not reach the hot water, which is zone 0. */
+    /* Auto for a zone that is gone must not reach the hot water, which is zone 0. */
     zone_hot_water_add();
     const HAPAccessory *stale[] = {other, empty};
     for (size_t i = 0; i < 2u; i++) {

@@ -32,7 +32,7 @@ void zone_reset(void);
  * may follow it); a zone with no device is given up when a new one needs its
  * slot, and the slot's generation then flips. */
 struct bridge_zone *zone_add(uint8_t zone, const char *name);
-/* A zone the bridge learned of by its number: "Room <N>" until its name is
+/* A zone the bridge learned of by its number: "Zone <N>" until its name is
  * known. NULL if BRIDGE_ZONES_MAX are used. */
 struct bridge_zone *zone_ensure(uint8_t zone);
 /* Gives the zone up. Its number may name another zone later, which is then

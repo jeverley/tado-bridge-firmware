@@ -75,7 +75,7 @@ size_t config_home_next(unsigned *at, char *out) {
 size_t config_schedules_next(unsigned *at, uint32_t now_ms, char *out) {
     return 0;
 }
-const char *config_schedule_read(uint8_t room, uint8_t *week, size_t *n) {
+const char *config_schedule_read(uint8_t zone, uint8_t *week, size_t *n) {
     return "busy";
 }
 size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
@@ -297,7 +297,7 @@ static void test_gives_way(u8_t prio) {
     for (unsigned i = 0; i + 1u < MEMP_NUM_TCP_PCB; i++) {
         tcp_abort(p[i]);
     }
-    /* And with room again it answers. */
+    /* And with zone again it answers. */
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
     turn(10000);
@@ -340,7 +340,7 @@ static void test_config(void) {
     CHECK(!a.end && changes == 0);
     c_ask(&a, "a change");
     turn(2000);
-    CHECK(a.end && changes == 1u && strstr(a.text, "{\"result\":\"ok\",\"room\":7}") != NULL);
+    CHECK(a.end && changes == 1u && strstr(a.text, "{\"result\":\"ok\",\"zone\":7}") != NULL);
     c_close(&a);
 }
 

@@ -1,17 +1,13 @@
 /* The config page in a browser on this computer, over the real framework and a made-up home. Not a
- * test. It listens on 127.0.0.1 alone, on the port in its argument, else 8080. A line each on stdin:
- *   (nothing)  the bridge's button, pressed briefly
- *   new        the same devices, none of them in a room yet
- *   none       nothing paired
- *   receiver   a wireless receiver pairs, two at most
- *   app        an app pairs with the code that shows
- *   hand       someone changes the first room at its device
- *   tank       someone switches the hot water at its device
- *   boiler     the boiler has a tank and takes 60 C at most
- *   listen     it listens to another bridge in place of its own home; again, and it stops
- *   deaf       the devices stop reading what they are told; again, and they go on
- * Built by matter/build.sh its apps are the real ones: Matter runs on the tap interface in the second
- * argument, and "app" does nothing. */
+ * test. It listens on 127.0.0.1 alone, on the port in its argument, else 8080. A line each on
+ * stdin: (nothing)  the bridge's button, pressed briefly new        the same devices, none of them
+ * in a zone yet none       nothing paired receiver   a wireless receiver pairs, two at most app an
+ * app pairs with the code that shows hand       someone changes the first zone at its device tank
+ * someone switches the hot water at its device boiler     the boiler has a tank and takes 60 C at
+ * most listen     it listens to another bridge in place of its own home; again, and it stops deaf
+ * the devices stop reading what they are told; again, and they go on Built by matter/build.sh its
+ * apps are the real ones: Matter runs on the tap interface in the second argument, and "app" does
+ * nothing. */
 #define ZONE_RANDOM_MAIN zone_random_main
 int zone_random_main(int argc, char **argv);
 /* A device that is removed leaves the network, as on the bridge. */
@@ -144,14 +140,15 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
                                          : confirmed(exchange_command_send(zone, what, value, ms() / 1000u));
 }
 
-/* Each room and the hot water tell their state once, and the schedules run by this computer's clock. */
+/* Each zone and the hot water tell their state once, and the schedules run by this computer's
+ * clock. */
 static void schedules_run(void) {
     struct exchange_program p;
     uint8_t                 dev;
     for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
         const struct bridge_zone *z = bridge_zone_slot_get(i);
         if (z->used && z->measuring != BRIDGE_DEVICE_NONE && !exchange_program_get(z->zone, &p)) {
-            cloud_room_write(z->measuring, z->zone, 0);
+            cloud_zone_write(z->measuring, z->zone, 0);
         }
     }
     if (bridge_hot_water_device_get(&dev) == BRIDGE_OK && dev != BRIDGE_DEVICE_NONE && !exchange_program_get(0, &p)) {
@@ -180,7 +177,7 @@ static void one_reports(uint8_t d) {
     }
 }
 
-static void home_make(bool rooms) {
+static void home_make(bool zones) {
     static const uint8_t DEVS[] = {1, 2, 3, 4, 6, 7};
     uint8_t              z;
     memset(devices, 0, sizeof devices);
@@ -192,7 +189,7 @@ static void home_make(bool rooms) {
         is_new(DEVS[i], serials[DEVS[i]]);
         one_reports(DEVS[i]);
     }
-    if (rooms) {
+    if (zones) {
         CHECK_EQ(zone_config_create("Lounge", 6, &z), ZONE_CONFIG_OK);
         CHECK_EQ(zone_config_device_set(1, z), ZONE_CONFIG_OK);
         CHECK_EQ(zone_config_create("Bedroom", 2, &z), ZONE_CONFIG_OK);

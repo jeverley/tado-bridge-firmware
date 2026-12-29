@@ -16,7 +16,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 
 Matter sees the bridge as one node with numbered parts, called endpoints.
 
-**One zone is one Matter thermostat.** A zone is one or more devices that share a target, often those of one room. The rooms that an app has, such as the areas of Home Assistant, are its own, and moving a thermostat between them changes nothing here. The config page still says "room" for a zone (`README.md`, "Project decisions").
+**One zone is one Matter thermostat.** A zone is one or more devices that share a target, often those of one room. The rooms that an app has, such as the areas of Home Assistant, are its own, and moving a thermostat between them changes nothing here. The config page says "zone" too (`README.md`, "Project decisions") **[D]**.
 
 ```mermaid
 flowchart TD
@@ -745,7 +745,7 @@ Zones and devices are separate here ("How the home shows in Matter"), and that i
 
 ### With an older app
 
-**All that the bridge does today should go on working.** This is from the data model and was not tried with an app **[I]**. The new parts are optional, and an app that does not know them does not show them. What 1.7 removed since 1.4 is setback, the first kind of weekly schedule and a few others, and the bridge has none of them (`matter/mt_room.c:35-53`).
+**All that the bridge does today should go on working.** This is from the data model and was not tried with an app **[I]**. The new parts are optional, and an app that does not know them does not show them. What 1.7 removed since 1.4 is setback, the first kind of weekly schedule and a few others, and the bridge has none of them (`matter/mt_zone.c:35-53`).
 
 1. **Nothing that is needed goes only into a new part.** "Measured by" stays on the config page, and away is a preset.
 2. **What the bridge does by itself shows in the old parts too.** If it follows a suggestion, the target and the active preset change with it.

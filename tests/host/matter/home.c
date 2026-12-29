@@ -41,7 +41,7 @@ bool bridge_device_is_present(uint8_t dev) {
 }
 
 /* --- The schedules: the framework's own, on a flash of this file's --------------- */
-/* What each room's owner holds under a manual change, as exchange.h has it. */
+/* What each zone's owner holds under a manual change, as exchange.h has it. */
 static struct exchange_program held[BRIDGE_ZONE_NUMBER_MAX + 1u];
 bool                           home_flash_broken;
 unsigned                       home_flash_slow, home_flash_jobs;
@@ -275,7 +275,7 @@ static void home_wait(void) {
     home_flash_slow = slow;
 }
 
-/* The same target all week, which the room follows; 0 for no schedule, OFF for one that has it off.
+/* The same target all week, which the zone follows; 0 for no schedule, OFF for one that has it off.
  */
 #define OFF (-1)
 static bool plan(uint8_t zone, int16_t c100) {
@@ -384,7 +384,7 @@ static bool quiet(uint8_t dev) {
 }
 
 static bool do_line(const char *line) {
-    static const char *const words[] = {"room",
+    static const char *const words[] = {"zone",
                                         "gone",
                                         "leave",
                                         "temp",
@@ -528,10 +528,10 @@ static bool do_line(const char *line) {
         case 15:
             device_heard(z, seconds);
             return true;
-        case 17: /* a receiver, in no room */
+        case 17: /* a receiver, in no zone */
             tank = z;
             return put(z, 0, BRIDGE_KIND_RECEIVER);
-        default: /* in no room, but still the home's */
+        default: /* in no zone, but still the home's */
             return device_zone_set(z, 0, (enum bridge_device_kind)bridge_device_get(z)->kind);
     }
 }

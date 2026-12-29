@@ -50,7 +50,7 @@ bool bridge_time_local_get(uint32_t now_ms, uint8_t *day, uint16_t *minute) {
     *minute = 1439;
     return has_rule && has_time;
 }
-/* The schedules: each room's answers. */
+/* The schedules: each zone's answers. */
 static enum bridge_rc             has_schedule[BRIDGE_ZONE_NUMBER_MAX + 1], now_rc;
 static struct bridge_schedule_now says_now;
 static struct bridge_hot_water    water = {.used = true, .on = true};
@@ -521,7 +521,7 @@ static void test_requests(void) {
     ask("GET /api/unlock", HOST ":80", key);
     CHECK(has("200 OK") && has("{\"state\":\"waiting\"}"));
     ask("GET /api/home", HOST, key);
-    CHECK(has("403") && has("waiting") && !has("rooms"));
+    CHECK(has("403") && has("waiting") && !has("zones"));
     /* The light, two flashes in 2 s. */
     unsigned lit = 0, starts = 0;
     for (uint32_t t = 0; t < 2000u; t++) {
@@ -536,21 +536,21 @@ static void test_requests(void) {
     ask("GET /api/unlock", HOST, key);
     CHECK(has("{\"state\":\"unlocked\"}"));
     ask("GET /api/home", HOST, key);
-    CHECK(has("200 OK") && has("rooms"));
+    CHECK(has("200 OK") && has("zones"));
     ask("POST /api/unlock", HOST, "none");
     CHECK(has("409") && has("in_use") && !has("key"));
     memcpy(other, key, sizeof other);
     other[31] = other[31] == '0' ? '1' : '0';
     ask("GET /api/home", HOST, other);
-    CHECK(has("403") && has("locked") && !has("rooms"));
+    CHECK(has("403") && has("locked") && !has("zones"));
     ask("POST /api/lock", HOST, other);
     CHECK(has("200 OK"));
     ask("GET /api/home", HOST, key);
-    CHECK(has("rooms")); /* another's word does not lock it */
+    CHECK(has("zones")); /* another's word does not lock it */
     ask("POST /api/lock", HOST, key);
     CHECK(has("200 OK") && has("{\"state\":\"locked\"}"));
     ask("GET /api/home", HOST, key);
-    CHECK(has("403") && !has("rooms"));
+    CHECK(has("403") && !has("zones"));
 
     ask("POST /api/unlock", HOST, "none");
     key_take(key);
@@ -610,7 +610,11 @@ static const char *home(void) {
 
 static void test_home(void) {
     hot_rc = BRIDGE_NOT_KNOWN;
-    CHECK(strcmp(home(), "{\"ready\":true,\"rooms\":[],\"devices\":[],\"hot_water\":{\"name\":\"Hot water\"}}\n") == 0);
+    CHECK(
+        strcmp(
+            home(),
+            "{\"ready\":true,\"zones\":[],\"devices\":[],\"hot_water\":{\"name\":\"Hot water\"}}\n")
+        == 0);
     hot_rc   = BRIDGE_OK;
     zones[2] = (struct bridge_zone){.used = true, .zone = 3, .measuring = 5, .name = "Lou\"n\\ge\n\x7F"};
     zones[4] = (struct bridge_zone){.used = true, .zone = 9, .measuring = BRIDGE_DEVICE_NONE, .name = "B\xC3\xBCro"};
@@ -622,8 +626,12 @@ static void test_home(void) {
     const char *s = home();
     CHECK(strstr(s, "[{\"id\":3,\"name\":\"Lou\\\"n\\\\ge  \",\"measuring\":5,\"controller\":6},"
                     "{\"id\":9,\"name\":\"B\xC3\xBCro\",\"measuring\":null,\"controller\":6}]") != NULL);
-    CHECK(strstr(s, "[{\"id\":5,\"kind\":\"valve\",\"serial\":\"XX0000000005\",\"room\":3,\"offset\":-1000,"
-                    "\"heard_s\":4294967295,\"quiet\":true,\"low\":true,\"due\":false,\"needs\":[]},") != NULL);
+    CHECK(
+        strstr(
+            s,
+            "[{\"id\":5,\"kind\":\"valve\",\"serial\":\"XX0000000005\",\"zone\":3,\"offset\":-1000,"
+            "\"heard_s\":4294967295,\"quiet\":true,\"low\":true,\"due\":false,\"needs\":[]},")
+        != NULL);
     CHECK(strstr(s, "{\"id\":6,\"kind\":\"receiver\",\"serial\":\"XX0000000006\",\"offset\":-1000,"
                     "\"heard_s\":4294967295,\"quiet\":false,\"low\":false,\"due\":false,\"needs\":[],\"controls\":false,"
                     "\"interface\":65535,\"water_max\":75}]") != NULL);
@@ -645,7 +653,7 @@ static void test_home(void) {
     CHECK(strstr(home(), "\"controller\":\"lost\"") != NULL);
 }
 
-/* The rooms that call no Zone Controller, and one that came since: only for the owner. */
+/* The zones that call no Zone Controller, and one that came since: only for the owner. */
 static void test_question(void) {
     struct bridge_zone was[BRIDGE_ZONES_MAX];
     memcpy(was, zones, sizeof was);
@@ -655,9 +663,9 @@ static void test_question(void) {
         zones[i].zone = (uint8_t)(100u + i);
     }
     question = 0x0005;
-    CHECK(strstr(home(), "},\"question\":{\"device\":63,\"rooms\":[100,102]}}\n") != NULL);
+    CHECK(strstr(home(), "},\"question\":{\"device\":63,\"zones\":[100,102]}}\n") != NULL);
     has_apps = true;
-    CHECK(strstr(home(), "]},\"question\":{\"device\":63,\"rooms\":[100,102]}}\n") != NULL);
+    CHECK(strstr(home(), "]},\"question\":{\"device\":63,\"zones\":[100,102]}}\n") != NULL);
     has_apps = false;
     question = 0xFFFF; /* the longest there can be */
     CHECK(strstr(home(), ",114,115]}}\n") != NULL);
@@ -698,7 +706,7 @@ static void test_apps(void) {
     window_s = 0;
 }
 
-/* How the bridge is doing, for anyone: no key, and no device's serial or room's name. */
+/* How the bridge is doing, for anyone: no key, and no device's serial or zone's name. */
 static const char *status(void) {
     const char *s = strstr(ask_in("GET /api/status HTTP/1.1\r\n\r\n", 5), "\r\n\r\n");
     CHECK(s != NULL && has("200 OK"));
@@ -709,7 +717,7 @@ static void test_status(void) {
     needs = 0;
     CHECK(strcmp(status(), "{\"firmware\":\"abc1234\",\"up_s\":90061,\"devices\":0,\"incomplete\":0,"
                            "\"due\":0,\"schedules\":\"none\",\"saved\":false}\n") == 0);
-    /* In a room, a receiver, in no room, and one that has a change to read. */
+    /* In a zone, a receiver, in no zone, and one that has a change to read. */
     present[5] = present[6] = present[7] = present[63] = true;
     devices[7]  = (struct bridge_device){.kind = BRIDGE_KIND_VALVE};
     devices[63] = (struct bridge_device){.zone = 9, .kind = BRIDGE_KIND_WALL};
@@ -765,16 +773,20 @@ static void test_schedules(void) {
 #define NOW ",\"says\":{\"on\":true,\"target\":2100},\"manual\":true,\"is\":{\"on\":"
     CHECK(strcmp(json("GET /api/schedules"),
                  "{\"time_zone\":\"GMT0BST,M3.5.0/1,M10.5.0\",\"schedules\":["
-                 "{\"room\":3,\"schedule\":\"yes\",\"until_changed\":true" NOW "true,\"target\":1950}},"
-                 "{\"room\":9,\"schedule\":\"no\"" NOW "false}},"
-                 "{\"room\":99,\"schedule\":\"busy\"" NOW "false}},"
-                 "{\"room\":0,\"schedule\":\"yes\"" NOW "true}}]}\n") == 0);
+                 "{\"zone\":3,\"schedule\":\"yes\",\"until_changed\":true" NOW
+                 "true,\"target\":1950}},"
+                 "{\"zone\":9,\"schedule\":\"no\"" NOW "false}},"
+                 "{\"zone\":99,\"schedule\":\"busy\"" NOW "false}},"
+                 "{\"zone\":0,\"schedule\":\"yes\"" NOW "true}}]}\n")
+          == 0);
     /* The hot water's temperature, over OpenTherm. */
     water.max_c100    = 6000;
     water.target_c100 = 5800;
-    CHECK(strstr(json("GET /api/schedules"), "{\"room\":0,\"schedule\":\"yes\"" NOW "true,\"target\":5800}}]}") != NULL);
+    CHECK(strstr(json("GET /api/schedules"),
+                 "{\"zone\":0,\"schedule\":\"yes\"" NOW "true,\"target\":5800}}]}")
+          != NULL);
     water.max_c100 = 0;
-    /* The time, off, on without a target, and a room that nothing was heard of. */
+    /* The time, off, on without a target, and a zone that nothing was heard of. */
     has_time = true;
     says_now = (struct bridge_schedule_now){0};
     CHECK(strstr(json("GET /api/schedules"), "M10.5.0\",\"day\":6,\"time\":\"23:59\",\"schedules\":[") != NULL
@@ -782,7 +794,9 @@ static void test_schedules(void) {
     says_now.on = true;
     CHECK(strstr(json("GET /api/schedules"), "\"says\":{\"on\":true},\"manual\":false") != NULL);
     now_rc = BRIDGE_NOT_KNOWN;
-    CHECK(strstr(json("GET /api/schedules"), "{\"room\":3,\"schedule\":\"yes\",\"until_changed\":true},") != NULL);
+    CHECK(strstr(json("GET /api/schedules"),
+                 "{\"zone\":3,\"schedule\":\"yes\",\"until_changed\":true},")
+          != NULL);
     now_rc = BRIDGE_OK;
     /* As many as there can be. */
     for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
@@ -793,7 +807,7 @@ static void test_schedules(void) {
     rule                = "<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45\"\\";
     CHECK(strstr(json("GET /api/schedules"), "/3:45??\"") != NULL);
 
-    /* One room's week: any length, up to the longest. */
+    /* One zone's week: any length, up to the longest. */
     static const size_t LENGTHS[] = {5, 127, 128, 129, 256, BRIDGE_SCHEDULE_MAX};
     char                want[2u * BRIDGE_SCHEDULE_MAX + 20u];
     for (unsigned i = 0; i < BRIDGE_SCHEDULE_MAX; i++) {
@@ -821,7 +835,7 @@ static void test_schedules(void) {
         CHECK(strcmp(ask(BAD[i], HOST, "none"), NOT_THERE) == 0);
     }
     ask("GET /api/schedules", HOST, "none");
-    CHECK(has("403") && !has("room"));
+    CHECK(has("403") && !has("zone"));
     ask("GET /api/schedules", "evil.example", "00000000000000000000000000000000");
     CHECK(has("403") && !has("state"));
     CHECK_EQ(week_reads, 0);
@@ -849,12 +863,12 @@ static void test_changes(void) {
     static const struct {
         const char *text, *made;
     } GOOD[] = {
-        {"room_name\n3\nLounge \"two\"", "name 3 Lounge \"two\""},
-        {"room_name\n0\nBath", "hot name Bath"},
-        {"room_measuring\n3\n5 XX0000000005", "measuring 3 5"},
-        {"room_controller\n99\n63 XX0000000063", "controller 99 63"},
-        {"room_controller\n3\nnone", "controller 3 255"},
-        {"device_room\n0 XX0000000000\n4", "zone 0 4"},
+        {"zone_name\n3\nLounge \"two\"", "name 3 Lounge \"two\""},
+        {"zone_name\n0\nBath", "hot name Bath"},
+        {"zone_measuring\n3\n5 XX0000000005", "measuring 3 5"},
+        {"zone_controller\n99\n63 XX0000000063", "controller 99 63"},
+        {"zone_controller\n3\nnone", "controller 3 255"},
+        {"device_zone\n0 XX0000000000\n4", "zone 0 4"},
         {"device_offset\n5 XX0000000005\n-150", "offset 5 -150"},
         {"device_remove\n5 XX0000000005", "remove 5"},
         {"controller_question\n5 XX0000000005\nyes", "question 5 1"},
@@ -875,20 +889,21 @@ static void test_changes(void) {
         {"schedule_until_changed\n3\nyes", "until 3 1"},
         {"schedule_until_changed\n0\nno", "until 0 0"},
         {"schedule_follow\n3", "follow 3"},
-        {"time_zone\n<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45", "time zone <+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45"},
+        {"time_zone\n<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45",
+         "time zone <+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45"},
     };
     static const char *const BAD[] = {
         "",
-        "room",
-        "room_name",
-        "room_name\n3",
-        "room_name\n3\nLounge\nmore",
-        "room_name\n100\nLounge",
-        "room_name\n-1\nLounge",
-        "room_name\n\nLounge",
-        "room_name\n3x\nLounge",
-        "room_measuring\n3\nnone", /* a room is measured by something */
-        "device_room\nnone\n3",
+        "zone",
+        "zone_name",
+        "zone_name\n3",
+        "zone_name\n3\nLounge\nmore",
+        "zone_name\n100\nLounge",
+        "zone_name\n-1\nLounge",
+        "zone_name\n\nLounge",
+        "zone_name\n3x\nLounge",
+        "zone_measuring\n3\nnone", /* a zone is measured by something */
+        "device_zone\nnone\n3",
         "device_remove\nnone",
         "device_remove\n64 XX0000000064",
         "device_remove\n5 XX0000000005\n",
@@ -932,12 +947,12 @@ static void test_changes(void) {
         CHECK(change(BAD[i])[0] == '\0');
         CHECK(has("409") && has("{\"result\":\"not_a_change\"}"));
     }
-    /* A new room of the longest name, with its number. */
-    char longest[120] = "room_new\n63 XX0000000063\n", want[80] = "create ";
+    /* A new zone of the longest name, with its number. */
+    char longest[120] = "zone_new\n63 XX0000000063\n", want[80] = "create ";
     memset(longest + strlen(longest), 'x', BRIDGE_ZONE_NAME_MAX - 1u);
     memset(want + 7, 'x', BRIDGE_ZONE_NAME_MAX - 1u);
     strcat(want, " 63");
-    CHECK(strcmp(change(longest), want) == 0 && has("{\"result\":\"ok\",\"room\":12}"));
+    CHECK(strcmp(change(longest), want) == 0 && has("{\"result\":\"ok\",\"zone\":12}"));
 
     /* Another device has the place by now, or its serial came since: nothing is done to it. */
     CHECK(change("device_remove\n5 XX0000000006")[0] == '\0' && has("no_device"));
@@ -960,7 +975,7 @@ static void test_changes(void) {
     has_schedule[9] = BRIDGE_NO_SCHEDULE;
     CHECK(change("schedule_follow\n9")[0] == '\0' && has("no_schedule"));
     has_schedule[9] = BRIDGE_NO_ZONE;
-    CHECK(change("schedule_follow\n9")[0] == '\0' && has("no_room"));
+    CHECK(change("schedule_follow\n9")[0] == '\0' && has("no_zone"));
     has_schedule[9] = BRIDGE_BUSY; /* only when its manual change ends is not read yet */
     CHECK(strcmp(change("schedule_follow\n9"), "follow 9") == 0 && has("\"ok\""));
     says = BRIDGE_INVALID;
@@ -976,7 +991,7 @@ static void test_changes(void) {
     for (unsigned rc = 1; rc <= BRIDGE_NO_APP; rc++) {
         says = (enum bridge_rc)rc;
         change(longest);
-        CHECK(has("409") && !has("room\":") && !has("\"ok\"") && !has("null"));
+        CHECK(has("409") && !has("zone\":") && !has("\"ok\"") && !has("null"));
         snprintf(words[rc], sizeof words[0], "%s", strstr(answer, "{\"result"));
         for (unsigned k = 1; k < rc; k++) {
             CHECK(strcmp(words[k], words[rc]) != 0);
@@ -1158,7 +1173,8 @@ static void test_listener(void) {
     step(10);
     CHECK(strcmp(change("listen\nno"), "listen 0") == 0 && has("\"ok\""));
     CHECK(strcmp(change("listen_forget"), "forget") == 0 && has("\"ok\""));
-    CHECK(change("room_name\n3\nLounge")[0] == '\0' && has("409") && has("{\"result\":\"listening\"}"));
+    CHECK(change("zone_name\n3\nLounge")[0] == '\0' && has("409")
+          && has("{\"result\":\"listening\"}"));
     CHECK(change("listen")[0] == '\0' && has("not_a_change"));
     CHECK(change("listen\non")[0] == '\0' && has("not_a_change"));
     CHECK(change("listen_forget\n")[0] == '\0' && has("not_a_change"));

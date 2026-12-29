@@ -965,7 +965,7 @@ static void test_remove(void) {
     polls(250);
     CHECK(bridge_zone_get(5)->measuring == 21 && zone_config_due_get() == 1u << 21);
     list[21].d.removed = true;
-    polls(5000); /* and the room's schedule goes */
+    polls(5000); /* and the zone's schedule goes */
     CHECK(bridge_zone_get(5) == NULL);
 
     /* The hot water goes with its device, and as it may drive the boiler, each

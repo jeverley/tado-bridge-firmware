@@ -13,8 +13,8 @@
 
 #include <string.h>
 
-#define ROOM_MIN      (BRIDGE_TARGET_C100_MIN / 10u) /* 0.1 C */
-#define ROOM_MAX      (BRIDGE_TARGET_C100_MAX / 10u)
+#define ZONE_MIN      (BRIDGE_TARGET_C100_MIN / 10u) /* 0.1 C */
+#define ZONE_MAX      (BRIDGE_TARGET_C100_MAX / 10u)
 #define HOT_WATER_MIN (BRIDGE_HOT_WATER_C100_MIN / 10u) /* freedo docs/API.md, 30 to 65 C */
 #define HOT_WATER_MAX (BRIDGE_HOT_WATER_C100_MAX / 10u)
 #define DAY_MIN       1440u
@@ -76,8 +76,8 @@ static int16_t at_most(uint8_t zone, int16_t c100) {
 
 /* top is the hot water's, 0.1 C. */
 static bool valid(uint8_t zone, unsigned top, const uint8_t *w, size_t n) {
-    const unsigned min  = zone == 0 ? HOT_WATER_MIN : ROOM_MIN;
-    const unsigned max  = zone == 0 ? top : ROOM_MAX;
+    const unsigned min  = zone == 0 ? HOT_WATER_MIN : ZONE_MIN;
+    const unsigned max  = zone == 0 ? top : ZONE_MAX;
     uint8_t        days = 0;
     if (n > BRIDGE_SCHEDULE_MAX) {
         return false;

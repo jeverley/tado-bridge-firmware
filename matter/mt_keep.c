@@ -1,5 +1,5 @@
 /* What stays over a restart: the apps with their rules, and which endpoint each
- * room and device has. Storage answers later, so there is one request at a time,
+ * zone and device has. Storage answers later, so there is one request at a time,
  * and while it is open nothing else of the stack runs. */
 #include "mt.h"
 
@@ -366,7 +366,7 @@ bool mt_keep_is_stuck(uint8_t app) {
  * run, or in ten minutes for schedules, which the flash stands for years. */
 #define IN_A_ROW       20u
 #define WEEKS_IN_A_ROW 60u
-/* Setting up is one change for each room in each group: 17 in all four are 68. */
+/* Setting up is one change for each zone in each group: 17 in all four are 68. */
 #define GROUPS_IN_A_ROW 120u
 static struct {
     uint32_t at;
@@ -396,7 +396,7 @@ bool mt_keep_pairing_has_turn(void) {
     return has_turn(MT_APPS + 1u, IN_A_ROW, 3600000u);
 }
 
-/* Each room's schedule has a place of its own in the flash, and an evening in which the
+/* Each zone's schedule has a place of its own in the flash, and an evening in which the
  * owner makes them all takes many. */
 bool mt_keep_weeks_have_turn(void) {
     return has_turn(MT_APPS + 2u, WEEKS_IN_A_ROW, 600000u);

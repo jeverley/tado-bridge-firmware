@@ -49,7 +49,7 @@ static size_t one(uint8_t zone, bool more, char *out) {
     }
     size_t n = (size_t)snprintf(out,
                                 PAGE_PIECE_MAX,
-                                "%s{\"room\":%u,\"schedule\":\"%s\"",
+                                "%s{\"zone\":%u,\"schedule\":\"%s\"",
                                 more ? "," : "",
                                 zone,
                                 has == BRIDGE_NO_SCHEDULE ? "no"
@@ -66,11 +66,11 @@ static size_t one(uint8_t zone, bool more, char *out) {
         if (zone == 0) {
             const struct bridge_hot_water *h = bridge_hot_water_get();
             n                                = add(out,
-                                                   n,
-                                                   "is",
-                                                   h != NULL && h->on,
-                                                   h != NULL && h->max_c100 != 0,
-                                                   h != NULL ? h->target_c100 : 0);
+                    n,
+                    "is",
+                    h != NULL && h->on,
+                    h != NULL && h->max_c100 != 0,
+                    h != NULL ? h->target_c100 : 0);
         } else {
             const struct bridge_zone *z = bridge_zone_get(zone);
             n = add(out, n, "is", z != NULL && z->heat, true, z != NULL ? z->target_c100 : 0);
@@ -79,7 +79,7 @@ static size_t one(uint8_t zone, bool more, char *out) {
     return n + (size_t)snprintf(out + n, PAGE_PIECE_MAX - n, "}");
 }
 
-/* The pieces: the start, each room, the hot water and the end. */
+/* The pieces: the start, each zone, the hot water and the end. */
 #define WATER (1u + BRIDGE_ZONES_MAX)
 #define LAST  (WATER + 1u)
 #define MORE  0x8000u /* in *at: the list has something already */
@@ -107,8 +107,8 @@ size_t config_schedules_next(unsigned *at, uint32_t now_ms, char *out) {
     return 0;
 }
 
-const char *config_schedule_read(uint8_t room, uint8_t *week, size_t *n) {
-    return config_change_word(bridge_schedule_get(room, week, n));
+const char *config_schedule_read(uint8_t zone, uint8_t *week, size_t *n) {
+    return config_change_word(bridge_schedule_get(zone, week, n));
 }
 
 #define BYTES 128u /* of the week in a piece, two digits each */
