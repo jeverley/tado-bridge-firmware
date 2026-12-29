@@ -65,7 +65,8 @@ So it looks like a small change in the framework, with nothing new to store **[I
 
 - The tab "Rooms" becomes "Zones", with one line at its top: "A zone is one or more devices that share a temperature. Each zone shows as one thermostat in your apps."
 - "Room" stays where the real room is meant: "Is this in the same room as another device?"
-- **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:305`). The Zone Controller is a menu, so it gets a small "Open" beside it that does the same.
+- **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:305`). So can its Zone Controller.
+- **The Zone Controller is changed with a button** beside "Add a schedule" (fork owner, 2026-12-29), in place of today's menu on each card (`bridge/config/config.html:304`). It is set once and rarely changed. There is no button if the zone's own thermostat controls the heating, as that one always is its Zone Controller.
 - The page's requests follow, such as `zone_name` for `room_name`, and so does a name that the bridge makes up, "Zone 3" for "Room 3". A zone that has a name keeps it.
 
 ## Schedules
