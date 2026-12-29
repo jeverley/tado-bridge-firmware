@@ -179,6 +179,8 @@ want first.log "sent to slot 3: code 2.04, 0 bytes"
 want first.log "time zone 0, schedule 0"
 want first.log "pairing refused 1"
 want first.log "all is saved"
+grep -qE "memory: [1-9][0-9]* bytes free, lowest [1-9][0-9]*, largest piece [1-9]" "$out/first.log" \
+    || { echo "test_emulator: first.log does not say how much memory is free"; fail=1; }
 want page.txt "HTTP/1.1 200"
 want status.txt '"schedules":"running"'
 want after.txt '"schedules":"running"'

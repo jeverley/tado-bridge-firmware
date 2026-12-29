@@ -10,8 +10,8 @@
 #include "settings.h"
 
 #include "bootloader_random.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
-#include "esp_system.h"
 #include "esp_task_wdt.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -19,6 +19,8 @@
 
 #define PASS_MS   10u
 #define MINUTE_MS 60000u
+/* The chip's own memory. PSRAM is much larger and would hide that this runs out. */
+#define OWN_MEMORY (MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)
 
 static uint32_t now_ms(void) {
     return (uint32_t)(esp_timer_get_time() / 1000);
@@ -56,8 +58,11 @@ void app_main(void) {
             minute += MINUTE_MS;
             bridge_minute_log();
             ESP_LOGI("bridge",
-                     "memory: %u bytes free, the task's stack never had less than %u left",
-                     (unsigned)esp_get_free_heap_size(),
+                     "memory: %u bytes free, lowest %u, largest piece %u; the task's stack never "
+                     "had less than %u left",
+                     (unsigned)heap_caps_get_free_size(OWN_MEMORY),
+                     (unsigned)heap_caps_get_minimum_free_size(OWN_MEMORY),
+                     (unsigned)heap_caps_get_largest_free_block(OWN_MEMORY),
                      (unsigned)uxTaskGetStackHighWaterMark(NULL));
         }
         ESP_ERROR_CHECK(esp_task_wdt_reset());
