@@ -66,8 +66,9 @@ So it looks like a small change in the framework, with nothing new to store **[I
 - The tab "Rooms" becomes "Zones", with one line at its top: "A zone is one or more devices that share a temperature. Each zone shows as one thermostat in your apps."
 - "Room" stays where the real room is meant: "Is this in the same room as another device?"
 - **Names of devices have capitals** (fork owner, 2026-12-29): "Wall Thermostat", "Temperature Sensor", "Wireless Receiver". In a sentence about any such device they stay small.
-- **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:305`). So can its Zone Controller.
-- **The Zone Controller is changed with a button,** "Controller settings", beside "Add a schedule" (fork owner, 2026-12-29), in place of today's menu on each card (`bridge/config/config.html:304`). On the card it is only "Controller", as that is in a zone already (fork owner, 2026-12-29). The window and texts about the whole home keep "Zone Controller", tado's name for it. It is set once and rarely changed. The window says that the boiler's connection is set for the whole home, under Heating. There is no button if the zone's own thermostat controls the heating, as that one always is its Zone Controller.
+- **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:305`).
+- **The Zone Controller stays a menu on the card,** as today (`bridge/config/config.html:304`). It is called "Controller" there, as the card is a zone's already. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
+- **"Controller settings",** a button beside "Add a schedule", opens that controller's card under Heating, with its boiler connection and water limit (fork owner, 2026-12-29). It is not there if the zone has no controller.
 - The page's requests follow, such as `zone_name` for `room_name`, and so does a name that the bridge makes up, "Zone 3" for "Room 3". A zone that has a name keeps it.
 
 ## Schedules
