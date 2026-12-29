@@ -31,6 +31,7 @@ flowchart TD
   W -- "not yet" --> W2["Wait for it"] --> W
   W -- receiver --> N["No zone, as today"]
   W -- "valve, sensor or wall thermostat" --> C{"Zone Controllers<br/>in the home?"}
+  C -- "it is one itself" --> R3["A zone of its own,<br/>which calls itself"]
   C -- none --> R["A zone of its own,<br/>which calls no boiler"]
   C -- "one, with fewer than 10 zones" --> R2["A zone of its own,<br/>which calls that one"]
   C -- "one with 10, or several" --> A["Waits on the page,<br/>which says why"]
@@ -42,6 +43,8 @@ If all 16 zones are taken it waits on the page as well.
 
 - **The signal.** The framework hears of each device that has just paired, also with no server, and only logs it (`bridge/core/relay.c:42-49`) **[D]**. A device of a network that was taken over does not come this way, as it does not pair again. So it gets no zone by mistake, which could split a real one.
 - **The Zone Controller.** A zone with nothing set has the home's only one (`bridge/include/bridge.h`, `bridge_zone_controller_set()`) **[D]**.
+- **A second one changes nothing.** A zone keeps the controller it has when another joins (`tests/host/test_zone_config.c`, `test_first_controller()`) **[V host]**.
+- **A receiver takes over from a thermostat** that was only assumed to control the heating, but not from one that the owner set ([`heating-setup.md`](heating-setup.md), "What is asked, and what is assumed") **[D]**.
 - **A start value.** A new zone is on at 20 °C ([`coordinator.md`](coordinator.md)) **[D]**.
 - **Making a zone** is refused until the device has said what it is (`bridge/coordinator/zone_config.c:1458-1460`) **[D]**, and its serial is needed for the name. So the bridge has to remember who is waiting. If it restarts first, the device waits on the page, as today **[I]**.
 
@@ -59,6 +62,11 @@ So it looks like a small change in the framework, with nothing new to store **[I
 5. **The page shows a zone that calls no boiler,** as an app cannot. In a home with nothing that controls the heating, such as district heating, that is complete and no fault ([`heating-setup.md`](heating-setup.md), "Typical homes").
 6. **What the owner has set is never changed.** A device that pairs again and still has its zone keeps it. One that was removed comes back as a new one.
 
+7. **A device that waits gets its zone by itself** once nothing is in the way any more, for example when a zone was deleted.
+8. **After a controller is replaced, the page asks once** whether the zones that call no boiler should call the new one. Today they stay without one: removing a controller sets them to none, and a new receiver does not change that (tried on a computer with the real framework, 2026-12-29) **[V host]**. New zones do call it, so the heating looks as if it works while the old zones stay cold. The question names the zones, and leaves out what would go beyond 10.
+
+These were checked in a mock-up, from start to end for each kind of home and device (2026-12-29). It follows the rules, but is not the real page.
+
 ## What the page says
 
 **"Zone" in place of "room"** (fork owner, 2026-12-29). A device that has just paired has a zone of its own, which need not be a room, and two valves in one large room can be two zones. It also keeps them apart from the rooms in an app.
@@ -70,6 +78,8 @@ So it looks like a small change in the framework, with nothing new to store **[I
 - **The Zone Controller stays a menu on the card,** as today (`bridge/config/config.html:304`). It is called "Controller" there, as the card is a zone's already. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
 - **"Measured by" stays a menu too,** but only for a zone with more than one device (fork owner, 2026-12-29). Today it is on every card (`bridge/config/config.html:303`), also where there is nothing to choose.
 - **"Controller settings",** a button beside "Add a schedule", opens that controller's card under Heating, with its boiler connection and water limit (fork owner, 2026-12-29). It is not there if the zone has no controller.
+- **A menu of zones shows only those that can take the device:** not one with 7 devices, nor one with a thermostat or sensor for a second one **[I]**.
+- **What it says of a new zone fits its devices:** "the valve still opens and closes" only if there is one, and "on the thermostat" not for a sensor **[I]**.
 - The page's requests follow, such as `zone_name` for `room_name`, and so does a name that the bridge makes up, "Zone 3" for "Room 3". A zone that has a name keeps it.
 
 ## Schedules
@@ -120,13 +130,14 @@ Its downsides **[I]**:
 | 6 | Is a schedule only offered, for every zone and the hot water? | Yes. It replaces the default schedule that was proposed the same day |
 | 7 | Is the limit of 16 zones kept? | Yes, until somebody needs more |
 | 8 | Does the bridge join the demand of further zones? | Not now |
+| 9 | Does the page ask, after a controller was replaced, whether the zones call the new one? | Yes. It does not do so by itself, as the owner may have wanted none |
 
 ## Steps
 
 | Step | Content | Done when |
 | :--- | :--- | :--- |
 | 1 | The framework makes the zone | Host tests of each branch in the drawing, a restart while waiting, a device that pairs again, and a home taken over that stays as it was. `fw-reviewer` review, as what devices are sent changes |
-| 2 | The page: "zone" for "room", the question about sharing a room, the offer of a schedule, the reasons for waiting, the warning at 11 | Tried in a browser at the width of a phone |
+| 2 | The page: "zone" for "room", the question about sharing a room, the offer of a schedule, the reasons for waiting, the warning at 11, the question after a controller was replaced | Tried in a browser at the width of a phone |
 | 3 | A run with the real Matter apps, on a computer | The new zone appears, can be renamed, and goes when it is joined with another |
 
 That a real device takes its first zone this way can only be shown on hardware.
