@@ -195,7 +195,7 @@ Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interfac
 
 ## Home and away
 
-**Proposed as a later step, not decided or built** (fork owner, 2026-12-29: the schedule should have the same options as tado's). The bridge cannot know who is at home, but an integration can tell it.
+**Proposed as a later step, not decided or built** (fork owner, 2026-12-29: the schedule should have the same options as tado's). The bridge cannot know who is at home, but an integration can tell it. The schedule keeps tado's options, but away itself is a state of each room.
 
 ### How tado has it
 
@@ -223,25 +223,43 @@ freedo captured tado's cloud at such a switch (`freedo/docs/PROTOCOL.md:204-261`
 - **Hot water was off in away** in the captures, except under a manual change (`:380-401`). **Sources conflict:** freedo takes it as having no away setting, while tado's API and app have one. That home probably had it set to off **[I]**.
 - **A block that ignores away is in no capture.** tanoclo stores the choice, and no use of it was found there. freedo does not have it.
 
+### What Matter means by it
+
+Matter's presets are set for each thermostat, and "Unoccupied" is defined as "The thermostat-controlled area is unoccupied". Only "Vacation" speaks of the people: "Users are on vacation" (`connectedhomeip`, `data_model/1.4/clusters/Thermostat.xml:229-241`) **[D]**. No cluster for a whole home being empty was found in its list. So whoever knows that everybody has left tells each thermostat **[I]**.
+
 ### The design
 
-1. **One `away` for the home,** kept over a restart. A program with a key for changes sets it, or the page. The bridge never guesses it.
-2. **Each block says whether it follows away,** yes by default, for rooms and hot water. The page can set it for all blocks of a zone at once.
-3. **Each zone has its away setting.** A room: a temperature, or off, which keeps 5 °C. Hot water: off by default, or on, with a temperature over OpenTherm only.
-4. **Away takes the place of what the schedule says,** and is no manual change. The bridge writes it as it writes a change of block (`bridge/messaging/exchange.h`, `exchange_program_set()`), with `6160`=2 and `6440` where the target changes. Today it always writes `6160`=1.
-5. **A block that ignores away is written as at home,** `6160`=1, for rooms and hot water. It is then an ordinary schedule message. With `6160`=2, it is not verified that the thermostat keeps hot water on without a manual change (`freedo/docs/PROTOCOL.md:400-401`).
-6. **A manual change** that ends at the next block also ends at the switch. One that stays until changed stays.
-7. **A zone with no schedule** ignores away, as it has nothing to return to.
-8. **Matter** shows it as a second preset, "Away", of the type Unoccupied, beside "Schedule". It is active in the zones that are following away. Apps cannot choose it at first, as one room would then switch the whole home. **HomeKit** has nothing for it and shows the target alone.
+**With no server, away is a state of each zone, not of the home.** Each zone gets its own message with its own target, so nothing found so far makes them switch together, except that tado's cloud does it so **[I]**. tado's model stays for setups with a server.
 
-**Stored form.** A block has three bits to spare (`bridge/include/bridge.h`, "Configure: schedules"), and this takes one, so weeks do not grow. `away` and the zones' settings need a small place of their own, not yet worked out.
+| | No server | tado's cloud or another server |
+| :--- | :--- | :--- |
+| Who decides | The bridge | The server |
+| Away | Each zone by itself | What the server sends: with tado, the same for all |
+| Set through the bridge | Yes | No, only shown |
+
+1. **Each room, and the hot water, is home or away by itself,** kept over a restart. A program with a key for changes sets it, or the page, or a Matter app. The bridge never guesses it.
+2. **"Away" and "home" for the whole home set all zones at once,** in one request and with one button on the page. This is an action and not a second state, so the two cannot disagree. The page and the API say "away" for the home when all zones are.
+3. **Each block says whether it follows away,** yes by default, for rooms and hot water. The page can set it for all blocks of a zone at once. A block that ignores away does so also when its zone alone was set to away. `state` and the page then say both.
+4. **Each zone has its away setting.** A room: a temperature, or off, which keeps 5 °C. Hot water: off by default, or on, with a temperature over OpenTherm only.
+5. **Away takes the place of what the schedule says,** and is no manual change. The bridge writes it as it writes a change of block (`bridge/messaging/exchange.h`, `exchange_program_set()`).
+6. **`6160` stays 1 (home) in every message, as today.** So away is an ordinary schedule message with another target. tado sends one value for the whole home, and zones that differ are in no capture. It also avoids the open point on hot water: with `6160`=2, it is not verified that the thermostat keeps it on without a manual change (`freedo/docs/PROTOCOL.md:400-401`). Whether `6440` is needed is to be settled in the design of this step: tado sends it at a switch, and not at a change of block.
+7. **A manual change** that ends at the next block also ends when its zone goes to away or back. One that stays until changed stays.
+8. **A zone with no schedule** cannot be set to away, as it has nothing to return to. The action for the whole home leaves it out.
+9. **Matter** gets a second preset, "Away", of the type Unoccupied, beside "Schedule", for each zone that has a schedule. Choosing it sets that zone alone, and "Schedule" ends it. There is no preset of the type Vacation, as it would suggest the whole home. How hot water shows it is open, as it has modes in place of presets ([`matter.md`](matter.md)). **HomeKit** has nothing for it and shows the target alone.
+10. **In Home Assistant** an "away" preset then changes its own room only. In its tado integration it switches the whole home (fork owner, 2026-12-29).
+
+**Stored form.** A block has three bits to spare (`bridge/include/bridge.h`, "Configure: schedules"), and this takes one, so weeks do not grow. Each zone's state and setting need a small place of their own, not yet worked out.
 
 **Risks:**
 
+- **An app may tell one thermostat and expect the whole home to follow,** as with tado. The other rooms then go on heating. That wastes energy, but the opposite mistake turns down rooms with people in them.
+- **Coming home resets every zone,** also a spare room that was set to away by itself. A room that should stay low is better given a low target that stays until changed.
 - **An older image refuses a week that uses the bit** (`bridge/coordinator/schedule.c:78-103`), so that zone would run no schedule after going back to one.
-- **A week changed in a Matter app loses the choices,** as Matter has no field for them. Either blocks that start at the same time keep theirs, or the page says that they were reset.
-- **If the program that sets it stops, the home stays away.** The page must show this and be able to end it.
+- **A week changed in a Matter app loses the choices for its blocks,** as Matter has no field for them. Either blocks that start at the same time keep theirs, or the page says that they were reset.
+- **If the program that sets it stops, zones stay away.** The page must show this and be able to end it.
 - **If the bridge fails while the home is away,** devices that hold a week run it after 25 minutes (`freedo/docs/PROTOCOL.md:585-586`), and it has no away setting, so the home probably heats as normal **[I]**.
+
+**To test:** which presets the real apps show and can set for each room, and on hardware that a zone follows its away target with `6160`=1.
 
 **When:** after step 5 and its run on a real bridge, as it changes what devices are told. It changes the decision of 2026-12-22 that away stays above the framework ([`coordinator.md`](coordinator.md), "In short"). Left out: preheating before arrival, as a program can end away early, and tado's three stored groupings of the days.
 
@@ -305,4 +323,4 @@ The target drawing in [`bridge-interfaces.md`](bridge-interfaces.md) gets the in
 | 9 | May the framework's store grow by 256 bytes, with the limit for older images above? | Yes |
 | 10 | Before step 5: may a command say when it ends, also after a time, with the room's setting as the default? | Yes, with the timer in the framework, once for Matter and this API. It reopens the choice to leave a timer out |
 | 11 | Does the model get "open window detected" for each room? | Yes, as a job of its own |
-| 12 | Does the framework get home and away, as designed above? | Yes, after step 5 |
+| 12 | Does the framework get home and away, for each zone and with one action for the whole home? | Yes, after step 5 |
