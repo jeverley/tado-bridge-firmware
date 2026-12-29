@@ -45,7 +45,7 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 
 A tado account comes with a default schedule already set up (tado help 3387209) **[D]**. Here a new zone has none until the owner saves one, and it keeps what is set on the thermostat or in an app.
 
-**Proposed, not decided** (2026-12-29): that stays so, and the page offers a schedule when it shows a new zone. A default schedule was proposed the same day and is dropped by this: it would end a target that somebody set from a Matter app at the next block. Reasons and wording: [`pairing-journey.md`](pairing-journey.md), "Schedules".
+**Agreed** (fork owner, 2026-12-29): that stays so, and the page offers a schedule when it shows a new zone. A default schedule was proposed the same day and is dropped by this: it would end a target that somebody set from a Matter app at the next block. Reasons and wording: [`pairing-journey.md`](pairing-journey.md), "Schedules".
 
 ## The time zone
 

@@ -4469,12 +4469,16 @@ static void test_pairing_no_place(void) {
     pairs_as(14, "VA1234567814");
     pass();
     CHECK(waits_for(13, BRIDGE_WAIT_NO_ZONE)); /* it can be in none */
+    CHECK_EQ(zone_config_device_needs_get(13), BRIDGE_DEVICE_NEEDS_PLACE);
+    CHECK_EQ(zone_config_device_needs_get(12) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
+    CHECK_EQ(zone_config_device_needs_get(14), 0);
     /* Whether that one controls anything is not known, so there may be several. */
     CHECK(waits_for(12, BRIDGE_WAIT_CONTROLLERS) && waits_for(14, BRIDGE_WAIT_CONTROLLERS));
     leaves(6, true);
     pass();
     pass();
     CHECK(has_own(13, 7, 4) && has_own(14, 8, 4));
+    CHECK_EQ(zone_config_device_needs_get(13) & BRIDGE_DEVICE_NEEDS_PLACE, 0);
 }
 
 /* All zones are in use. */

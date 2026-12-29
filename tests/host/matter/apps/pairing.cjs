@@ -66,8 +66,8 @@ async function app(limit,...c){ try{fs.unlinkSync('/dev/shm/ans')}catch{} fs.wri
 
   /* a device that waits */
   line('receiver'); await sleep(4000); line('valve'); const waits=p.locator('section.new',{hasText:'has no zone yet'}); await until('with two controllers it waits',async()=>await waits.count()===1); await shot('4-waits');
-  await same('no thermostat for it',['Office','Zone 2','Zone 3']); const c=waits.getByLabel('New zone with controller'); await c.selectOption({index:(await c.locator('option').count())-1}); ok('its name is filled in',await p.inputValue('#name')==='Zone 4',await p.inputValue('#name')); await p.fill('#name','Attic'); await answer(0);
-  await same('until the owner chooses',['Attic','Office','Zone 2','Zone 3']); a=await zones(); ok('with that controller',a.find(z=>z.name==='Attic').controller!==a.find(z=>z.name==='Office').controller,JSON.stringify(a)); await shot('5-attic');
+  await same('no thermostat for it',['Office','Zone 2','Zone 3']); const c=waits.getByLabel('New zone with controller'); const chosen=await c.locator('option').last().getAttribute('value'); await c.selectOption(chosen); ok('its name is filled in',await p.inputValue('#name')==='Zone 4',await p.inputValue('#name')); await p.fill('#name','Attic'); await answer(0);
+  await same('until the owner chooses',['Attic','Office','Zone 2','Zone 3']); a=await zones(); ok('with that controller',a.find(z=>z.name==='Attic').controller===parseInt(chosen)&&parseInt(chosen)!==a.find(z=>z.name==='Office').controller,JSON.stringify(a)); await shot('5-attic');
 
   /* the only device of a zone is removed */
   await card('Attic').locator('.links button').click(); await p.locator(':focus').getByRole('button',{name:'Remove'}).click(); ok('it says that the zone goes',(await p.innerText('#box')).includes('last device in Attic')); await answer(0); await same('removed',['Office','Zone 2','Zone 3']);

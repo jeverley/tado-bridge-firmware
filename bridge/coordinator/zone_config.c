@@ -2110,7 +2110,13 @@ enum zone_config_rc zone_config_controls_set(uint8_t dev, bool is) {
 uint8_t zone_config_device_needs_get(uint8_t dev) {
     uint8_t iid[8];
     begin();
-    return snapshot_is_checked() && live(dev, iid) ? waits(dev) : 0u;
+    if (!snapshot_is_checked() || !live(dev, iid)) {
+        return 0;
+    }
+    /* In no zone it has no document to wait for, so only here. */
+    const bool no_place =
+        bridge_device_get(dev)->zone == 0 && is_relay(dev) && place_of(dev) == CONTROLLERS;
+    return (uint8_t)(waits(dev) | (no_place ? BRIDGE_DEVICE_NEEDS_PLACE : 0u));
 }
 
 /* The interfaces that drive a boiler (PROTOCOL.md, "The ids and what they select"). */

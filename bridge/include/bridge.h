@@ -549,8 +549,8 @@ bool bridge_device_is_due(uint8_t dev);
  * forget the zone. */
 #define BRIDGE_DEVICE_NEEDS_REPORTS    0x08u
 #define BRIDGE_DEVICE_NEEDS_CONTROLLER 0x10u /* a zone's: bridge_zone_controller_set() */
-/* The home has more wall thermostats and receivers than the bridge keeps, and its zone has one that
- * is not kept. */
+/* The home has more wall thermostats and receivers than the bridge keeps, and it is one that is not
+ * kept, or its zone has such a one. */
 #define BRIDGE_DEVICE_NEEDS_PLACE 0x20u
 enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon

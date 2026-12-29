@@ -109,7 +109,7 @@ As the tado app has them (fork owner, 2026-12-24) **[owner]**. They replace the 
 | 7 devices at most in a zone, and one of them at most a wall thermostat or a wireless sensor | Help 3752302 **[D]** |
 | 10 zones call one Zone Controller | Help 4689126 **[D]**. The app does not check it, and neither does this bridge: more are allowed |
 
-- **A silent device keeps its zone,** for example one with flat batteries, or one that lost its place in the device list. Only the owner's move or removal takes a zone with it **[I]**. A zone whose devices were all lost can be deleted.
+- **A silent device keeps its zone,** for example one with flat batteries, or one that lost its place in the device list. Only the owner's move or removal takes a zone with it **[I]**. A zone whose devices were all lost can be deleted by `bridge_zone_delete()`, which the config page does not offer.
 - **To replace the only device of a zone,** put the new one in first, then take the old one out. A sensor or thermostat that replaces another cannot be put in first, as the zone takes one. If no TRV is there, the zone and its schedule are lost then **[I]**.
 - **What a server had is kept,** also if it breaks a rule. The rules are for changes made on the bridge **[I]**.
 - **Still different from the app, on purpose:** any device can be moved, also a wired thermostat, which the app does not offer ([`tado-app-flows.md`](tado-app-flows.md), "Changing a device's room"). It may have been put in the wrong room, and a move does not change what it is wired to. It goes on controlling the zones it had.

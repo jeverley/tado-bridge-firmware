@@ -6,7 +6,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 
 ## In short
 
-- **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 100 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
+- **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 78 KB of flash stay free (the flash measured 2026-12-29). Two of the numbers behind this can only be checked on a bridge ("What is measured").
 - **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its zones and devices as they come, change and go, and set them, at the speed of the bridge's processor.
 - **Zones fit Matter well.** Hot water fits as a water heater. How warm the water is, only a boiler with OpenTherm can say.
 - **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the schedules on the config page stay, for homes without Home Assistant.

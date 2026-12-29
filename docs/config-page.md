@@ -39,7 +39,7 @@ flowchart LR
 | On the first tab | It has |
 | :--- | :--- |
 | A new zone, first in the list and marked | The card of any zone, with "Same room as another device?", a word if its controller lacks a setting, and "Done". Putting the device in another zone deletes the new one, and the page says so first |
-| A device with no zone yet | Why, a menu to add it to a zone, and one for a new zone by its controller. The name "Zone 5" is filled in. While other devices hold it up, it names them, and each leads to its card under Devices. One that has not said what it is can be removed there but not assigned, as the bridge takes no unknown device into a zone (`device_check()` in `zone_config.c`) |
+| A device with no zone yet | Why, a menu to add it to a zone, and one for a new zone by its controller. The name "Zone 5" is filled in. While other devices hold it up, it names them, and each leads to its card under Devices. One that has not said what it is can be removed there but not assigned, as the bridge takes no unknown device into a zone (`device_check()` in `zone_config.c`). The same goes for a ninth wall thermostat, and there the page says that the bridge keeps 8 thermostats and receivers |
 | A device that has not said what it is | That it gets a zone once it does. Nothing to choose, and it does not count as one to look at |
 | The number in the tab, "Zones (2)" | New zones, devices that wait for the owner, and the question about a Zone Controller |
 
@@ -143,12 +143,12 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 
 ### The home
 
-`{"ready":true,"zones":[...],"devices":[...],"hot_water":{...},"apps":{...}}`. What is not known is left out, unless the table says otherwise. `ready` is false while no change could be made (`bridge_zones_check()`).
+`{"ready":true,"zones":[...],"devices":[...],"hot_water":{...},"apps":{...}}`. What is not known is left out, unless the table says otherwise. `question` is there only while the page is to ask about a new Zone Controller: its `device` and the `zones` that call none. `ready` is false while no change could be made (`bridge_zones_check()`).
 
 | Of | Has |
 | :--- | :--- |
-| A zone | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"` |
-| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `zone`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place` |
+| A zone | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"`, `new`: true until the owner is done with one that the bridge made as a device paired |
+| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `zone`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller` and `place`. `wait`: why one that paired has no zone yet, `kind`, `controller_full`, `controllers`, `no_zone` or `home`. `unplaced`: true for one that `home` waits for |
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
 | The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |
@@ -226,12 +226,13 @@ stateDiagram-v2
 - **The colours are tado's** (fork owner, 2026-12-27): the yellow `#FFBE00` of its help centre, the charcoal `#2C2E2E` of its website and the greys and warning colour of both (`support.tado.com/en`, `www.tado.com/gb-en`, read on 2026-12-27) **[D]**. Yellow is never the colour of text on white, which nobody could read. No tado logo or name is used as the page's own.
 - **The words are plain and formal:** short statements such as "Battery low." and "Update pending.", with what to do next. No chat, and one name for each thing (fork owner, 2026-12-27).
 - **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button. Its Matter apps are made up. `tests/host/matter/build.sh` builds it with the real ones, for which it needs a tap interface (`build.md`).
+- **The page's own script** is tested for zones and devices with no browser (`tests/host/test_page_zones.js`): what it offers, and what it says when the second of two requests fails.
 - **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
 - **What the page reads again and again goes over one connection** (fork owner, 2026-12-27): the state, the home, and the listener's state and log. It gives way to the next browser whenever nothing is on its way, is not kept after an answer if another browser waits, and is closed after 6 seconds without a request. The browser is told 4, so that it stops using it first.
 - **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 56 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 57 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
@@ -246,7 +247,7 @@ A board with no button cannot unlock the page. There is no other way in until on
 
 ## Schedules
 
-They are entered here, on a tab of their own ([`schedule-page.md`](schedule-page.md)). An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
+They are entered here, on the card of their zone ([`schedule-page.md`](schedule-page.md)). An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
 
 ## Steps
 
