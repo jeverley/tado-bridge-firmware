@@ -302,6 +302,7 @@ function need(d, n) {
 }
 function states(d) {
   const all = inZone(d) ? d.needs.map(n => soft(need(d, n), "needs"))
+    : d.kind === "unknown" ? [soft("The bridge does not know what kind of device this is yet. It can be assigned to a zone once it reports, which can take up to an hour.", "needs")]
     : [soft(tab === "heating" ? "Not assigned to a zone. Assign it under Devices." : "Not assigned to a zone.", "needs")];
   if (d.quiet) all.unshift(soft(silence(d), "needs"));
   if (d.due) all.push(soft("Update pending. The device has not yet received the latest change."));
@@ -348,7 +349,8 @@ const WAITS = {
   controller_full: () => label(controllers()[0]) + " already controls 10 zones, the most that tado allows. A further zone may not be able to turn on the boiler. Add the device to a zone, or create one anyway.",
   controllers: () => "This home has more than one Zone Controller. Select the one for its new zone, or add the device to a zone.",
   no_zone: d => d.needs.includes("place") ? NEEDS.place : "All 16 zones are in use. Add the device to one, or delete a zone.",
-  home: () => "The bridge first needs to know which zone each device below belongs to. Select one to assign it to a zone, or to remove it if it is no longer in use. You can also choose a zone for the new device here."
+  home: () => "The bridge first needs to know which zone each device below belongs to. " + (home.devices.some(o => o.unplaced && o.kind !== "unknown")
+    ? "Select one to assign it to a zone, or to remove it if it is no longer in use." : "They can take up to an hour to report. If one is no longer in use, select it to remove it.") + " You can also choose a zone for the new device here."
 };
 const needsLook = d => d.wait && d.wait !== "kind";
 function drawWaiting(d) {
@@ -420,7 +422,7 @@ function drawDevices() {
     const parts = [el("div", {className: "top"}, el("h2", {textContent: label(d)}), button("Remove", () => remove(d)))];
     if (d.heard_s !== undefined && !d.quiet) parts.push(soft("Last contact: " + ago(d.heard_s)));
     parts.push(...states(d));
-    if (d.kind !== "receiver") {
+    if (d.kind !== "receiver" && (inZone(d) || d.kind !== "unknown")) { /* the bridge takes no unknown one into a zone */
       const zones = home.zones.filter(r => fits(d, r)).map(r => [r.id, r.name]);
       if (home.zones.length < 16) zones.push(["new", "New zone..."]);
       parts.push(choose("Zone", inZone(d) ? d.zone : "?", zones, v => move(d, v), "Not assigned"));

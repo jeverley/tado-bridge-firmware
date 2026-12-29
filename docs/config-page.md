@@ -39,7 +39,7 @@ flowchart LR
 | On the first tab | It has |
 | :--- | :--- |
 | A new zone, first in the list and marked | The card of any zone, with "Same room as another device?", a word if its controller lacks a setting, and "Done". Putting the device in another zone deletes the new one, and the page says so first |
-| A device with no zone yet | Why, a menu to add it to a zone, and one for a new zone by its controller. The name "Zone 5" is filled in. While other devices hold it up, it names them, and each leads to its card under Devices |
+| A device with no zone yet | Why, a menu to add it to a zone, and one for a new zone by its controller. The name "Zone 5" is filled in. While other devices hold it up, it names them, and each leads to its card under Devices. One that has not said what it is can be removed there but not assigned, as the bridge takes no unknown device into a zone (`device_check()` in `zone_config.c`) |
 | A device that has not said what it is | That it gets a zone once it does. Nothing to choose, and it does not count as one to look at |
 | The number in the tab, "Zones (2)" | New zones, devices that wait for the owner, and the question about a Zone Controller |
 
@@ -231,7 +231,7 @@ stateDiagram-v2
 - **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 55 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 56 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
