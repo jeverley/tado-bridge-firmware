@@ -1,13 +1,19 @@
 /* The config page in a browser on this computer, over the real framework and a made-up home. Not a
- * test. It listens on 127.0.0.1 alone, on the port in its argument, else 8080. A line each on
- * stdin: (nothing)  the bridge's button, pressed briefly new        the same devices, none of them
- * in a zone yet none       nothing paired receiver   a wireless receiver pairs, two at most app an
- * app pairs with the code that shows hand       someone changes the first zone at its device tank
- * someone switches the hot water at its device boiler     the boiler has a tank and takes 60 C at
- * most listen     it listens to another bridge in place of its own home; again, and it stops deaf
- * the devices stop reading what they are told; again, and they go on Built by matter/build.sh its
- * apps are the real ones: Matter runs on the tap interface in the second argument, and "app" does
- * nothing. */
+ * test. It listens on 127.0.0.1 alone, on the port in its argument, else 8080. A line each on stdin:
+ *   (nothing)  the bridge's button, pressed briefly
+ *   new        the same devices, none of them in a zone yet
+ *   none       nothing paired
+ *   ten        ten zones on one receiver, and a sensor and two thermostats in none
+ *   tado       a home taken over from tado, with a receiver
+ *   receiver   a wireless receiver pairs, two at most
+ *   app        an app pairs with the code that shows
+ *   hand       someone changes the first zone at its device
+ *   tank       someone switches the hot water at its device
+ *   boiler     the boiler has a tank and takes 60 C at most
+ *   listen     it listens to another bridge in place of its own home; again, and it stops
+ *   deaf       the devices stop reading what they are told; again, and they go on
+ * Built by matter/build.sh its apps are the real ones: Matter runs on the tap interface in the second
+ * argument, and "app" does nothing. */
 #define ZONE_RANDOM_MAIN zone_random_main
 int zone_random_main(int argc, char **argv);
 /* A device that is removed leaves the network, as on the bridge. */
@@ -197,6 +203,33 @@ static void home_make(bool zones) {
     }
 }
 
+/* Beside the devices of devices[]: valves 10 to 17. */
+static void home_ten(void) {
+    static char serial[8][13];
+    char        name[8];
+    uint8_t     z;
+    home_make(false);
+    for (uint8_t i = 0; i < 8u; i++) {
+        port_gone &= ~((uint64_t)1 << (i + 10u));
+        snprintf(serial[i], sizeof serial[i], "VA12345679%02u", i);
+        is_new(i + 10u, serial[i]);
+        system_offset_set(i + 10u, 0);
+    }
+    for (uint8_t i = 0; i < 10u; i++) {
+        snprintf(name, sizeof name, "Zone %c", 'A' + i);
+        CHECK_EQ(zone_config_create(name, i < 2u ? i + 1u : i + 8u, &z), ZONE_CONFIG_OK);
+    }
+}
+
+static void home_tado(void) {
+    memset(devices, 0, sizeof devices);
+    start_relay();
+    for (uint8_t d = 1; d < 5u; d++) {
+        devices[d].here = devices[d].known = true;
+    }
+    ports();
+}
+
 static uint32_t ms(void) {
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
@@ -275,6 +308,10 @@ int main(int argc, char **argv) {
                 for (uint8_t d = 1; line[1] == 'o' && d < DEVICES; d++) {
                     leaving |= (uint64_t)devices[d].here << d;
                 }
+            } else if (strcmp(line, "ten\n") == 0) {
+                home_ten();
+            } else if (strcmp(line, "tado\n") == 0) {
+                home_tado();
 #if !MATTER
             } else if (strcmp(line, "app\n") == 0 && window_at != 0 && apps_n < 5u) {
                 apps[apps_n++] = (struct bridge_app){(uint16_t)++app_id, "New app"};

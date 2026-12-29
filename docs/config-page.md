@@ -23,15 +23,16 @@ flowchart LR
 
 | Place | The owner can |
 | :--- | :--- |
-| Zones | Rename a zone. Choose its measuring device and its Zone Controller |
+| Zones | Rename a zone. Choose its measuring device, if it has more than one, and its Zone Controller. Give each zone and the hot water a weekly schedule ([`schedule-page.md`](schedule-page.md)). Go from a zone to one of its devices or to its controller's settings. With no app paired, add one |
 | Devices | Put a device in a zone or in a new one, set its temperature offset, remove it |
-| Schedules | Give each zone and the hot water a weekly schedule, and set the time zone ([`schedule-page.md`](schedule-page.md)) |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank (with a Zone Controller on OpenTherm: hot water control) and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
-| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
+| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. Set the time zone. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
 
 **The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no zone and no device.
 
 **A question after a Zone Controller is replaced** (fork owner, 2026-12-29). Built and host-tested, and tried in a browser over the real framework, not on hardware **[V host]**. When one is removed, its zones cannot turn on the boiler from then on. Zones that are made later call the new one, so without a word the old ones would stay cold unnoticed. So the first tab asks once, "Use Wireless Receiver BP... for these zones?", and names the zones, up to the 10 that tado allows for one ([`coordinator.md`](coordinator.md), "Each zone's controller"). Each zone with no Zone Controller also says "This zone cannot turn on the boiler".
+
+**The zone's card** (fork owner, 2026-12-29). Built, and tried in a browser over the real framework for five kinds of home, at the widths of a phone and a computer, not on hardware **[V host]**. The controller's menu is fixed if there is nothing to choose: the zone's own thermostat controls it, or the home has no controller. The menu of zones under Devices leaves out those that cannot take the device.
 
 **The heating is separate from zones and devices** (fork owner, 2026-12-24). It is mostly set up once and rarely changed after that, so adding or moving a device never leads through it. While something is missing, the device says so and links here. [`heating-setup.md`](heating-setup.md) has the model behind it, the zone rules, and what of it is built.
 
@@ -50,7 +51,7 @@ Targets and modes stay with HomeKit and Matter.
 
 ## A change
 
-One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a zone rule is not valid: an eighth device in a zone, or a second wall thermostat or sensor. There is no preview and no warning, as the states above and the list of zones show what follows.
+One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a zone rule is not valid: an eighth device in a zone, or a second wall thermostat or sensor. There is no preview, as the states above and the list of zones show what follows. The page warns only before an 11th zone on one Zone Controller, as tado allows 10.
 
 **The page asks before four changes,** as they cannot be undone by changing them back. The text is the page's own:
 
@@ -220,7 +221,7 @@ stateDiagram-v2
 - **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 49 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 51 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 
@@ -244,7 +245,7 @@ They are entered here, on a tab of their own ([`schedule-page.md`](schedule-page
 | S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3, built | The page | Tried in a browser against the framework on a computer |
-| P1 and P2, built | Schedules | [`schedule-page.md`](schedule-page.md) |
+| P1 and P2, built | Schedules, first on a tab of their own | [`schedule-page.md`](schedule-page.md) |
 
 S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The zone rules do, and come before it as a change of their own.
 

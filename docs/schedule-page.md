@@ -1,31 +1,31 @@
-# The Schedules tab
+# Schedules on the config page
 
-Design, 2026-12-25. **Built,** and tried in a browser on a computer over the real framework, not on hardware. A tab of the [config page](config-page.md) on which the owner gives each zone and the hot water a weekly schedule. The bridge keeps and runs it ([`schedules.md`](schedules.md)). It is for images with no server alone.
+Design, 2026-12-25. **Built,** and tried in a browser on a computer over the real framework, not on hardware. The part of the [config page](config-page.md) on which the owner gives each zone and the hot water a weekly schedule. Since 2026-12-29 it is on the card of each zone (fork owner), and no longer a tab of its own. The bridge keeps and runs it ([`schedules.md`](schedules.md)). It is for images with no server alone.
 
 **Marks:** **[D]** what the tado app does by tado's help pages (by article number), or what this framework does; **[I]** our own choice or inference, **[V host]** tried on a computer.
 
 ## In short
 
-- One tab, with a card for each zone and one for the hot water. "Edit" opens its week.
+- On the card of each zone, under Zones. The hot water has a card after them. "Edit schedule" opens its week.
 - A week is entered as in the tado app: the same every day, Monday to Friday with Saturday and Sunday apart, or each day by itself (help 3387209) **[D]**.
 - The hot water is only on or off, unless a boiler with OpenTherm switches it.
-- The first time, the page asks for the time zone, which the browser already knows.
+- The first time, "Add a schedule" asks for the time zone, which the browser already knows.
 - Nothing is sent to a device by the page. It saves the week, and the bridge follows it as it does today.
 
 ## What the owner sees
 
-**The list.** Each card shows what applies now, and offers what makes sense then:
+**The cards.** Each shows what applies now, and offers what makes sense then:
 
 | The zone | The card says | Offers |
 | :--- | :--- | :--- |
 | Has no schedule | "No schedule. The current setting is kept." | Add a schedule |
-| Follows it | "On schedule: 21 °C." | Edit |
-| Was changed by hand | "Manual: 19 °C. Scheduled: 21 °C." | Resume schedule, Edit |
-| Has not told its state yet | "Waiting for data from its devices." | Edit |
+| Follows it | "On schedule: 21 °C." | Edit schedule |
+| Was changed by hand | "Manual: 19 °C. Scheduled: 21 °C." | Resume schedule, Edit schedule |
+| Has not told its state yet | "Waiting for data from its devices." | Edit schedule |
 
 The hot water comes last, and only if a device switches it. With "No hot water tank" or "No hot water control" there is no card. Its "Resume schedule" is the only one there is: Apple Home and Matter show it as a switch, which has no such button.
 
-**One week.** It opens in place of the list:
+**One week.** It opens in place of the list of zones, and Save and Cancel lead back to its card:
 
 | Part | How |
 | :--- | :--- |
@@ -49,11 +49,11 @@ A tado account comes with a default schedule already set up (tado help 3387209) 
 
 ## The time zone
 
-Without one the bridge refuses a schedule, so that no home heats an hour out. So the tab first says "Set the time zone of the bridge to use schedules" and then offers the browser's own.
+Without one the bridge refuses a schedule, so that no home heats an hour out. So "Add a schedule" first asks for it and offers the browser's own. It can be set and changed under Bridge.
 
 - **The browser works out the rule.** The bridge needs the form `GMT0BST,M3.5.0/1,M10.5.0`. The page finds when the clock changes in the next six years and makes the rule from that. Tried for the 418 places that a browser on a computer knows, by the bridge's own code against the time zone database: none gave a wrong time, and 7 gave no rule **[V host]**. The seven are Cairo, Gaza, Godthab, Hebron, Jerusalem, Santiago and Scoresbysund.
 - **For those,** or for a bridge in another place, the page has a field to type the rule in.
-- **The bridge's own time shows at the top of the tab,** such as "Bridge time: Friday 14:05", with a button to change the time zone. That is the easiest check that it is right.
+- **The bridge's own time shows under Bridge,** such as "Friday 14:05", with a button to change the time zone. That is the easiest check that it is right. While the bridge does not know the time, the top of Zones says that schedules are paused.
 
 ## The hot water
 
@@ -120,7 +120,7 @@ sequenceDiagram
 | Step | Content | Exit |
 | :--- | :--- | :--- |
 | P1, built | The requests and the time zone | Host tests of each change, each refusal, the longest week, and one cut off half way. Memory measured on both boards |
-| P2, built | The tab | Tried in a browser at the width of a phone, against the framework on a computer. The time zone compared with the database |
+| P2, built | The tab, on the zones' cards since 2026-12-29 | Tried in a browser at the width of a phone, against the framework on a computer. The time zone compared with the database |
 
 This is what first lets a schedule run, so it had a safety review, 2026-12-25, which found it safe to flash after its findings were mended. Nothing has run on hardware. The way a week is stored and what is sent do not change.
 

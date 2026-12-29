@@ -25,12 +25,12 @@ const until=async(what,f,s=40)=>{ const t=Date.now(); let v; while(Date.now()-t<
   const dialog=async()=>{const t=await until('a dialog says why',async()=>{const x=await d.locator('md-dialog').last().innerText(); return x.trim()&&x;}); say('DIALOG',t.replace(/\s+/g,' ')); await d.screenshot({path:'/out/dialog.png'}); await d.locator('md-dialog').last().getByRole('button').last().click();};
   await btn('New schedule').click(); await time(1,'06:30'); await heat(1,'21');
   if(await p.evaluate(()=>call('GET','schedules').then(s=>!s.time_zone))) { say('no time zone'); await btn('Create schedule').click(); await dialog(); ok('none is made',(await week()).includes('no_schedule'),await week());
-    await tab('Schedules'); await p.getByRole('button',{name:'Set time zone'}).click(); await p.locator('#keys button',{hasText:'Enter another'}).click(); await sleep(500); await p.locator('#name').fill('GMT0BST,M3.5.0/1,M10.5.0'); await p.locator('#keys button',{hasText:'Save'}).click(); await sleep(3000); }
+    await tab('Bridge'); await p.getByRole('button',{name:'Set time zone'}).click(); await p.locator('#keys button',{hasText:'Enter another'}).click(); await sleep(500); await p.locator('#name').fill('GMT0BST,M3.5.0/1,M10.5.0'); await p.locator('#keys button',{hasText:'Save'}).click(); await sleep(3000); }
   await btn('Add transition').click(); await time(2,'22:15'); await heat(2,'16.5'); await d.screenshot({path:'/out/2-new.png',fullPage:true});
   await btn('Create schedule').click(); await until('made',async()=>await btn('Edit').isVisible());
   let w=await week(); ok('the config page has it',w==='{"days":"every","weeks":[[{"t":"00:00","v":16.5},{"t":"06:30","v":21},{"t":"22:15","v":16.5}]]}',w);
   await until('it is the active one',async()=>(await d.locator('.schedule-chip .active-badge').count())===1); ok('and cannot be removed',await btn('Remove').isDisabled()); await d.screenshot({path:'/out/3-made.png',fullPage:true});
-  await tab('Schedules'); await until('the page says so',async()=>(await p.locator('main, body').first().innerText()).includes('On schedule')); await p.screenshot({path:'/out/4-page.png',fullPage:true});
+  await tab('Zones'); await until('the page says so',async()=>(await p.locator('main, body').first().innerText()).includes('On schedule')); await p.screenshot({path:'/out/4-page.png',fullPage:true});
   /* change it: another time at the weekend, off at night there */
   await btn('Edit').click(); await btn('Add transition').click(); const days=i=>d.getByRole('group',{name:'Transition '+i+' days'}).getByRole('button');
   const names=await days(3).allInnerTexts(); say('DAYS',names.join(' ')); for(let i=0;i<7;i++){ const on=(await days(3).nth(i).getAttribute('aria-pressed'))==='true', want=/^S/.test(names[i].trim()); if(on!==want) await days(3).nth(i).click(); }

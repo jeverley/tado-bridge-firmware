@@ -10,7 +10,7 @@ async function app(limit,...c){ try{fs.unlinkSync('/dev/shm/ans')}catch{} fs.wri
   p.on('pageerror',e=>{bad++;say('WRONG page error',e.message)});
   await p.goto('http://127.0.0.1:8080/'); await p.click('#ask'); await sleep(1500); fs.writeFileSync('/dev/shm/button','\n');
   await p.waitForSelector('#home:visible',{timeout:20000}); say('UNLOCKED');
-  const tabs=await p.$$eval('nav button:not([hidden])',e=>e.map(x=>x.textContent)); ok('tabs '+tabs.join(', '),tabs.length===5);
+  const tabs=await p.$$eval('nav button:not([hidden])',e=>e.map(x=>x.textContent)); ok('tabs '+tabs.join(', '),tabs.length===4);
   await p.getByRole('tab',{name:'Bridge'}).or(p.getByRole('button',{name:'Bridge',exact:true})).first().click();
   const sec=p.locator('section',{hasText:'Matter apps'}), text=()=>sec.innerText(), shot=n=>p.screenshot({path:'/out/'+n+'.png',fullPage:true});
   ok('no app yet',(await text()).includes('No apps paired')); await shot('1-none');

@@ -9,7 +9,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 - **It fits the original bridge, by what is measured so far.** With all features built, about 8 KB of fixed memory, 7.5 KB of heap and 100 KB of flash stay free. Two of the numbers behind this can only be checked on a bridge ("What is measured").
 - **Home Assistant's Matter server and the official test tool both pair** with the bridge's code, follow its zones and devices as they come, change and go, and set them, at the speed of the bridge's processor.
 - **Zones fit Matter well.** Hot water fits as a water heater. How warm the water is, only a boiler with OpenTherm can say.
-- **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the Schedules tab on the config page stays, for homes without Home Assistant.
+- **Schedules can be written today from one place,** the web page of Home Assistant's Matter Server app. No source shows any phone app that does it. They are built (M6), and the schedules on the config page stay, for homes without Home Assistant.
 - **Matter needed three things from the framework,** and it has them now (`local-apps.md`).
 
 ## How the home shows in Matter
@@ -287,7 +287,7 @@ So zones can be in four different groups for each app in all, where the standard
 - Zones, which device is in which, the measuring device, each zone's controller, and all boiler settings.
 - The time zone.
 - "Add an app", and the list of apps with a way to remove one.
-- Schedules for zones and hot water: the Schedules tab is built (`schedule-page.md`).
+- Schedules for zones and hot water: built on the config page (`schedule-page.md`).
 
 Pairing a TRV stays with the bridge's button, and firmware updates with the update tool. Nothing here depends on Matter 1.7 ("Matter 1.7").
 
@@ -326,7 +326,7 @@ Few devices have been tried with it. One public report, on an IKEA TRV, had the 
 
 Reading back gives the same week, though perhaps with days grouped differently than they were written.
 
-**Set the time zone first,** on the config page under Schedules. Until then the bridge takes no schedule from anyone. The Matter Server app then says "the thermostat ended or refused the edit, try again", as Matter has no words for the real reason.
+**Set the time zone first,** on the config page under Bridge. Until then the bridge takes no schedule from anyone. The Matter Server app then says "the thermostat ended or refused the edit, try again", as Matter has no words for the real reason.
 
 ### How an app changes a week
 
@@ -370,7 +370,7 @@ sequenceDiagram
 
 **Built, by the owner's decision of 25 December 2026,** before the first run on a bridge. Editing schedules from an app is the main reason to offer Matter as well as HomeKit. It costs 4 KB of flash, and the image even takes a little less memory than before, as a table that was kept for it since M1 got smaller.
 
-**The Schedules tab on the config page stays** (`schedule-page.md`). It works with any app, and needs no Home Assistant. Both show and change the same week.
+**Schedules on the config page stay** (`schedule-page.md`). They work with any app, and need no Home Assistant. Both show and change the same week.
 
 ## How it is built
 

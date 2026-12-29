@@ -75,9 +75,9 @@ These were checked in a mock-up, from start to end for each kind of home and dev
 - **The page looks the same in every home** (fork owner, 2026-12-29). A new zone has the same card as any other, first in the list and marked, with "Same room as another device?" and "Done" added. A device that waits always gets the same two menus: a zone to join, or the controller of a new zone. The menus are left out only when there is nothing to choose, or all 16 zones are in use. All of it is under the tab "Zones", which shows how many need a look, "Zones (1)" **[I]**.
 - "Room" stays where the real room is meant: "Is this in the same room as another device?"
 - **Names of devices have capitals** (fork owner, 2026-12-29): "Wall Thermostat", "Temperature Sensor", "Wireless Receiver". In a sentence about any such device they stay small.
-- **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Today the names there are plain text (`bridge/config/config.html:317`).
-- **The Zone Controller stays a menu on the card,** as today (`bridge/config/config.html:315`). It is called "Controller" there, as the card is a zone's already. If it cannot be changed, because the zone's own thermostat controls it or the home has no controller, the menu is there but fixed **[I]**. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
-- **"Measured by" stays a menu too,** but only for a zone with more than one device (fork owner, 2026-12-29). Today it is on every card (`bridge/config/config.html:314`), also where there is nothing to choose.
+- **A device listed in a zone can be clicked** (fork owner, 2026-12-29). That opens its card under Devices, with its last contact, zone and temperature offset. Built 2026-12-29 **[V host]**, as are the next three.
+- **The Zone Controller stays a menu on the card,** as before. It is called "Controller" there, as the card is a zone's already. If it cannot be changed, because the zone's own thermostat controls it or the home has no controller, the menu is there but fixed **[I]**. Texts about the whole home keep "Zone Controller", tado's name for it (fork owner, 2026-12-29).
+- **"Measured by" stays a menu too,** but only for a zone with more than one device (fork owner, 2026-12-29). It also shows while no device measures the zone.
 - **"Controller settings",** a button beside "Add a schedule", opens that controller's card under Heating, with its boiler connection and water limit (fork owner, 2026-12-29). It is not there if the zone has no controller.
 - **A menu of zones shows only those that can take the device:** not one with 7 devices, nor one with a thermostat or sensor for a second one **[I]**.
 - **What it says of a zone fits its devices:** "Its valves still open and close" only if there is one **[I]**.
@@ -137,7 +137,7 @@ Its downsides **[I]**:
 
 ## The plan
 
-Agreed by the fork owner on 2026-12-29. **Steps 1 and 2 are built,** the rest is not. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
+Agreed by the fork owner on 2026-12-29. **Steps 1 to 3 are built,** the rest is not. It touches five parts of the framework, but only for images with no server (`BRIDGE_COORDINATOR`).
 
 ### What changes in each part
 
@@ -187,7 +187,7 @@ Each step works by itself and can be the last one for a while.
 | :--- | :--- | :--- | :--- |
 | 1, built | **The question after a controller is replaced,** and "This zone cannot turn on the boiler" on each such zone. It mends a fault of today | Coordinator, interface, page | Host tests: replaced, refused, more than 10 zones, several controllers, a restart, a record that is damaged or missing. `fw-reviewer` review, as the record is new and the answer changes what devices are sent |
 | 2, built | **The words:** "zone" for "room", capitals, the requests, "Zone 3". No change in what the bridge does. Host-tested 2026-12-29, not on hardware **[V host]** | Model, page; Matter and HomeKit names in the code only | The same tests pass with the new words, and the notes that still say "room" follow |
-| 3 | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
+| 3, built | **The zone card of the mock-up:** devices to click, "Controller settings", "Measured by" only with a choice, a fixed menu where nothing can be chosen, menus without zones that cannot take the device, schedules on the card in place of their tab, the warning at 11 | Page | Tried in a browser over the real framework (`tests/host/config_serve.c`), at the widths of a phone and a computer, for the five homes of the mock-up |
 | 4 | **A zone at pairing** | Core, coordinator, interface, Matter | Host tests of each branch in the drawing at the top, a restart while waiting, an older image in between, a device that pairs again, a slot that goes to another device, and a home taken over that stays as it was. The new code broken on purpose. `fw-reviewer` review |
 | 5 | **The page for it:** the new zone's card, "Same room as another device?", a device that waits, the number on the tab | Page | As step 3, from pairing to a named zone |
 | 6 | **The whole journey with real Matter apps,** on a computer | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
@@ -200,26 +200,26 @@ Each step works by itself and can be the last one for a while.
 
 | | Mock-up | Real page | Recommendation |
 | :--- | :--- | :--- | :--- |
-| Schedules | A button on the zone's card, for one simple day | A tab of its own, with whole weeks, hot water and the time zone (`bridge/config/config.html:615-643`) | On the zone's card, with whole weeks, and no tab (fork owner, 2026-12-29). See below |
-| Matter code | Shown at once in an empty home | Made when the owner asks, for a limited time (`bridge/config/config.html:396-398`) | Keep that. In a home with no app, the Zones tab shows "Add an app", which does the same |
-| Warnings, such as a low battery or a pending update | Not shown | On each device (`bridge/config/config.html:284-291`) | Keep them |
+| Schedules | A button on the zone's card, for one simple day | Until step 3 a tab of its own, with whole weeks, hot water and the time zone | On the zone's card, with whole weeks, and no tab (fork owner, 2026-12-29). Built, see below |
+| Matter code | Shown at once in an empty home | Made when the owner asks, for a limited time | Keep that. In a home with no app, the Zones tab shows "Add an app", which does the same. Built |
+| Warnings, such as a low battery or a pending update | Not shown | On each device | Keep them |
 
 ### Schedules without a tab
 
 A schedule belongs to its zone, so it is on the zone's card and the tab goes (fork owner, 2026-12-29). The tab lists the zones a second time, and little else is on it:
 
-| On the tab today **[D]** | Its new place **[I]** |
+| On the tab before **[D]** | Its place now **[D]** |
 | :--- | :--- |
 | Each zone's state, "Add a schedule", "Edit", "Resume schedule" | The zone's card |
 | The week of one zone, with days, manual changes, copy and delete | The same editor, opened from the card in place of the list. Save and Cancel lead back to the zone |
 | Hot water | A card of its own after the zones. What controls it stays under Heating |
 | The bridge's time and time zone | Under Bridge. With no time zone, "Add a schedule" asks for it first. With no time, the top of Zones says that schedules are paused |
 
-What the bridge does and stores for schedules stays as it is, and so do the requests, but for the word "zone". Only the page changes, in step 3.
+What the bridge does and stores for schedules stays as it is, and so do the requests, but for the word "zone". Only the page changed, in step 3 (2026-12-29) **[V host]**.
 
 ### What to watch
 
 - **A new controller needs its settings first.** Until the bridge knows how a thermostat or receiver is wired, that one is not told of changes. Most other devices still are (`bridge/include/bridge.h:501-515`) **[D]**. So a new valve can follow its target while the boiler does not hear of its zone yet **[I]**. The page has to say so on the new card.
 - **The page and the bridge change together.** Both are in one image, so the old requests can go. The scripts of the runs with real apps use them and change as well.
-- **Size.** The page is 49 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 100 KB of flash free with everything built ([`matter.md`](matter.md)). Measure after steps 3 and 5.
+- **Size.** The page is 51 KB ([`config-page.md`](config-page.md)) and goes into flash as it is. The original bridge has about 100 KB of flash free with everything built ([`matter.md`](matter.md)). Measured after step 3, and due again after step 5.
 - **Only a computer can show it so far.** That a real device takes its first zone this way, and that a real receiver takes over zones, can only be shown on hardware.
