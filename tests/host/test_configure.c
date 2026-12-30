@@ -95,7 +95,7 @@ static void test_schedule_now(void) {
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100 && !s.due);
     /* A block began that ends it, and is not sent while a command waits. */
     skip_to(AT(0, 8, 59));
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, now_ms / 1000u));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, false, now_ms / 1000u));
     skip_to(AT(0, 9, 0));
     second();
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100 && s.due);

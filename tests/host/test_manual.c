@@ -114,8 +114,10 @@ static void dial(int16_t c100) {
 }
 
 /* --- The bridge ----------------------------------------------------------------------- */
-static void pass(void) {
-    now_ms += 1000u;
+static uint32_t ahead; /* of the next second */
+static void     pass(void) {
+    now_ms += 1000u - ahead;
+    ahead    = 0;
     uptime_s = now_ms / 1000u;
     utc++;
     for (unsigned i = 0; i < (i == 0 || schedule_store_is_busy() ? 4u : 1u); i++) {
@@ -139,10 +141,26 @@ static void until(uint32_t t) {
     }
 }
 
-static bool cmd(uint8_t zone, enum bridge_command what, int32_t v, uint32_t ends) {
+/* A tenth of a second. */
+static void moment(void) {
+    if (ahead < 900u) {
+        now_ms += 100u;
+        ahead += 100u;
+    }
+    manual_poll(now_ms, no_time ? NULL : &utc);
+    device_reads();
+}
+static bool cmd_at_once(uint8_t zone, enum bridge_command what, int32_t v, uint32_t ends) {
     uptime_s      = now_ms / 1000u;
     const bool ok = bridge_command_ends_send(zone, what, v, ends);
     device_reads();
+    return ok;
+}
+static bool cmd(uint8_t zone, enum bridge_command what, int32_t v, uint32_t ends) {
+    const bool ok = cmd_at_once(zone, what, v, ends);
+    for (unsigned i = 0; ok && i < 4u; i++) {
+        moment();
+    }
     return ok;
 }
 #define HEAT(c100, ends) cmd(3, BRIDGE_COMMAND_TARGET, c100, ends)
@@ -223,7 +241,7 @@ static void test_duration(void) {
     until(AT(0, 8, 30));
     CHECK(HEAT(2300, 3600));
     CHECK(by_hand(2300) && man(3).ends == 3600 && man(3).left_s == 3600 && man(3).own);
-    CHECK(man(3).then == BRIDGE_THEN_SCHEDULE && kept() == 0);
+    CHECK(man(3).then == BRIDGE_THEN_SCHEDULE && kept() == 1);
     run(1);
     CHECK(kept() == 1 && is_left(3599));
     until(AT(0, 9, 29) + 58u);
@@ -1017,7 +1035,7 @@ static void test_writes(void) {
     run(5);
     /* The same again takes a turn too. With none left the one that is kept is over sooner, which
      * counts after a restart alone. */
-    for (unsigned i = 0; i < 30u; i++) {
+    for (unsigned i = 0; i < 70u; i++) {
         CHECK(HEAT(2300, 3600));
         run(3);
         CHECK(kept() == 1);
@@ -1037,7 +1055,7 @@ static void test_writes(void) {
         run(3);
         CHECK(kept() == one);
     }
-    /* Many others: after 20 one each 10 minutes is kept, and all of them end. */
+    /* Many others: after 60 one each 10 minutes is kept, and all of them end. */
     home(true);
     CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
     unsigned n = 0;
@@ -1046,7 +1064,7 @@ static void test_writes(void) {
         run(3);
         n += kept() != 0;
     }
-    CHECK(n == 20u && kept() == 0);
+    CHECK(n == 60u && kept() == 0);
     run(3610);
     CHECK(!dev.manual);
     CHECK(HEAT(2300, 60));
@@ -1054,6 +1072,164 @@ static void test_writes(void) {
     CHECK(kept() == 1);
     run(60);
     CHECK(!dev.manual && kept() == 0);
+}
+
+/* The power fails: the flash has what was written to it. */
+static void power_cut(void) {
+    memcpy(&kvs, kvs_flash, sizeof kvs);
+    restart();
+}
+
+/* A change is written first and then sent, so whenever the power fails, the device is on it only if
+ * the bridge knows when it ends. */
+static void test_power_cuts(void) {
+    for (unsigned before = 0; before < 5u; before++) {
+        for (unsigned at = 0; at < 9u; at++) {
+            home(before < 3u);
+            CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEXT),
+                     before < 3u ? SCHEDULE_OK : SCHEDULE_NO_SCHEDULE);
+            if (before == 1u) {
+                CHECK(OFF(BRIDGE_ENDS_NEVER));
+            } else if (before == 2u) {
+                CHECK(HEAT(1900, BRIDGE_ENDS_NEVER));
+            } else if (before == 4u) {
+                dial(1750);
+            }
+            run(5);
+            memcpy(kvs_flash, &kvs, sizeof kvs);
+            const int16_t was   = dev.manual && dev.on ? dev.c100 : 0;
+            const bool    had   = dev.manual;
+            kvs_slow            = 3;
+            const unsigned took = dev.took;
+            CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+            CHECK(dev.took == took && bridge_zone_get(3)->target_c100 == 2300);
+            for (unsigned i = 0; i < at; i++) {
+                moment();
+            }
+            const bool sent_it = dev.took != took;
+            CHECK(sent_it == by_hand(2300) && (at < 7u || sent_it) && (at > 6u || !sent_it));
+            power_cut();
+            run(60);
+            if (sent_it) {
+                CHECK(by_hand(2300) && man(3).own && is_left(3540));
+            } else {
+                CHECK(dev.manual == had && (!had || by_hand(was)));
+            }
+            run(3700);
+            CHECK(before == 0u || before == 3u ? sent_it && before == 3u ? dev.on : !dev.manual
+                  : before == 2u && sent_it    ? !dev.manual
+                                               : by_hand(was));
+            CHECK(!had || before == 4u || !dev.manual
+                  || (man(3).own && man(3).ends == BRIDGE_ENDS_NEVER));
+            kvs_slow = 0;
+        }
+    }
+}
+
+/* Which message goes when, and how often that is written. */
+static void test_written_first(void) {
+    /* A flash that is slow or fails holds it up for a second. */
+    home(true);
+    unsigned took = dev.took;
+    kvs_slow      = 1000000u;
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+    CHECK(bridge_command_state_get(3) == BRIDGE_COMMAND_SENDING);
+    for (unsigned i = 0; i < 9u; i++) {
+        moment();
+    }
+    CHECK(dev.took == took);
+    run(2);
+    CHECK(dev.took == took + 1u && by_hand(2300));
+    CHECK(bridge_command_state_get(3) == BRIDGE_COMMAND_ARRIVED);
+    /* The next one does not wait for that write longer than for its own. */
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2200, 3600));
+    run(2);
+    CHECK(by_hand(2200));
+    kvs_slow = 0;
+    /* A plain change waits for nothing. */
+    unsigned n = kvs_hurries;
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2100, BRIDGE_ENDS_DEFAULT) && by_hand(2100));
+    run(3);
+    CHECK(kvs_hurries == n);
+    /* Only the last of two goes, and none if somebody was at the dial meanwhile. */
+    took = dev.took;
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+    moment();
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2400, 7200));
+    run(3);
+    CHECK(dev.took == took + 1u && by_hand(2400) && man(3).ends == 7200 && kvs_hurries == n + 1u);
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+    dial(1800);
+    run(20);
+    CHECK(dev.took == took + 1u && by_hand(1800) && man(3).ends == BRIDGE_ENDS_NEXT);
+    /* A plain one, "off" and "schedule" take its place at once. */
+    for (unsigned way = 0; way < 3u; way++) {
+        took = dev.took;
+        CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+        CHECK(way == 0u   ? cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2000, BRIDGE_ENDS_DEFAULT)
+              : way == 1u ? cmd_at_once(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_DEFAULT)
+                          : cmd_at_once(3, BRIDGE_COMMAND_RESUME, 0, BRIDGE_ENDS_DEFAULT));
+        run(20);
+        CHECK(dev.took == took + 1u);
+        CHECK(way == 2u ? !dev.manual : by_hand(way == 0u ? 2000 : 0));
+    }
+    /* Stopped while it waits. */
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600) && bridge_manual_end(3));
+    run(20);
+    CHECK(!dev.manual && no_change(3) && kept() == 0);
+    /* At the dial, with a duration as the default: written within a second. */
+    CHECK_EQ(schedule_ends_set(3, 3600), SCHEDULE_OK);
+    run(5);
+    n = kvs_hurries;
+    dial(2200);
+    run(2);
+    CHECK(kvs_hurries == n + 1u && kept() == 1);
+}
+
+/* Several at the same moment share a write, and those that come during it share the next. */
+static void test_shared_writes(void) {
+    water(false, 6000);
+    unsigned n = kvs_hurries;
+    CHECK(cmd_at_once(0, BRIDGE_COMMAND_TARGET, 6000, 3600));
+    moment();
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+    run(3);
+    CHECK(kvs_hurries == n + 1u && kept() == 2);
+    CHECK(dev.on && dev.c100 == 6000 && bridge_command_state_get(3) == BRIDGE_COMMAND_SENDING);
+    /* More pairs than there are writes in a row would allow alone. */
+    unsigned both = 0;
+    for (unsigned i = 0; i < 50u; i++) {
+        const int by = (int)(i % 2u) * 100;
+        CHECK(cmd_at_once(0, BRIDGE_COMMAND_TARGET, 5000 + by, 3600));
+        CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2000 + by, 3600));
+        run(3);
+        both += kept() == 2;
+    }
+    CHECK_EQ(both, 50);
+    /* One comes during the write of another: that one does not wait for it, nor it for that. */
+    for (unsigned hot = 0; hot < 2u; hot++) {
+        water(false, 6000);
+        n                   = kvs_hurries;
+        kvs_slow            = 5;
+        const unsigned took = dev.took;
+        CHECK(hot ? cmd_at_once(0, BRIDGE_COMMAND_TARGET, 6000, 3600)
+                  : cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600));
+        for (unsigned i = 0; i < 4u; i++) {
+            moment();
+        }
+        CHECK(kvs_hurries == n + 1u);
+        CHECK(hot ? cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 3600)
+                  : cmd_at_once(0, BRIDGE_COMMAND_TARGET, 6000, 3600));
+        for (unsigned i = 0; i < 4u; i++) {
+            moment();
+        }
+        CHECK(kvs_hurries == n + 1u && dev.took == took);
+        moment();
+        CHECK(kvs_hurries == n + 2u && dev.took == took + hot);
+        run(3);
+        CHECK(kvs_hurries == n + 2u && dev.took == took + 1u && dev.c100 == 6000);
+    }
+    kvs_slow = 0;
 }
 
 /* The zone goes, and another one comes in its place. */
@@ -1082,15 +1258,17 @@ static void test_random(void) {
     for (unsigned round = 0; round < 12u; round++) {
         seed = round;
         home(any(4) != 0);
+        memcpy(kvs_flash, &kvs, sizeof kvs);
         for (unsigned i = 0; i < 25u; i++) {
             const uint32_t ends = ENDS[any(6)];
             switch (any(9)) {
                 case 0:
                 case 1:
-                    (void)HEAT(1800 + (int)any(5) * 100, ends);
+                    (void)cmd_at_once(
+                        3, BRIDGE_COMMAND_TARGET, 1800 + (int)any(5) * 100, ends);
                     break;
                 case 2:
-                    (void)OFF(ends);
+                    (void)cmd_at_once(3, BRIDGE_COMMAND_MODE, 0, ends);
                     break;
                 case 3:
                     dial((int16_t)(any(3) != 0 ? 1800 + (int)any(5) * 100 : 0));
@@ -1104,10 +1282,14 @@ static void test_random(void) {
                     }
                     break;
                 case 5:
-                    restart();
+                    if (any(2) != 0) {
+                        restart();
+                    } else {
+                        power_cut();
+                    }
                     break;
                 case 6:
-                    (void)cmd(3, BRIDGE_COMMAND_RESUME, 0, BRIDGE_ENDS_DEFAULT);
+                    (void)cmd_at_once(3, BRIDGE_COMMAND_RESUME, 0, BRIDGE_ENDS_DEFAULT);
                     break;
                 case 7:
                     (void)schedule_ends_set(3, ENDS[any(5)]);
@@ -1118,8 +1300,17 @@ static void test_random(void) {
                     }
                     break;
             }
-            run(1u + any(any(3) ? 40 : 4000));
+            kvs_slow = any(4) == 0 ? any(14) : 0; /* 10 is a second */
+            if (any(4) == 0) {
+                for (unsigned left = any(9); left > 0; left--) {
+                    moment();
+                }
+            } else {
+                run(1u + any(any(3) ? 40 : 4000));
+                memcpy(kvs_flash, &kvs, sizeof kvs); /* the others are written by then too */
+            }
         }
+        kvs_slow        = 0;
         const bool told = !dev.away;
         dev.away        = false;
         if (!told) {
@@ -1163,6 +1354,9 @@ int main(void) {
     test_default_changes();
     test_default_kept();
     test_writes();
+    test_power_cuts();
+    test_written_first();
+    test_shared_writes();
     test_zone_gone();
     test_random();
     return TEST_REPORT("test_manual");

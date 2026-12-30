@@ -29,6 +29,7 @@ Before changing code, read the docs for that part, found through `docs/README.md
 ## How much to check
 
 - **In this order:** the tests of the changed files while working, then the review if one is due, and then one full round. A review leads to changes, so a full round before it only has to run again.
+- **Ask before the long checks** (fork owner, 2026-12-30). Before the final review, the runs with real apps and `tools/check-all.sh`, put every open point to the owner in one message and wait for the answer: known gaps, trade-offs that Claude chose, limits, and anything that the final report would list as "worth knowing". The answers can change the code, and the long checks would then have to run again. With nothing open, go on without asking.
 - **While working:** the tests of the files that changed, such as `make -C tests/host run-test_store`. Add a test for each change of behaviour.
 - **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images and the Matter one, `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded.
 - **When storage, radio or what a device is sent has changed:** also break the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.

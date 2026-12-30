@@ -139,6 +139,12 @@ bool kvs_reset_finish(uint32_t now_ms);
 /* The entry is there, len bytes long, and holds these n bytes at off. */
 bool kvs_is_same(uint8_t domain, uint8_t key, size_t len, size_t off, const void *val, size_t n);
 
+/* What was set until now is written at the next quiet moment, without waiting KVS_SETTLE_MS for
+ * more. The caller limits how often. Returns a number for this state of the store. */
+uint32_t kvs_hurry(enum kvs_store s);
+/* The flash holds that state or a newer one, or there is no flash to wait for. */
+bool kvs_is_written(enum kvs_store s, uint32_t state);
+
 /* The flash holds what the arenas do. */
 bool kvs_is_saved(void);
 /* Bytes of arena in use. */

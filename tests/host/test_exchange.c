@@ -68,7 +68,7 @@ void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
 static bool commands_go; /* else they only count as sent */
 #ifndef COMMAND_IS_REAL  /* tests/host/test_manual.c */
 bool        command_send(uint8_t zone, enum bridge_command what, int32_t value) {
-    return !commands_go || exchange_command_send(zone, what, value, 10);
+    return !commands_go || exchange_command_send(zone, what, value, false, 10);
 }
 #endif
 
@@ -156,6 +156,24 @@ bool bridge_kvs_remove(uint8_t domain, uint8_t key, uint32_t now_ms) {
 
 uint32_t bridge_kvs_writes_get(void) {
     return kvs.sets;
+}
+
+/* What the flash has: written halfway through the kvs_slow times that it is asked for in vain. */
+static unsigned kvs_slow, kvs_asked, kvs_hurries;
+static uint8_t  kvs_flash[sizeof kvs];
+uint32_t        kvs_hurry(enum kvs_store s) {
+    CHECK_EQ(s, KVS_FRAMEWORK);
+    kvs_hurries++;
+    kvs_asked = 0;
+    return kvs.sets;
+}
+bool kvs_is_written(enum kvs_store s, uint32_t state) {
+    CHECK(s == KVS_FRAMEWORK && state <= kvs.sets);
+    kvs_asked++;
+    if (kvs_asked > kvs_slow / 2u) {
+        memcpy(kvs_flash, &kvs, sizeof kvs);
+    }
+    return kvs_asked > kvs_slow;
 }
 
 /* What the bridge says of itself (bridge/core/manage.c). */
@@ -875,9 +893,9 @@ static void test_command_zone(void) {
     fresh();
     zone_add(3, "Lounge");
     /* Nothing known of the zone yet: nothing is sent. */
-    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 10) && sent.n == 0);
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, false, 10) && sent.n == 0);
     cloud_zone_write(5, 3, 0);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 10) && sent.n == 1);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, false, 10) && sent.n == 1);
     /* 6160 6180 6020 61e0 6200 6240=2 6260=1 6280=21.50 62e0, no 6440. */
     static const uint8_t set[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                   1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
@@ -885,25 +903,25 @@ static void test_command_zone(void) {
                                   0x80, 2,    0x08, 0x66, 0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", set, sizeof set));
     /* Off: 6260=0 and no 6280 (PROTOCOL.md:348-357). */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, 11) && sent.n == 2);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, false, 11) && sent.n == 2);
     static const uint8_t off[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20, 1,
                                   1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07, 0xD0, 0x62,
                                   0x40, 1,    2,    0x62, 0x60, 1,    0,    0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", off, sizeof off));
     /* On again at the zone's setpoint, as the model holds it. */
     zone_target_set(3, 2050);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 12) && sent.n == 3);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, false, 12) && sent.n == 3);
     static const uint8_t on[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                  1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
                                  0xD0, 0x62, 0x40, 1,    2,    0x62, 0x60, 1,    1,    0x62,
                                  0x80, 2,    0x08, 0x02, 0x62, 0xE0, 1,    0};
     CHECK(push_is(5, "lid=3", on, sizeof on));
     /* Out of tado's range; and a zone of two digits. */
-    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 499, 13) && sent.n == 3);
-    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2501, 13) && sent.n == 3);
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 499, false, 13) && sent.n == 3);
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2501, false, 13) && sent.n == 3);
     zone_add(12, "Study");
     cloud_zone_write(6, 12, 2);
-    CHECK(exchange_command_send(12, BRIDGE_COMMAND_TARGET, 1800, 14) && sent.n == 4);
+    CHECK(exchange_command_send(12, BRIDGE_COMMAND_TARGET, 1800, false, 14) && sent.n == 4);
     static const uint8_t study[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                     1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x07,
                                     0xD0, 0x62, 0x40, 1,    2,    0x62, 0x60, 1,    1,    0x62,
@@ -911,9 +929,9 @@ static void test_command_zone(void) {
     CHECK(push_is(6, "lid=12", study, sizeof study));
     /* The radio queue full: false, and the block is not taken as sent. */
     sent.refuse = true;
-    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 15));
+    CHECK(!exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, false, 15));
     sent.refuse = false;
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 16));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, false, 16));
     CHECK(push_is(5, "lid=3", on, sizeof on));
 }
 
@@ -934,7 +952,7 @@ static void test_command_owner(void) {
     tlv(&m, 0x62E0, 0, 1);
     answer(&m, (const uint8_t *)"\x01\x02\x03", 3);
     down(8, &m);
-    CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 1900, 21) && sent.n == 1);
+    CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 1900, false, 21) && sent.n == 1);
     uint8_t iid[8];
     CHECK(device_slot_iid_get(8, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* Its wheel: an overlay changes those tags only; a later command keeps
@@ -945,7 +963,7 @@ static void test_command_owner(void) {
     request(&m, 0x03, "h/1234/z/4/overlay", NULL, NULL, 0);
     up(8, &m, 22);
     CHECK_EQ(bridge_zone_get(4)->target_c100, 2300);
-    CHECK(exchange_command_send(4, BRIDGE_COMMAND_MODE, 1, 23) && sent.n == 2);
+    CHECK(exchange_command_send(4, BRIDGE_COMMAND_MODE, 1, false, 23) && sent.n == 2);
     static const uint8_t on[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                  1,    1,    0x61, 0xE0, 1,    1,    0x62, 0x00, 2,    0x06,
                                  0xA4, 0x62, 0x40, 1,    2,    0x62, 0x60, 1,    1,    0x62,
@@ -956,16 +974,16 @@ static void test_command_owner(void) {
     tlv(&m, 0x40A0, 0, 1);
     request(&m, 0x03, "h/1234/z/4/act", NULL, NULL, 0);
     up(9, &m, 24);
-    CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, 25) && sent.n == 3);
+    CHECK(exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, false, 25) && sent.n == 3);
     CHECK(device_slot_iid_get(9, iid) && memcmp(sent.iid, iid, 8) == 0);
     /* An owner whose device was removed since has no address. */
     cloud_zone_write(61, 4, 0);
-    CHECK(!exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, 27) && sent.n == 3);
+    CHECK(!exchange_command_send(4, BRIDGE_COMMAND_TARGET, 2000, false, 27) && sent.n == 3);
 }
 
 static void test_command_hot_water(void) {
     fresh();
-    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 30) && sent.n == 0);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 30) && sent.n == 0);
     struct msg m = {0};
     tlv(&m, 0x6160, 1, 1);
     tlv(&m, 0x6180, 0, 1);
@@ -975,7 +993,7 @@ static void test_command_hot_water(void) {
     tlv(&m, 0x62E0, 0, 1);
     request(&m, 0x03, "z/s", "id=7", (const uint8_t *)"\x05", 1);
     down(2, &m);
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 31) && sent.n == 1);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 31) && sent.n == 1);
     static const uint8_t hw[] = {0x61, 0x60, 1,    1,    0x61, 0x80, 1,    0,    0x60, 0x20,
                                  1,    2,    0x61, 0xE0, 1,    0,    0x62, 0x40, 1,    2,
                                  0x62, 0x60, 1,    1,    0x62, 0xE0, 1,    0};
@@ -988,7 +1006,7 @@ static void test_command_answer(void) {
     fresh();
     zone_add(3, "Lounge");
     cloud_zone_write(5, 3, 0);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 100));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, false, 100));
     struct coap_msg p;
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint16_t mid = p.mid;
@@ -1011,7 +1029,7 @@ static void test_command_answer(void) {
 
     /* An empty ACK, then the separate response by token, which gets the
      * bridge's own empty ACK. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, 200));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, false, 200));
     CHECK(coap_parse(sent.b, sent.len, &p));
     mid = p.mid;
     memcpy(tok, p.token, 4);
@@ -1032,7 +1050,7 @@ static void test_command_answer(void) {
     uint8_t cloud_ack[4] = {0x60, 0x44, (uint8_t)(mid >> 8), (uint8_t)mid};
     CHECK(!exchange_reply_receive(a5, cloud_ack, sizeof cloud_ack, 240));
     /* ... also while the push still waits for its separate response. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 250));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, false, 250));
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint8_t wait_empty[4] = {0x60, 0x00, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
     CHECK(exchange_reply_receive(a5, wait_empty, sizeof wait_empty, 251));
@@ -1040,12 +1058,12 @@ static void test_command_answer(void) {
     CHECK(!exchange_reply_receive(a5, reuse, sizeof reuse, 260));
 
     /* Kept 480 s at most. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, 300));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 1, false, 300));
     CHECK(coap_parse(sent.b, sent.len, &p));
     uint8_t late[4] = {0x60, 0x44, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
     CHECK(!exchange_reply_receive(a5, late, sizeof late, 781));
     /* Message IDs follow each other from a random start. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, 800));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_MODE, 0, false, 800));
     struct coap_msg q;
     CHECK(coap_parse(sent.b, sent.len, &q) && q.mid == (uint16_t)(p.mid + 1u));
 }
@@ -1139,7 +1157,7 @@ static void test_receiver_hot_water(void) {
     /* The cloud names zone 4 the hot water, written to the receiver. */
     cloud_hot_water_write(42, 4);
     CHECK(bridge_hot_water_get() && bridge_hot_water_get()->on && bridge_zone_get(4) == NULL);
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 40) && sent.n == 1);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 40) && sent.n == 1);
     CHECK(sent.iid[7] == 42);
 }
 
@@ -1177,7 +1195,7 @@ static void test_saved_kinds(void) {
     up(40, &m, 4);
     CHECK(bridge_device_get(40)->zone == 3 && bridge_device_get(40)->demand == 30);
     /* No block came with the kinds: no push until the cloud writes. */
-    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 50) && sent.n == 0);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 50) && sent.n == 0);
 
     /* A kind heard before the record is read stays. */
     fresh();
@@ -1646,7 +1664,7 @@ static void test_learn_hot_water(void) {
     /* The cloud's write, then a command to its device as lid=0. */
     cloud_hot_water_write(4, 0);
     CHECK(bridge_hot_water_get() && bridge_hot_water_get()->on);
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 5001) && sent.n == 1);
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 5001) && sent.n == 1);
     CHECK(memmem(sent.b, sent.len, "lid=0", 5) != NULL);
     /* A zone it only heats, role 02, is not the one it is in. */
     tlv(&m, 0x0143, 0, 1);
@@ -1685,7 +1703,7 @@ static void test_hot_water_roles(void) {
         CHECK(bridge_system_hot_water_device_get(&hot) && hot == 4);
         /* A command goes to the one that switches it. */
         cloud_hot_water_write(4, 0);
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 3) && sent.iid[7] == 4);
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 3) && sent.iid[7] == 4);
         /* The one to control it from leaves: the hot water stays. */
         system_device_clear(5);
         CHECK_EQ(bridge_system_hot_water_control_get(), BRIDGE_DEVICE_NONE);
@@ -1971,13 +1989,13 @@ static void test_push(void) {
     push_s(4, 6, 2, 2150, 2);
     const struct bridge_zone *r = bridge_zone_get(6);
     CHECK(r && r->target_c100 == 2150);
-    CHECK(exchange_command_send(6, BRIDGE_COMMAND_TARGET, 2200, 3)); /* the block is known */
+    CHECK(exchange_command_send(6, BRIDGE_COMMAND_TARGET, 2200, false, 3)); /* the block is known */
     /* Another device of the zone, or one the list does not have: not read. */
     fresh();
     acts(4, "h/1234/z/6/act", 1);
     push_s(5, 6, 2, 2300, 4);
     push_s(62, 6, 2, 2300, 4);
-    CHECK(!exchange_command_send(6, BRIDGE_COMMAND_TARGET, 2200, 5) && exchange_counts()->pushes == 0);
+    CHECK(!exchange_command_send(6, BRIDGE_COMMAND_TARGET, 2200, false, 5) && exchange_counts()->pushes == 0);
     /* The measures. */
     request(&m, 0x03, "d/VA1234567890/sen", NULL, NULL, 0);
     up(4, &m, 6);
@@ -2011,7 +2029,7 @@ static void test_empty_state(void) {
     coap_begin(&w, m.b, sizeof m.b, 2, 0x45, 0x1234, (const uint8_t *)"\x01\x02", 2);
     m.len = w.len;
     down(5, &m);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 11) && sent.n == 1);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, false, 11) && sent.n == 1);
 }
 
 static void sent_ids(uint16_t *mid, uint8_t tok[4]) {
@@ -2030,7 +2048,7 @@ static bool answer_code(uint8_t slot, uint16_t mid, uint8_t code, uint32_t t) {
 static void test_resend(void) {
     fresh();
     cloud_zone_write(5, 3, 0);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 100) && sent.n == 1);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, false, 100) && sent.n == 1);
     uint8_t  first[128];
     size_t   fl = sent.len;
     uint16_t mid, mid2;
@@ -2046,7 +2064,7 @@ static void test_resend(void) {
         CHECK_EQ(exchange_counts()->given_up, t >= 330u);
     }
     /* An answer ends it, also one to a repeat. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 700) && sent.n == 6);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, false, 700) && sent.n == 6);
     exchange_poll(710, false);
     CHECK_EQ(sent.n, 7);
     sent_ids(&mid, tok);
@@ -2055,9 +2073,9 @@ static void test_resend(void) {
     CHECK_EQ(sent.n, 7);
     /* Only the newest goes again; the first one's late answer does not end
      * it. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1800, 1000));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1800, false, 1000));
     sent_ids(&mid, tok);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1001) && sent.n == 9);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, false, 1001) && sent.n == 9);
     sent_ids(&mid2, tok);
     CHECK(answer_code(5, mid, 0x44, 1002));
     exchange_poll(1011, false);
@@ -2084,12 +2102,12 @@ static void test_resend(void) {
     exchange_poll(1500, false);
     CHECK_EQ(sent.n, 12);
     /* So does the server's own write. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1600) && sent.n == 13);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, false, 1600) && sent.n == 13);
     cloud_zone_write(5, 3, 0);
     exchange_poll(1700, false);
     CHECK_EQ(sent.n, 13);
     /* A refusal gives it up at once; a full radio queue only waits. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, 1800) && sent.n == 14);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 1900, false, 1800) && sent.n == 14);
     sent.refuse = true;
     exchange_poll(1810, false);
     sent.refuse = false;
@@ -2122,10 +2140,10 @@ static void test_command_state(void) {
     CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
 
     /* It arrives. An answer to the one before it says nothing. */
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 100));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 100));
     sent_ids(&mid, tok);
     CHECK(hot_state(BRIDGE_COMMAND_SENDING, true) && hot_state(BRIDGE_COMMAND_SENDING, false));
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 110));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 110));
     uint16_t mid2;
     sent_ids(&mid2, tok);
     CHECK(answer_code(0, mid, 0x44, 111));
@@ -2135,7 +2153,7 @@ static void test_command_state(void) {
     CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, false));
 
     /* An empty answer says only that its answer follows. */
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 1000));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 1000));
     sent_ids(&mid, tok);
     CHECK(answer_code(0, mid, 0, 1001) && hot_state(BRIDGE_COMMAND_SENDING, true));
     uint8_t sep[8] = {0x44, 0x44, 0x77, 0x01, tok[0], tok[1], tok[2], tok[3]}, from[16];
@@ -2145,12 +2163,12 @@ static void test_command_state(void) {
 
     /* One that cannot be sent leaves the answer as it is. */
     sent.refuse = true;
-    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 2001));
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 2001));
     sent.refuse = false;
     CHECK(hot_state(BRIDGE_COMMAND_ARRIVED, false));
 
     /* No answer. What the device says it is on then does not change that. */
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 3000));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 3000));
     for (uint32_t t = 3000; t < 3230; t++) {
         exchange_poll(t, false);
         CHECK_EQ(bridge_command_state_get(0), BRIDGE_COMMAND_SENDING);
@@ -2160,11 +2178,11 @@ static void test_command_state(void) {
     CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, true) && hot_state(BRIDGE_COMMAND_GIVEN_UP, false));
 
     /* Refused; the hot water's changes do not tell of a zone's. */
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 4000));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 4000));
     sent_ids(&mid, tok);
     CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
     CHECK(answer_code(0, mid, 0x84, 4001) && hot_state(BRIDGE_COMMAND_GIVEN_UP, true));
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, 4002));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2150, false, 4002));
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_SENDING);
     CHECK(hot_state(BRIDGE_COMMAND_GIVEN_UP, false));
 
@@ -2176,7 +2194,7 @@ static void test_command_state(void) {
 
     /* Somebody switches it at its device, while a command waits and after one was lost. */
     for (unsigned lost = 0; lost < 2u; lost++) {
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 5000));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 5000));
         sent_ids(&mid, tok);
         if (lost != 0) {
             CHECK(answer_code(0, mid, 0x84, 5001));
@@ -2190,7 +2208,7 @@ static void test_command_state(void) {
     }
 
     /* The hot water goes, and a restart. */
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 6000));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 6000));
     CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
     exchange_hot_water_drop();
     CHECK(hot_state(BRIDGE_COMMAND_NOT_KNOWN, false));
@@ -2234,7 +2252,7 @@ static void hot_on(void) {
     fresh();
     zone_hot_water_add();
     cloud_hot_water_write(0, 2);
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 10));
     sent_ids(&mid, tok);
     CHECK(answer_code(0, mid, 0x44, 11));
     (void)bridge_hot_water_changes_take();
@@ -2244,12 +2262,50 @@ static uint16_t hot_end(bool resume, uint32_t t) {
     uint16_t mid;
     uint8_t  tok[4];
     CHECK(resume ? exchange_program_set(0, false, 0, true, t)
-                 : exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, t) && zone_hot_water_set(false));
+                 : exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, t) && zone_hot_water_set(false));
     sent_ids(&mid, tok);
     return mid;
 }
 
 /* A device says what it is on more often than somebody changes it. */
+static void test_command_kept_back(void) {
+    uint16_t mid;
+    uint8_t  tok[4];
+    fresh();
+    zone_hot_water_add();
+    /* Its device is not known: refused as ever. */
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, true, 100));
+    cloud_hot_water_write(0, 2);
+    unsigned n = sent.n;
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, true, 100) && sent.n == n);
+    CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
+    exchange_poll(105, false);
+    CHECK(sent.n == n);
+    exchange_command_go(0, 105);
+    CHECK(sent.n == n + 1u);
+    sent_ids(&mid, tok);
+    exchange_command_go(0, 106); /* once only */
+    exchange_poll(114, false);
+    CHECK(sent.n == n + 1u);
+    exchange_poll(116, false); /* and again as any other */
+    CHECK(sent.n == n + 2u);
+    CHECK(answer_code(0, mid, 0x44, 117) && hot_state(BRIDGE_COMMAND_ARRIVED, true));
+    exchange_command_go(0, 118);
+    /* Nothing lets it go: it goes by itself, and is not sent twice then. */
+    n = sent.n;
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, true, 200));
+    exchange_poll(211, false);
+    CHECK(sent.n == n + 1u);
+    exchange_command_go(0, 211);
+    CHECK(sent.n == n + 1u);
+    /* A newer one takes its place, and is not one that waits. */
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, true, 300));
+    n = sent.n;
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 301) && sent.n == n + 1u);
+    exchange_command_go(0, 302);
+    CHECK(sent.n == n + 1u);
+}
+
 static void test_command_repeated(void) {
     /* It has the command, and says so itself a moment later. */
     struct exchange_program had, has;
@@ -2338,10 +2394,10 @@ static void test_command_repeated(void) {
         uint8_t    tok[4];
         fresh();
         cloud_zone_write(1, 3, 0);
-        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2000, 10));
+        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2000, false, 10));
         sent_ids(&mid, tok);
         CHECK(answer_code(1, mid, 0x44, 11));
-        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
+        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, false, 100));
         tlv(&m, 0x6280, new ? 2100 : 2000, 2);
         tlv(&m, 0x6240, 2, 1);
         tlv(&m, 0x6260, 1, 1);
@@ -2374,7 +2430,7 @@ static void test_command_mistaken(void) {
         fresh();
         zone_hot_water_add();
         cloud_hot_water_write(0, 2);
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 10));
         sent_ids(&mid, tok);
         if (lost != 0) {
             CHECK(answer_code(0, mid, 0x84, 12));
@@ -2398,7 +2454,7 @@ static void test_command_mistaken(void) {
         fresh();
         zone_hot_water_add();
         cloud_hot_water_write(0, 2);
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 10));
         mid = hot_end(false, 13);
         if (waits != 0) {
             /* It said "on", so its schedule, a moment later, is somebody's. */
@@ -2434,7 +2490,7 @@ static void test_command_mistaken(void) {
         hot_on();
         mid = hot_end(false, 100);
         CHECK(answer_code(0, mid, 0x44, 101));
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 110));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 110));
         mid = hot_end(false, 113);
         if (whole != 0) {
             hot_holds(HOT_OFF, 114);
@@ -2480,7 +2536,7 @@ static void test_command_mistaken(void) {
     fresh();
     zone_hot_water_add();
     cloud_hot_water_write(0, 2);
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 10));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 10));
     CHECK(exchange_program_set(0, true, 5500, false, 13));
     hot_says(HOT_ON, 15);
     CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
@@ -2489,7 +2545,7 @@ static void test_command_mistaken(void) {
     hot_on();
     hot_says(HOT_OFF, 50);
     (void)bridge_hot_water_changes_take();
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 100));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 1, false, 100));
     hot_says(HOT_OFF, 105);
     CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
     /* The same after the server's write, and after a whole state from the device. */
@@ -2501,7 +2557,7 @@ static void test_command_mistaken(void) {
             cloud_hot_water_write(0, 2);
         }
         (void)bridge_hot_water_changes_take();
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 100));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 100));
         hot_says(HOT_SCHEDULE, 105);
         CHECK(hot_state(BRIDGE_COMMAND_SENDING, true));
     }
@@ -2510,7 +2566,7 @@ static void test_command_mistaken(void) {
     fresh();
     cloud_zone_write(1, 3, 0);
     zone_says(1, 0, 10);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, false, 100));
     zone_says(1, 2500, 105);
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
 
@@ -2518,11 +2574,11 @@ static void test_command_mistaken(void) {
     fresh();
     cloud_zone_write(1, 3, 0);
     zone_says(1, 2000, 10);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 100));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, false, 100));
     zone_says(2, 2000, 105);
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
     /* Also if that one was removed. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, 200));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2200, false, 200));
     exchange_device_drop(2);
     zone_says(1, 2000, 205);
     CHECK_EQ(bridge_command_state_get(3), BRIDGE_COMMAND_NOT_KNOWN);
@@ -2585,7 +2641,7 @@ static void test_hot_water_temperature(void) {
     CHECK(h != NULL && h->max_c100 == 0 && h->target_c100 == 0 && !h->has_temp);
     unsigned n = sent.n;
     CHECK(!hot_send(BRIDGE_COMMAND_TARGET, 5000) && sent.n == n);
-    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_TARGET, 5000, 10) && sent.n == n);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_TARGET, 5000, false, 10) && sent.n == n);
     CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 1) && hot_sent() == 1 && h->target_c100 == 0);
 
     /* OpenTherm. Nothing is known: 55. */
@@ -2602,10 +2658,10 @@ static void test_hot_water_temperature(void) {
     static const int32_t wrong[] = {2999, 6501, 0, -5000, 5000 + 65536};
     for (unsigned i = 0; i < sizeof wrong / sizeof wrong[0]; i++) {
         CHECK(!hot_send(BRIDGE_COMMAND_TARGET, wrong[i]));
-        CHECK(!exchange_command_send(0, BRIDGE_COMMAND_TARGET, wrong[i], 10));
+        CHECK(!exchange_command_send(0, BRIDGE_COMMAND_TARGET, wrong[i], false, 10));
     }
     CHECK(sent.n == n && h->target_c100 == 5500);
-    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_MODE, 0, 10) && sent.n == n);
+    CHECK(!exchange_command_send(0, BRIDGE_COMMAND_MODE, 0, false, 10) && sent.n == n);
     /* On at a temperature, from off too; the last one is what "on" takes. */
     CHECK(hot_send(BRIDGE_COMMAND_HOT_WATER, 0) && h->target_c100 == 5500);
     CHECK(hot_send(BRIDGE_COMMAND_TARGET, 6000) && hot_sent() == 6000);
@@ -2796,7 +2852,7 @@ static void test_ask(void) {
     CHECK_EQ(sent.n, 4);
     CHECK(bridge_zone_get(3) && bridge_zone_get(3)->target_c100 == 1850);
     /* A command given up leaves the zone unknown: it is read again. */
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2100, 20001) && sent.n == 5);
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2100, false, 20001) && sent.n == 5);
     sent_ids(&mid, tok);
     CHECK(answer_code(5, mid, 0x84, 20002));
     exchange_poll(20010, true);
@@ -2888,6 +2944,7 @@ int main(void) {
     test_command_hot_water();
     test_command_answer();
     test_command_state();
+    test_command_kept_back();
     test_command_repeated();
     test_command_mistaken();
     test_hot_water_temperature();

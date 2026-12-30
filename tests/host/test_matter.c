@@ -2293,6 +2293,7 @@ static void water_boost_at(uint16_t water) {
     /* On without a schedule: that it is back at 50 got lost, and is sent again. */
     CHECK(home_do("water at 5000"));
     CHECK_EQ(boost_at(water, 20, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     water_waits(22 + 232);
     CHECK(home_do("water says"));
@@ -2303,6 +2304,7 @@ static void water_boost_at(uint16_t water) {
     CHECK(!boost_there());
     /* The same, and its device is not heard: that goes out again once it is. */
     CHECK_EQ(boost_at(water, 20, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     water_waits(22 + 232);
     unsigned n = home_sent;
@@ -2330,6 +2332,7 @@ static void water_boost_at(uint16_t water) {
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
     /* Not heard for hours. */
     CHECK_EQ(boost_at(water, 20, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     water_waits(3600);
     CHECK(boost_there());
@@ -2340,6 +2343,7 @@ static void water_boost_at(uint16_t water) {
     CHECK(water_at(water, 5000, 5000));
     /* A second boost, back at the target, gets lost: the end arrives for all that. */
     CHECK_EQ(boost_at(water, 600, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     CHECK_EQ(boost(water, 600), 0);
     CHECK(home_do("water gets all"));
@@ -2366,6 +2370,7 @@ static void water_boost_at(uint16_t water) {
     /* On before, and "Off" is picked in it. That gets lost, and then the power goes. */
     CHECK_EQ(turn(water, true), 0);
     CHECK_EQ(boost_at(water, 600, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     CHECK_EQ(mode(water, WATER_OFF), 0);
     water_waits(235);
@@ -2471,8 +2476,9 @@ static void water_by_schedule(uint16_t water) {
 
 /* The end of a boost of 20 s gets lost, and its device then says that it is still on. */
 static void water_loses_end(uint16_t water) {
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
-    water_waits(22 + 232);
+    water_waits(20 + 232);
     CHECK(home_do("water says"));
     (void)hear(1000);
     CHECK(bridge_hot_water_get()->on && is_now(water, BOOST, 5) != 1);
@@ -2508,6 +2514,7 @@ static void water_loses_mode(uint16_t water) {
         CHECK(!plan || home_do("water plan off"));
         CHECK_EQ(mode(water, WATER_MANUAL), 0);
         CHECK_EQ(hot ? boost_at(water, 60, 6500) : boost(water, 60), 0);
+        water_waits(2); /* it is written first */
         CHECK(home_do("water gets nothing"));
         CHECK(!over || boost_stop(water) == 0u);
         CHECK_EQ(mode(water, to), 0);

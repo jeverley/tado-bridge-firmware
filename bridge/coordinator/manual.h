@@ -35,8 +35,11 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s);
 /* --- For bridge/command.c ------------------------------------------------------------ */
 /* Before a command goes out: what the zone is on until then. */
 void manual_command_before(uint8_t zone);
-/* A manual change went out. ends as for bridge_command_ends_send(). */
-void manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms);
+/* Whether a change with this end is one that the flash keeps. */
+bool manual_is_kept(uint8_t zone, uint32_t ends);
+/* A manual change was made. ends as for bridge_command_ends_send(). True if its message waits: it
+ * goes once the flash has the change (exchange_command_go()), or after MANUAL_WAIT_MS. */
+bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms);
 /* Its schedule was asked for, and went out. */
 void manual_resumed(uint8_t zone, uint32_t now_ms);
 
@@ -61,9 +64,14 @@ bool manual_end(uint8_t zone, uint32_t now_ms);
 #define MANUAL_VERSION  1u
 #define MANUAL_ENTRY    14u
 #define MANUAL_SAVE_MAX (1u + (BRIDGE_ZONES_MAX + 1u) * MANUAL_ENTRY)
-/* So many can begin in a row and be kept, and then one each MANUAL_TURN_MS: each is written to the
- * flash. The others work too, and are not known after a restart. */
-#define MANUAL_IN_A_ROW 20u
+/* A change is written before its message goes out. If the power fails between the two, the device
+ * is not on it after the restart, and the entry goes. One at a dial is written as soon as it is
+ * known. Those that come within MANUAL_GATHER_MS, or during a write, share one. */
+#define MANUAL_GATHER_MS 250u
+#define MANUAL_WAIT_MS   1000u
+/* So many of these writes can come in a row, and then one each MANUAL_TURN_MS. The changes after
+ * that work too, and are not known after a restart. */
+#define MANUAL_IN_A_ROW 60u
 #define MANUAL_TURN_MS  600000u
 
 #endif

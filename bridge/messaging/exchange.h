@@ -124,7 +124,11 @@ bool exchange_load(const uint8_t *in, size_t len);
 
 /* Sends the command (bridge/command.c). False, sending nothing, if
  * the zone has no known block or owner, or the port refused the push. */
-bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s);
+bool exchange_command_send(
+    uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s);
+/* With keep_back all of that is done, but the message waits for this, or goes by itself after 10
+ * seconds. Nothing if something newer took its place, or it was not kept back. */
+void exchange_command_go(uint8_t zone, uint32_t now_s);
 
 /* bridge_command_state_get() (bridge/include/bridge.h), of a command or a scheduled target. */
 enum bridge_command_state exchange_command_state_get(uint8_t zone);

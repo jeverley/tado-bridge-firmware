@@ -249,6 +249,10 @@ freedo captured tado's cloud at such a switch (`freedo/docs/PROTOCOL.md:204-261`
 
 Matter's presets are set for each thermostat, and "Unoccupied" is defined as "The thermostat-controlled area is unoccupied". Only "Vacation" speaks of the people: "Users are on vacation" (`connectedhomeip`, `data_model/1.4/clusters/Thermostat.xml:229-241`) **[D]**. No cluster for a whole home being empty was found in its list. So whoever knows that everybody has left tells each thermostat **[I]**.
 
+### Why turning zones off is not enough
+
+An app that knows no "away" can turn each thermostat off when everybody has left. That is a manual change, and by default it ends at the schedule's next change, so **an empty home is heated again from the next block on**. Changed to "indefinite" it stays off, but then each zone has to be turned back on, and a target that somebody had set by hand is lost. Away is a state beside the schedule: it stays over any number of blocks, and "home" goes back to what the schedule says by then **[I]**.
+
 ### The design
 
 **With no server, away is a state of each zone, not of the home.** Each zone gets its own message with its own target, so nothing found so far makes them switch together, except that tado's cloud does it so **[I]**. tado's model stays for setups with a server.
@@ -266,10 +270,11 @@ Matter's presets are set for each thermostat, and "Unoccupied" is defined as "Th
 5. **Away takes the place of what the schedule says,** and is no manual change. The bridge writes it as it writes a change of block (`bridge/messaging/exchange.h`, `exchange_program_set()`).
 6. **`6160` stays 1 (home) in every message, as today.** So away is an ordinary schedule message with another target. tado sends one value for the whole home, and zones that differ are in no capture. It also avoids the open point on hot water: with `6160`=2, it is not verified that the thermostat keeps it on without a manual change (`freedo/docs/PROTOCOL.md:400-401`). Whether `6440` is needed is to be settled in the design of this step: tado sends it at a switch, and not at a change of block.
 7. **A manual change** that ends at the next block also ends when its zone goes to away or back. One that stays until changed stays.
-8. **A zone with no schedule** cannot be set to away, as it has nothing to return to. The action for the whole home leaves it out. A new zone has none until the owner adds one ([`pairing-journey.md`](pairing-journey.md), "Schedules").
-9. **Matter** gets a second preset, "Away", of the type Unoccupied, beside "Schedule", for each zone that has a schedule. Choosing it sets that zone alone, and "Schedule" ends it. There is no preset of the type Vacation, as it would suggest the whole home. How hot water shows it is open, as it has modes in place of presets ([`matter.md`](matter.md)). **HomeKit** has nothing for it and shows the target alone.
-10. **In Home Assistant** an "away" preset then changes its own zone only. In its tado integration it switches the whole home (fork owner, 2026-12-29).
-11. **"An app says that people are away" and "this zone follows away" are kept apart in the code.** Matter's suggestions, which came with 1.6, work that way: an app suggests a preset and the thermostat decides. They can then be added later with no new design ([`matter.md`](matter.md), "Matter 1.7").
+8. **Away has no duration and no timer,** so it takes none of the 60 writes in a row that changes with a duration have ("In the flash"). One request for the whole home is one write. A Matter app has no such request, and sets one thermostat after the other: zones set within about a quarter of a second share a write, and the others take one each. That must not use up a limit after which zones are no longer kept, as a state that is lost in a power cut would heat an empty home. A write is needed only when a zone's state changes, so an app that repeats itself costs nothing.
+9. **A zone with no schedule** cannot be set to away, as it has nothing to return to. The action for the whole home leaves it out. A new zone has none until the owner adds one ([`pairing-journey.md`](pairing-journey.md), "Schedules").
+10. **Matter** gets a second preset, "Away", of the type Unoccupied, beside "Schedule", for each zone that has a schedule. Choosing it sets that zone alone, and "Schedule" ends it. There is no preset of the type Vacation, as it would suggest the whole home. How hot water shows it is open, as it has modes in place of presets ([`matter.md`](matter.md)). **HomeKit** has nothing for it and shows the target alone.
+11. **In Home Assistant** an "away" preset then changes its own zone only. In its tado integration it switches the whole home (fork owner, 2026-12-29).
+12. **"An app says that people are away" and "this zone follows away" are kept apart in the code.** Matter's suggestions, which came with 1.6, work that way: an app suggests a preset and the thermostat decides. They can then be added later with no new design ([`matter.md`](matter.md), "Matter 1.7").
 
 **Stored form.** A block has three bits to spare (`bridge/include/bridge.h`, "Configure: schedules"), and this takes one, so weeks do not grow. Each zone's state and setting need a small place of their own, not yet worked out.
 
@@ -437,7 +442,7 @@ Matter's are `TemperatureSetpointHold` and `TemperatureSetpointHoldDuration`, bo
 | `left_s` | With a duration, the seconds that are left. 0 while its end is on its way to the device. Not in the `ETag`, like the other times that run by themselves |
 | `command` | What became of the last command: `sending`, `arrived` or `given_up` (`bridge_command_state_get()`). Left out while not known |
 
-**204 means that the bridge has sent the change,** not that the device has it. A TRV can take seconds, and the bridge tries for about 4 minutes (`bridge/include/bridge.h`, `BRIDGE_COMMAND_SENDING`) **[D]**. Until then `on` and `target` give what was sent, and `command` says how far it is.
+**204 means that the bridge has taken the change,** not that the device has it. A TRV can take seconds, and the bridge tries for about 4 minutes (`bridge/include/bridge.h`, `BRIDGE_COMMAND_SENDING`) **[D]**. Until then `on` and `target` give what was sent, and `command` says how far it is. A change with a duration or an end of its own goes out after a short wait, as it is written to the flash first ("In the flash").
 
 | Refused with | When |
 | :--- | :--- |
@@ -489,8 +494,11 @@ flowchart TD
 
 - **The default:** a duration takes two more bytes in the zone's schedule record, for its minutes, and a flag. Records with the other two stay as they are. An image from before takes a record with a duration for damaged, so going back to one loses that zone's schedule.
 - **Every change with a duration, and one with another end of its own:** what it set, how it ends, the moment of that end, and what was there before. 14 bytes each (`bridge/coordinator/manual.c`, `save()`).
-- **It is written just after the command,** within about 2 seconds (`bridge/storage/kvs.h`, `KVS_SETTLE_MS`). Matter's boost once wrote first and only then turned the water on. After a power cut in those 2 seconds the change ends by the zone's default, so with no schedule it stays. That is given up for a simpler order **[I]**.
-- **Wear:** each such change writes when it starts and when it ends, and several within 2 seconds write once. After 20 starts in a row, only one every 10 minutes is written (`bridge/coordinator/manual.h`, `MANUAL_IN_A_ROW`). The ones between work too, but count as unknown after a restart.
+- **It is written first, and then sent** (fork owner, 2026-12-30), whether from the page, a program or a Matter app. So a device is never on a change whose end the bridge would not know after a power cut. The first message waits for the write: about a quarter of a second in which more changes can join it (`bridge/coordinator/manual.h`, `MANUAL_GATHER_MS`), and the write itself, of which the erase takes 58 to 240 ms. If the flash is slow or fails, the change is sent after one second all the same (`MANUAL_WAIT_MS`). Changes with neither a duration nor an end of their own are sent at once, as before.
+- **If the power fails between the two,** the device never got the change. The bridge finds it on what was there before. A change by hand that was there is kept with the end that it had, so "off for the summer" stays off.
+- **At a dial the order is the other way round,** as the device has changed before the bridge hears of it. With a duration as the zone's default, that is written as soon as it is heard. After a power cut before that the change is one that the bridge knows nothing of, and gets the zone's default anew.
+- **Not covered:** a second change with a duration, on top of a first one, with the power cut before the second is sent. The device is still on the first, whose record is overwritten by then. It then counts as one that the bridge knows nothing of, and gets the zone's default. With no schedule that can mean that it stays.
+- **Wear:** changes that come together share one write, also those of different zones, and so do all that come during a write. Setting all zones at once is one write. After 60 such writes in a row there is one every 10 minutes (`MANUAL_IN_A_ROW`). The changes between work too and are sent at once, but count as unknown after a restart. The end of each is written as well, together with others within 2 seconds.
 - **Room:** at most 243 bytes for 16 zones and the hot water, so the store grew by 208 bytes of memory, to 2,768 (`bridge/storage/kvs.h`, `KVS_ARENA_MAX`). An older image refuses a store that is larger than its own, which only a home with nearly everything in use would have.
 
 ### Matter and HomeKit
@@ -559,6 +567,8 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 **Part 3** gives 4.4 KB back, as the page's old requests are gone: 198,776, 43,056 and 106,812 bytes are left. So all of step 3 costs 2.3 to 2.4 KB.
 
 **Step 4** takes 4.0 to 5.0 KB of program flash and 1.0 KB of memory: 193,732, 38,140 and 102,856 bytes are left. With Matter it is the least, as the boost's own clock and its repeats are gone. The three images use 106,640, 121,388 and 116,700 of the 131,072 bytes of memory.
+
+**Writing first and then sending** takes 0.5 KB more and about 150 bytes of memory: 193,220, 37,628 and 102,344 bytes are left.
 
 ## Steps
 

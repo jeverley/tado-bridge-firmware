@@ -115,6 +115,16 @@ bool bridge_kvs_remove(uint8_t domain, uint8_t key, uint32_t now) {
     return true;
 }
 
+/* Written at once. */
+uint32_t kvs_hurry(enum kvs_store s) {
+    (void)s;
+    return 0;
+}
+bool kvs_is_written(enum kvs_store s, uint32_t state) {
+    (void)s;
+    return state == 0u;
+}
+
 /* What became of the last command to the hot water, as bridge_command_state_get() has it, and what
  * its device is on, which a command that got lost does not change. */
 static enum bridge_command_state sent_is;
@@ -209,7 +219,16 @@ bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint
     return true;
 }
 
-bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s) {
+static bool kept_back;
+void        exchange_command_go(uint8_t zone, uint32_t now_s) {
+    (void)now_s;
+    if (zone == 0u && kept_back) {
+        water_sent();
+    }
+    kept_back = kept_back && zone != 0u;
+}
+bool exchange_command_send(
+    uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s) {
     const struct bridge_hot_water *h = bridge_hot_water_get();
     const struct bridge_zone      *z = bridge_zone_get(zone);
     struct exchange_program       *p = &held[zone];
@@ -225,7 +244,11 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
                      : zone == 0u                                      ? h->target_c100
                                                                        : z->target_c100;
     p->changes++;
-    if (zone == 0u) {
+    kept_back = zone == 0u ? keep_back : kept_back;
+    if (zone == 0u && keep_back) {
+        sent_is = BRIDGE_COMMAND_SENDING;
+        sent_ms = now_ms;
+    } else if (zone == 0u) {
         water_sent(); /* the model has it already (bridge_command_send()) */
     }
     return true;

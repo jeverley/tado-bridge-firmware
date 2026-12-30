@@ -4,8 +4,8 @@
  * with no server for both (tests/host/Makefile). */
 #include "command.c"
 
-#include "model/device_slot.h"
 #include "model/device.h"
+#include "model/device_slot.h"
 #include "model/zone.h"
 
 #include "test.h"
@@ -25,13 +25,21 @@ uint32_t bridge_seconds_get(void) {
 void bridge_log(const char *fmt, ...) {
     (void)fmt;
 }
-bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s) {
+static bool     waits; /* the last one, for the flash */
+static unsigned went;
+bool            exchange_command_send(
+               uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s) {
+    waits = keep_back;
     (void)zone;
     (void)what;
     (void)value;
     CHECK_EQ(now_s, 5);
     pushed++;
     return true;
+}
+void exchange_command_go(uint8_t zone, uint32_t now_s) {
+    CHECK(zone == 3 && now_s == 5);
+    went++;
 }
 #if BRIDGE_COORDINATOR
 bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
@@ -59,11 +67,16 @@ void manual_command_before(uint8_t zone) {
     (void)zone;
     CHECK_EQ(before++, pushed); /* before it goes */
 }
-void manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
+bool manual_is_kept(uint8_t zone, uint32_t ends) {
+    (void)zone;
+    return ends == 600u;
+}
+bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
     (void)zone;
     CHECK_EQ(now_ms, 5000);
     own = ends;
     CHECK_EQ(++own_n, pushed);
+    return ends == 600u;
 }
 void manual_resumed(uint8_t zone, uint32_t now_ms) {
     (void)zone;
@@ -109,8 +122,10 @@ int main(void) {
     CHECK_EQ(pushed, sends ? 2 : 0);
 
     /* An end of its own, for that one alone. */
-    const bool can = sends && BRIDGE_COORDINATOR;
+    const bool     can = sends && BRIDGE_COORDINATOR;
+    const unsigned m   = went;
     CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_TARGET, 2200, 600) == can);
+    CHECK(waits == can && went == m); /* for the flash */
     CHECK(own == (can ? 600u : 0u)
           && bridge_zone_get(3)->target_c100
                  == (can     ? 2200
@@ -119,6 +134,7 @@ int main(void) {
     CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_NEXT) == can && own == 0);
     CHECK(bridge_command_send(3, BRIDGE_COMMAND_MODE, 0) == sends);
     CHECK_EQ(own, can ? BRIDGE_ENDS_DEFAULT : 0);
+    CHECK(!waits && went == (can ? pushed - 1u : 0u));
     CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_DEFAULT) == sends);
 #if BRIDGE_COORDINATOR
     const unsigned n = pushed;

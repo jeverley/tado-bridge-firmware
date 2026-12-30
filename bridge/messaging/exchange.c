@@ -77,9 +77,10 @@ static struct block {
     /* The command that waits for the owner's answer: how often it went, 0
      * for none, when it is due again, and the message it is. */
     uint8_t sends;
-    bool    by_id : 1;   /* it is a scheduled target (exchange_program_set()) */
-    bool    ignored : 1; /* a report was taken for a repeat while it waited */
-    uint8_t changes;     /* manual changes so far */
+    bool    by_id : 1;     /* it is a scheduled target (exchange_program_set()) */
+    bool    ignored : 1;   /* a report was taken for a repeat while it waited */
+    bool    kept_back : 1; /* it did not go yet (exchange_command_go()) */
+    uint8_t changes;       /* manual changes so far */
     uint8_t token[TOKEN_LEN];
     /* The manual change its owner last had, as far as is known, and the one of a command that
      * this one replaced with no answer, so that its owner may have it: HELD_*. */
@@ -1226,10 +1227,12 @@ static void water_setpoint_check(struct block *nb) {
 
 /* A new message with the block nb, which then is the zone's: a second one
  * before the owner's report builds on this one. */
-static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
+static bool send_new(struct block *k, struct block *nb, bool keep_back, uint32_t now_s) {
     water_setpoint_check(nb);
+    uint8_t iid[8];
     nb->mid = mid_new(nb->token);
-    if (!send_block(nb, false, nb->mid, nb->token, now_s)) {
+    if (keep_back ? !device_slot_iid_get(owner_of(nb), iid)
+                  : !send_block(nb, false, nb->mid, nb->token, now_s)) {
         return false;
     }
     if (k->state == BRIDGE_COMMAND_SENDING || k->state == BRIDGE_COMMAND_GIVEN_UP) {
@@ -1237,15 +1240,17 @@ static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
         nb->tried               = was.held & 0xFu;
         nb->tried_c100          = was.c100;
     }
-    nb->ignored = false;
-    nb->sends   = 1;
-    nb->due_s   = now_s + SEND_GAP_S;
-    *k          = *nb;
+    nb->ignored   = false;
+    nb->kept_back = keep_back;
+    nb->sends     = 1;
+    nb->due_s     = now_s + SEND_GAP_S;
+    *k            = *nb;
     state_is(k, BRIDGE_COMMAND_SENDING);
     return true;
 }
 
-bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s) {
+bool exchange_command_send(
+    uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s) {
     uint8_t z = zone == 0 && what != BRIDGE_COMMAND_MODE ? hot_water_zone : zone;
     if (z == 0) {
         return false;
@@ -1296,7 +1301,7 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
 
     nb.by_id = false;
     nb.changes++;
-    return send_new(k, &nb, now_s);
+    return send_new(k, &nb, keep_back, now_s);
 }
 
 /* The block of a zone as the commands number it, 0 the hot water's. */
@@ -1309,6 +1314,14 @@ static struct block *known_block(uint8_t zone) {
 enum bridge_command_state exchange_command_state_get(uint8_t zone) {
     const struct block *k = known_block(zone);
     return k ? (enum bridge_command_state)k->state : BRIDGE_COMMAND_NOT_KNOWN;
+}
+
+void exchange_command_go(uint8_t zone, uint32_t now_s) {
+    struct block *k = known_block(zone);
+    if (k != NULL && k->sends != 0 && k->kept_back) {
+        k->kept_back = false;
+        k->due_s     = now_s + (send_block(k, false, k->mid, k->token, now_s) ? SEND_GAP_S : 1u);
+    }
 }
 
 bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
@@ -1350,7 +1363,7 @@ bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint
         nb.has &= (uint16_t) ~(HAS_SETPOINT | (1u << B_ENABLE));
     }
     nb.by_id = true;
-    if (!send_new(k, &nb, now_s)) {
+    if (!send_new(k, &nb, false, now_s)) {
         return false;
     }
     /* What the zone is on now, unless a manual change stands. */
@@ -1450,7 +1463,8 @@ void exchange_poll(uint32_t now_s, bool ask) {
             given_up(k, now_s);
         } else if (send_block(k, false, k->mid, k->token, now_s)) {
             counts.resent++;
-            k->due_s = now_s + (SEND_GAP_S << (k->sends < 3u ? k->sends : 3u));
+            k->kept_back = false;
+            k->due_s     = now_s + (SEND_GAP_S << (k->sends < 3u ? k->sends : 3u));
             k->sends++;
         } else {
             k->due_s = now_s + SEND_GAP_S; /* the radio queue is full */

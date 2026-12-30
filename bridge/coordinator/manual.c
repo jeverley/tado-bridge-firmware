@@ -19,6 +19,8 @@ enum phase {
     ENDING, /* its duration is over, and the device does not have that yet */
 };
 
+enum waits { WAITS_NOT, WAITS, WAITS_FOR_THIS /* write */ };
+
 static struct manual {
     uint8_t  zone;
     uint8_t  phase;
@@ -27,6 +29,8 @@ static struct manual {
     int16_t  c100;        /* 0 while off, or if there is none */
     bool     own;         /* its end is its own */
     bool     kept;        /* it is to be in the flash */
+    uint8_t  waits;       /* enum waits: its message, for the flash */
+    uint32_t waits_ms;    /* since when */
     bool     read;        /* from the flash, and its device has not spoken yet */
     bool     counts_anew; /* from the flash, until the time is known */
     bool     sent;        /* ENDING: at least once */
@@ -54,6 +58,9 @@ static bool     unsaved, looked, sending, by_command;
 static uint32_t looked_ms, turn_ms;
 static int16_t  water_c100; /* the hot water's target, but for a duration's */
 static unsigned turns;
+/* The write that a change waits for: it takes more of them in, and then is under way. */
+static bool     gathers, writes;
+static uint32_t gather_ms, write_ms, write_is;
 
 static bool is_timed(uint32_t ends) {
     return ends != BRIDGE_ENDS_NEXT && ends != BRIDGE_ENDS_NEVER;
@@ -144,10 +151,11 @@ void manual_boot(void) {
         list[i].zone = i == 0 ? 0 : 0xFFu;
     }
     unsaved = looked = sending = false;
-    time_now                   = 0;
-    water_c100                 = 0;
-    turns                      = MANUAL_IN_A_ROW;
-    turn_ms                    = 0;
+    gathers = writes = false;
+    time_now         = 0;
+    water_c100       = 0;
+    turns            = MANUAL_IN_A_ROW;
+    turn_ms          = 0;
     if (!bridge_kvs_get(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY, b, sizeof b, &n, &found) || !found
         || n > sizeof b || n % MANUAL_ENTRY != 1u || b[0] != MANUAL_VERSION) {
         unsaved = found; /* one that is of no use goes */
@@ -186,15 +194,13 @@ void manual_boot(void) {
     }
 }
 
-/* Whether one that begins now is kept: those within the time that the flash waits before it
- * writes count as one. */
+/* Whether one that begins now is kept. The first opens a write, and more join it. */
 static bool has_turn(uint32_t now_ms) {
-    static uint32_t last_ms;
     while (turns < MANUAL_IN_A_ROW && now_ms - turn_ms >= MANUAL_TURN_MS) {
         turn_ms += MANUAL_TURN_MS;
         turns++;
     }
-    if (turns < MANUAL_IN_A_ROW && now_ms - last_ms < KVS_SETTLE_MS) {
+    if (gathers) {
         return true;
     }
     if (turns == 0) {
@@ -203,8 +209,44 @@ static bool has_turn(uint32_t now_ms) {
     if (turns-- == MANUAL_IN_A_ROW) {
         turn_ms = now_ms;
     }
-    last_ms = now_ms;
+    gathers   = true;
+    gather_ms = now_ms;
     return true;
+}
+
+static void go(struct manual *s) {
+    s->waits = WAITS_NOT;
+    exchange_command_go(s->zone, bridge_seconds_get());
+}
+
+/* What began just now is written, and then the messages that wait for that go out. */
+static void write_first(uint32_t now_ms) {
+    if (writes
+        && (kvs_is_written(KVS_FRAMEWORK, write_is) || now_ms - write_ms >= MANUAL_WAIT_MS)) {
+        writes = false;
+        for (unsigned i = 0; i < SLOTS; i++) {
+            if (list[i].waits == WAITS_FOR_THIS) {
+                go(&list[i]);
+            }
+        }
+    }
+    if (gathers && !writes && now_ms - gather_ms >= MANUAL_GATHER_MS) {
+        gathers = false;
+        save(now_ms);
+        writes   = true;
+        write_is = kvs_hurry(KVS_FRAMEWORK);
+        write_ms = now_ms;
+        for (unsigned i = 0; i < SLOTS; i++) {
+            if (list[i].waits != WAITS_NOT) {
+                list[i].waits = WAITS_FOR_THIS;
+            }
+        }
+    }
+    for (unsigned i = 0; i < SLOTS; i++) {
+        if (list[i].waits != WAITS_NOT && now_ms - list[i].waits_ms >= MANUAL_WAIT_MS) {
+            go(&list[i]); /* a flash that is slow or fails does not stop it */
+        }
+    }
 }
 
 /* --- What a zone is on -------------------------------------------------------------------- */
@@ -315,14 +357,14 @@ static void begin(
     water_target_back(&was);
 }
 
-/* It is off by hand again. */
-static void off_again(struct manual *s, const struct exchange_program *p) {
+/* It is what it was by hand before, which is off after a duration. */
+static void as_before(struct manual *s, const struct exchange_program *p) {
     uint32_t   ends;
     const bool known = ends_default(s->zone, &ends);
     s->phase         = HELD;
     s->changes       = p->changes;
-    s->on            = false;
-    s->c100          = 0;
+    s->on            = p->manual_on;
+    s->c100          = p->manual_on ? p->manual_c100 : 0;
     s->ends          = s->was_ends;
     s->own           = known && ends != s->was_ends;
     s->read          = false;
@@ -376,7 +418,7 @@ static void ending(struct manual *s, struct exchange_program *p, uint32_t now_ms
         if (to == AFTER_SCHEDULE) {
             none(s);
         } else if (to == AFTER_OFF) {
-            off_again(s, p);
+            as_before(s, p);
         } else {
             begin(s, p, false, 0, now_ms);
         }
@@ -419,8 +461,12 @@ static bool compare(struct manual *s, const struct exchange_program *p) {
         s->read    = false;
         s->changes = p->changes;
         /* Its end can have arrived just before the restart. */
-        if (!is_same(s, p) && !(s->phase == ENDING && is_after(s, after(s), p))) {
-            none(s); /* somebody was there since */
+        const bool arrived = is_same(s, p) || (s->phase == ENDING && is_after(s, after(s), p));
+        if (!arrived && s->was_hand && p->manual && p->manual_on == s->was_on
+            && (!s->was_on || is_target(s, s->was_c100, p))) {
+            as_before(s, p); /* the power failed before its message went */
+        } else if (!arrived) {
+            none(s); /* the same, or somebody was there since */
         }
     }
     return true;
@@ -453,7 +499,7 @@ static void look(struct manual *s, uint32_t now_ms) {
     } else if (!is_same(s, &p)) {
         /* A command got lost, and the device still has what was before it. */
         if (is_timed(s->ends) && s->was_off && !p.manual_on) {
-            off_again(s, &p);
+            as_before(s, &p);
         } else {
             begin(s, &p, false, 0, now_ms);
         }
@@ -479,12 +525,21 @@ void manual_command_before(uint8_t zone) {
     }
 }
 
-void manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
+bool manual_is_kept(uint8_t zone, uint32_t ends) {
+    if (ends == BRIDGE_ENDS_DEFAULT) {
+        (void)ends_default(zone, &ends);
+        return is_timed(ends);
+    }
+    return true;
+}
+
+bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
     struct exchange_program p;
     struct manual          *s = of(zone);
     if (s == NULL || sending || !exchange_program_get(zone, &p)) {
-        return;
+        return false;
     }
+    s->waits       = WAITS_NOT; /* its message has the place of one that waited */
     const bool own = ends != BRIDGE_ENDS_DEFAULT;
     if (!own) {
         (void)ends_default(zone, &ends);
@@ -499,10 +554,15 @@ void manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
         s->changes = p.changes;
         s->again_s = SCHEDULE_AGAIN_S;
         unsaved    = true;
-        return;
+        return false;
     }
     begin(s, &p, own, ends, now_ms);
     water_look();
+    if (s->kept && gathers) {
+        s->waits    = WAITS;
+        s->waits_ms = now_ms;
+    }
+    return s->waits != WAITS_NOT;
 }
 
 void manual_resumed(uint8_t zone, uint32_t now_ms) {
@@ -547,6 +607,7 @@ bool manual_is_own(uint8_t zone) {
 
 void manual_poll(uint32_t now_ms, const uint32_t *unix_s) {
     water_look();
+    write_first(now_ms);
     if (looked && now_ms - looked_ms < MANUAL_LOOK_MS) {
         return;
     }
@@ -586,7 +647,7 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s) {
         }
         look(s, now_ms);
     }
-    if (unsaved) {
+    if (unsaved && !gathers && !writes) {
         save(now_ms);
     }
 }
