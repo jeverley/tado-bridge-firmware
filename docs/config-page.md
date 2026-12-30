@@ -226,7 +226,7 @@ stateDiagram-v2
 | The button and the light | Each board |
 
 - **It is no option.** An image with no server always has it, as nothing else there sets up zones. `STATUS_PAGE=1` is refused in one. The ESP32 image has no server, so it has it too.
-- **The page is one fixed file in flash,** `bridge/config/config.html`, which `config_html.S` puts there as it is. It loads nothing from anywhere else, and no other website can show it in a frame.
+- **The page is one fixed file in flash,** `bridge/config/config.html`. The build compresses it with `gzip`, and `config_html.S` puts it in the image so. It goes out as it is there: every browser unpacks it, and `curl` does with `--compressed`. It loads nothing from anywhere else, and no other website can show it in a frame.
 - **The colours are tado's** (fork owner, 2026-12-27): the yellow `#FFBE00` of its help centre, the charcoal `#2C2E2E` of its website and the greys and warning colour of both (`support.tado.com/en`, `www.tado.com/gb-en`, read on 2026-12-27) **[D]**. Yellow is never the colour of text on white, which nobody could read. No tado logo or name is used as the page's own.
 - **The words are plain and formal:** short statements such as "Battery low." and "Update pending.", with what to do next. No chat, and one name for each thing (fork owner, 2026-12-27).
 - **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button. Its Matter apps are made up. `tests/host/matter/build.sh` builds it with the real ones, for which it needs a tap interface (`build.md`).
@@ -236,7 +236,7 @@ stateDiagram-v2
 - **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 60 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page. That is 60 KB now, and 20 KB in the flash since it is compressed (2026-12-30), and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 

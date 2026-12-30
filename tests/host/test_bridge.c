@@ -7,7 +7,6 @@
 #include "board_interface.h"
 #include "bridge_server.h"
 #include "bridge.h"
-#include "config/config_access.h"
 #include "config/config_status.h"
 #include "config_page.h"
 #include "core/core.h"
@@ -15,6 +14,7 @@
 #include "model/system.h"
 #include "model/zone.h"
 #if BRIDGE_COORDINATOR
+#include "config/config_access.h"
 #include "coordinator/zone_config.h"
 #include "storage/schedule_store.h"
 #endif
@@ -649,9 +649,11 @@ static bool is_blank(const uint8_t *p, size_t n) {
 /* What was learned is in the flash, and a reset takes it away, with all that a protocol of an
  * earlier image kept. This image's own protocol keeps what it does not drop. */
 static void test_reset(void) {
-    uint8_t access[ACCESS_KEY_LEN];
     CHECK_EQ(bridge_kvs_set(0x40, 1, "kept", 4, ms), BRIDGE_PROTOCOL_KVS);
+#if BRIDGE_COORDINATOR
+    uint8_t access[ACCESS_KEY_LEN];
     CHECK(config_access_make(ms)); /* the integrations' */
+#endif
     polls(120000);
     CHECK(bridge_is_saved());
     CHECK_EQ(lines("local protocol: record seq "), BRIDGE_PROTOCOL_KVS);
@@ -660,7 +662,9 @@ static void test_reset(void) {
     bridge_boot();
     CHECK_EQ(lines("the last run loaded"), 3);
     CHECK_EQ(lines("no record in the flash"), 0);
+#if BRIDGE_COORDINATOR
     CHECK(config_access_get(access));
+#endif
 
     /* Another protocol's keys, where this image does not write itself, to the last byte. */
     const unsigned first = BRIDGE_PROTOCOL_KVS ? 2u : 0u;
@@ -678,7 +682,9 @@ static void test_reset(void) {
     bridge_flash_boot(true);
     bridge_boot();
     CHECK_EQ(lines("the last run loaded"), 0);
+#if BRIDGE_COORDINATOR
     CHECK(!config_access_get(access));
+#endif
     char   v[8];
     size_t len;
     bool   found;

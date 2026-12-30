@@ -475,7 +475,7 @@ $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) s
 # The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.
 FRAMEWORK_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -I. $(FW_INC) -I$(FW)
+    -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -I. $(FW_INC) -I$(FW) -I$(OUT)
 
 # The model alone (bridge/model/device.h, zone.h).
 MODEL_SRCS := $(FW)/model/device.c $(FW)/model/zone.c
@@ -496,6 +496,10 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
 
+# The config page, compressed as in an image: config_html.S finds it by -I$(OUT).
+PAGE_GZ := $(OUT)/config.html.gz
+$(PAGE_GZ): $(FW)/config/config.html | $(OUT)
+	gzip -9nc $< > $@
 # SHA-256, as a board gives it.
 BOARD_SHA := $(OUT)/board_sha256.o $(OUT)/sha256.o $(OUT)/platform_util.o
 
@@ -504,7 +508,7 @@ BOARD_SHA := $(OUT)/board_sha256.o $(OUT)/sha256.o $(OUT)/platform_util.o
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
 # Managing the bridge (core/manage.c) has test_manage.
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
-$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(BOARD_SHA) | $(OUT)
+$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(PAGE_GZ) $(BOARD_SHA) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) \
 	    -DBRIDGE_PROTOCOL_KVS=$(if $(filter server_1 none_0,$*),1,0) $< \
@@ -516,7 +520,7 @@ HOME_SRCS   := $(addprefix $(FW)/config/,config_access.c config_home.c)
 # board_sha256_get(), as the boards have it.
 $(OUT)/board_sha256.o: board_sha256.c mbedtls_host_config.h | $(OUT)
 	$(CC) $(MBEDTLS_CFLAGS) $(FW_INC) -c $< -o $@
-$(OUT)/test_config_page: test_config_page.c test_config_api.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(BOARD_SHA) | $(OUT)
+$(OUT)/test_config_page: test_config_page.c test_config_api.c test.h $(CONFIG_SRCS) $(PAGE_GZ) $(BOARD_SHA) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) $(BOARD_SHA) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
@@ -531,7 +535,7 @@ $(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(HOME_SRCS) 
 #   make config-serve && ../../build/host-tests-psa/config_serve
 .PHONY: config-serve
 config-serve: $(OUT)/config_serve
-$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(BOARD_SHA) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
+$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(PAGE_GZ) $(BOARD_SHA) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
 	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) -o $@
 
@@ -576,11 +580,11 @@ $(OUT)/test_web_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(FW)/include/st
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c $(WEB_LWIP) -o $@
 # The same port with the config page in the image.
-$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(SRC)/lwipopts.h | $(OUT)
+$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(PAGE_GZ) $(SRC)/lwipopts.h | $(OUT)
 	$(BUILD) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
-	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
+	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(OUT) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
 	    $(FW)/config/config_html.S $(FW)/config/config_lock.c $(FW)/config/config_page.c $(WEB_LWIP) -o $@
 
 # Frames from the Ethernet chip to lwIP (src/net_rx.c), with 4 and with 6 receive

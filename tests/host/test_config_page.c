@@ -413,6 +413,7 @@ static void test_lock_rests(void) {
 
 /* --- Requests ------------------------------------------------------------------------ */
 static char answer[65536];
+static size_t answer_n;
 
 /* The pieces with their lengths become the body again. */
 static bool keeps;
@@ -433,6 +434,7 @@ static void unchunk(void) {
     *to = '\0';
 }
 
+extern const char config_html[], config_html_end[];
 /* Taken in one by one byte or whole, as `step`. */
 static const char *ask_in(const char *text, size_t step) {
     struct config_page_request r = {0};
@@ -455,6 +457,7 @@ static const char *ask_in(const char *text, size_t step) {
         len += k;
     } while (k != 0);
     answer[len] = '\0';
+    answer_n    = len;
     CHECK_EQ(config_page_next(&r, &at, piece), 0);
     keeps = config_page_keeps(&r);
     CHECK((strstr(answer, "Transfer-Encoding: chunked\r\nKeep-Alive: timeout=4\r\n") != NULL) == keeps);
@@ -498,12 +501,10 @@ static void test_requests(void) {
     char key[33], other[33];
     step(LOCK_REST_MS);
     const char *page = strstr(ask_in("GET / HTTP/1.1\r\nHost: bridge.example\r\n\r\n", 9), "\r\n\r\n");
-    FILE       *f    = fopen("../../bridge/config/config.html", "rb");
-    static char html[65536];
-    CHECK(page != NULL && f != NULL && has("200 OK") && has("frame-ancestors 'none'"));
-    html[fread(html, 1, sizeof html - 1u, f)] = '\0';
-    fclose(f);
-    CHECK(strlen(html) > 1000u && strcmp(page + 4, html) == 0);
+    CHECK(page != NULL && has("200 OK") && has("frame-ancestors 'none'") && has("Content-Encoding: gzip\r\n"));
+    /* What it is once unpacked is test_config_api.sh's. */
+    const size_t all = (size_t)(config_html_end - config_html);
+    CHECK(all > 1000u && answer_n == (size_t)(page + 4 - answer) + all && memcmp(page + 4, config_html, all) == 0);
     CHECK(strcmp(ask_in("GET /setup HTTP/1.1\r\n\r\n", 100), NOT_THERE) == 0);
     CHECK(strcmp(ask_in("OPTIONS /api/home HTTP/1.1\r\n\r\n", 3), NOT_THERE) == 0);
     CHECK(strcmp(ask_in("GET /api/home?a HTTP/1.1\r\n\r\n", 3), NOT_THERE) == 0);

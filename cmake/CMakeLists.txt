@@ -693,8 +693,8 @@ if(SERVER_MODE_NONE_DEF)
         ../bridge/config/config_state.c
         ../bridge/config/config_status.c
     )
-    set_source_files_properties(../bridge/config/config_html.S PROPERTIES OBJECT_DEPENDS
-        ${CMAKE_CURRENT_LIST_DIR}/../bridge/config/config.html)
+    include(../bridge/config/config_html.cmake)
+    config_html_add(${BINARY})
 endif()
 
 # HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE

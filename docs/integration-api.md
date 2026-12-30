@@ -1,6 +1,6 @@
 # An API for integrations
 
-**Steps 1 and 2 are built (2026-12-30): one key, and reading the home.** It is host-tested, also with `curl` and three Python libraries, and has never run on hardware. Changes and control are decided but not built ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. It is for images with no server, on the IB01 and the ESP32-S3.
+**Steps 1 and 2 are built (2026-12-30): one key, and reading the home.** It is host-tested, also with `curl` and three Python libraries, and has never run on hardware. Changes are designed ("Step 3: changes") and control is decided, but neither is built ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. It is for images with no server, on the IB01 and the ESP32-S3.
 
 Marks as in the other notes: **[D]** read in a source, **[V build]** read from a linked image, **[V host]** run on a computer, **[I]** our own inference or choice. Nothing has run on hardware.
 
@@ -250,6 +250,101 @@ Matter's presets are set for each thermostat, and "Unoccupied" is defined as "Th
 
 **When:** after step 4 and its run on a real bridge, as it changes what devices are told. It changes the decision of 2026-12-22 that away stays above the framework ([`coordinator.md`](coordinator.md), "In short"). Left out: preheating before arrival, as a program can end away early, and tado's three stored groupings of the days.
 
+## Step 3: changes
+
+**A proposal of 2026-12-30, not decided or built.** What is for the owner to decide is at its end.
+
+### What a program can change
+
+**What there is a reason to change again and again.** What is set once, standing beside the boiler, stays on the page, where the owner is asked twice before a wrong choice **[I]**.
+
+| Through the API | On the page alone |
+| :--- | :--- |
+| Schedules: read, set, removed, and when a manual change ends | Pairing, and removing a device |
+| A zone's name, and the hot water's | Which zone a device is in, new zones, and what measures there |
+| A device's temperature offset | Which device calls the boiler, how it is wired, its water temperature, what switches the hot water |
+| | The time zone, the apps, the key |
+
+- **Why the line is there:** a wrong boiler setting can stop the heating or leave the boiler on (`config.html`, "Confirm the boiler connection") **[D]**. A program that repeats a mistake every minute must not be able to do that, nor a key in the wrong hands.
+- **More can come later** without `/api/v2/`, as a new field breaks nothing. The other way round would.
+- **It narrows decision 1,** which says "set-up" with no limit.
+
+### Requests
+
+| Request | Does | Answer |
+| :--- | :--- | :--- |
+| `PATCH /zones/3` with `{"name":"Study"}`, the same for `/hot_water` | Names it | 204 |
+| `PATCH /devices/VA0000000000` with `{"offset":-50}` | Sets the offset, in 0.01 °C | 204 |
+| `GET /zones/3/schedule`, `/hot_water/schedule` | The week, as below | 200, or 404 `no_schedule` |
+| `PUT` to the same | Sets the whole week | 204 |
+| `PATCH` to the same with `{"ends":"next"}` or `"changed"` | How a manual change ends, without the week | 204 |
+| `DELETE` to the same | Removes it. The zone stays as it is set then | 204 |
+
+- **One setting in each `PATCH`.** The framework saves each by itself, so with two the first could be saved and the second refused. With one, a change is made or not **[I]**.
+- **The same again is no change.** Setting a week today always writes the flash (`bridge/coordinator/schedule.c`, `schedule_set()`) **[D]**. The API first compares it with the one that is there, so a program that sends it every minute does not wear the flash.
+- **The latest change wins,** also beside the page. A program that wants to know first asks with the `ETag`.
+- **`/bridge` then says** `"can":["read","change"]`. A program looks there and not at the firmware's version.
+
+**What `/home` gets with it,** so that all that can be set can also be read, and for diagnostics:
+
+| Of | New |
+| :--- | :--- |
+| A zone | `measuring` and `controller`: a serial, or null |
+| A device | `offset`, and `controls`, `interface` and `water_max` if it switches the heating. `due`: it has not read the last change yet. `needs` and `wait`: what is missing, in the page's words (`config-page.md`, "The home") |
+
+The full schedules are not in `/home`, as each is read from the flash.
+
+### A week
+
+```json
+{"ends":"next",
+ "week":[
+  {"days":["mon","tue","wed","thu","fri"],"blocks":[
+    {"from":"00:00","on":true,"target":1700},
+    {"from":"06:30","on":true,"target":2050},
+    {"from":"22:30","on":false}]},
+  {"days":["sat","sun"],"blocks":[{"from":"00:00","on":true,"target":1900}]}]}
+```
+
+- **Readable, not the page's hexadecimal form,** which is made for one page and says nothing to people. The rules are the framework's: every day once, the first block at 00:00, then in order, 12 at most (`bridge/include/bridge.h`, "Configure: schedules").
+- **Any grouping of the days is taken.** The page shows one that it has no choice for as seven days, and loses nothing (`config.html`, `unpack()`) **[D]**. The API gives back what was set.
+- **What was read can be sent back as it is.** So a block that is off may have a `target`, which is not looked at.
+- **Hot water that is only on or off** has no `target`. The bridge puts in the 55 °C that the page puts in.
+- **`ends` can be left out** of a `PUT`, and then stays.
+- **After a `PUT`** the bridge writes for a moment. Until then a `GET` says 503 with `Retry-After: 1`.
+
+### When it is refused
+
+| Answer | When |
+| :--- | :--- |
+| 400 `{"error":"not_json"}` | It cannot be read as JSON |
+| 400 `{"error":"invalid"}` | A field that there is not, a wrong value, or none. A wrong name is refused and not passed over, or a typing mistake would seem to have worked |
+| 404, 405 | As for reading. `Allow` names what the path takes |
+| 409 `{"error":"no_time_zone"}` and so on | The framework refused it, in the page's words |
+| 413 `{"error":"too_long"}` | Over 8 KB. The longest week is about 4 KB |
+| 503 `{"error":"busy"}`, with `Retry-After: 1` | The flash is at work. The program asks again |
+
+### How it would be built
+
+- **A small JSON reader of our own,** in the framework, that takes the text letter by letter and keeps only where it is. The text never has to fit in memory: a week becomes its 266 bytes at most as it comes in, in the place that the page's change uses. The IB01 has no JSON library outside HomeKit's, and that one wants the whole text at once.
+- **Names with `\u00fc`** and the like have to be read, as Python writes every letter beyond English like that by default.
+- **Nothing is read before the key is checked.** The headers come first, so the bridge knows by then. The rest of a refused request is taken and dropped, or the program might see a broken connection in place of the answer.
+- **Protection stays the same.** A website cannot send any of this: the browser asks first with `OPTIONS`, and the bridge does not agree. The known gap stays too: someone who can alter traffic on the home network could alter a change on its way ("Protection").
+- **Cost, estimated [I]:** 5 to 7 KB of flash and less than 0.1 KB of memory. The network task's stack has to be measured again.
+
+**Order:** 3a, what `/home` gets and reading a schedule. 3b, the JSON reader with the `PATCH`es. 3c, setting a schedule, and the page's text, which then no longer says that programs cannot change anything. One review for all, and a fuzzer over the JSON reader.
+
+**What reaches devices:** an offset is sent in every build. Schedules are sent only in a build with `BRIDGE_SEND=1`, as when the page sets them. None of it has run on hardware.
+
+### For the owner to decide
+
+| # | Question | Recommended |
+| :--- | :--- | :--- |
+| 1 | Does the API change only names, offsets and schedules, with the rest of the set-up on the page alone? | Yes |
+| 2 | One setting in each `PATCH`? | Yes |
+| 3 | Is a week written in readable JSON, as above? | Yes |
+| 4 | Does `/home` also show the set-up that only the page can change? | Yes, for diagnostics |
+
 ## Beside `companion.md`
 
 That draft has schedules entered from Home Assistant over its HomeKit connection ([`companion.md`](companion.md)).
@@ -275,7 +370,7 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 | `SERVER_MODE=none HOMEKIT=1` | 5,216 | 13,136 |
 | `SERVER_MODE=none MATTER=1` | 69,144 | 77,116 |
 
-**HomeKit with no server has too little flash left for steps 3 and 4 as it is.** The page is 60 KB in flash as plain text. Kept compressed, as every browser can read it, it would be about a third of that **[I]**.
+**The page was then compressed,** the same day, as HomeKit with no server had too little left for steps 3 and 4. It takes 20 KB in place of 60 KB, which leaves 201,112, 45,320 and 109,248 bytes free in the three images above.
 
 ## Steps
 
@@ -283,7 +378,7 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 | :--- | :--- | :--- |
 | 1 | The key: made, replaced and removed on the page | Built 2026-12-30, host-tested |
 | 2 | Reading: the paths above, the `ETag`, and the next client waits on the IB01 | Built 2026-12-30, host-tested. Its time on the IB01 is not measured |
-| 3 | Changes to the set-up and schedules: `PATCH /zones/3`, `PUT` and `DELETE /zones/3/schedule` and so on, with JSON, which the bridge cannot read yet | Decided, not designed |
+| 3 | Changes to the set-up and schedules: `PATCH /zones/3`, `PUT` and `DELETE /zones/3/schedule` and so on, with JSON, which the bridge cannot read yet | Designed 2026-12-30 ("Step 3: changes"), for the owner to decide |
 | 4 | Targets and modes, with a manual change that may end after a set time, and `DELETE /zones/3/manual` to follow the schedule again. The latest change wins, beside Matter and HomeKit | Decided, not designed. Sending targets is off in a default build and never ran on hardware |
 | Later | Home and away, as above | Host tests, a review as storage and what devices are sent change, and a run on a real bridge |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |

@@ -9,6 +9,7 @@ set -euo pipefail
 T="$1"
 FW="$(cd "${2:-$(dirname "$0")/../..}" && pwd)/bridge"
 mkdir -p "$T"
+gzip -9nc "$FW/config/config.html" > "$T/config.html.gz" # for config_html.S
 fail=0
 bad() { echo "check_parts: $*"; fail=1; }
 # part <name> <coordinator> <files>: one object of them, and what it still needs
@@ -17,7 +18,7 @@ part() {
     shift 2
     for f in "$@"; do
         "${CC:-gcc}" -std=c11 -O1 -fno-stack-protector -DBRIDGE_COORDINATOR="$c" -DBRIDGE_SEND=0 \
-            -DBRIDGE_RECORDS="$([ "$name" = records ] && echo 1 || echo 0)" -DSERVER_MODE_NONE="$c" -DSERVER_MODE_TADO=0 -I"$FW/include" -I"$FW" \
+            -DBRIDGE_RECORDS="$([ "$name" = records ] && echo 1 || echo 0)" -DSERVER_MODE_NONE="$c" -DSERVER_MODE_TADO=0 -I"$FW/include" -I"$FW" -I"$T" \
             -c "$FW/$f" -o "$T/$name-${f//\//_}.o"
         o+=("$T/$name-${f//\//_}.o")
     done

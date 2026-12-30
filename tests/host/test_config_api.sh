@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The integrations' requests (docs/integration-api.md) as curl makes them, with its own HTTP Digest, to
-# the config page over a made-up home (config_serve.c).   ./test_config_api.sh <config_serve>
+# the config page over a made-up home (config_serve.c), and the page itself.   ./test_config_api.sh <config_serve>
 set -u
 command -v curl > /dev/null || { echo "test_config_api: curl is missing"; exit 1; }
 fail=0 port=$((20000 + $$ % 20000)) dir=$(mktemp -d)
@@ -14,6 +14,7 @@ for _ in $(seq 100); do grep -q http "$dir/out" && break; sleep 0.1; done
 ask() { curl -s --noproxy '*' -m 20 "$@"; }
 page() { ask -H "X-Config-Key: $lock" "$@"; }
 api() { ask --digest -u "api:$key" -H "X-Bridge-Api: 1" -w '%{http_code}' "$@"; }
+ask --compressed "$at/" | cmp - ../../bridge/config/config.html || bad "the page"
 lock=$(ask -X POST -H "X-Config-Key: none" "$at/api/unlock" | sed -n 's/.*"key":"\([0-9a-f]*\)".*/\1/p')
 echo >&9
 for _ in $(seq 50); do page "$at/api/unlock" | grep -q unlocked && break; sleep 0.1; done

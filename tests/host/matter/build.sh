@@ -9,6 +9,7 @@ M=$R/vendor/mbedtls
 O=$1
 mkdir -p "$O"
 B=$R/bridge
+gzip -9nc $B/config/config.html > "$O/config.html.gz" # for config_html.S
 HOME_OF_ITS_OWN="node.c home.c $B/model/zone.c $B/model/device.c
     $B/coordinator/schedule.c $B/coordinator/time_zone.c
     $B/storage/schedule_store.c $B/storage/flash_pair.c $B/storage/flash_wipe.c"
@@ -22,7 +23,7 @@ case $p in config_serve) with="../$p.c $FRAMEWORK";; *) with="$p.c $HOME_OF_ITS_
 gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Wno-address \
     -Wno-unused-parameter -DHOMEKIT=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 -DSERVER_MODE_NONE=1 \
     -DSERVER_MODE_TADO=0 -DMATTER=1 -DBRIDGE_COORDINATOR=1 -DMBEDTLS_CONFIG_FILE='"node_mbedtls_config.h"' \
-    -I. -I$R/bridge -I$R/bridge/include -I$R/src -I$R/src/matter -I$R/matter/include -I$L/include -I$M/include \
+    -I. -I"$O" -I$R/bridge -I$R/bridge/include -I$R/src -I$R/src/matter -I$R/matter/include -I$L/include -I$M/include \
     $with $R/src/matter/matter_lwip.c $R/matter/*.c \
     $L/core/{init,def,inet_chksum,ip,mem,memp,netif,pbuf,stats,sys,tcp,tcp_in,tcp_out,timeouts,udp,dns}.c \
     $L/core/ipv4/{acd,dhcp,etharp,icmp,ip4,ip4_addr}.c $L/core/ipv6/{ethip6,icmp6,inet6,ip6,ip6_addr,mld6,nd6}.c \

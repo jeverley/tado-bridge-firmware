@@ -480,9 +480,12 @@ static size_t head(const struct config_page_request *r, char *out) {
     const bool ok = r->asks == ASKS_UNLOCK ? r->state == LOCK_WAITING
                                            : r->asks == ASKS_LOCK_STATE || r->asks == ASKS_LOCK;
     switch (r->answer) {
-        case PAGE: /* it runs its own script alone, and in no other site's frame */
+        /* It runs its own script alone, and in no other site's frame. It is there only compressed,
+         * which every browser reads. */
+        case PAGE:
             return text(out,
                         "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n"
+                        "Content-Encoding: gzip\r\n"
                         "Cache-Control: no-store\r\nContent-Security-Policy: default-src "
                         "'none';img-src data:;"
                         "style-src 'unsafe-inline';script-src 'unsafe-inline';connect-src 'self';"
@@ -525,7 +528,7 @@ static size_t head(const struct config_page_request *r, char *out) {
     }
 }
 
-extern const char config_html[], config_html_end[]; /* config_html.S */
+extern const char config_html[], config_html_end[]; /* config_html.S, compressed */
 #define PAGE_PIECE 300u
 
 /* The page's key, or the integrations'. */
