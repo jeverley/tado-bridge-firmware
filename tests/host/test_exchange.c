@@ -70,6 +70,13 @@ static bool commands_go; /* else they only count as sent */
 bool        command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     return !commands_go || exchange_command_send(zone, what, value, 0, 10);
 }
+bool bridge_command_ends_send(uint8_t             zone,
+                              enum bridge_command what,
+                              int32_t             value,
+                              uint32_t            ends) {
+    (void)ends;
+    return bridge_command_send(zone, what, value);
+}
 #endif
 
 /* Slot 61's device was removed after the exchange heard it: no address to

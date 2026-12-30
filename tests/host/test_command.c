@@ -72,7 +72,8 @@ bool manual_is_kept(uint8_t zone, uint32_t ends) {
     (void)zone;
     return ends == 600u;
 }
-bool manual_is_timed(uint32_t ends) {
+bool manual_ends_itself(uint8_t zone, uint32_t ends) {
+    (void)zone;
     return ends == 600u;
 }
 bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {

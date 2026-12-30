@@ -49,7 +49,7 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     manual_command_before(zone);
     /* One with a duration or an end of its own is written to the flash first. */
     const unsigned how = (manual_is_kept(zone, ends_own) ? EXCHANGE_KEEP_BACK : 0u)
-                         | (manual_is_timed(ends_own) ? EXCHANGE_TIMED : 0u);
+                         | (manual_ends_itself(zone, ends_own) ? EXCHANGE_TIMED : 0u);
     const bool sent = exchange_command_send(zone, what, value, how, bridge_seconds_get());
     if (sent && !manual_command_sent(zone, ends_own, bridge_ms_get())) {
         exchange_command_go(zone, bridge_seconds_get());

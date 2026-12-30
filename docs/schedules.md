@@ -62,7 +62,7 @@ A block turned off sends `61e0`=0. The device then uses 5 °C for a zone (`:534-
 
 ## Manual changes
 
-A dial always sends the same manual change, and the devices do not know when it should end: that was a room setting in tado's cloud (`:309-325`) **[D]**. So it needs something in the bridge. A timer from tado's app is sent as another kind, `6240`=3, but with no duration either (`:277-292`) **[D]**.
+A dial always sends the same manual change, and the devices do not know when it should end: that was a room setting in tado's cloud (`:309-325`) **[D]**. So it needs something in the bridge. A timer from tado's app, or "until the next block", is sent as another kind, `6240`=3, but with no end either (`:277-302`) **[D]**.
 
 The framework has two parts, and no opinion:
 

@@ -2104,6 +2104,7 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
+    water_waits(2);
     CHECK(home_sent == n + 1u && water_shows(water, true, false, WATER_MANUAL));
 }
 

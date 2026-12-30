@@ -1163,9 +1163,13 @@ static void test_written_first(void) {
     run(2);
     CHECK(by_hand(2200));
     kvs_slow = 0;
-    /* A plain change waits for nothing. */
+    /* A plain change waits only until the one that it replaces is out of the flash. */
     unsigned n = kvs_hurries;
-    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2100, BRIDGE_ENDS_DEFAULT) && by_hand(2100));
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2100, BRIDGE_ENDS_DEFAULT) && by_hand(2200));
+    run(1);
+    CHECK(by_hand(2100) && dev.timed && kvs_hurries == n + 1u && noted() == 0);
+    n = kvs_hurries;
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2150, BRIDGE_ENDS_DEFAULT) && by_hand(2150));
     run(3);
     CHECK(kvs_hurries == n);
     /* Only the last of two goes, and none if somebody was at the dial meanwhile. */
@@ -1251,16 +1255,16 @@ static void test_shared_writes(void) {
     kvs_slow = 0;
 }
 
-/* A device keeps that it is on one with a duration, and no dial does that to it. */
+/* A device keeps that it is on one that ends by itself, and no dial does that to it. */
 static void test_device_knows(void) {
-    /* Which is sent as that: a duration of its own alone. */
+    /* Which is sent as that: all but one that stays until it is cancelled. */
     static const uint32_t ENDS[] = {3600, BRIDGE_ENDS_DEFAULT, BRIDGE_ENDS_NEXT, BRIDGE_ENDS_NEVER};
     home(true);
     CHECK_EQ(schedule_ends_set(3, 7200), SCHEDULE_OK);
     for (unsigned i = 0; i < 8u; i++) {
         CHECK(i < 4u ? HEAT(2300, ENDS[i]) : OFF(ENDS[i % 4u]));
         run(2);
-        CHECK(by_hand(i < 4u ? 2300 : 0) && dev.timed == (i % 4u == 0u));
+        CHECK(by_hand(i < 4u ? 2300 : 0) && dev.timed == (i % 4u != 3u));
     }
     for (unsigned plan = 0; plan < 2u; plan++) {
         /* A second one over a first, and the power fails before its message goes: the first ends
@@ -1327,6 +1331,177 @@ static void test_device_knows(void) {
 static unsigned writes_n(void) {
     return kvs.sets + kvs_removes;
 }
+/* Until the schedule's next change: as tado sends it, and by the default not in the flash. */
+static void test_until_next(void) {
+    home(true);
+    unsigned n = writes_n();
+    CHECK(HEAT(2300, BRIDGE_ENDS_DEFAULT));
+    run(5);
+    CHECK(by_hand(2300) && dev.timed && writes_n() == n);
+    restart();
+    run(60);
+    CHECK(by_hand(2300) && man(3).ends == BRIDGE_ENDS_NEXT && !man(3).is_over);
+    /* A duration that did not get to its device leaves it as it was. */
+    kvs_slow = 4;
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2400, 600));
+    for (unsigned i = 0; i < 6u; i++) {
+        moment();
+    }
+    power_cut();
+    kvs_slow = 0;
+    run(700);
+    CHECK(by_hand(2300) && dev.timed && man(3).ends == BRIDGE_ENDS_NEXT);
+    /* The same if it is lost on the radio. */
+    dev.away = true;
+    CHECK(HEAT(2400, 7200));
+    run(300);
+    dev.away = false;
+    run(1500);
+    CHECK(by_hand(2300) && man(3).ends == BRIDGE_ENDS_NEXT);
+    until(AT(0, 9, 1));
+    CHECK(!dev.manual && no_change(3));
+    /* Its own, with another default: that is in the flash. */
+    for (unsigned lost = 0; lost < 2u; lost++) {
+        home(true);
+        CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+        n = writes_n();
+        CHECK(HEAT(2300, BRIDGE_ENDS_NEXT));
+        run(5);
+        CHECK(dev.timed && writes_n() == n + 1u && kept() == 1);
+        if (lost) {
+            kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY)].used = false;
+        }
+        restart();
+        run(60);
+        CHECK(lost ? !dev.manual : by_hand(2300) && man(3).own && man(3).ends == BRIDGE_ENDS_NEXT);
+        until(AT(0, 9, 1));
+        CHECK(!dev.manual && noted() == 0);
+    }
+}
+
+/* What a zone had before is told from what it has by how its device has it. */
+static void test_before(void) {
+    /* Until it is cancelled, which its device never got: the duration before it ends. */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    CHECK(HEAT(2300, 7200));
+    run(5);
+    dev.away = true;
+    CHECK(HEAT(1900, BRIDGE_ENDS_NEVER));
+    run(300);
+    dev.away = false;
+    device_tells();
+    run(1200);
+    CHECK(!dev.manual && no_change(3));
+    /* By hand until it is cancelled, then twice with a duration. The power fails before the
+     * second goes, and the first has the target from before: it is not that. */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    dial(2100);
+    run(5);
+    CHECK(HEAT(2100, 7200));
+    run(5);
+    kvs_slow = 4;
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 1800));
+    for (unsigned i = 0; i < 6u; i++) {
+        moment();
+    }
+    power_cut();
+    kvs_slow = 0;
+    run(60);
+    CHECK(by_hand(2100) && dev.timed && man(3).own && is_left(1740));
+    run(1800);
+    CHECK(!dev.manual);
+    /* The same after a restart as before it: by hand, and in the flash as it is not the default. */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    dial(0);
+    run(5);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
+    run(5);
+    CHECK(man(3).ends == BRIDGE_ENDS_NEXT);
+    dev.away = true;
+    CHECK(HEAT(2300, 1200));
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    run(300);
+    dev.away = false;
+    device_tells();
+    run(5);
+    CHECK(by_hand(0) && !dev.timed && man(3).own && man(3).ends == BRIDGE_ENDS_NEXT);
+    restart();
+    run(60);
+    CHECK(by_hand(0) && man(3).own && man(3).ends == BRIDGE_ENDS_NEXT);
+}
+
+/* A duration by the default is as one of its own: one write, and the same end after a restart. */
+static void test_default_duration(void) {
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, 3600), SCHEDULE_OK);
+    run(5);
+    unsigned n = writes_n();
+    CHECK(HEAT(2300, BRIDGE_ENDS_DEFAULT));
+    run(1200);
+    CHECK(dev.timed && !man(3).own);
+    restart();
+    run(60);
+    CHECK(by_hand(2300) && !man(3).own && is_left(2340));
+    run(2400);
+    CHECK(!dev.manual && writes_n() == n + 1u);
+    /* Somebody at the dial chose the same while the power was off: all of it from then on. */
+    CHECK(HEAT(2300, BRIDGE_ENDS_DEFAULT));
+    run(1200);
+    dev.timed = false;
+    restart();
+    run(60);
+    CHECK(by_hand(2300) && is_left(3540));
+    run(3600);
+    CHECK(!dev.manual);
+    /* The default is another in the middle of it: until it is cancelled, and its device hears. */
+    CHECK(HEAT(2300, BRIDGE_ENDS_DEFAULT));
+    run(60);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    run(60);
+    CHECK(by_hand(2300) && !dev.timed && man(3).ends == BRIDGE_ENDS_NEVER);
+    restart();
+    run(7200);
+    CHECK(by_hand(2300));
+    /* Or until the next change of the schedule, which its device has as the same. */
+    CHECK_EQ(schedule_ends_set(3, 3600), SCHEDULE_OK);
+    CHECK(HEAT(2350, BRIDGE_ENDS_DEFAULT));
+    run(60);
+    const unsigned took = dev.took;
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
+    run(60);
+    restart();
+    run(60);
+    CHECK(by_hand(2350) && dev.took == took && man(3).ends == BRIDGE_ENDS_NEXT);
+}
+
+/* One takes the place of another, and the power fails at any moment of that. */
+static void test_replaced(void) {
+    for (unsigned over = 0; over < 2u; over++) { /* the first one stands, or is over */
+        for (unsigned at = 0; at < 24u; at++) {
+            home(true);
+            CHECK(HEAT(2300, 600));
+            run(over ? 700 : 5);
+            CHECK(over ? !dev.manual : by_hand(2300));
+            CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2100, BRIDGE_ENDS_DEFAULT));
+            for (unsigned i = 0; i < at; i++) {
+                moment();
+            }
+            const bool there = by_hand(2100);
+            CHECK(at < 20u || there);
+            power_cut();
+            run(120);
+            CHECK(there  ? by_hand(2100) && man(3).ends == BRIDGE_ENDS_NEXT && !man(3).is_over
+                  : over ? !dev.manual
+                         : by_hand(2300) && man(3).own && man(3).left_s < 600u);
+            run(700);
+            CHECK(there ? by_hand(2100) : !dev.manual);
+        }
+    }
+}
+
 /* The entry goes from the flash, as with any write once it is over. */
 static void entry_goes(void) {
     const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY);
@@ -1567,8 +1742,8 @@ static void test_random(void) {
         if (by && m.ends != BRIDGE_ENDS_NEVER && m.ends != BRIDGE_ENDS_NEXT) {
             CHECK(!m.own && schedule_ends_get(3, &left) == SCHEDULE_OK && left == m.ends);
         }
-        /* A device is on one with a duration only if the bridge knows that. */
-        CHECK(!dev.manual || !dev.timed || (by && m.own && m.left_s != 0));
+        /* A device is on one that ends by itself only if the bridge knows its end. */
+        CHECK(!dev.manual || !dev.timed || (by && (m.left_s != 0 || m.ends == BRIDGE_ENDS_NEXT)));
         if (t_failed != 0) {
             printf("round %u\n", round);
             return;
@@ -1599,6 +1774,10 @@ int main(void) {
     test_shared_writes();
     test_device_knows();
     test_one_write();
+    test_until_next();
+    test_before();
+    test_default_duration();
+    test_replaced();
     test_none_left();
     test_on_then_boost();
     test_off_kept();

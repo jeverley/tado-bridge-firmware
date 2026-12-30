@@ -35,11 +35,12 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s);
 /* --- For bridge/command.c ------------------------------------------------------------ */
 /* Before a command goes out: what the zone is on until then. */
 void manual_command_before(uint8_t zone);
-/* Whether a change with this end is one that the flash keeps. */
+/* Whether a change with this end waits for the flash, which keeps it, or has one that it replaces.
+ */
 bool manual_is_kept(uint8_t zone, uint32_t ends);
-/* Whether it is a duration of its own. Its device is told so, which tells it from a dial's after a
- * restart. One that has the zone's default is sent as a dial's. */
-bool manual_is_timed(uint32_t ends);
+/* Whether it ends by itself: after a duration or at the schedule's next change, of its own or by
+ * the zone's default. Its device is told so, which tells it from a dial's after a restart. */
+bool manual_ends_itself(uint8_t zone, uint32_t ends);
 /* A manual change was made. ends as for bridge_command_ends_send(). True if its message waits: it
  * goes once the flash has the change (exchange_command_go()), or after MANUAL_WAIT_MS. */
 bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms);

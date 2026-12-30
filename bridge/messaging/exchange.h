@@ -127,7 +127,7 @@ bool exchange_load(const uint8_t *in, size_t len);
  * the zone has no known block or owner, or the port refused the push. */
 bool exchange_command_send(
     uint8_t zone, enum bridge_command what, int32_t value, unsigned how, uint32_t now_s);
-#define EXCHANGE_TIMED     1u /* it has a duration, and its device keeps that it has one */
+#define EXCHANGE_TIMED     1u /* it ends by itself, and its device keeps that it does */
 #define EXCHANGE_KEEP_BACK 2u
 /* With the second all of that is done, but the message waits for this, or goes by itself after 10
  * seconds. Nothing if something newer took its place, or it was not kept back. */
