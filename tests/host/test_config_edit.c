@@ -264,10 +264,12 @@ static void test_edit_each(void) {
     CHECK(makes("DELETE", "apps/65535", NULL, "app remove 65535"));
     CHECK(makes("DELETE", "apps/window", NULL, "app close"));
     has_schedule[0] = has_schedule[3] = BRIDGE_OK;
-    CHECK(makes("PATCH", "zones/3/schedule", "{\"ends\":\"changed\"}", "until 3 1"));
-    CHECK(makes("PATCH", "hot_water/schedule", "{\"ends\":\"next\"}", "until 0 0"));
+    CHECK(makes("PATCH", "zones/3/schedule", "{\"ends\":\"indefinite\"}", "ends 3 never"));
+    CHECK(makes("PATCH", "hot_water/schedule", "{\"ends\":\"next\"}", "ends 0 next"));
     CHECK(makes("DELETE", "zones/3/schedule", NULL, "clear 3"));
     CHECK(makes("DELETE", "hot_water/schedule", NULL, "clear 0"));
+    CHECK(makes("PATCH", "zones/3/schedule", "{\"ends\":60}", "ends 3 60"));
+    CHECK(makes("PATCH", "zones/3/schedule", "{\"ends\":86400}", "ends 3 86400"));
     CHECK(makes("DELETE", "zones/3/manual", NULL, "follow 3"));
     CHECK(makes("DELETE", "hot_water/manual", NULL, "follow 0"));
     /* To follow a schedule there must be one. That it was not sent has no reason. */
@@ -275,6 +277,9 @@ static void test_edit_each(void) {
     CHECK(refuses("DELETE", "zones/3/manual", NULL, "409", "no_zone"));
     has_schedule[3] = BRIDGE_NO_SCHEDULE;
     CHECK(refuses("DELETE", "zones/3/manual", NULL, "404", "no_schedule"));
+    can_end = true; /* but one with a duration ends */
+    CHECK(makes("DELETE", "zones/3/manual", NULL, "end 3"));
+    can_end         = false;
     has_schedule[3] = BRIDGE_BUSY; /* only when its manual change ends is not read yet */
     CHECK(makes("DELETE", "zones/3/manual", NULL, "follow 3"));
     says = BRIDGE_INVALID;
@@ -301,6 +306,67 @@ static void test_edit_each(void) {
     CHECK(refuses("POST", "zones", "{\"device\":\"XX0000000005\"}", "400", "invalid"));
     CHECK(refuses(
         "POST", "zones", "{\"device\":\"XX0000000009\",\"name\":\"New\"}", "409", "no_device"));
+}
+
+/* A change by hand. */
+static void test_edit_manual(void) {
+    static const char Z[] = "zones/3/manual", W[] = "hot_water/manual";
+    edit_home();
+    now_rc          = BRIDGE_OK;
+    has_schedule[3] = has_schedule[0] = BRIDGE_OK;
+    CHECK(makes("PUT", Z, "{\"on\":true,\"target\":2100}", "target 3 2100 default"));
+    CHECK(makes("PUT", Z, "{\"ends\":3600,\"target\":500,\"on\":true}", "target 3 500 3600"));
+    CHECK(makes("PUT", Z, "{\"on\":true,\"target\":2500,\"ends\":\"next\"}", "target 3 2500 next"));
+    CHECK(makes("PUT", Z, "{\"on\":false,\"ends\":\"indefinite\"}", "mode 3 0 never"));
+    CHECK(makes("PUT", Z, "{\"on\":false}", "mode 3 0 default"));
+    CHECK(makes("PUT", W, "{\"on\":true,\"ends\":60}", "water 0 1 60"));
+    CHECK(makes("PUT", W, "{\"on\":false,\"ends\":86400}", "water 0 0 86400"));
+    CHECK(refuses("PUT", W, "{\"on\":true,\"target\":5000}", "400", "invalid"));
+    water.max_c100 = 6500;
+    CHECK(makes("PUT", W, "{\"on\":true,\"target\":3000}", "target 0 3000 default"));
+    CHECK(makes("PUT", W, "{\"on\":true,\"target\":6500}", "target 0 6500 default"));
+    CHECK(refuses("PUT", W, "{\"on\":true,\"target\":6501}", "400", "invalid"));
+    CHECK(refuses("PUT", W, "{\"on\":true,\"target\":2999}", "400", "invalid"));
+    CHECK(refuses("PUT", W, "{\"on\":true}", "400", "invalid"));
+    static const char *const INVALID[] = {"{}",
+                                          "{\"on\":true}",
+                                          "{\"target\":2100}",
+                                          "{\"ends\":3600}",
+                                          "{\"target\":2100,\"ends\":3600}",
+                                          "{\"on\":false,\"target\":2100}",
+                                          "{\"on\":true,\"target\":499}",
+                                          "{\"on\":true,\"target\":2501}",
+                                          "{\"on\":true,\"target\":67636}",
+                                          "{\"on\":true,\"target\":21.5}",
+                                          "{\"on\":true,\"target\":null}",
+                                          "{\"on\":1,\"target\":2100}",
+                                          "{\"on\":true,\"target\":2100,\"ends\":3601}",
+                                          "{\"on\":true,\"target\":2100,\"ends\":\"changed\"}",
+                                          "{\"on\":true,\"on\":true,\"target\":2100}",
+                                          "{\"on\":true,\"target\":2100,\"week\":[]}"};
+    for (unsigned i = 0; i < sizeof INVALID / sizeof INVALID[0]; i++) {
+        CHECK(refuses("PUT", Z, INVALID[i], "400", "invalid"));
+    }
+    /* With no schedule there is no next change. */
+    has_schedule[3] = BRIDGE_NO_SCHEDULE;
+    CHECK(refuses("PUT", Z, "{\"on\":false,\"ends\":\"next\"}", "409", "no_schedule"));
+    CHECK(makes("PUT", Z, "{\"on\":false,\"ends\":600}", "mode 3 0 600"));
+    CHECK(makes("PUT", Z, "{\"on\":false}", "mode 3 0 default"));
+    has_schedule[3] = BRIDGE_NO_ZONE;
+    CHECK(refuses("PUT", Z, "{\"on\":false}", "409", "no_zone"));
+    /* Not sent: this build sends none, its devices have not reported, or the queue is full. */
+    has_schedule[3] = BRIDGE_OK;
+    now_rc          = BRIDGE_NOT_KNOWN;
+    if (BRIDGE_SEND) {
+        CHECK(refuses("PUT", Z, "{\"on\":false}", "409", "not_known"));
+    }
+    now_rc = BRIDGE_OK;
+    says   = BRIDGE_INVALID;
+    (void)sent_body("PUT", Z, "{\"on\":false}", true, 9);
+    CHECK(strcmp(made, "mode 3 0 default") == 0);
+    CHECK(has(BRIDGE_SEND ? "503" : "409") && has(BRIDGE_SEND ? "busy" : "not_here"));
+    made[0] = '\0';
+    says    = BRIDGE_OK;
 }
 
 static void test_edit_refused(void) {
@@ -339,6 +405,14 @@ static void test_edit_refused(void) {
         {"bridge", "{\"listening\":\"yes\"}"},
         {"bridge", "{\"time_zone\":null}"},
         {"zones/3/schedule", "{\"ends\":\"never\"}"},
+        {"zones/3/schedule", "{\"ends\":\"changed\"}"},
+        {"zones/3/schedule", "{\"ends\":\"3600\"}"},
+        {"zones/3/schedule", "{\"ends\":0}"},
+        {"zones/3/schedule", "{\"ends\":-60}"},
+        {"zones/3/schedule", "{\"ends\":59}"},
+        {"zones/3/schedule", "{\"ends\":90}"},
+        {"zones/3/schedule", "{\"ends\":86460}"},
+        {"zones/3/schedule", "{\"ends\":null}"},
         {"zones/3/schedule", "{\"ends\":true}"},
         {"zones/3/schedule", "{\"week\":[]}"}};
     edit_home();
@@ -386,7 +460,7 @@ static void test_edit_refused(void) {
         {"hot_water", "DELETE", "GET, PATCH"},
         {"zones/3/schedule", "POST", "GET, PATCH, PUT, DELETE"},
         {"hot_water/schedule", "OPTIONS", "GET, PATCH, PUT, DELETE"},
-        {"zones/3/manual", "GET", "DELETE"},
+        {"zones/3/manual", "GET", "PUT, DELETE"},
         {"apps", "DELETE", "GET"},
         {"apps/7", "PATCH", "DELETE"},
         {"apps/window", "GET", "POST, DELETE"},
@@ -601,14 +675,15 @@ static void test_edit_week(void) {
     CHECK(makes(
         "PUT",
         "zones/3/schedule",
-        "{\"ends\":\"changed\",\"week\":[{\"blocks\":[{\"target\":1700,\"on\":true,\"from\":\"00:"
+        "{\"ends\":\"indefinite\",\"week\":[{\"blocks\":[{\"target\":1700,\"on\":true,\"from\":"
+        "\"00:"
         "00\"},{\"from\":\"23:59\",\"on\":false,\"target\":500}],"
         "\"days\":[\"sun\",\"mon\"]}," DAY("\"tue\"", "{\"from\":\"00:00\",\"on\":false}") "]}",
-        "schedule 3 41020050059f05000201000000until 3 1"));
+        "schedule 3 41020050059f05000201000000ends 3 never"));
     CHECK(makes("PUT",
                 "zones/3/schedule",
                 "{\"week\":[" DAY(ALL_DAYS, FROM_0) "],\"ends\":\"next\"}",
-                "schedule 3 7f01004006until 3 0"));
+                "schedule 3 7f01004006ends 3 next"));
     /* The hot water: 55 C if it is only on or off. */
     CHECK(makes("PUT",
                 "hot_water/schedule",
@@ -690,7 +765,7 @@ static void test_edit_week(void) {
     CHECK(makes("PUT",
                 "zones/3/schedule",
                 "{\"week\":[" DAY(ALL_DAYS, FROM_0) "],\"ends\":\"next\"}",
-                "until 3 0"));
+                "ends 3 next"));
     CHECK(makes("PUT",
                 "zones/3/schedule",
                 WEEK_OF(DAY(ALL_DAYS, "{\"from\":\"00:00\",\"on\":true,\"target\":2010}")),
@@ -728,13 +803,13 @@ static void test_edit_week(void) {
     week_n          = BRIDGE_SCHEDULE_MAX;
     has_schedule[3] = BRIDGE_OK;
     strcpy(all, api("zones/3/schedule"));
-    CHECK(makes("PUT", "zones/3/schedule", all, "until 3 1")); /* the same */
+    CHECK(makes("PUT", "zones/3/schedule", all, "ends 3 never")); /* the same */
     has_schedule[3] = BRIDGE_NO_SCHEDULE;
     char want[600]  = "schedule 3 ";
     for (unsigned i = 0; i < BRIDGE_SCHEDULE_MAX; i++) {
         snprintf(want + strlen(want), 3, "%02x", week[i]);
     }
-    strcat(want, "until 3 1");
+    strcat(want, "ends 3 never");
     CHECK(makes("PUT", "zones/3/schedule", all, want));
     for (unsigned i = 0; i < 2u; i++) {
         static const char *const MORE_OF[] = {",{\"from\":\"23:00\",\"on\":false}]}]}\n",
@@ -750,7 +825,7 @@ static void test_edit_week(void) {
 /* Good ones with letters changed, gone or doubled: nothing breaks, and what is made is in form. */
 static void test_edit_damage(void) {
     static const char *const GOOD_ONES[] = {
-        "{\"ends\":\"changed\",\"week\":[" DAY(
+        "{\"ends\":\"indefinite\",\"week\":[" DAY(
             "\"mon\",\"tue\"",
             FROM_0
             ",{\"from\":\"06:30\",\"on\":false}") "," DAY("\"wed\",\"thu\",\"fri\",\"sat\",\"sun\"",
@@ -802,6 +877,7 @@ static void test_edit_damage(void) {
 static void test_edit(void) {
     test_json();
     test_edit_each();
+    test_edit_manual();
     test_edit_refused();
     test_edit_button();
     test_edit_who();

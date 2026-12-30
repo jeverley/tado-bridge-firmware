@@ -56,7 +56,7 @@ flowchart LR
 | Not heard for some hours | The bridge has heard nothing from it for 90 minutes, or since it started (`BRIDGE_REACH_QUIET`). It says what to check: the batteries, or the power of a receiver. The hot water's card says so too if it is what switches the tank |
 | Battery low | It said so itself |
 
-Targets and modes stay with HomeKit and Matter.
+Temperatures and on or off can be set too, for as long as the owner chooses ([`integration-api.md`](integration-api.md), "Step 4: targets and modes"). Until 2026-12-30 that was left to HomeKit and Matter.
 
 ## A change
 

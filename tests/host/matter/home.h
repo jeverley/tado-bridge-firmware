@@ -10,6 +10,8 @@
 
 /* No zones. */
 void home_reset(void);
+/* The bridge starts anew, and has of its manual changes what the flash has. */
+void home_restart(void);
 /* One line of these. False if it is none. N is a zone's number or a device's, 1
  * to 63. A zone's own readings are of the device of the same number, which an
  * app is not shown until a line makes it a valve, a wall thermostat or a sensor.

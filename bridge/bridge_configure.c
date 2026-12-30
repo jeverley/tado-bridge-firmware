@@ -6,6 +6,7 @@
 
 #include "board_interface.h"
 
+#include "coordinator/manual.h"
 #include "coordinator/schedule.h"
 #include "coordinator/time_zone.h"
 #include "coordinator/utc_clock.h"
@@ -83,11 +84,14 @@ enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX
 enum bridge_rc bridge_schedule_clear(uint8_t zone) {
     return schedule_rc(schedule_clear(zone));
 }
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
-    return schedule_rc(schedule_until_changed_set(zone, on));
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends) {
+    return schedule_rc(schedule_ends_set(zone, ends));
 }
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
-    return schedule_rc(schedule_until_changed_get(zone, on));
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
+    return schedule_rc(schedule_ends_get(zone, ends));
+}
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m) {
+    return manual_get(zone, m);
 }
 bool bridge_schedule_changes_take(uint8_t zone) {
     return schedule_changes_take(zone);
@@ -237,15 +241,20 @@ enum bridge_rc bridge_schedule_clear(uint8_t zone) {
     (void)zone;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends) {
     (void)zone;
-    (void)on;
+    (void)ends;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
     (void)zone;
-    *on = false;
+    *ends = BRIDGE_ENDS_NEXT;
     return BRIDGE_NOT_KNOWN;
+}
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m) {
+    (void)zone;
+    *m = (struct bridge_manual){0};
+    return false;
 }
 bool bridge_schedule_changes_take(uint8_t zone) {
     (void)zone;

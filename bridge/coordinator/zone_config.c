@@ -1,6 +1,7 @@
 /* Setting up zones with no server. See coordinator/zone_config.h. */
 #include "coordinator/zone_config.h"
 
+#include "coordinator/manual.h"
 #include "coordinator/schedule.h"
 
 #include "board_interface.h"
@@ -57,6 +58,7 @@ _Static_assert(ZONE_CONFIG_SAVE_HEAD == 1u + 8u + 8u + 1u + DEVICE_SLOT_ID_LEN +
 _Static_assert(3u * 4u + EXCHANGE_SAVE_LEN + SNAPSHOT_LAYOUT_LEN + SYSTEM_SAVE_LEN + 51u + 4u
                        + ZONE_CONFIG_SAVE_MAX + 4u + ZONE_CONFIG_CONTROLLERS_LEN + 4u
                        + ZONE_CONFIG_QUESTION_LEN + 4u + 16u /* config/config_access.h */
+                       + 4u + MANUAL_SAVE_MAX
                    <= KVS_ARENA,
                "beside all else it holds (storage/kvs.h)");
 #endif

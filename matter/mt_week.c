@@ -197,8 +197,8 @@ static bool is_mine(const struct mt_session *s, uint16_t endpoint) {
 }
 
 bool mt_week_is_there(uint8_t zone) {
-    bool until_changed;
-    return bridge_schedule_until_changed_get(zone, &until_changed) != BRIDGE_NO_SCHEDULE;
+    uint32_t ends;
+    return bridge_schedule_ends_get(zone, &ends) != BRIDGE_NO_SCHEDULE;
 }
 
 /* The list is one value, so that an app never sees it without what is in it. */

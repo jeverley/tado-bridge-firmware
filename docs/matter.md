@@ -95,7 +95,7 @@ Matter never makes or deletes zones.
 | Makes, changes or removes a week, also the hot water's | An atomic write of `Schedules` | `bridge_schedule_set()` or `bridge_schedule_clear()` |
 | Turns hot water on or off | `SystemMode`, off or heat, or the mode "Manual" or "Off" | `BRIDGE_COMMAND_HOT_WATER`. On over OpenTherm: `BRIDGE_COMMAND_TARGET` with the target that shows |
 | Has the hot water follow its schedule | The mode "Schedule", or activating the schedule | `BRIDGE_COMMAND_RESUME` |
-| Boosts the hot water, and stops that | `Boost` and `CancelBoost` | On as above, then `BRIDGE_COMMAND_RESUME`, or off or on as above |
+| Boosts the hot water, and stops that | `Boost` and `CancelBoost` | On with a duration (`bridge_command_ends_send()`), and `bridge_manual_end()` |
 
 **"Follow the schedule" is a preset.** Home Assistant offers no automatic mode for a thermostat that only heats, and does show presets, with the name the device gives (S1, `climate.py`) **[D]**. So each zone has one fixed preset called "Schedule". It is active while the zone follows its schedule. After a manual change none is active, and Home Assistant shows "none". Choosing "none" keeps the target as it is now, as a manual change. A zone without a schedule has no such preset, and Home Assistant shows only "none".
 
@@ -130,24 +130,24 @@ It is there if the device that switches the hot water says that it is connected 
 - **Whole degrees.** Any other target is rounded, as the tado app has whole degrees only and nothing else was seen to be taken. A target or a limit that already is no whole degree, from the boiler or a schedule, can be written back as it is.
 - **The target in a boost** is this bridge's reading of the standard, which has the boost's own as a temporary one and does not say what the target shows meanwhile **[I]**. The event `BoostStarted` has the boost's.
 - **The target from before a boost** is written to the flash with the boost, so it counts after a power cut too.
-- **On before the boost and with no schedule,** the hot water has to be told its target again afterwards. If that gets lost, it is sent again like any other end of a boost.
-- **Another temperature that somebody sets at the device in a boost** does not end the boost. Afterwards the target from before counts.
-- **If the device is out of reach for more than about three hours,** the hot water can stay on at the boost's temperature, as with any boost whose end got lost ("More on boosts"). The target from before is then lost too.
+- **On before the boost and with no schedule,** the hot water has to be told its target again afterwards. If that gets lost, it is sent again like any other end.
+- **Another temperature that somebody sets at the device in a boost** ends it, as it is a newer change by hand.
 - **If the connection stops being OpenTherm in a boost,** which takes a change of the wiring, the bridge cannot send a temperature any more, and a boiler that was on with no schedule keeps the boost's.
 
 ### More on boosts
 
 - **On by hand before a boost, it goes to its schedule afterwards** and not back to on. Home Assistant turns it on before each boost, and would otherwise never get it back to the schedule.
-- **A boost ends early** when the schedule has its next change, or when somebody turns the hot water off at its device or sets it back to its schedule on the config page. "On" at its device looks the same as the boost, which goes on. If the hot water is set to hold a manual change until it is changed, the schedule does not end the boost.
-- **A boost does not go on after a restart.** The bridge writes to the flash that there is one before it turns the hot water on, and a restart ends it once the hot water's device has spoken. Otherwise a power cut could leave the hot water on.
-- **The end of a boost can get lost on the radio.** The framework tries for nearly four minutes and says what became of it (`bridge_command_state_get()`). If it gave up, the bridge sends the end again after 5, 10, 20, 40 and 80 minutes, about three hours in all if the device is not heard. Once the device says that it is still on, the pause is 5 minutes, and the tries are used up sooner. It stops when the device has it, when somebody changes the hot water, or when it follows its schedule again. After the last try the hot water can still be on, until its schedule's next change, and until somebody turns it off if there is no schedule or a manual change is to hold until it is changed.
-- **A block of the schedule that begins meanwhile wins over the end of a boost.** If the hot water was off by hand before the boost, Matter's "off" would count as a newer change by hand and drop that block. So Matter looks at `due` in `bridge_schedule_now_get()` before each end that it sends, and leaves the rest to the framework if a block waits. A device that was out of reach is asked every hour, so the block can be that late. `due` does not know of a block that began before a restart. There the "off" can still win, and the hot water stays off until the block after.
+- **A boost ends early** when somebody turns the hot water off at its device, or sets it by hand or back to its schedule in any app, on the config page or over the API. **A block of the schedule does not end it** (fork owner, 2026-12-30), and counts once the boost is over. Until then it did.
+- **A boost goes on after a restart** (fork owner, 2026-12-30), and is over at the moment that it would have been. The bridge writes it to the flash within about 2 seconds after it turned the hot water on. If the power goes in those 2 seconds, the boost is taken for a change by hand, and with no schedule the hot water stays on.
+- **The end of a boost can get lost on the radio.** The framework sends it until the device has it, or until somebody changes the hot water. A device that is out of reach is asked every hour, so the end can be that late (`integration-api.md`, "The timer").
+- **Off by hand before the boost** is off again afterwards. If that was only until the schedule's next change, and that came meanwhile, the hot water goes to its schedule.
 - **"Off" or "Schedule" picked in a boost** is its end, so it is sent again too if it gets lost. An "Off" without a boost, "Manual" and a new target are not: the framework tries for nearly four minutes, and then the app shows what the device says.
-- **Somebody who turns the hot water on just after a boost** keeps it on. Only if the end got lost can the bridge not tell that from the boost, and sends the end again.
-- **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
+- **An update from an image of before 2026-12-30 in the middle of a boost** loses its end, as that image kept it elsewhere. With no schedule the hot water stays on.
+- **After 20 boosts in a row,** only one every 10 minutes is written to the flash. The others work too, but after a restart count as a change by hand.
 - **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
+- **A boost is the hot water on with a duration of its own** (`bridge/include/bridge.h`, `struct bridge_manual`), whoever began it. So one from the config page or the API shows as a boost in every app, with its events, and can be stopped there. Hot water that is on for the duration that is the default shows as "Manual".
 
-**When a manual change ends** is the framework's setting. Matter has a part of it, which this bridge does not have: a thermostat can hold its target against the schedule, for 1 to 1440 minutes or until changed (`TemperatureSetpointHold` and `TemperatureSetpointHoldDuration`, both optional, `Thermostat.xml` of the data model 1.6.1) **[D]**. "At the next block" has no place in it. This note said until 2026-12-30 that the standard had nothing of the kind, which was wrong. A default with a time, and a boost on the framework's timer, are designed ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
+**When a manual change ends** is the framework's setting. Matter has a part of it, which this bridge does not have: a thermostat can hold its target against the schedule, for 1 to 1440 minutes or until changed (`TemperatureSetpointHold` and `TemperatureSetpointHoldDuration`, both optional, `Thermostat.xml` of the data model 1.6.1) **[D]**. "At the next block" has no place in it. This note said until 2026-12-30 that the standard had nothing of the kind, which was wrong. A default with a duration, and a boost on the framework's timer, are built ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
 
 Matter gives the limits of 5 to 25 °C that the framework has, passes each change on, and returns the framework's answer. A valid change counts as done once the framework has it, even if a TRV cannot be told yet.
 
@@ -169,7 +169,7 @@ An event is a numbered note that something happened. The values say how things a
 - **The time is counted from the bridge's start,** as the standard allows. Matter has no clock from the framework. It begins again after 49.7 days, so the numbers give the order and not the time.
 - **One app can push out the others' events,** as each boost during a boost is one more. It needs the right to manage the hot water. The values are still told at once.
 - **They are told as soon as a change is,** whether the app marks them as urgent or not.
-- **A device that is quiet when it is added** is no event. A boost that began before a restart ends with one after it, also if its end was told already and had not arrived yet.
+- **A device that is quiet when it is added** is no event. A boost that began before a restart ends with one after it, also if its time ran out while the power was off. It has none if an app stops it before the hot water's device has spoken after a restart, and the bridge then restarts once more. The hot water goes off all the same.
 - **An app has three paths for each subscription,** for values and events together, which is the standard's least.
 - **Home Assistant** does nothing with the events of the hot water (S1, `water_heater.py`, `event.py`) **[D]**.
 

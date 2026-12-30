@@ -37,7 +37,11 @@ enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *s, size_t n) {
     }
     return BRIDGE_OK;
 }
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends) {
+    if (ends != BRIDGE_ENDS_NEXT && ends != BRIDGE_ENDS_NEVER
+        && (ends < 60u || ends > BRIDGE_ENDS_MAX_S || ends % 60u != 0)) {
+        abort();
+    }
     return BRIDGE_OK;
 }
 bool config_change_is_off(enum change_what what) {

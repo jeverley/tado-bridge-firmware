@@ -409,7 +409,9 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
                 }
                 break;
             }
-            ok = zone_target_set(zone, (int16_t)value) && zone_follows_set(zone, false);
+            /* It turns the zone on, as in the tado app (messaging/exchange.c). */
+            ok = zone_target_set(zone, (int16_t)value) && zone_mode_set(zone, true)
+                 && zone_follows_set(zone, false);
             break;
         case BRIDGE_COMMAND_MODE:
             ok = zone_mode_set(zone, value != 0) && zone_follows_set(zone, false);
@@ -439,6 +441,7 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
     switch (what) {
         case BRIDGE_COMMAND_TARGET:
             zone_target_set(zone, old_c);
+            zone_mode_set(zone, old_h);
             zone_follows_set(zone, old_f);
             break;
         case BRIDGE_COMMAND_MODE:

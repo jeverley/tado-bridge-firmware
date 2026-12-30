@@ -40,6 +40,7 @@ struct config_edit {
     uint8_t            dev;     /* what they say */
     bool               is_gone; /* there is no such device */
     bool               yes;
+    uint32_t           ends; /* a manual change, BRIDGE_ENDS_ */
     int32_t            v;
     char               name[EDIT_NAME_MAX];
     uint8_t            has, last; /* of a day program: names seen, and the last one */
@@ -84,7 +85,7 @@ struct config_page_request {
     uint8_t     of_kind;           /* struct state_of */
     uint16_t    of_one;
     bool        is_owner; /* it is from the unlocked page */
-    bool        is_until; /* of the week in body: a manual change stays until changed */
+    uint32_t    ends;     /* of the week in body: a manual change, BRIDGE_ENDS_ */
     uint16_t    code;     /* of the answer, with the word */
     bool        has_tag;  /* what it has already: the answer's checksum was this */
     uint32_t    tag;

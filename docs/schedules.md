@@ -69,9 +69,9 @@ The framework has two parts, and no opinion:
 - `resume(zone)` ends the manual change, `6240`=0 in the message above;
 - it tells the layer above when a zone's block changes.
 
-On top, one setting for each zone: **until the next block**, or **until changed**. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change, and a timer is not part of it. One is designed ([`integration-api.md`](integration-api.md), "The timer"). Midnight is no block change when the day starts with the target the evening ended on.
+On top, one setting for each zone: **until the next block**, **for a duration**, or **indefinitely**. One change can have an end of its own. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change. The timer for a duration, and what comes after one, is in [`integration-api.md`](integration-api.md), "The timer". Midnight is no block change when the day starts with the target the evening ended on.
 
-A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. Matter needs it at the end of a hot water boost: sending "off" again then would keep the hot water off until the block after. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
+A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. The end of a duration is owed to the device in the same way. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
 
 A protocol's "follow the schedule", such as a thermostat's Auto, is `resume`. Off, on and a new target are manual changes.
 
@@ -110,7 +110,7 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 
 - 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Heating zones 5 to 25 °C, hot water 30 to 65 °C, or to the boiler's own limit if that is lower ([`boiler-connection.md`](boiler-connection.md)), or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
 - 3 bytes a block, at most 284 bytes a zone with the header and the checksum. 16 zones and the hot water, each with its own two 4 KB sectors: 136 KB from `0x110000`, which no firmware has used on the bench unit. It is a new writable area, which only an image with no server can select. A write goes to the older of the two sectors and is read back, so a power cut leaves the week before.
-- Written only when a week or its rule for manual changes really changes. The time zone goes into the framework's store. A local protocol's own reset leaves them, a factory reset clears both.
+- Written only when a week or its rule for manual changes really changes. A rule that is a duration takes two bytes more. The time zone goes into the framework's store. A local protocol's own reset leaves them, a factory reset clears both.
 - 1.2 KB of RAM and 6 KB of code. The image with no server then has 7.0 KB above its reserve.
 
 **Reading the flash.** The flash shares its bus with the radio, and a frame must be acknowledged within microseconds, so the radio task alone drives it. Any other task asks. The net task posts one read or write (`bridge/storage/schedule_store.h`), the radio task does it at its next quiet moment, and the net task finds the result at a later pass of its loop. That takes up to 100 ms, and about 2 s more while a device is being reached **[I]**. Nothing waits for it:

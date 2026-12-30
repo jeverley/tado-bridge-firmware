@@ -14,6 +14,7 @@
 
 /* --- Fakes ------------------------------------------------------------------ */
 static unsigned pushed, resumed;
+static uint32_t own; /* the end that the last one had */
 
 uint32_t bridge_ms_get(void) {
     return 5000;
@@ -46,6 +47,32 @@ enum schedule_rc schedule_resume(uint8_t zone, uint32_t now_ms) {
     (void)now_ms;
     resumed++;
     return SCHEDULE_OK;
+}
+static unsigned  before, own_n, back_n;
+static bool      has_schedule = true;
+enum schedule_rc schedule_ends_get(uint8_t zone, uint32_t *ends) {
+    (void)zone;
+    *ends = BRIDGE_ENDS_NEXT;
+    return has_schedule ? SCHEDULE_OK : SCHEDULE_NO_SCHEDULE;
+}
+void manual_command_before(uint8_t zone) {
+    (void)zone;
+    CHECK_EQ(before++, pushed); /* before it goes */
+}
+void manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
+    (void)zone;
+    CHECK_EQ(now_ms, 5000);
+    own = ends;
+    CHECK_EQ(++own_n, pushed);
+}
+void manual_resumed(uint8_t zone, uint32_t now_ms) {
+    (void)zone;
+    (void)now_ms;
+    CHECK_EQ(++back_n, resumed);
+}
+bool manual_end(uint8_t zone, uint32_t now_ms) {
+    (void)now_ms;
+    return zone == 3;
 }
 #endif
 void device_slot_serial_get(uint8_t dev, uint8_t packed[8]) {
@@ -80,5 +107,24 @@ int main(void) {
     CHECK(bridge_zone_get(3)->follows == resumes);
     CHECK_EQ(resumed, resumes ? 1 : 0);
     CHECK_EQ(pushed, sends ? 2 : 0);
+
+    /* An end of its own, for that one alone. */
+    const bool can = sends && BRIDGE_COORDINATOR;
+    CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_TARGET, 2200, 600) == can);
+    CHECK(own == (can ? 600u : 0u)
+          && bridge_zone_get(3)->target_c100
+                 == (can     ? 2200
+                     : sends ? 2300
+                             : 2000));
+    CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_NEXT) == can && own == 0);
+    CHECK(bridge_command_send(3, BRIDGE_COMMAND_MODE, 0) == sends);
+    CHECK_EQ(own, can ? BRIDGE_ENDS_DEFAULT : 0);
+    CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_DEFAULT) == sends);
+#if BRIDGE_COORDINATOR
+    const unsigned n = pushed;
+    has_schedule     = false;
+    CHECK(!bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_NEXT) && pushed == n);
+#endif
+    CHECK(bridge_manual_end(3) == can && !bridge_manual_end(4));
     return TEST_REPORT("test_command");
 }

@@ -14,6 +14,7 @@
 #include "storage/snapshot.h"
 #if BRIDGE_COORDINATOR
 #include "coap.h"
+#include "coordinator/manual.h"
 #include "coordinator/request.h"
 #include "coordinator/schedule.h"
 #include "coordinator/utc_clock.h"
@@ -247,6 +248,7 @@ void bridge_boot(void) {
 #if BRIDGE_COORDINATOR
     zone_config_boot();
     schedule_boot();
+    manual_boot();
 #endif
     if (kept & SNAPSHOT_LOADED_LAYOUT) {
         bridge_log("bridge: layout of the last run loaded");
@@ -295,6 +297,7 @@ void bridge_poll(uint32_t now_ms) {
     const bool timed = utc_clock_get(now_ms, &t);
     zone_config_poll(now_ms);
     schedule_poll(now_ms, timed ? &t : NULL);
+    manual_poll(now_ms, timed ? &t : NULL);
     uint8_t hot;
     if (snapshot_is_checked() && bridge_hot_water_get() == NULL
         && bridge_system_hot_water_device_get(&hot) && hot == BRIDGE_DEVICE_NONE) {

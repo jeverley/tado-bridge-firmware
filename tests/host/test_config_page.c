@@ -61,9 +61,20 @@ static struct bridge_hot_water    water = {.used = true, .on = true};
 static uint8_t                    week[BRIDGE_SCHEDULE_MAX];
 static size_t                     week_n;
 static unsigned                   week_reads;
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
-    *on = zone == 3;
+enum bridge_rc                    bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
+    *ends = zone == 3 ? BRIDGE_ENDS_NEVER : zone == 4 ? 5400u : BRIDGE_ENDS_NEXT;
     return has_schedule[zone];
+}
+/* The manual change, if there is one, and the last command. */
+static bool                      has_manual;
+static struct bridge_manual      manual;
+static enum bridge_command_state command;
+bool                             bridge_manual_get(uint8_t zone, struct bridge_manual *m) {
+    *m = manual;
+    return has_manual;
+}
+enum bridge_command_state bridge_command_state_get(uint8_t zone) {
+    return command;
 }
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s) {
     *s = says_now;
@@ -173,8 +184,16 @@ enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *schedule, size_t
 enum bridge_rc bridge_schedule_clear(uint8_t zone) {
     return made_is("clear %u", zone);
 }
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
-    return made_is("until %u %d", zone, on);
+static const char *ends_text(uint32_t ends) {
+    static char text[12];
+    snprintf(text, sizeof text, "%lu", (unsigned long)ends);
+    return ends == BRIDGE_ENDS_NEXT      ? "next"
+           : ends == BRIDGE_ENDS_NEVER   ? "never"
+           : ends == BRIDGE_ENDS_DEFAULT ? "default"
+                                         : text;
+}
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends) {
+    return made_is("ends %u %s", zone, ends_text(ends));
 }
 enum bridge_rc bridge_time_zone_set(const char *text, uint32_t now_ms) {
     CHECK(now_ms != 0);
@@ -183,6 +202,21 @@ enum bridge_rc bridge_time_zone_set(const char *text, uint32_t now_ms) {
 bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     CHECK(what == BRIDGE_COMMAND_RESUME);
     return made_is("follow %u", zone) == BRIDGE_OK;
+}
+bool bridge_command_ends_send(uint8_t             zone,
+                              enum bridge_command what,
+                              int32_t             value,
+                              uint32_t            ends) {
+    static const char *const WHAT[] = {
+        [BRIDGE_COMMAND_TARGET]    = "target",
+        [BRIDGE_COMMAND_MODE]      = "mode",
+        [BRIDGE_COMMAND_HOT_WATER] = "water",
+    };
+    return made_is("%s %u %ld %s", WHAT[what], zone, (long)value, ends_text(ends)) == BRIDGE_OK;
+}
+static bool can_end;
+bool        bridge_manual_end(uint8_t zone) {
+    return can_end && made_is("end %u", zone) == BRIDGE_OK;
 }
 /* A made-up protocol with its apps. */
 static bool              has_apps;

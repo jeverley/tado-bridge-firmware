@@ -50,7 +50,9 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text);max-width:26rem;width:calc(100% - 2rem)}
 dialog::backdrop{background:#0008}
 dialog input{width:100%}
-dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+dialog #more{display:block;margin:0}
+dialog #more:empty{display:none}
+dialog #keys{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 #log pre{overflow:auto;max-height:70vh;font-size:.8rem;margin:1rem 0 0}
 #said{pointer-events:none;position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
 #said:empty{display:none}
@@ -67,7 +69,7 @@ dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 </div>
 <section id="log" hidden><h2>Radio log</h2><div id="heard"></div><p><button id="save">Save log</button></p><p class="soft">Contains device serial numbers and your home ID, and can reveal when the home is occupied. Review it before sharing. Keys and credentials are never recorded.</p><pre id="lines" tabindex="0"></pre></section>
 </main>
-<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
+<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="more"></div><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
 <script>
 "use strict";
@@ -106,6 +108,7 @@ const WHY = {
   "schedule no_zone": "No data received from its devices yet.",
   "manual not_here": "This firmware does not send commands to devices.",
   "manual busy": "The command could not be sent. Try again shortly.",
+  "manual not_known": "No data received from its devices yet.",
   "time_zone invalid": "The time zone rule is not valid.",
   "window full": "The maximum number of apps is paired. Remove one first."
 };
@@ -169,13 +172,14 @@ function forget() {
   sessionStorage.removeItem("key");
 }
 
-/* A question with its answers, each [value, text]. Gives the value, or "" for none. */
-function ask(title, text, answers, name) {
+/* A question with its answers, each [value, text], and menus above them. Gives the value, or "" for none. */
+function ask(title, text, answers, name, ...menus) {
   const box = $("box");
   $("title").textContent = title;
   $("text").textContent = text;
   $("name").hidden = name === undefined;
   $("name").value = name || "";
+  $("more").replaceChildren(...menus);
   $("keys").replaceChildren(...answers.map(([value, words], i) => el("button", {value, textContent: words, className: i ? "" : "main"})), el("button", {value: "", textContent: "Cancel"}));
   box.returnValue = "";
   box.showModal();
@@ -210,8 +214,8 @@ async function change(method, path, what) {
   try {
     r = await call(method, "v1/" + path, what && JSON.stringify(what));
     if (r.state) return door(r.state);
-    const of = what ? Object.keys(what)[0] : path.split("/").pop();
-    say(r.error ? "Not saved. " + (WHY[of + " " + r.error] || WHY[r.error] || "Try again.") : "Saved");
+    const sends = path.endsWith("/manual"), of = what && !sends ? Object.keys(what)[0] : path.split("/").pop();
+    say(r.error ? (sends ? "Not sent. " : "Not saved. ") + (WHY[of + " " + r.error] || WHY[r.error] || "Try again.") : sends ? "Sent" : "Saved");
   } catch (e) {
     r = {error: "gone"};
     say("The bridge did not respond. Check below whether the change was saved.");
@@ -301,6 +305,11 @@ function number(words, now, unit, min, max, step, then) {
 }
 const button = (words, then) => el("button", {textContent: words, onclick: then});
 const soft = (text, more) => el("p", {className: "soft " + (more || ""), textContent: text});
+/* When something that runs for so long is over, by this browser's clock. */
+function clock(s) {
+  const d = new Date(Math.round(Date.now() / 60000 + s / 60) * 60000);
+  return two(d.getHours()) + ":" + two(d.getMinutes()) + (d.getDate() === new Date().getDate() ? "" : " tomorrow");
+}
 const long = s => s < 7200 ? Math.floor(s / 60) + " minutes" : Math.floor(s / 3600) + " hours";
 const ago = s => s < 120 ? "just now" : long(s) + " ago";
 function silence(d) {
@@ -413,7 +422,7 @@ function drawZones() {
     stopEdit();
   }
   const cards = [...home.zones.filter(r => r.new), ...home.zones.filter(r => !r.new)].map(r => {
-    const inside = within(r.id), [text, keys] = drawSchedule(r.id, r.name), c = device(r.controller);
+    const inside = within(r.id), [text, keys, ...sent] = drawSchedule(r.id, r.name), c = device(r.controller);
     if (c) keys.push(button("Controller settings", () => show("d" + c.id, "heating")));
     if (r.new) keys.unshift(el("button", {className: "main", textContent: "Done", onclick: () => setZone(r.id, {new: false})}));
     return (r.new ? marked : card)("z" + r.id,
@@ -422,7 +431,7 @@ function drawZones() {
         if (name) setZone(r.id, {name});
       })),
       ...(r.new ? drawNew(r) : []),
-      soft(text),
+      soft(text), ...sent,
       row("Devices", el("span", {className: "links"}, ...inside.map(d => button(label(d), () => show("d" + d.id, "devices"))))),
       ...(inside.length > 1 || !device(r.measuring) ? [choose("Measured by", chosen(r.measuring), inside.map(pick), v => setZone(r.id, {measuring: v}), "Nothing")] : []),
       drawController(r),
@@ -430,8 +439,8 @@ function drawZones() {
       ...(keys.length ? [keysOf(...keys)] : []));
   });
   if (device(home.hot_water.device)) {
-    const [text, keys] = drawSchedule(0, home.hot_water.name);
-    cards.push(card("z0", el("h2", {textContent: home.hot_water.name}), soft(text), keysOf(...keys, button("Hot water settings", () => show("water", "heating")))));
+    const [text, keys, ...sent] = drawSchedule(0, home.hot_water.name);
+    cards.push(card("z0", el("h2", {textContent: home.hot_water.name}), soft(text), ...sent, keysOf(...keys, button("Hot water settings", () => show("water", "heating")))));
   }
   if (home.time_zone && !home.time && [home.hot_water, ...home.zones].some(s => s.schedule)) cards.unshift(soft("The current time is not available. Schedules are paused.", "needs"));
   if (home.apps && !home.apps.list.length) cards.push(drawApps());
@@ -729,7 +738,7 @@ const weekOf = id => "v1/" + (id === 0 ? "hot_water" : "zones/" + id) + "/schedu
 
 async function openWeek(id, name) {
   const isNew = !ofZone(id).schedule, hot = id === 0;
-  let until = false;
+  let ends = "next";
   let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: Math.min(55, hottest())}, {t: "07:30", v: null}] : [{t: "00:00", v: 17}, {t: "06:30", v: 20}, {t: "22:30", v: 17}]]};
   if (!isNew) {
     try {
@@ -737,13 +746,13 @@ async function openWeek(id, name) {
       if (r.state) return door(r.state);
       if (r.error) return say(WHY["schedule " + r.error] || WHY[r.error] || "Try again.");
       week = unpack(r.week);
-      until = r.ends === "changed";
+      ends = r.ends;
       if (hot) for (const x of week.weeks.flat()) if (x.v !== null) x.v = Math.min(x.v, hottest()); /* as the bridge runs it */
     } catch (e) {
       return say("The bridge did not respond. Try again.");
     }
   }
-  edit = {id, name, isNew, until, copying: false, to: [], ...week};
+  edit = {id, name, isNew, ends, copying: false, to: [], ...week};
   draw();
   scrollTo(0, 0);
 }
@@ -757,6 +766,46 @@ async function addSchedule(id, name) {
   if (!home.time_zone) await setTimeZone();
   if (home && home.time_zone && ofZone(id)) openWeek(id, name);
 }
+/* How a manual change ends. A duration is in seconds. */
+const LENGTHS = [15, 30, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
+const lasts = s => s < 3600 || s % 1800 ? s / 60 + " minutes" : s === 3600 ? "1 hour" : s / 3600 + " hours";
+function endings(now, hasSchedule) {
+  const list = LENGTHS.map(m => m * 60);
+  if (+now && !list.includes(+now)) list.push(+now);
+  return [...(hasSchedule ? [["next", "Until the next scheduled change"]] : []), ["indefinite", "Indefinitely"], ...list.sort((a, b) => a - b).map(s => [s, "For " + lasts(s)])];
+}
+const endOf = v => +v || v;
+const manualOf = id => (id === 0 ? "hot_water" : "zones/" + id) + "/manual";
+/* A change by hand. It has an end of its own only if that is not the zone's default. */
+async function setManual(id, name) {
+  const s = ofZone(id);
+  let usual = "indefinite";
+  if (s.schedule) {
+    try {
+      const r = await settled("GET", weekOf(id));
+      if (r.state) return door(r.state);
+      if (r.error) return say(WHY["schedule " + r.error] || WHY[r.error] || "Try again.");
+      usual = r.ends;
+    } catch (e) {
+      return say("The bridge did not respond. Try again.");
+    }
+  }
+  let to = !s.on ? "off" : s.target === undefined ? "on" : s.target / 100, ends = usual;
+  const list = choices(id, s.on && s.target !== undefined ? to : null);
+  const yes = await ask("Set " + name, "", [["yes", "Set"]], undefined,
+    choose(list.length === 2 ? "Hot water" : "Temperature", to, list, v => to = v),
+    choose("Duration", ends, endings(ends, s.schedule), v => ends = v));
+  if (!yes) return;
+  const what = +to ? {on: true, target: Math.round(to * 100)} : {on: to === "on"};
+  if (String(ends) !== String(usual)) what.ends = endOf(ends);
+  change("PUT", manualOf(id), what);
+}
+/* A change by hand, how it ends and whether its device has it. */
+function manualText(id, s) {
+  return "Manual: " + inWords(id, s) + (s.left_s === 0 ? ", ending now" : s.left_s ? " until " + clock(s.left_s) : s.ends === "next" ? " until the next scheduled change" : s.ends ? " indefinitely" : "") + ".";
+}
+const arrival = s => s.command === "sending" ? [soft("Sending. The device has not yet confirmed the latest change.")]
+  : s.command === "given_up" ? [soft("The device did not confirm the latest change.", "needs")] : [];
 /* What the card of a zone or the hot water says of its schedule, and its buttons. */
 function drawSchedule(id, name) {
   const s = ofZone(id), keys = [];
@@ -764,15 +813,17 @@ function drawSchedule(id, name) {
   if (s.schedule === undefined) text = "Loading..."; /* it is in the flash */
   else if (s.schedule) {
     if (s.follows === false) {
-      text = "Manual: " + inWords(id, s) + ". Scheduled: " + inWords(id, s.scheduled) + ".";
-      keys.push(button("Resume schedule", () => change("DELETE", (id === 0 ? "hot_water" : "zones/" + id) + "/manual")));
+      text = manualText(id, s) + " Scheduled: " + inWords(id, s.scheduled) + ".";
+      keys.push(button("Resume schedule", () => change("DELETE", manualOf(id))));
     } else if (s.follows) text = home.time ? "On schedule: " + inWords(id, s.scheduled) + "." : "Schedule set.";
     keys.push(button("Edit schedule", () => openWeek(id, name)));
   } else if (s.on !== undefined) {
-    text = "No schedule. The current setting is kept.";
+    text = "No schedule. " + (s.left_s === undefined ? "Set to " + inWords(id, s) + "." : manualText(id, s));
+    if (s.left_s) keys.push(button("End now", () => change("DELETE", manualOf(id))));
     keys.push(button("Add a schedule", () => addSchedule(id, name)));
   }
-  return [text, keys];
+  if (s.on !== undefined) keys.unshift(button(id === 0 && !byWater() ? "Turn on or off" : "Set temperature", () => setManual(id, name)));
+  return [text, keys, ...arrival(s)];
 }
 const keysOf = (...keys) => el("div", {className: "keys"}, ...keys);
 
@@ -784,15 +835,15 @@ async function regroup(to) {
   draw();
 }
 /* What can be chosen from a time on: "off", "on" for a tank that a relay switches, or a temperature. */
-function choices(now) {
+function choices(id, now) {
   const list = [];
-  if (edit.id === 0 && !byWater()) return [["off", "Off"], ["on", "On"]];
-  for (let v = edit.id === 0 ? 30 : 5; v <= (edit.id === 0 ? hottest() : 25); v += edit.id === 0 ? 1 : .5) list.push(v);
+  if (id === 0 && !byWater()) return [["off", "Off"], ["on", "On"]];
+  for (let v = id === 0 ? 30 : 5; v <= (id === 0 ? hottest() : 25); v += id === 0 ? 1 : .5) list.push(v);
   if (now !== null && !list.includes(now)) list.push(now);
   return [["off", "Off"], ...list.sort((a, b) => a - b).map(v => [v, v + " °C"])];
 }
 function drawLine(part, x, i, words) {
-  const list = choices(x.v), isOn = list.length === 2;
+  const list = choices(edit.id, x.v), isOn = list.length === 2;
   const time = i ? el("input", {type: "time", value: x.t, ariaLabel: words + ", time", onchange: e => x.t = e.target.value}) : el("span", {textContent: x.t});
   const to = el("select", {ariaLabel: words + ", set to"}, ...list.map(([value, textContent]) => el("option", {value, textContent})));
   to.value = x.v === null ? "off" : isOn ? "on" : x.v;
@@ -828,14 +879,17 @@ function drawWeek() {
   }));
   return [el("fieldset", {disabled: saving}, el("section", {}, el("h2", {textContent: name}),
     choose("Days", edit.days, [["every", "Every day the same"], ["week", "Monday to Friday, Saturday, Sunday"], ["each", "Each day individually"]], regroup),
-    choose("Manual changes last", edit.until ? "yes" : "no", [["no", "Until the next scheduled change"], ["yes", "Until changed again"]], v => edit.until = v === "yes"), cool),
+    choose("Manual changes last", edit.ends, endings(edit.ends, true), v => {
+      edit.ends = endOf(v);
+      draw();
+    }), ...(+edit.ends ? [soft((edit.id === 0 ? "Hot water" : "A zone") + " that is turned off by hand also returns to its schedule after this time.")] : []), cool),
   ...parts, el("section", {}, ...copy, keysOf(...keys)))];
 }
 /* One zone at a time. A week counts as saved once the bridge reads the same from its flash. Nothing
  * can be edited until then. */
 async function saveWeek() {
   if (busy) return say("Not saved. The previous change is still in progress.");
-  const e = edit, {id, until} = e, wrong = [];
+  const e = edit, {id, ends} = e, wrong = [];
   e.weeks.forEach((part, k) => {
     const at = x => x.t || "99"; /* a line without a time goes last */
     part.sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
@@ -845,7 +899,7 @@ async function saveWeek() {
   busy = saving = $("done").disabled = !wrong.length;
   draw();
   if (wrong.length) return say(wrong[0]);
-  const week = pack(e.days, e.weeks), ends = until ? "changed" : "next";
+  const week = pack(e.days, e.weeks);
   say("Saving...");
   try {
     for (const to of [id, ...e.to.filter(zone)]) {
@@ -908,7 +962,7 @@ async function look() {
   home = now;
   /* Readings that the page does not show draw nothing. */
   const all = JSON.stringify([now, tab, listening(), tab === "bridge" && status], (k, v) => ["temp", "humidity", "demand", "battery"].includes(k) ? undefined
-    : k === "day" || k === "time" ? tab === "bridge" ? v : k === "time" : k === "heard_s" || k === "used_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
+    : k === "day" || k === "time" ? tab === "bridge" ? v : k === "time" : k === "heard_s" || k === "used_s" ? ago(v) : k === "up_s" ? runs(v) : k === "left_s" ? v && clock(v) : k === "open_s" ? left(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();
@@ -946,7 +1000,7 @@ async function pass() {
 let next;
 function again() {
   clearTimeout(next);
-  const soon = home && home.apps && home.apps.open_s || tab === "zones" && home && [home.hot_water, ...home.zones].some(s => s.reach && s.schedule === undefined);
+  const soon = home && home.apps && home.apps.open_s || tab === "zones" && home && [home.hot_water, ...home.zones].some(s => s.reach && s.schedule === undefined || s.command === "sending" || s.left_s === 0 && s.command && s.command !== "given_up");
   next = setTimeout(pass, listening() ? more ? 50 : 1000 : state !== "unlocked" ? 1000 : soon ? 2000 : 10000);
 }
 

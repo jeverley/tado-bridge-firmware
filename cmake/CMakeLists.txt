@@ -611,6 +611,7 @@ if(SERVER_MODE_NONE_DEF)
         ../bridge/coordinator/zone_config.c
         ../bridge/coordinator/time_zone.c
         ../bridge/coordinator/schedule.c
+        ../bridge/coordinator/manual.c
         ../bridge/storage/flash_pair.c
         ../bridge/storage/schedule_store.c
         ../bridge/coordinator/utc_clock.c

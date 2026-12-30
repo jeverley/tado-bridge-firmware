@@ -27,7 +27,7 @@ set(srcs
     storage/flash_wipe.c storage/kvs.c storage/snapshot.c)
 if(coordinator)
     list(APPEND srcs
-        coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
+        coordinator/manual.c coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
         coordinator/utc_clock.c coordinator/zone_config.c
         storage/flash_pair.c storage/schedule_store.c
         config/config_access.c config/config_change.c config/config_edit.c

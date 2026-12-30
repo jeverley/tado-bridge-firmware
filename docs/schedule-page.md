@@ -31,7 +31,7 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 | :--- | :--- |
 | Days | A choice of three: every day, Monday to Friday with Saturday and Sunday, or each day |
 | Changes in a day | A time, and one list with off and the temperatures in steps of 0.5 °C, so that a change fits one line on a phone. The first is at 00:00 and stays there, as in the tado app **[D]**. 12 at most |
-| When a manual change ends | At the next scheduled time, or not until someone changes it |
+| When a manual change ends | At the next scheduled time, after a duration from 15 minutes to 24 hours, or not by itself |
 | Copy | To other zones, ticked in a list. One Save then covers them all. It replaces the week they have, as in the tado app **[D]**, and leaves alone when their manual changes end. Not to or from the hot water |
 | Save, Cancel, Delete | Nothing counts before Save. Delete asks first, and the zone stays as it is set then |
 
@@ -39,7 +39,7 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 - **Fewer kinds of days:** going from each day to every day takes Monday's for all, and the page says so before it does it.
 - **An edit is not lost if the page locks** after 10 minutes. It is kept in that browser tab and is there again after the next unlock. Done or Cancel drops it.
 
-**When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. The tado app has a timer as well **[D]**. It is to be the third choice here (fork owner, 2026-12-30), designed and not built ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
+**When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. It is one menu with the tado app's three choices (fork owner, 2026-12-30). A zone that is turned off by hand comes on again after a duration too, which the page says beside the menu. A single change can last differently ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
 
 ## A schedule for a new zone
 
@@ -87,9 +87,8 @@ sequenceDiagram
 
 ## Left out
 
-- **Home and away, starting early, a timer, several schedules for one zone.** The tado app has these. The bridge does not know who is at home, and has no such functions. Home and away is proposed as a later step ([`integration-api.md`](integration-api.md), "Home and away").
+- **Home and away, starting early, several schedules for one zone.** The tado app has these. The bridge does not know who is at home, and has no such functions. Home and away is proposed as a later step ([`integration-api.md`](integration-api.md), "Home and away").
 - **A copy of the week on the devices,** for when the bridge is off. That is a step of its own (`schedules.md`, H7b).
-- **Turning a target or a mode.** That stays with HomeKit and Matter.
 
 ## Steps
 

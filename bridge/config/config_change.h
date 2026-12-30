@@ -30,8 +30,9 @@ enum change_what {
     APP_REMOVE,
     SCHEDULE_SET,
     SCHEDULE_CLEAR,
-    SCHEDULE_UNTIL_CHANGED,
-    SCHEDULE_FOLLOW,
+    SCHEDULE_ENDS,
+    MANUAL_SET,
+    MANUAL_END,
     TIME_ZONE,
     LISTENER_SWITCH,
     LISTENER_FORGET,
@@ -41,7 +42,10 @@ enum change_what {
 struct change_with {
     uint8_t        dev;
     bool           yes;
-    int32_t        v; /* the zone, the app or the number */
+    bool           has_target;
+    uint32_t       ends; /* a manual change, BRIDGE_ENDS_ */
+    int32_t        v;    /* the zone, the app or the number */
+    int32_t        target;
     const char    *name;
     const uint8_t *week;
     size_t         week_n;

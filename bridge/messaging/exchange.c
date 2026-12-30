@@ -215,7 +215,7 @@ static struct manual manual_of(const struct block *k) {
     const bool     manual = k->b[B_OVERLAY] != 0;
     const bool     on     = manual && ((k->has & (1u << B_ENABLE)) == 0u || k->b[B_ENABLE] != 0);
     const unsigned held   = HELD_KNOWN | (manual ? HELD_MANUAL : 0u) | (on ? HELD_ON : 0u)
-                            | (on && (k->has & HAS_SETPOINT) ? HELD_SETPOINT : 0u);
+                          | (on && (k->has & HAS_SETPOINT) ? HELD_SETPOINT : 0u);
     return (struct manual){(uint8_t)held, k->setpoint};
 }
 
@@ -676,7 +676,7 @@ static void owner_reports(uint8_t z, const struct coap_msg *m) {
         /* Back to the schedule: the overlay ends, the rest stays. */
         k->b[B_OVERLAY] = 0;
         k->has |= (uint16_t)(1u << B_OVERLAY);
-        k->has &= (uint16_t)~(HAS_SETPOINT | (1u << B_ENABLE));
+        k->has &= (uint16_t) ~(HAS_SETPOINT | (1u << B_ENABLE));
     }
     held_is(k, said.held != 0u ? said : manual_of(k));
 }
@@ -1146,7 +1146,7 @@ static void push_note(const struct block *k,
     }
     push_next = ((unsigned)(p - pushes) + 1u) % PUSHES_MAX;
     *p        = (struct push){
-        .used = true, .ask = ask, .slot = slot, .zone = k->zone, .mid = mid, .sent_s = now_s};
+               .used = true, .ask = ask, .slot = slot, .zone = k->zone, .mid = mid, .sent_s = now_s};
     memcpy(p->token, token, TOKEN_LEN);
 }
 
@@ -1316,12 +1316,19 @@ bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
     if (k == NULL) {
         return false;
     }
-    *p = (struct exchange_program){.on         = k->b[B_POWER] != 0,
-                                   .c100_known = (k->has & HAS_PROGRAM) != 0,
-                                   .c100       = k->program,
-                                   .manual     = k->b[B_OVERLAY] != 0,
-                                   .changes    = k->changes,
-                                   .settled    = k->sends == 0 && !k->unsure};
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    const struct manual            m = manual_of(k);
+    /* A relay's hot water has none, whatever its device names. */
+    const bool has =
+        (m.held & HELD_SETPOINT) != 0u && (zone != 0 || (h != NULL && h->max_c100 != 0));
+    *p = (struct exchange_program){.on          = k->b[B_POWER] != 0,
+                                   .c100_known  = (k->has & HAS_PROGRAM) != 0,
+                                   .c100        = k->program,
+                                   .manual      = (m.held & HELD_MANUAL) != 0u,
+                                   .manual_on   = (m.held & HELD_ON) != 0u,
+                                   .manual_c100 = has ? m.c100 : 0,
+                                   .changes     = k->changes,
+                                   .settled     = k->sends == 0 && !k->unsure};
     return true;
 }
 
@@ -1340,7 +1347,7 @@ bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint
     if (resume) {
         nb.b[B_OVERLAY] = 0;
         nb.has |= (uint16_t)(1u << B_OVERLAY);
-        nb.has &= (uint16_t)~(HAS_SETPOINT | (1u << B_ENABLE));
+        nb.has &= (uint16_t) ~(HAS_SETPOINT | (1u << B_ENABLE));
     }
     nb.by_id = true;
     if (!send_new(k, &nb, now_s)) {

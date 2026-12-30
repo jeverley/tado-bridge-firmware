@@ -534,12 +534,15 @@ static void test_api_reads(void) {
     devices[8] = (struct bridge_device){.demand = BRIDGE_DEMAND_NONE};
     present[8] = false;
     devices[5].demand = 0;
-    has_schedule[3] = BRIDGE_OK; /* of 3 the test says "until changed" */
+    has_schedule[3]    = BRIDGE_OK;
 #define SAYS ",\"on\":true,\"target\":2100,\"follows\":false,\"scheduled\":{\"on\":true,\"target\":1900}"
-#define MANUAL ZONE_START READ ",\"schedule\":true" SAYS ",\"ends\":\"changed\"" ZONE_END
+#define MANUAL ZONE_START READ ",\"schedule\":true" SAYS ",\"ends\":\"indefinite\"" ZONE_END
+    has_manual = true;
+    manual     = (struct bridge_manual){.ends = BRIDGE_ENDS_NEVER};
     CHECK(is("zones/3", MANUAL "\n"));
     CHECK(is("zones", "{\"zones\":[" MANUAL "]}\n"));
-    has_schedule[3] = BRIDGE_BUSY; /* how it ends is not read yet */
+    has_schedule[3] = BRIDGE_BUSY; /* the flash is not read yet */
+    has_manual      = false;
     CHECK(is("zones/3", ZONE_START READ SAYS ZONE_END "\n"));
     has_schedule[3] = BRIDGE_OK;
     says_now.manual = says_now.on = says_now.c100_known = zones[2].heat = false; /* off has its frost protection */
@@ -547,7 +550,30 @@ static void test_api_reads(void) {
     zones[9] = (struct bridge_zone){.used = true, .zone = 12, .measuring = BRIDGE_DEVICE_NONE, .name = "B"};
     has_schedule[12] = BRIDGE_OK;
     says_now.manual  = true;
+    has_manual       = true;
+    manual.ends      = BRIDGE_ENDS_NEXT;
     CHECK(strstr(api("zones/12"), "\"ends\":\"next\"") != NULL);
+    CHECK(strstr(api("zones/12"), "\"command\"") == NULL && strstr(answer, "left_s") == NULL);
+    /* A duration, whose rest runs by itself and is in no ETag; with no schedule too. */
+    has_schedule[12] = BRIDGE_NO_SCHEDULE;
+    manual           = (struct bridge_manual){.ends = 3600, .left_s = 3541};
+    command          = BRIDGE_COMMAND_SENDING;
+    CHECK(strstr(api("zones/12"),
+                 "\"follows\":false,\"ends\":3600,\"left_s\":3541,\"command\":\"sending\"")
+          != NULL);
+    char tag[24], was[24];
+    CHECK(sscanf(strstr(answer, "ETag: "), "ETag: %23s", was) == 1);
+    manual.left_s = 0;
+    CHECK(strstr(api("zones/12"), "\"left_s\":0,") != NULL);
+    CHECK(sscanf(strstr(answer, "ETag: "), "ETag: %23s", tag) == 1 && strcmp(tag, was) == 0);
+    command = BRIDGE_COMMAND_ARRIVED;
+    CHECK(strstr(api("zones/12"), "\"command\":\"arrived\"") != NULL);
+    CHECK(sscanf(strstr(answer, "ETag: "), "ETag: %23s", tag) == 1 && strcmp(tag, was) != 0);
+    command = BRIDGE_COMMAND_GIVEN_UP;
+    CHECK(strstr(api("zones/12"), "\"command\":\"given_up\"") != NULL);
+    command          = BRIDGE_COMMAND_NOT_KNOWN;
+    has_schedule[12] = BRIDGE_OK;
+    has_manual       = false;
     CHECK(strstr(api("zones"), "\"controller\":\"XX0000000006\"},{\"id\":12,") != NULL);
     devices[5].battery[0] = 0;
     devices[5].flags |= BRIDGE_DEVICE_LOW;
@@ -594,10 +620,12 @@ static void test_api_reads(void) {
 #define WATER_CAN ",\"min\":3000,\"max\":6500,\"tank\":"
     CHECK(is("hot_water", WATER_START WATER_CAN "false,\"temp\":4810,\"schedule\":true,\"on\":true,\"target\":6000,\"follows\":true,\"scheduled\":{\"on\":true,\"target\":5500},\"reach\":\"heard\"}\n"));
     water.on        = false;
-    says_now.manual = true;
+    says_now.manual = has_manual = true;
+    manual.ends                  = BRIDGE_ENDS_NEXT;
     hot_rc          = BRIDGE_OK;
 #define WATER_ALL WATER_START ",\"device\":\"XX0000000063\"" WATER_CAN "true,\"temp\":4810,\"schedule\":true,\"on\":false,\"follows\":false,\"scheduled\":{\"on\":true,\"target\":5500},\"ends\":\"next\",\"reach\":\"heard\",\"control\":null}"
     CHECK(is("hot_water", WATER_ALL "\n"));
+    has_manual = false;
 
     /* A new controller, and the zones that it could take. */
     question = 1u << 2 | 1u << 9;
@@ -699,8 +727,8 @@ static void test_api_week(void) {
 #define WEEK "\"week\":[{\"days\":[\"mon\",\"tue\",\"wed\",\"thu\",\"fri\"],\"blocks\":[{\"from\":\"00:00\",\"on\":true,\"target\":1700}," \
              "{\"from\":\"06:30\",\"on\":true,\"target\":2050},{\"from\":\"23:59\",\"on\":false,\"target\":500}]}," \
              "{\"days\":[\"sat\",\"sun\"],\"blocks\":[{\"from\":\"00:00\",\"on\":true,\"target\":1900}]}]}\n"
-    CHECK(is("zones/3/schedule", "{\"ends\":\"changed\"," WEEK));
-    CHECK(is("zones/4/schedule", "{\"ends\":\"next\"," WEEK));
+    CHECK(is("zones/3/schedule", "{\"ends\":\"indefinite\"," WEEK));
+    CHECK(is("zones/4/schedule", "{\"ends\":5400," WEEK));
     const unsigned was = week_reads;
     api("zones/4/schedule");
     CHECK_EQ(week_reads, was + 1u); /* once for all its pieces */
@@ -849,6 +877,9 @@ static void test_api_full(void) {
     home_clear();
     now_rc   = BRIDGE_OK;
     says_now = (struct bridge_schedule_now){.on = true, .c100_known = true, .c100 = 2500, .manual = true};
+    has_manual = true;
+    manual     = (struct bridge_manual){.ends = BRIDGE_ENDS_MAX_S, .left_s = BRIDGE_ENDS_MAX_S};
+    command    = BRIDGE_COMMAND_GIVEN_UP;
     for (unsigned i = 0; i < BRIDGE_ZONES_MAX; i++) {
         zones[i] = (struct bridge_zone){.used = true, .zone = (uint8_t)(84u + i), .heat = true, .target_c100 = 2500, .temp_c100 = INT16_MIN,
                                         .humidity_p100 = UINT16_MAX, .demand = 100, .flags = 0xFF, .measuring = 63, .reach = BRIDGE_REACH_QUIET};
@@ -898,6 +929,8 @@ static void test_api_full(void) {
     }
     printf("test_config_page: the longest piece: %u bytes\n", longest_piece);
     CHECK(longest_piece < PAGE_PIECE_MAX - 1u);
+    has_manual = false;
+    command    = BRIDGE_COMMAND_NOT_KNOWN;
     /* The lists have the first and the last of theirs. */
     const char *s = paged("devices");
     CHECK(strstr(s, "[{\"id\":\"XX0000000000\"") != NULL && strstr(s, "},{\"id\":\"XX0000000063\"") != NULL);

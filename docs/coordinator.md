@@ -9,7 +9,7 @@ Status tags: **[V]** seen on hardware, **[D]** stated in a repo, **[I]** our own
 - The devices of a zone run it between themselves: they share its target, its temperature and its heat demand, and the bridge passes that on. What is missing with no server is the part that **answers** the devices and **writes the documents** that say which device is in which zone.
 - **Adopt the network, do not rebuild it.** Devices keep the configuration they have. The bridge answers their checks with "unchanged" until the owner edits something.
 - **The devices hold the state.** The bridge follows it and carries commands out. It keeps no wanted state of its own, and a target stays until something changes it.
-- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. Two of these have changed since: a timer that ends a manual change is to be the framework's (C3), and so is away, later ([`integration-api.md`](integration-api.md)). The framework reports what the devices say and carries out commands.
+- **Functionality is left above the framework** (fork owner, 2026-12-22): what an open window does, when a manual change ends, and away. Two of these have changed since: what ends a manual change is the framework's, with its timer (C3), and so is away, later ([`integration-api.md`](integration-api.md)). The framework reports what the devices say and carries out commands.
 - **Two documents can do harm** if served wrong: the wall thermostat's (it can stop the boiler interface) and any valve's (each new one homes the motor). Both have rules of their own below.
 
 ## The bridge decides
@@ -86,7 +86,8 @@ The coordinator sits where the session is. An uplink that the framework gives to
 | Device configuration | `d/config`: zones and roles, temperature offset, boiler interface | Server | H6a keeps it, H6c and H6d edit it |
 | Zone configuration | `h/<home>/z/N/config`: members, open window detection, controller gains | Server | H6a keeps it, H6c and H6d edit it |
 | Zone state | Follow it, and get a command to the owner | Server, and the zone's owner | H6b |
-| Open window, end of a manual change, away | Functionality, above the framework | Server | Not in this plan |
+| Open window, away | Functionality, above the framework | Server | Not in this plan |
+| End of a manual change | `bridge/coordinator/manual.h` | Server | Built, host-tested (`integration-api.md`, "The timer") |
 | Zones | Create, rename, delete, move a device, choose the measuring device | Server | H6c |
 | New and removed devices | Pairing works; the new device needs a zone, which it gets by itself since 2026-12-29 ("Zones and devices"), and a removed one leaves a gap | Server | H6c |
 | Own memory | Zones and roles over a restart; a backup | Server | H6c |
@@ -532,7 +533,7 @@ Each stage that transmits something new needs a `fw-reviewer` verdict, and so do
 | :--- | :--- | :--- |
 | C1 | Adopt devices as they are, or write every document anew? | **Decided: adopt** (fork owner, 2026-12-22) |
 | C2 | Where does the time come from? | **Decided: SNTP** (fork owner, 2026-12-22), the router's server first, then a public one. The time zone is a setting in the bridge, needed from H7. A controller that offers the time, as Matter's can, is a bonus and never required |
-| C3 | When does a manual change end, once schedules exist? | **Decided: not the framework's** (fork owner, 2026-12-22). A target stays until something changes it; the functionality above may end it. Proposed as a setting for each zone (`schedules.md`, S1). **Changed for a change with a time** (fork owner, 2026-12-30): three ends, the next block, a time or until changed, as the zone's default and for each change, with one timer in the framework. Designed, not built ([`integration-api.md`](integration-api.md), "The timer") |
+| C3 | When does a manual change end, once schedules exist? | **Decided: not the framework's** (fork owner, 2026-12-22). A target stays until something changes it; the functionality above may end it. Proposed as a setting for each zone (`schedules.md`, S1). **Changed** (fork owner, 2026-12-30): three ends, the next block, a duration or indefinite, as the zone's default and for each change, with one timer in the framework. Built ([`integration-api.md`](integration-api.md), "The timer") |
 | C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-22): a signed upload on the home network**, no button press; a new image is kept once `upload.py` has signed in to it; only images with no server take it |
 | C5 | How does the live home on channel 26 move over? | Open, and needed for H6e: recording there means running this firmware on channel 26 beside tado's cloud |
 | C6 | How does an owner without a debug probe see what the bridge knows? | **Decided (fork owner, 2026-12-22): a read-only status page** on the home network, with nothing private on it. With no server the config page has replaced it (2026-12-24). The log itself stays on the probe |

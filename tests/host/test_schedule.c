@@ -10,6 +10,7 @@ int feed_main(void);
 #include "test_exchange.c"
 #undef main
 
+#include "coordinator/manual.h"
 #include "coordinator/schedule.h"
 #include "coordinator/time_zone.h"
 #include "storage/schedule_store.h"
@@ -82,7 +83,8 @@ static void confirm(uint8_t slot) {
 
 static unsigned writes; /* scheduled targets */
 static bool     no_time, silent;
-bool            command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+#ifndef COMMAND_IS_REAL /* tests/host/test_manual.c */
+bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
     const bool ok = exchange_program_set(zone, on, c100, resume, now_ms / 1000u);
     writes += ok;
     if (ok && !silent) {
@@ -90,6 +92,7 @@ bool            command_schedule_write(uint8_t zone, bool on, int16_t c100, bool
     }
     return ok;
 }
+#endif
 
 /* A second passes: the net task's loop, with the radio task's between. */
 static void second(void) {
@@ -97,6 +100,7 @@ static void second(void) {
     utc++;
     for (unsigned i = 0; i < 4u; i++) {
         schedule_poll(now_ms, no_time ? NULL : &utc);
+        manual_poll(now_ms, no_time ? NULL : &utc);
         (void)schedule_store_run();
     }
 }
@@ -120,6 +124,7 @@ static void skip_to(uint32_t t) {
 static void boot(void) {
     schedule_store_boot(true);
     schedule_boot();
+    manual_boot();
 }
 
 /* Zone 3, owned by slot 5, on 20 C, and the hot water on 7. */
@@ -364,7 +369,7 @@ static void test_manual(void) {
     CHECK(prog(3).manual && bridge_zone_get(3)->target_c100 == 2300 && is(3, 205));
 
     /* Until changed: the scheduled target goes on under it. */
-    CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
     seconds(3);
     skip_to(AT(0, 22, 0));
     CHECK(prog(3).manual && is(3, 0) && bridge_zone_get(3)->target_c100 == 2300);
@@ -372,11 +377,11 @@ static void test_manual(void) {
     /* ... over a restart too. */
     boot();
     seconds(5);
-    bool on;
-    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && on);
+    uint32_t ends;
+    CHECK(schedule_ends_get(3, &ends) == SCHEDULE_OK && ends == BRIDGE_ENDS_NEVER);
     skip_to(AT(1, 6, 30));
     CHECK(prog(3).manual && is(3, 210));
-    CHECK_EQ(schedule_until_changed_set(3, false), SCHEDULE_OK);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
     seconds(3);
     CHECK(prog(3).manual);
     skip_to(AT(1, 9, 0));
@@ -435,11 +440,11 @@ static void test_restart(void) {
  * setting again may lose it. */
 static void test_rule_unread(void) {
     static const struct day D[] = {{0x7F, 1, {{0, 175}}}};
-    bool                    on;
+    uint32_t                ends;
     start(AT(0, 8, 0));
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
     seconds(3);
     no_time = true; /* so nothing reads the record by itself */
     boot();
@@ -448,32 +453,33 @@ static void test_rule_unread(void) {
     seconds(3);
     CHECK_EQ(set(3, D, 1), SCHEDULE_OK);
     seconds(3);
-    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && on && holds(3, D, 1));
+    CHECK(schedule_ends_get(3, &ends) == SCHEDULE_OK && ends == BRIDGE_ENDS_NEVER
+          && holds(3, D, 1));
 
     boot();
     schedule_poll(now_ms, NULL);
-    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_BUSY);
+    CHECK_EQ(schedule_ends_get(3, &ends), SCHEDULE_BUSY);
     seconds(3);
-    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && on);
+    CHECK(schedule_ends_get(3, &ends) == SCHEDULE_OK && ends == BRIDGE_ENDS_NEVER);
 
     boot();
     schedule_poll(now_ms, NULL);
-    CHECK_EQ(schedule_until_changed_set(3, false), SCHEDULE_OK);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
     seconds(3);
-    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && !on);
+    CHECK(schedule_ends_get(3, &ends) == SCHEDULE_OK && ends == BRIDGE_ENDS_NEXT);
     boot();
     seconds(3);
-    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_BUSY);
+    CHECK_EQ(schedule_ends_get(3, &ends), SCHEDULE_BUSY);
     seconds(3);
-    CHECK(schedule_until_changed_get(3, &on) == SCHEDULE_OK && !on && holds(3, D, 1));
+    CHECK(schedule_ends_get(3, &ends) == SCHEDULE_OK && ends == BRIDGE_ENDS_NEXT && holds(3, D, 1));
 
     /* A record that cannot be read does not stop a new week. */
     boot();
     schedule_poll(now_ms, NULL);
     fl.broken = true;
-    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_BUSY);
+    CHECK_EQ(schedule_ends_get(3, &ends), SCHEDULE_BUSY);
     seconds(3);
-    CHECK_EQ(schedule_until_changed_get(3, &on), SCHEDULE_NOT_KEPT);
+    CHECK_EQ(schedule_ends_get(3, &ends), SCHEDULE_NOT_KEPT);
     fl.broken = false;
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
@@ -856,7 +862,7 @@ static void test_due(void) {
     skip_to(AT(0, 9, 0));
     second();
     CHECK(schedule_is_due(3));
-    CHECK_EQ(schedule_until_changed_set(3, true), SCHEDULE_OK);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
     CHECK(!schedule_is_due(3));
     confirm(5);
     skip_to(AT(0, 17, 0));
@@ -917,7 +923,7 @@ static void test_store(void) {
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     CHECK_EQ(fl.erases, 1);
-    CHECK_EQ(schedule_until_changed_set(3, false), SCHEDULE_OK);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
     seconds(3);
     CHECK_EQ(fl.erases, 1);
     /* Cleared, and gone after a restart; the target stays. */

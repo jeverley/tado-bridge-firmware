@@ -66,9 +66,11 @@ void device_slot_serial_set(uint8_t dev, const uint8_t packed[8]) {
 }
 
 static bool commands_go; /* else they only count as sent */
+#ifndef COMMAND_IS_REAL  /* tests/host/test_manual.c */
 bool        command_send(uint8_t zone, enum bridge_command what, int32_t value) {
     return !commands_go || exchange_command_send(zone, what, value, 10);
 }
+#endif
 
 /* Slot 61's device was removed after the exchange heard it: no address to
  * send to. */

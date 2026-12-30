@@ -108,7 +108,7 @@ uint32_t config_state_sum(uint32_t sum, const char *s, size_t n) {
     return sum;
 }
 size_t config_week_next(
-    unsigned *at, uint8_t zone, const uint8_t *week, size_t n, bool until, char *out) {
+    unsigned *at, uint8_t zone, const uint8_t *week, size_t n, uint32_t ends, char *out) {
     return 0;
 }
 const char *config_change_word(enum bridge_rc rc) {
@@ -117,7 +117,7 @@ const char *config_change_word(enum bridge_rc rc) {
 enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
     return BRIDGE_NO_ZONE;
 }
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
     return BRIDGE_NO_ZONE;
 }
 #define PIECES 80u

@@ -5,6 +5,8 @@
 #include "bridge_listener.h"
 #include "bridge_manage.h"
 #include "config/config_access.h"
+#include "config/config_schedule.h"
+
 #include "config_page.h"
 
 #include <stdarg.h>
@@ -101,11 +103,32 @@ static void add_set(struct text *t, uint8_t zone, bool on, bool has_target, int1
     }
 }
 
+/* How the manual change ends, and what became of the last command. */
+static void add_manual(struct text *t, uint8_t zone) {
+    static const char *const STATES[] = {
+        [BRIDGE_COMMAND_SENDING]  = "sending",
+        [BRIDGE_COMMAND_ARRIVED]  = "arrived",
+        [BRIDGE_COMMAND_GIVEN_UP] = "given_up",
+    };
+    const enum bridge_command_state is = bridge_command_state_get(zone);
+    struct bridge_manual            m;
+    char                            text[CONFIG_ENDS_MAX];
+    if (bridge_manual_get(zone, &m)) {
+        add(t, ",\"ends\":%s", config_ends_get(m.ends, text));
+        if (m.ends != BRIDGE_ENDS_NEXT && m.ends != BRIDGE_ENDS_NEVER) {
+            add_unsummed(t, ",\"left_s\":%lu", (unsigned long)m.left_s);
+        }
+    }
+    if (is != BRIDGE_COMMAND_NOT_KNOWN) {
+        add(t, ",\"command\":\"%s\"", STATES[is]);
+    }
+}
+
 /* Whether there is a schedule, what is set, what the schedule says and how a manual change ends. */
 static void add_state(struct text *t, uint8_t zone, bool on, bool has_target, int16_t target) {
     struct bridge_schedule_now now;
-    bool                       until = false;
-    const enum bridge_rc       has   = bridge_schedule_until_changed_get(zone, &until);
+    uint32_t                   ends;
+    const enum bridge_rc       has = bridge_schedule_ends_get(zone, &ends);
     if (has != BRIDGE_BUSY) { /* else the flash was not read yet */
         add(t, ",\"schedule\":%s", yes_no(has != BRIDGE_NO_SCHEDULE && has != BRIDGE_NO_ZONE));
     }
@@ -116,14 +139,12 @@ static void add_state(struct text *t, uint8_t zone, bool on, bool has_target, in
     add_set(t, zone, on, has_target, target);
     if (has == BRIDGE_NO_SCHEDULE || has == BRIDGE_NO_ZONE) {
         add(t, ",\"follows\":false");
-        return;
+    } else {
+        add(t, ",\"follows\":%s,\"scheduled\":{", yes_no(!now.manual));
+        add_set(t, zone, now.on, now.c100_known && has_target, now.c100);
+        add(t, "}");
     }
-    add(t, ",\"follows\":%s,\"scheduled\":{", yes_no(!now.manual));
-    add_set(t, zone, now.on, now.c100_known && has_target, now.c100);
-    add(t, "}");
-    if (now.manual && has == BRIDGE_OK) {
-        add(t, ",\"ends\":\"%s\"", until ? "changed" : "next");
-    }
+    add_manual(t, zone);
 }
 
 /* --- Each of them -------------------------------------------------------------------- */

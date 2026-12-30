@@ -26,11 +26,12 @@ enum with_what {
     WITH_OFFSET,
     WITH_NUMBER, /* of 16 bits */
     WITH_DEGREES,
+    WITH_TARGET, /* 0.01 C */
     WITH_ENDS,
     WITH_WEEK,
 };
-/* Of the fields of a request there is one, but for the two of a new zone, and "ends" beside a week.
- */
+/* Of the fields of a request there is one, but for the two of a new zone, "ends" beside a week, and
+ * "target" and "ends" beside "on". */
 static const struct {
     uint8_t     kind, method, with, what;
     const char *name;
@@ -55,9 +56,12 @@ static const struct {
     {STATE_HOT_WATER, PATCH, WITH_DEVICE_OR_NULL, HOT_WATER_CONTROL, "control"},
     {STATE_SCHEDULE, PUT, WITH_WEEK, SCHEDULE_SET, "week"},
     {STATE_SCHEDULE, PUT, WITH_ENDS, SCHEDULE_SET, "ends"},
-    {STATE_SCHEDULE, PATCH, WITH_ENDS, SCHEDULE_UNTIL_CHANGED, "ends"},
+    {STATE_SCHEDULE, PATCH, WITH_ENDS, SCHEDULE_ENDS, "ends"},
     {STATE_SCHEDULE, DELETE, WITH_NOTHING, SCHEDULE_CLEAR, NULL},
-    {STATE_MANUAL, DELETE, WITH_NOTHING, SCHEDULE_FOLLOW, NULL},
+    {STATE_MANUAL, PUT, WITH_YES_OR_NO, MANUAL_SET, "on"},
+    {STATE_MANUAL, PUT, WITH_TARGET, MANUAL_SET, "target"},
+    {STATE_MANUAL, PUT, WITH_ENDS, MANUAL_SET, "ends"},
+    {STATE_MANUAL, DELETE, WITH_NOTHING, MANUAL_END, NULL},
     {STATE_APP, DELETE, WITH_NOTHING, APP_REMOVE, NULL},
     {STATE_APP_WINDOW, POST, WITH_NOTHING, APP_WINDOW, NULL},
     {STATE_APP_WINDOW, DELETE, WITH_NOTHING, APP_WINDOW, NULL},
@@ -145,6 +149,16 @@ field_number(struct config_edit *e, enum json_is is, int32_t v, int32_t min, int
     return is == JSON_NUMBER && v >= min && v <= max;
 }
 
+/* A word, or a duration in seconds. */
+static bool field_ends(struct config_edit *e, enum json_is is, const char *text, int32_t v) {
+    if (is == JSON_STRING) {
+        e->ends = strcmp(text, "next") == 0 ? BRIDGE_ENDS_NEXT : BRIDGE_ENDS_NEVER;
+        return e->ends == BRIDGE_ENDS_NEXT || strcmp(text, "indefinite") == 0;
+    }
+    e->ends = (uint32_t)v;
+    return is == JSON_NUMBER && v >= 60 && v <= (int32_t)BRIDGE_ENDS_MAX_S && v % 60 == 0;
+}
+
 static bool field_value(struct config_edit *e, enum json_is is, const char *text, int32_t v) {
     switch (FIELDS[e->field].with) {
         case WITH_NAME:
@@ -168,14 +182,12 @@ static bool field_value(struct config_edit *e, enum json_is is, const char *text
             return field_number(e, is, v, INT16_MIN, INT16_MAX);
         case WITH_NUMBER:
             return field_number(e, is, v, 0, UINT16_MAX);
+        case WITH_TARGET:
+            return field_number(e, is, v, INT16_MIN, INT16_MAX);
         case WITH_DEGREES:
             return field_number(e, is, v, 0, UINT8_MAX);
         case WITH_ENDS:
-            if (is != JSON_STRING) {
-                return false;
-            }
-            e->yes = strcmp(text, "changed") == 0;
-            return e->yes || strcmp(text, "next") == 0;
+            return field_ends(e, is, text, v);
         default:
             e->in = IN_WEEK;
             return is == JSON_ARRAY;
@@ -351,25 +363,33 @@ void config_edit_put(struct config_edit *e, char c) {
     e->has_body = true;
 }
 
+static bool says(const struct config_edit *e, enum with_what with) {
+    for (unsigned i = 0; i < FIELDS_N; i++) {
+        if (FIELDS[i].with == with && (e->seen >> i & 1u)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* All that has to be there is, and nothing that is one too many. */
 static bool is_all_there(const struct config_edit *e) {
     unsigned n = 0, of = 0;
-    bool     has_week = false;
     for (unsigned i = 0; i < FIELDS_N; i++) {
         if (FIELDS[i].kind == e->kind && FIELDS[i].method == e->method && FIELDS[i].name != NULL) {
             of++;
             n += e->seen >> i & 1u;
-            has_week = has_week || (FIELDS[i].with == WITH_WEEK && (e->seen >> i & 1u));
         }
     }
-    return e->method == POST ? n == of : e->method == PUT ? has_week : of == 0 || n == 1u;
+    return e->method == POST  ? n == of
+           : e->method == PUT ? says(e, e->kind == STATE_MANUAL ? WITH_YES_OR_NO : WITH_WEEK)
+                              : of == 0 || n == 1u;
 }
 
 /* --- The change ------------------------------------------------------------------------------ */
 /* Setting it writes the flash, so one that is there already is left alone. */
 static enum bridge_rc schedule_put(const struct config_edit *e, uint8_t *was) {
-    const uint8_t  zone      = (uint8_t)e->one;
-    bool           says_ends = false;
+    const uint8_t  zone = (uint8_t)e->one;
     size_t         n;
     enum bridge_rc rc = bridge_schedule_get(zone, was, &n);
     if (rc == BRIDGE_BUSY) {
@@ -378,10 +398,7 @@ static enum bridge_rc schedule_put(const struct config_edit *e, uint8_t *was) {
     if (rc != BRIDGE_OK || n != e->n || memcmp(was, e->week, n) != 0) {
         rc = bridge_schedule_set(zone, e->week, e->n);
     }
-    for (unsigned i = 0; i < FIELDS_N; i++) {
-        says_ends = says_ends || (FIELDS[i].with == WITH_ENDS && (e->seen >> i & 1u));
-    }
-    return rc == BRIDGE_OK && says_ends ? bridge_schedule_until_changed_set(zone, e->yes) : rc;
+    return rc == BRIDGE_OK && says(e, WITH_ENDS) ? bridge_schedule_ends_set(zone, e->ends) : rc;
 }
 
 uint16_t config_edit_code(enum bridge_rc rc) {
@@ -428,18 +445,22 @@ void config_edit_make(
     }
     const bool         is_device = e->kind == STATE_DEVICE;
     struct change_with w         = {
-                .dev  = is_device ? (uint8_t)e->one : e->dev,
-                .v    = is_device ? e->v : (int32_t)e->one,
-                .yes  = what == APP_WINDOW ? e->method == POST : e->yes,
-                .name = e->name,
+                .dev        = is_device ? (uint8_t)e->one : e->dev,
+                .v          = is_device ? e->v : (int32_t)e->one,
+                .yes        = what == APP_WINDOW ? e->method == POST : e->yes,
+                .name       = e->name,
+                .has_target = says(e, WITH_TARGET),
+                .target     = e->v,
+                .ends       = says(e, WITH_ENDS) ? e->ends : BRIDGE_ENDS_DEFAULT,
     };
     const enum bridge_rc rc = e->is_gone ? BRIDGE_NO_DEVICE
                               : what == SCHEDULE_SET
                                   ? schedule_put(e, week)
                                   : config_change_do(what, &w, now_ms, &out->zone);
-    out->code               = config_edit_code(rc);
-    out->word               = config_change_word(rc);
-    out->made_key           = rc == BRIDGE_OK && what == ACCESS_NEW;
+    /* The zone is there, and only its schedule is not. */
+    out->code     = what == MANUAL_SET && rc == BRIDGE_NO_SCHEDULE ? 409u : config_edit_code(rc);
+    out->word     = config_change_word(rc);
+    out->made_key = rc == BRIDGE_OK && what == ACCESS_NEW;
     if (out->made_key || (rc == BRIDGE_OK && what == ZONE_NEW)) {
         out->code = 201;
     }

@@ -21,17 +21,17 @@
 int zone_random_main(int argc, char **argv);
 /* A device that is removed leaves the network, as on the bridge. */
 #define board_device_remove board_device_remove_stub
-/* The bridge's commands and its schedules go to the devices. */
-#define command_send           command_send_stub
+/* The bridge's commands and its schedules go to the devices (bridge/command.c). */
+#define COMMAND_IS_REAL
 #define command_schedule_write command_schedule_write_stub
 #include "test_zone_random.c"
 #undef board_device_remove
-#undef command_send
 #undef command_schedule_write
 
 #include "bridge_apps.h"
 #include "bridge_listener.h"
 #include "config_page.h"
+#include "coordinator/manual.h"
 #include "coordinator/schedule.h"
 #include "coordinator/utc_clock.h"
 
@@ -131,23 +131,24 @@ static void listener_poll(void) {
 }
 static const struct bridge_listener listener = {listener_is_on, listener_set, listener_forget, listener_status, listener_range, listener_read};
 
-/* The device answers at once that it has it. */
-static bool confirmed(bool ok) {
+uint32_t bridge_ms_get(void) {
+    return ms();
+}
+void bridge_log(const char *fmt, ...) {
+    (void)fmt;
+}
+
+/* The device answers at once that it has what it was sent. */
+static void confirm(void) {
+    static unsigned seen;
     struct coap_msg p;
     uint8_t         a[16];
-    if (ok && coap_parse(sent.b, sent.len, &p)) {
+    if (sent.n != seen && coap_parse(sent.b, sent.len, &p) && p.code != 0x01u) {
         const uint8_t ack[4] = {0x60, 0x44, (uint8_t)(p.mid >> 8), (uint8_t)p.mid};
         addr(a, sent.iid[7]);
-        (void)exchange_reply_receive(a, ack, sizeof ack, ms() / 1000u);
+        (void)exchange_reply_receive(a, ack, sizeof ack, uptime_s);
     }
-    return ok;
-}
-bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
-    return confirmed(exchange_program_set(zone, on, c100, resume, ms() / 1000u));
-}
-bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
-    return what == BRIDGE_COMMAND_RESUME ? schedule_resume(zone, ms()) == SCHEDULE_OK
-                                         : confirmed(exchange_command_send(zone, what, value, ms() / 1000u));
+    seen = sent.n;
 }
 
 /* Each zone and the hot water tell their state once, and the schedules run by this computer's
@@ -175,6 +176,9 @@ static void schedules_run(void) {
     uint32_t utc = (uint32_t)time(NULL);
     (void)utc_clock_set(utc, ms());
     schedule_poll(ms(), &utc);
+    confirm();
+    manual_poll(ms(), &utc);
+    confirm();
     (void)schedule_store_run();
 }
 
@@ -302,6 +306,7 @@ int main(int argc, char **argv) {
     memset(schedule_flash, 0xFF, sizeof schedule_flash);
     schedule_store_boot(true);
     schedule_boot();
+    manual_boot();
     home_make(true);
 #if MATTER
     matter_start(argc > 2 ? argv[2] : "tap0");
@@ -312,6 +317,8 @@ int main(int argc, char **argv) {
     printf("http://127.0.0.1:%u/\n", ntohs(at.sin_port));
     fflush(stdout);
     for (;;) {
+        uptime_s = ms() / 1000u;
+        confirm();
         struct pollfd p[] = {{.fd = l, .events = POLLIN}, {.fd = 0, .events = POLLIN}, {.fd = -1, .events = POLLIN}, {.fd = kept, .events = POLLIN}};
 #if MATTER
         p[2].fd = tap;
@@ -357,8 +364,7 @@ int main(int argc, char **argv) {
                 one_pairs("VA", false, false);
             } else if (strcmp(line, "hand\n") == 0) {
                 const uint8_t z = bridge_zone_slot_get(0)->zone;
-                (void)command_send(z, BRIDGE_COMMAND_TARGET, 2350);
-                (void)zone_target_set(z, 2350); /* as bridge_command_send() */
+                (void)bridge_command_send(z, BRIDGE_COMMAND_TARGET, 2350);
             } else if (strcmp(line, "tank\n") == 0) {
                 (void)bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, !bridge_hot_water_get()->on);
             } else if (strcmp(line, "boiler\n") == 0) {

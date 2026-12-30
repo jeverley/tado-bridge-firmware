@@ -244,7 +244,7 @@ static size_t
 api_piece(const struct config_page_request *r, unsigned *in, char *out, uint32_t *sum) {
     if (r->of_kind == STATE_SCHEDULE) {
         const size_t n = config_week_next(
-            in, (uint8_t)r->of_one, (const uint8_t *)r->body, r->body_n, r->is_until, out);
+            in, (uint8_t)r->of_one, (const uint8_t *)r->body, r->body_n, r->ends, out);
         *sum = config_state_sum(*sum, out, n);
         return n;
     }
@@ -269,9 +269,9 @@ static void says(struct config_page_request *r, uint16_t code, const char *word)
 
 /* A week is read once, so that a piece sent again is the same. */
 static bool week_read(struct config_page_request *r) {
-    size_t         n  = 0;
-    enum bridge_rc rc = bridge_schedule_until_changed_get(
-        (uint8_t)r->of_one, &r->is_until); /* this may be busy first */
+    size_t         n = 0;
+    enum bridge_rc rc =
+        bridge_schedule_ends_get((uint8_t)r->of_one, &r->ends); /* this may be busy first */
     rc = rc == BRIDGE_OK ? bridge_schedule_get((uint8_t)r->of_one, (uint8_t *)r->body, &n) : rc;
     r->body_n = (uint16_t)n;
     if (rc != BRIDGE_OK) {

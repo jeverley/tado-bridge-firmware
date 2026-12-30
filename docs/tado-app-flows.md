@@ -133,7 +133,7 @@ flowchart TD
 **A change made on the device**
 
 - **On the device,** a second press of the button leads to the hot water, and the arrows change its temperature or turn it on and off (help 3405564) **[D]**. No timer for it is named there.
-- **How long it lasts is a setting of the hot water,** the same as a room has **[D]**: until the next automatic change, for a time of 1 minute or more, or until someone ends it. More changes do not start the time again. What a new home has is up to the server. This bridge has two choices, for hot water with a schedule as for a zone: until the next block, or until changed ([`schedules.md`](schedules.md)).
+- **How long it lasts is a setting of the hot water,** the same as a room has **[D]**: until the next automatic change, for a time of 1 minute or more, or until someone ends it. More changes do not start the time again. What a new home has is up to the server. This bridge has the same three choices, for hot water with a schedule as for a zone: until the next block, for a duration, or indefinitely ([`schedules.md`](schedules.md)).
 
 **Offline**
 

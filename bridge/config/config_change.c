@@ -65,15 +65,43 @@ bool config_change_is_off(enum change_what what) {
 
 /* The framework says only that it was not sent. A build that sends none is not worth asking again.
  */
-static enum bridge_rc follow(uint8_t zone) {
-    bool                 until;
-    const enum bridge_rc rc = bridge_schedule_until_changed_get(zone, &until);
+static enum bridge_rc sent(bool is) {
+    return is ? BRIDGE_OK : BRIDGE_SEND ? BRIDGE_BUSY : BRIDGE_NOT_HERE;
+}
+
+/* With no schedule only a change with a duration can be ended: the zone is then as before it. */
+static enum bridge_rc manual_end(uint8_t zone) {
+    uint32_t             ends;
+    const enum bridge_rc rc = bridge_schedule_ends_get(zone, &ends);
     if (rc == BRIDGE_NO_ZONE || rc == BRIDGE_NO_SCHEDULE) {
+        return rc == BRIDGE_NO_SCHEDULE && bridge_manual_end(zone) ? BRIDGE_OK : rc;
+    }
+    return sent(bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0));
+}
+
+static enum bridge_rc manual_set(uint8_t zone, const struct change_with *w) {
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    const int32_t min   = zone != 0 ? BRIDGE_TARGET_C100_MIN : BRIDGE_HOT_WATER_C100_MIN;
+    const int32_t max   = zone != 0 ? BRIDGE_TARGET_C100_MAX : h != NULL ? h->max_c100 : 0;
+    const bool    takes = w->yes && max != 0; /* a relay's hot water is only on or off */
+    struct bridge_schedule_now now;
+    uint32_t                   ends;
+    if (w->has_target != takes || (takes && (w->target < min || w->target > max))) {
+        return BRIDGE_INVALID;
+    }
+    const enum bridge_rc rc = bridge_schedule_ends_get(zone, &ends);
+    if (rc == BRIDGE_NO_ZONE || (rc == BRIDGE_NO_SCHEDULE && w->ends == BRIDGE_ENDS_NEXT)) {
         return rc;
     }
-    return bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0) ? BRIDGE_OK
-           : BRIDGE_SEND                                       ? BRIDGE_BUSY
-                                                               : BRIDGE_NOT_HERE;
+    if (BRIDGE_SEND && bridge_schedule_now_get(zone, &now) != BRIDGE_OK) {
+        return BRIDGE_NOT_KNOWN;
+    }
+    return sent(bridge_command_ends_send(zone,
+                                         takes       ? BRIDGE_COMMAND_TARGET
+                                         : zone == 0 ? BRIDGE_COMMAND_HOT_WATER
+                                                     : BRIDGE_COMMAND_MODE,
+                                         takes ? w->target : w->yes,
+                                         w->ends));
 }
 
 enum bridge_rc config_change_do(enum change_what          what,
@@ -117,10 +145,12 @@ enum bridge_rc config_change_do(enum change_what          what,
             return bridge_schedule_set(zone, w->week, w->week_n);
         case SCHEDULE_CLEAR:
             return bridge_schedule_clear(zone);
-        case SCHEDULE_UNTIL_CHANGED:
-            return bridge_schedule_until_changed_set(zone, w->yes);
-        case SCHEDULE_FOLLOW:
-            return follow(zone);
+        case SCHEDULE_ENDS:
+            return bridge_schedule_ends_set(zone, w->ends);
+        case MANUAL_SET:
+            return manual_set(zone, w);
+        case MANUAL_END:
+            return manual_end(zone);
         case LISTENER_SWITCH:
             return listen(w->yes);
         case LISTENER_FORGET:

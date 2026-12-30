@@ -296,6 +296,39 @@ enum bridge_command {
 };
 bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value);
 
+/* When a manual change ends: at the schedule's next change, never, which is until somebody changes
+ * it, or after so many seconds. Else as the zone's default says (bridge_schedule_ends_set()), which
+ * counts for changes at the devices and by bridge_command_send() too. */
+#define BRIDGE_ENDS_NEXT    0u
+#define BRIDGE_ENDS_NEVER   0xFFFFFFFFu
+#define BRIDGE_ENDS_DEFAULT 0xFFFFFFFEu
+#define BRIDGE_ENDS_MAX_S   86400u /* as a default, and then in whole minutes */
+/* bridge_command_send() with an end of its own, not for BRIDGE_COMMAND_RESUME. False also for
+ * BRIDGE_ENDS_NEXT in a zone with no schedule, and with a server for all but
+ * BRIDGE_ENDS_DEFAULT. */
+bool bridge_command_ends_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t ends);
+/* Ends a change with a duration as if that were over. False if there is none, or with a server. */
+bool bridge_manual_end(uint8_t zone);
+
+/* The manual change that a zone is on. After a duration the zone follows its schedule. But one that
+ * was off by hand is off again, unless a block would have ended that meanwhile, and with no
+ * schedule it is as before. A restart changes nothing of that. */
+enum bridge_then { BRIDGE_THEN_SCHEDULE, BRIDGE_THEN_OFF, BRIDGE_THEN_ON };
+struct bridge_manual {
+    uint32_t ends;   /* BRIDGE_ENDS_NEXT, _NEVER, or the whole duration in seconds */
+    uint32_t left_s; /* with a duration */
+    bool     own;    /* not the zone's default */
+    bool is_over; /* the duration is, or somebody ended it, and the device does not have it yet */
+    uint8_t then; /* enum bridge_then: what the zone goes back to after a duration */
+    bool    was_manual; /* another manual change stood before it */
+    int16_t was_c100;   /* the target before it, 0 if it had none */
+    /* It stood before a restart, and its device has not said yet whether it still does. The rest is
+     * filled in, and the answer is false. */
+    bool is_open;
+};
+/* False if there is none, or it is not known. */
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m);
+
 /* What became of the last message that sets the zone, 0 the hot water: a command, or the
  * schedule's own at a block, which carries the whole state and so takes the command's place. One
  * that could not be sent changes nothing here. */
@@ -366,8 +399,9 @@ struct bridge_schedule_now {
     bool    manual;     /* a manual change stands over it */
     /* A block began that is to end the manual change, and the device does not have it yet: it
      * waits, is being sent, or got no answer and goes again. The rest here is of the block before
-     * until it is sent. A command sent now drops the block. Never with "until changed", beside a
-     * server, or for a block that began before a restart. */
+     * until it is sent. A command sent now drops the block. So it is when a duration is over, and
+     * the schedule follows. Never for a change that never ends, beside a server, or for a block
+     * that began before a restart. */
     bool due;
 };
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s);
@@ -397,10 +431,10 @@ enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *schedule, size_t
 enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n);
 /* The zone keeps the target it has. */
 enum bridge_rc bridge_schedule_clear(uint8_t zone);
-/* When a manual change ends: once it is changed, else at the next block,
- * which is what a zone with a new schedule has. */
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on);
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on);
+/* The zone's default for when a manual change ends, BRIDGE_ENDS_NEXT with a new schedule. A
+ * duration is of whole minutes, up to BRIDGE_ENDS_MAX_S. */
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends);
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends);
 /* True once after the zone's schedule or that setting may have changed, or a
  * write of its schedule failed. */
 bool bridge_schedule_changes_take(uint8_t zone);

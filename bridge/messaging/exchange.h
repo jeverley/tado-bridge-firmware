@@ -135,7 +135,9 @@ struct exchange_program {
     bool    on;
     bool    c100_known;
     int16_t c100;
-    bool    manual;  /* a manual change stands over it */
+    bool    manual; /* a manual change stands over it, on or off at a target (0 for none) */
+    bool    manual_on;
+    int16_t manual_c100;
     uint8_t changes; /* counts the manual changes, wherever they were made */
     bool    settled; /* it is what the owner holds: no command waits, none was lost */
 };

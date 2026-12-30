@@ -18,10 +18,10 @@
  * target goes again after SCHEDULE_AGAIN_S at the earliest, whatever the
  * owner says it holds.
  *
- * When a manual change ends is not something a device reports but a choice, so
- * it is one setting for each zone here, above the model's commands: at
- * the next block, or when it is changed. A manual change made after the
- * block began is never ended by it, nor any by midnight alone, when the day
+ * When a manual change ends is not something a device reports but a choice. The
+ * zone's default is kept with its schedule: at the next block, after a duration, or never.
+ * Which one counts for a change, and the duration, is coordinator/manual.h's. A manual change
+ * made after the block began is never ended by it, nor any by midnight alone, when the day
  * goes on with the target of the evening before.
  *
  * Zones are numbered as the model does, 0 for the hot water.
@@ -54,16 +54,19 @@ enum schedule_rc schedule_set(uint8_t zone, const uint8_t *schedule, size_t n);
 enum schedule_rc schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n);
 /* The zone keeps the target it has. Its record goes as soon as it can. */
 enum schedule_rc schedule_clear(uint8_t zone);
-/* When a manual change ends: when it is changed, else at the next block,
- * which is what a zone with a new schedule has. */
-enum schedule_rc schedule_until_changed_set(uint8_t zone, bool on);
+/* The zone's default for when a manual change ends: BRIDGE_ENDS_NEXT, which is what a new schedule
+ * has, BRIDGE_ENDS_NEVER, or a duration in seconds. */
+enum schedule_rc schedule_ends_set(uint8_t zone, uint32_t ends);
 /* SCHEDULE_BUSY until the zone's record was read after a start. */
-enum schedule_rc schedule_until_changed_get(uint8_t zone, bool *on);
+enum schedule_rc schedule_ends_get(uint8_t zone, uint32_t *ends);
 /* True once after a write of the zone's schedule was done or failed, the schedule
  * went, or the setting above changed. */
 bool schedule_changes_take(uint8_t zone);
 /* A block began that is to end the manual change, and the zone's owner does not have it yet. */
 bool schedule_is_due(uint8_t zone);
+/* The manual change is over: it ends as with a block that began. first: not one that goes on. For
+ * coordinator/manual.c. */
+void schedule_manual_end(uint8_t zone, bool first);
 /* Ends the manual change now. */
 enum schedule_rc schedule_resume(uint8_t zone, uint32_t now_ms);
 /* The home's rule (coordinator/time_zone.h). */
@@ -92,11 +95,12 @@ struct schedule_counts {
 struct schedule_counts schedule_counts(void);
 
 /* --- Kept over a restart -----------------------------------------------------------
- * The schedules in their own records (storage/schedule_store.h): zone u8 | flags u8 | the
- * schedule. The time zone as text with the bridge framework's keys
- * (bridge/storage/kvs.h). A protocol's own reset leaves both alone; a
- * factory reset clears both. */
-#define SCHEDULE_UNTIL_CHANGED 0x01u
-#define SCHEDULE_TZ_KEY        0x04u /* in BRIDGE_KVS_DOMAIN_FRAMEWORK */
+ * The schedules in their own records (storage/schedule_store.h): zone u8 | flags u8 |
+ * with SCHEDULE_DURATION its minutes u16 LE | the schedule. The time zone as text with the bridge
+ * framework's keys (bridge/storage/kvs.h). A protocol's own reset leaves both alone; a factory
+ * reset clears both. */
+#define SCHEDULE_NEVER    0x01u /* the default of these two: at the next block */
+#define SCHEDULE_DURATION 0x02u
+#define SCHEDULE_TZ_KEY   0x04u /* in BRIDGE_KVS_DOMAIN_FRAMEWORK */
 
 #endif

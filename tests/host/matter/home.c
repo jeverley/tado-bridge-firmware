@@ -3,6 +3,7 @@
 #include "board_interface.h"
 #include "bridge_apps.h"
 #include "bridge_internal.h"
+#include "coordinator/manual.h"
 #include "coordinator/schedule.h"
 #include "messaging/exchange.h"
 #include "model/device.h"
@@ -83,22 +84,34 @@ bool board_flash_erase(enum board_area a, unsigned unit) {
     return !home_flash_broken;
 }
 
-/* The time zone alone. */
-static char zone_rule[BRIDGE_TIME_ZONE_MAX];
+/* The time zone, and the manual changes. */
+static char    zone_rule[BRIDGE_TIME_ZONE_MAX];
+static uint8_t changes[MANUAL_SAVE_MAX];
+static size_t  changes_n;
 bool bridge_kvs_get(uint8_t domain, uint8_t key, void *out, size_t cap, size_t *n, bool *found) {
+    const void *from = key == MANUAL_KEY ? (const void *)changes : zone_rule;
     (void)domain;
-    (void)key;
-    *n     = strlen(zone_rule);
+    *n     = key == MANUAL_KEY ? changes_n : strlen(zone_rule);
     *found = *n != 0u && *n <= cap;
-    memcpy(out, zone_rule, *found ? *n : 0u);
+    memcpy(out, from, *found ? *n : 0u);
     return true;
 }
 bool bridge_kvs_set(uint8_t domain, uint8_t key, const void *value, size_t n, uint32_t now) {
     (void)domain;
-    (void)key;
     (void)now;
+    if (key == MANUAL_KEY) {
+        memcpy(changes, value, n);
+        changes_n = n;
+        return true;
+    }
     memset(zone_rule, 0, sizeof zone_rule);
     memcpy(zone_rule, value, n);
+    return true;
+}
+bool bridge_kvs_remove(uint8_t domain, uint8_t key, uint32_t now) {
+    (void)domain;
+    (void)now;
+    changes_n = key == MANUAL_KEY ? 0u : changes_n;
     return true;
 }
 
@@ -164,8 +177,10 @@ static void water_says(void) {
             && (!tank_on || h->max_c100 == 0 || h->target_c100 == tank_c100)) {
             sent_is = BRIDGE_COMMAND_ARRIVED;
         }
-        held[0].manual = tank_manual;
-        unsure         = false;
+        held[0].manual      = tank_manual;
+        held[0].manual_on   = tank_on;
+        held[0].manual_c100 = tank_on && h->max_c100 != 0 ? tank_c100 : 0;
+        unsure              = false;
         (void)zone_hot_water_set(tank_on);
         if (tank_on) {
             zone_hot_water_target_set(tank_c100);
@@ -173,7 +188,18 @@ static void water_says(void) {
     }
 }
 
-bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
+/* What bridge/command.c has below it. */
+uint32_t bridge_ms_get(void) {
+    return now_ms;
+}
+void bridge_log(const char *fmt, ...) {
+    (void)fmt;
+}
+uint32_t bridge_seconds_get(void) {
+    return now_ms / 1000u;
+}
+bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint32_t now_s) {
+    (void)now_s;
     if (home_refuse || !program_set(zone, on, c100, resume)) {
         return false;
     }
@@ -183,19 +209,24 @@ bool command_schedule_write(uint8_t zone, bool on, int16_t c100, bool resume) {
     return true;
 }
 
-bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
-    (void)value;
-    if (home_refuse
-        || (what == BRIDGE_COMMAND_RESUME && schedule_resume(zone, now_ms) != SCHEDULE_OK)) {
+bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s) {
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    const struct bridge_zone      *z = bridge_zone_get(zone);
+    struct exchange_program       *p = &held[zone];
+    (void)now_s;
+    if (home_refuse) {
         return false;
     }
     home_sent++;
-    if (what != BRIDGE_COMMAND_RESUME) {
-        held[zone].manual = true;
-        held[zone].changes++;
-        if (zone == 0u) {
-            water_sent();
-        }
+    p->manual      = true;
+    p->manual_on   = what == BRIDGE_COMMAND_TARGET || value != 0;
+    p->manual_c100 = !p->manual_on || (zone == 0u && h->max_c100 == 0) ? 0
+                     : what == BRIDGE_COMMAND_TARGET                   ? (int16_t)value
+                     : zone == 0u                                      ? h->target_c100
+                                                                       : z->target_c100;
+    p->changes++;
+    if (zone == 0u) {
+        water_sent(); /* the model has it already (bridge_command_send()) */
     }
     return true;
 }
@@ -223,8 +254,12 @@ enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX
 enum bridge_rc bridge_schedule_clear(uint8_t zone) {
     return rc_of(schedule_clear(zone));
 }
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
-    return rc_of(schedule_until_changed_get(zone, on));
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m) {
+    return manual_get(zone, m);
+}
+
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
+    return rc_of(schedule_ends_get(zone, ends));
 }
 unsigned bridge_schedule_count_get(void) {
     return schedule_counts().schedules;
@@ -258,6 +293,7 @@ void home_run(uint32_t now) {
         unsure  = true;
     }
     schedule_poll(now, &utc);
+    manual_poll(now, &utc);
     if (schedule_store_is_due() && waited++ >= home_flash_slow) {
         waited = 0;
         home_flash_jobs++;
@@ -339,6 +375,7 @@ void home_reset(void) {
     sent_is                    = BRIDGE_COMMAND_NOT_KNOWN;
     loses = tank_on = tank_manual = unsure = false;
     memset(held, 0, sizeof held);
+    changes_n = 0;
     memset(flash, 0xFF, sizeof flash);
     home_flash_broken = false;
     home_flash_slow = home_flash_jobs = waited = 0;
@@ -346,6 +383,13 @@ void home_reset(void) {
     strcpy(zone_rule, "GMT0BST,M3.5.0/1,M10.5.0");
     schedule_store_boot(true);
     schedule_boot();
+    manual_boot();
+}
+
+void home_restart(void) {
+    schedule_store_boot(true);
+    schedule_boot();
+    manual_boot();
 }
 
 static bool is(const char **line, const char *word) {
@@ -448,7 +492,9 @@ static bool do_line(const char *line) {
             water_says(); /* the framework takes that for what it was on before the command */
             return true;
         }
-        held[0].manual = true;
+        held[0].manual      = true;
+        held[0].manual_on   = on;
+        held[0].manual_c100 = on && water_max != 0 ? bridge_hot_water_get()->target_c100 : 0;
         held[0].changes++;
         unsure      = false;
         sent_is     = BRIDGE_COMMAND_NOT_KNOWN;
@@ -506,7 +552,8 @@ static bool do_line(const char *line) {
         case 5:
             return device_demand_set(z, (uint8_t)v);
         case 6:
-            held[z].manual = true;
+            held[z].manual = held[z].manual_on = true;
+            held[z].manual_c100                = v;
             held[z].changes++;
             return zone_target_set(z, v) && zone_follows_set(z, false);
         case 7:

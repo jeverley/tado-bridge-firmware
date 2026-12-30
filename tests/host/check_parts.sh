@@ -38,7 +38,7 @@ core="core/coap.c core/members.c core/relay.c core/manage.c"
 model="bridge_network.c command.c bridge.c bridge_configure.c model/device_slot.c model/device.c
     model/zone.c model/system.c messaging/exchange.c storage/snapshot.c storage/kvs.c storage/flash_wipe.c"
 coordinator="coordinator/request.c coordinator/zone_config.c coordinator/time_zone.c
-    coordinator/schedule.c coordinator/utc_clock.c storage/flash_pair.c storage/schedule_store.c"
+    coordinator/schedule.c coordinator/manual.c coordinator/utc_clock.c storage/flash_pair.c storage/schedule_store.c"
 # With a server, and with none.
 part core 0 $core core/uplink_hold.c
 part model 0 $core core/uplink_hold.c $model

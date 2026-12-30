@@ -50,10 +50,10 @@ static void test_schedule(void) {
     start(AT(0, 8, 0));
     uint8_t w[600], got[BRIDGE_SCHEDULE_MAX];
     size_t  n = pack(w, USUAL, 2), m;
-    bool    on;
+    uint32_t ends;
     CHECK(BRIDGE_CONFIGURABLE);
     CHECK_EQ(bridge_schedule_get(3, got, &m), BRIDGE_NO_SCHEDULE);
-    CHECK_EQ(bridge_schedule_until_changed_get(3, &on), BRIDGE_NO_SCHEDULE);
+    CHECK_EQ(bridge_schedule_ends_get(3, &ends), BRIDGE_NO_SCHEDULE);
     CHECK_EQ(bridge_schedule_set(9, w, n), BRIDGE_NO_ZONE);
     CHECK_EQ(bridge_schedule_set(3, w, n - 1u), BRIDGE_INVALID);
     CHECK(!bridge_schedule_changes_take(3));
@@ -65,11 +65,11 @@ static void test_schedule(void) {
     CHECK(bridge_schedule_get(3, got, &m) == BRIDGE_OK && m == n && memcmp(got, w, n) == 0);
     CHECK(is(3, 210)); /* and the zone follows it */
 
-    CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_OK && !on);
-    CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_OK);
-    CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_OK && on);
+    CHECK(bridge_schedule_ends_get(3, &ends) == BRIDGE_OK && ends == BRIDGE_ENDS_NEXT);
+    CHECK_EQ(bridge_schedule_ends_set(3, 3600), BRIDGE_OK);
+    CHECK(bridge_schedule_ends_get(3, &ends) == BRIDGE_OK && ends == 3600);
     CHECK(bridge_schedule_changes_take(3));
-    CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_OK);
+    CHECK_EQ(bridge_schedule_ends_set(3, 3600), BRIDGE_OK);
     CHECK(!bridge_schedule_changes_take(3)); /* no change */
     seconds(3);
 
@@ -289,14 +289,15 @@ int main(void) {
     uint8_t w[BRIDGE_SCHEDULE_MAX] = {0x7F, 1}, z = 77;
     char    rule[BRIDGE_TIME_ZONE_MAX] = "x";
     size_t  n                         = 5;
+    uint32_t ends                       = 5;
     bool    on                        = true;
     bridge_schedule_block_put(w + 2, 0, 200);
     CHECK(!BRIDGE_CONFIGURABLE);
     CHECK_EQ(bridge_schedule_set(3, w, 5), BRIDGE_NOT_HERE);
     CHECK(bridge_schedule_get(3, w, &n) == BRIDGE_NOT_KNOWN && n == 0);
     CHECK_EQ(bridge_schedule_clear(3), BRIDGE_NOT_HERE);
-    CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_NOT_HERE);
-    CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_NOT_KNOWN && !on);
+    CHECK_EQ(bridge_schedule_ends_set(3, BRIDGE_ENDS_NEVER), BRIDGE_NOT_HERE);
+    CHECK(bridge_schedule_ends_get(3, &ends) == BRIDGE_NOT_KNOWN && ends == BRIDGE_ENDS_NEXT);
     CHECK(!bridge_schedule_changes_take(3) && !bridge_time_zone_changes_take());
     CHECK_EQ(bridge_schedule_count_get(), 0u);
     CHECK_EQ(bridge_time_zone_set("GMT0", 1), BRIDGE_NOT_HERE);

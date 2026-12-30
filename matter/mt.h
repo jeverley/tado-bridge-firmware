@@ -291,15 +291,6 @@ struct mt_place {
 };
 #define MT_SHOWN 0x8000u
 extern struct mt_place mt_places[MT_PLACES];
-/* Whether the hot water has a boost, and what it had before: its schedule, unless it was on or off
- * by hand. It stays on afterwards if it was on and had no schedule. Kept with the table. */
-#define MT_BOOST       1u
-#define MT_BOOST_ON    2u
-#define MT_BOOST_OFF   4u
-#define MT_BOOST_STAYS 8u
-extern uint8_t mt_boost;
-extern int16_t mt_water_before; /* the target from before a boost, kept with it */
-
 /* mt_home.c */
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
 uint8_t                  mt_spot_of(uint16_t endpoint); /* or MT_NO_SPOT */
@@ -615,7 +606,6 @@ bool     mt_keep_names_have_turn(void);
 bool     mt_keep_pairing_has_turn(void);
 bool     mt_keep_weeks_have_turn(void);
 bool     mt_keep_groups_have_turn(void);
-bool     mt_keep_boosts_have_turn(void);
 bool     mt_keep_events_have_turn(void);
 void     mt_keep_new(uint8_t app);
 void     mt_keep_table(void);

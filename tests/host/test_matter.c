@@ -6,6 +6,7 @@
  * it is checked by hand, with matter/tap.c. */
 #include "bridge.h"
 #include "bridge_apps.h"
+#include "coordinator/schedule.h"
 #include "matter/home.h"
 #include "matter/vectors.h"
 #include "mt.h"
@@ -2107,6 +2108,12 @@ static void water_by_hand(uint16_t water) {
 }
 
 static void restart(void);
+/* A boost, or the end of one that its device does not have yet. */
+static bool boost_there(void) {
+    struct bridge_manual m;
+    return bridge_manual_get(0, &m) && m.own && m.ends != BRIDGE_ENDS_NEXT
+           && m.ends != BRIDGE_ENDS_NEVER;
+}
 /* What an app sees as the target, and what the water is on at or was last. */
 static bool water_at(uint16_t water, long shown, int16_t is) {
     facts_n = 0;
@@ -2255,14 +2262,17 @@ static void water_boost_at(uint16_t water) {
                     water_waits(3);
                     CHECK(water_at(water, 5700, 5700));
                     continue;
-                default:
+                default: /* it goes on after a restart, and then runs out */
+                    water_waits(4);
                     restart();
                     CHECK(connect(true));
+                    CHECK(water_shows(water, true, true, in) && water_at(water, 5000, 6500));
+                    water_waits(58);
                     break;
             }
             water_waits(3);
-            CHECK(water_shows(water, on, false, in) && mt_boost == 0u);
-            CHECK(water_at(water, 5000, on ? 5000 : 6500));
+            CHECK(water_shows(water, on, false, in) && !boost_there());
+            CHECK(water_at(water, 5000, 5000));
             CHECK_EQ(turn(water, true), 0);
             water_waits(3);
             CHECK(water_at(water, 5000, 5000));
@@ -2275,7 +2285,7 @@ static void water_boost_at(uint16_t water) {
         CHECK_EQ(boost_at(water, 60, 6500), 0);
         CHECK(home_do("water off"));
         water_waits(3);
-        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 6500));
+        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 5000));
         CHECK_EQ(i == 0u ? turn(water, true) : boost(water, 60), 0);
         CHECK(water_at(water, 5000, 5000));
     }
@@ -2286,69 +2296,66 @@ static void water_boost_at(uint16_t water) {
     CHECK(home_do("water gets nothing"));
     water_waits(22 + 232);
     CHECK(home_do("water says"));
-    CHECK(water_at(water, 5000, 6500) && mt_boost != 0u);
+    CHECK(water_at(water, 5000, 6500) && boost_there());
     CHECK(home_do("water gets all"));
-    water_waits(310);
+    water_waits(380);
     CHECK(water_shows(water, true, false, WATER_MANUAL) && water_at(water, 5000, 5000));
-    CHECK(mt_boost == 0u);
-    /* The same, and its device is not heard at all: that goes out again all the same. */
+    CHECK(!boost_there());
+    /* The same, and its device is not heard: that goes out again once it is. */
     CHECK_EQ(boost_at(water, 20, 6500), 0);
     CHECK(home_do("water gets nothing"));
     water_waits(22 + 232);
     unsigned n = home_sent;
     water_waits(310);
-    CHECK(home_sent == n + 1u && mt_boost != 0u);
-    CHECK(home_do("water gets all"));
+    CHECK(home_sent == n && boost_there());
+    CHECK(home_do("water gets all") && home_do("water says"));
     water_waits(900);
-    CHECK(mt_boost == 0u && water_at(water, 5000, 5000));
+    CHECK(!boost_there() && water_at(water, 5000, 5000));
     /* Off after a boost, the target from before stays also if the boiler takes less, but not over
      * a schedule that has it on, though at the boost's. */
     CHECK_EQ(boost_at(water, 60, 6500), 0);
     CHECK_EQ(turn(water, false), 0);
     CHECK(home_do("water max 6000"));
     water_waits(3);
-    CHECK(water_at(water, 5000, 6000));
+    CHECK(water_at(water, 5000, 5000));
     CHECK(home_do("water max 6500") && home_do("water plan 6500"));
     water_waits(3);
     CHECK(water_at(water, 6500, 6500));
     CHECK_EQ(turn(water, false), 0);
     CHECK(water_at(water, 6500, 6500) && home_do("water plan 0"));
     /* That of a boost long over does not come back with a restart. */
-    CHECK_EQ(mt_water_before, 0);
-    mt_water_before = 4500;
-    mt_keep_table();
     settle();
     restart();
     CHECK(connect(true) && water_at(water, 6500, 6500));
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
-    /* So long as it is not heard the pause gets longer, as after any boost. */
+    /* Not heard for hours. */
     CHECK_EQ(boost_at(water, 20, 6500), 0);
     CHECK(home_do("water gets nothing"));
     water_waits(3600);
-    CHECK(mt_boost != 0u);
+    CHECK(boost_there());
     CHECK(home_do("water gets all") && home_do("water says"));
     water_waits(5000);
     CHECK(connect(true));
-    CHECK(mt_boost == 0u && water_at(water, 5000, 5000) && home_do("water says"));
+    CHECK(!boost_there() && water_at(water, 5000, 5000) && home_do("water says"));
     CHECK(water_at(water, 5000, 5000));
-    /* A second boost, back at the target, gets lost: the end is sent for all that. */
+    /* A second boost, back at the target, gets lost: the end arrives for all that. */
     CHECK_EQ(boost_at(water, 600, 6500), 0);
     CHECK(home_do("water gets nothing"));
     CHECK_EQ(boost(water, 600), 0);
     CHECK(home_do("water gets all"));
-    n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    water_waits(3);
-    CHECK(home_sent == n + 1u && mt_boost == 0u && water_at(water, 5000, 5000));
+    water_waits(240);
+    CHECK(home_do("water says"));
+    water_waits(620);
+    CHECK(!boost_there() && water_at(water, 5000, 5000));
+    CHECK(home_do("water says") && water_at(water, 5000, 5000));
     /* A boost that got lost, and the same one once more. */
     CHECK(home_do("water gets nothing"));
     CHECK_EQ(boost_at(water, 600, 6500), 0);
     CHECK(home_do("water gets all"));
     n = home_sent;
     CHECK_EQ(boost_at(water, 600, 6500), 0);
-    CHECK_EQ(home_sent, n + 1u);
-    CHECK_EQ(boost_at(water, 600, 6500), 0);
-    CHECK_EQ(home_sent, n + 1u);
+    CHECK(home_sent == n + 1u && water_at(water, 5000, 6500));
     CHECK_EQ(boost_stop(water), 0);
     /* An app that sets the boost's own temperature means it. */
     CHECK_EQ(boost_at(water, 60, 6500), 0);
@@ -2356,28 +2363,24 @@ static void water_boost_at(uint16_t water) {
     CHECK_EQ(turn(water, false), 0);
     CHECK(water_at(water, 6500, 6500));
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
-    /* On before, and "Off" is picked in it. That gets lost, and then the power goes, also in a
-     * second boost: off is what counts. */
-    for (unsigned i = 0; i < 2u; i++) {
-        CHECK_EQ(turn(water, true), 0);
-        CHECK_EQ(boost_at(water, 600, 6500), 0);
-        CHECK(home_do("water gets nothing"));
-        CHECK_EQ(mode(water, WATER_OFF), 0);
-        CHECK(i == 0u || boost_at(water, 600, 6500) == 0u);
-        water_waits(235);
-        CHECK(home_do("water says") && home_do("water gets all"));
-        restart();
-        CHECK(connect(true));
-        water_waits(3);
-        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 6500));
-        water_waits(3);
-    }
+    /* On before, and "Off" is picked in it. That gets lost, and then the power goes. */
+    CHECK_EQ(turn(water, true), 0);
+    CHECK_EQ(boost_at(water, 600, 6500), 0);
+    CHECK(home_do("water gets nothing"));
+    CHECK_EQ(mode(water, WATER_OFF), 0);
+    water_waits(235);
+    CHECK(home_do("water says") && home_do("water gets all"));
+    restart();
+    CHECK(connect(true));
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 5000));
     CHECK_EQ(turn(water, true), 0);
     /* A boost at the target that it is on at already needs nothing afterwards. */
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    CHECK(home_sent == n && mt_boost == 0u && water_at(water, 5000, 5000));
+    water_waits(2);
+    CHECK(home_sent == n && !boost_there() && water_at(water, 5000, 5000));
     /* In it the boiler takes less, and then its device is a relay. */
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), 0);
     CHECK_EQ(boost_at(water, 60, 6500), 0);
@@ -2413,14 +2416,15 @@ static void water_by_schedule(uint16_t water) {
     /* If its end cannot be sent, it is tried again. */
     home_refuse = true;
     water_waits(40);
-    CHECK(water_shows(water, true, true, WATER_PLAN));
+    CHECK(water_shows(water, true, false, WATER_PLAN));
     home_refuse = false;
-    water_waits(2);
+    water_waits(62);
     CHECK(water_shows(water, false, false, WATER_PLAN));
     /* Stopped, "eco" in Home Assistant. */
     CHECK_EQ(boost(water, 60), 0);
     CHECK_EQ(turn(water, true), 0);
     CHECK_EQ(boost_stop(water), 0);
+    water_waits(2);
     CHECK(water_shows(water, false, false, WATER_PLAN));
     /* Off stays off, though Home Assistant then stops the boost too. */
     CHECK(home_do("water plan 6000") && hear_all() > 0);
@@ -2435,6 +2439,20 @@ static void water_by_schedule(uint16_t water) {
     CHECK(water_shows(water, false, false, WATER_OFF));
     CHECK_EQ(mode(water, WATER_PLAN), 0);
     CHECK(water_shows(water, true, false, WATER_PLAN));
+    /* One that the page or a program began is a boost too, but not one that the default ends. */
+    CHECK(bridge_command_ends_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 600));
+    CHECK(water_shows(water, true, true, WATER_PLAN));
+    CHECK_EQ(boost_stop(water), 0);
+    water_waits(2);
+    CHECK_EQ(schedule_ends_set(0, 600), SCHEDULE_OK);
+    water_waits(2);
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && boost_stop(water) == 0u);
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    water_waits(603);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    CHECK_EQ(schedule_ends_set(0, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
+    water_waits(2);
     /* Any mode ends it, and so does someone at its device. */
     for (unsigned m = 0; m < 3u; m++) {
         CHECK_EQ(boost(water, 60), 0);
@@ -2457,32 +2475,28 @@ static void water_loses_end(uint16_t water) {
     water_waits(22 + 232);
     CHECK(home_do("water says"));
     (void)hear(1000);
-    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    CHECK(bridge_hot_water_get()->on && is_now(water, BOOST, 5) != 1);
     CHECK(home_do("water gets all"));
     unsigned n = home_sent;
     water_waits(290);
     CHECK(home_sent == n && bridge_hot_water_get()->on);
-    water_waits(20);
+    water_waits(90);
     CHECK(!bridge_hot_water_get()->on);
 }
 
 /* "Off", or its schedule, picked in a boost or just after it, gets lost: it is sent again, by a
  * relay as well as over OpenTherm. What is picked after that counts. */
 static void water_loses_mode(uint16_t water) {
-    /* Picked after some tries it has all of its own. */
+    /* Picked long after the end that got lost. */
     CHECK(home_do("water plan 0") && home_do("water off") && home_do("water wired 1"));
     CHECK_EQ(boost(water, 20), 0);
     CHECK(home_do("water gets nothing"));
     water_waits(2500);
     CHECK_EQ(mode(water, WATER_OFF), 0);
-    unsigned n = home_sent;
-    water_waits(225 + 290);
-    CHECK_EQ(home_sent, n);
-    water_waits(30);
-    CHECK_EQ(home_sent, n + 1u);
-    CHECK(home_do("water gets all"));
-    water_waits(1000);
-    CHECK_EQ(mt_boost, 0);
+    water_waits(235);
+    CHECK(home_do("water gets all") && home_do("water says"));
+    water_waits(620);
+    CHECK(water_shows(water, false, false, WATER_OFF) && !boost_there());
     for (unsigned i = 0; i < 16u; i++) {
         bool     plan = i % 2u != 0u, hot = i / 4u % 2u != 0u,
                  over = i / 2u % 2u != 0u && (plan || hot); /* a relay that stays on has no end */
@@ -2505,9 +2519,9 @@ static void water_loses_mode(uint16_t water) {
         if (i >= 8u) {
             CHECK_EQ(mode(water, WATER_MANUAL), 0);
         }
-        water_waits(310);
-        CHECK(water_shows(water, i >= 8u, false, i >= 8u ? WATER_MANUAL : to) && mt_boost == 0u);
-        CHECK(!hot || water_at(water, 4500, i >= 8u ? 4500 : 6500));
+        water_waits(620);
+        CHECK(water_shows(water, i >= 8u, false, i >= 8u ? WATER_MANUAL : to) && !boost_there());
+        CHECK(!hot || water_at(water, 4500, 4500));
     }
     CHECK(home_do("water plan 0") && home_do("water off") && home_do("water wired 1"));
     now += 20u * 600000u;
@@ -2550,7 +2564,7 @@ static void water_boost_goes_back(uint16_t water) {
     CHECK_EQ(mode(water, WATER_MANUAL), 0);
     CHECK_EQ(boost(water, 20), 0);
     CHECK(home_do("water plan 0"));
-    CHECK(water_shows(water, true, true, WATER_MANUAL));
+    CHECK(water_shows(water, true, true, WATER_OFF));
     water_waits(22);
     CHECK(water_shows(water, false, false, WATER_OFF));
     /* On by hand without a schedule, and one is made meanwhile. */
@@ -2572,36 +2586,21 @@ static void water_boost_ends(uint16_t water) {
     CHECK_EQ(boost(water, 20), 0);
     water_waits(22);
     CHECK(water_shows(water, false, false, WATER_OFF));
-    CHECK(mt_boost == 0u);
+    CHECK(!boost_there());
     CHECK_EQ(boost(water, 20), 0);
     water_loses_end(water);
     water_waits(2);
-    CHECK(water_shows(water, false, false, WATER_OFF) && mt_boost == 0u);
-    /* Its device is never heard: again after 5, 10, 20, 40 and 80 minutes, and no more. */
+    CHECK(water_shows(water, false, false, WATER_OFF) && !boost_there());
+    /* Its device is not heard for hours. Once it is, it gets the end. */
     CHECK_EQ(boost(water, 20), 0);
     CHECK(home_do("water gets nothing"));
     water_waits(22);
-    for (unsigned i = 0; i < 5u; i++) {
-        unsigned n    = home_sent;
-        uint32_t from = now, want = 1000u * (230u + (300u << i));
-        while (home_sent == n && now - from < 2u * want) {
-            water_waits(1);
-        }
-        CHECK(now - from + 10000u > want && now - from < want + 10000u);
-    }
     unsigned last = home_sent;
     water_waits(9000);
-    CHECK(home_sent == last && mt_boost == 0u);
-    /* Lost twice, and then its device says that it is still on: no longer pause than after once. */
-    CHECK(home_do("water gets all") && home_do("water off"));
-    CHECK_EQ(boost(water, 20), 0);
-    CHECK(home_do("water gets nothing"));
-    water_waits(22 + 232 + 302 + 232);
-    CHECK(home_do("water says") && home_do("water gets all"));
-    water_waits(280);
-    CHECK(bridge_hot_water_get()->on);
-    water_waits(40);
-    CHECK(water_shows(water, false, false, WATER_OFF) && mt_boost == 0u);
+    CHECK(home_sent == last && boost_there());
+    CHECK(home_do("water gets all") && home_do("water says"));
+    water_waits(5);
+    CHECK(water_shows(water, false, false, WATER_OFF) && !boost_there());
     /* While its end is sent or waits to be sent again, "on" at the device is what it was before,
      * and the end goes on. Off there is newer, and so is what an app picks. */
     for (unsigned i = 0; i < 4u; i++) {
@@ -2609,7 +2608,7 @@ static void water_boost_ends(uint16_t water) {
         CHECK_EQ(boost(water, 20), 0);
         CHECK(home_do("water gets nothing"));
         water_waits(i % 2u == 0u ? 100 : 400);
-        CHECK(mt_boost != 0u);
+        CHECK(boost_there());
         unsigned n = home_sent;
         if (i < 2u) {
             CHECK(home_do("water on") && home_do("water off"));
@@ -2621,16 +2620,8 @@ static void water_boost_ends(uint16_t water) {
             water_waits(1000);
             CHECK(home_sent == n + 1u && water_shows(water, true, false, WATER_MANUAL));
         }
-        CHECK(mt_boost == 0u);
+        CHECK(!boost_there());
     }
-    /* A schedule that is made meanwhile has the last word over "off". */
-    CHECK(home_do("water gets all") && home_do("water off"));
-    CHECK_EQ(boost(water, 20), 0);
-    CHECK(home_do("water gets nothing"));
-    water_waits(300);
-    CHECK(home_do("water plan 5500"));
-    water_waits(1000);
-    CHECK(water_shows(water, true, false, WATER_PLAN) && mt_boost == 0u);
     CHECK(home_do("water plan 0") && home_do("water gets all"));
     /* That is no boost any more: someone at home has it on, soon or much later. */
     CHECK(home_do("water on"));
@@ -2641,7 +2632,7 @@ static void water_boost_ends(uint16_t water) {
     water_waits(700);
     CHECK(home_do("water on"));
     water_waits(20);
-    CHECK(water_shows(water, true, false, WATER_MANUAL) && mt_boost == 0u);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && !boost_there());
     /* An app has it on or boosts it again after a boost. */
     CHECK(home_do("water off"));
     CHECK_EQ(boost(water, 20), 0);
@@ -2682,7 +2673,7 @@ static void water_boost_ends(uint16_t water) {
     /* The home has no hot water for a while, and it is on when it is back. */
     CHECK(home_do("water none"));
     settle();
-    CHECK(mt_boost == 0u);
+    CHECK(!boost_there());
     CHECK(home_do("water on"));
     water_waits(100);
     CHECK(bridge_hot_water_get()->on);
@@ -2699,15 +2690,13 @@ static void water_boost_ends(uint16_t water) {
     CHECK(now - began >= 3598000u && now - began <= 3602000u);
     CHECK(connect(true) && subscribe(60) != 0u);
     (void)hear_all();
-    /* Twenty in a row and then one in ten minutes, as each is written to the flash. */
-    unsigned done = 0;
-    while (done < 40u && boost(water, 60) == 0u) {
+    /* As many in a row as an app likes: the framework counts what goes to the flash. */
+    for (unsigned i = 0; i < 40u; i++) {
+        CHECK_EQ(boost(water, 60), 0);
         CHECK_EQ(boost_stop(water), 0);
-        done++;
     }
-    CHECK(done > 0u && done <= 20u);
-    CHECK_EQ(boost(water, 60), MT_S_BUSY);
-    CHECK(!bridge_hot_water_get()->on);
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_OFF));
     /* Far in the future, for what follows. */
     now += 20u * 600000u;
     CHECK(connect(true) && subscribe(60) != 0u);
@@ -2757,6 +2746,10 @@ static void water_boost_words(uint16_t water) {
     CHECK_EQ(command_at(water, BOOST, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
     CHECK_EQ(command_at(water, BOOST, 2, NULL, 0).status, MT_S_NO_COMMAND);
     CHECK_EQ(command_at(water, MODES, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
+    /* A report that came amid these was not acknowledged. */
+    now += 600000u;
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
 }
 
 static void test_hot_water(void) {
@@ -2780,7 +2773,7 @@ static void test_hot_water(void) {
     water_boost_goes_back(water);
     water_boost_ends(water);
     water_boost_words(water);
-    CHECK(home_do("water plan 0") && home_do("water on"));
+    CHECK(home_do("water plan 0") && home_do("water on") && hear_all() > 0);
     struct mt_rule was       = mt_rules[0][0];
     mt_rules[0][0].privilege = MT_OPERATE;
     CHECK_EQ(mode(water, WATER_MANUAL), 0);
@@ -3021,6 +3014,7 @@ static void restart(void) {
     calls  = 0;
     news.n = 0;
     now += 5000;
+    home_restart();
     CHECK(!matter_is_ready() && matter_apps_count() == 0u);
     matter_init(now);
     settle();
@@ -3162,10 +3156,11 @@ static void test_restart(void) {
     CHECK(read_all(1, 0x1D, 3) != 0u);
     CHECK_EQ(fact(1, 0x1D, 3)->items, zones);
     CHECK(memcmp(was, mt_places, sizeof was) == 0);
-    /* The power fails in a boost: the start ends it, once the hot water has spoken. */
+    /* The power fails in a boost: it goes on, once the hot water has spoken, and then ends. */
     look();
     uint16_t water = named("Hot water");
-    CHECK(home_do("water plan off") && boost(water, 3600) == 0u);
+    CHECK(home_do("water plan off") && boost(water, 600) == 0u);
+    now += 3000;
     settle();
     CHECK(water_shows(water, true, true, WATER_PLAN));
     home_unknown = true;
@@ -3174,41 +3169,33 @@ static void test_restart(void) {
     home_unknown = false;
     now += 2000;
     settle();
-    CHECK(!bridge_hot_water_get()->on && connect(true));
+    CHECK(connect(true) && water_shows(water, true, true, WATER_PLAN));
+    water_waits(600);
     CHECK(water_shows(water, false, false, WATER_PLAN));
-    /* It was off by hand, which the flash has too. */
-    CHECK(home_do("water plan 5500") && mode(water, WATER_OFF) == 0u && boost(water, 3600) == 0u);
-    settle();
+    /* It can be stopped before the hot water has spoken. */
+    CHECK_EQ(boost(water, 600), 0);
+    water_waits(3);
     home_unknown = true;
     restart();
+    CHECK(connect(true) && boost_stop(water) == 0u);
     home_unknown = false;
-    now += 2000;
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_PLAN) && !boost_there());
+    /* It was off by hand, which the flash has too. Its time runs out in the power cut. */
+    CHECK(home_do("water plan 5500") && mode(water, WATER_OFF) == 0u && boost(water, 60) == 0u);
+    now += 3000;
     settle();
-    CHECK(connect(true) && water_shows(water, false, false, WATER_OFF));
-    CHECK(home_do("water plan off"));
-    /* The water goes on only once the flash has it that there is a boost, and the one before
-     * is no longer watched. */
-    CHECK(subscribe(60) != 0u);
-    water_waits(610);
-    CHECK(mt_boost == 0u);
-    budget = 0;
-    CHECK(boost(water, 60) != 0u);
-    for (unsigned i = 0; i < 20u; i++) {
-        now += 100u;
-        settle();
-        CHECK(!bridge_hot_water_get()->on);
-    }
-    budget = UINT32_MAX;
+    home_unknown = true;
+    now += 100000;
     restart();
-    now += 2000;
-    settle();
-    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u && connect(true));
-    broken = true;
-    CHECK_EQ(boost(water, 60), MT_S_FAILURE);
-    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u);
-    broken = false;
-    now += 10000;
-    settle();
+    home_unknown = false;
+    CHECK(connect(true));
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK(home_do("water plan off"));
+    CHECK(subscribe(60) != 0u);
+    water_waits(10);
+    CHECK(!boost_there());
     /* After a start the framework has it as off until its device has spoken. An app that turns
      * it off then is not told that it is done. */
     CHECK(home_do("water on"));

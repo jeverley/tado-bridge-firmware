@@ -18,7 +18,7 @@ class Node {
   addEventListener(name, f) { this.on[name] = f; }
   scrollIntoView() {}
   focus() {}
-  showModal() { this.open = true; setTimeout(() => this.close(answers.shift() ?? ""), 0); }
+  showModal() { this.open = true; setTimeout(() => { const a = answers.shift() ?? ""; this.close(typeof a === "function" ? a() : a); }, 0); }
   close(value) { this.open = false; this.returnValue = value; asked.push(ids.title.textContent); this.on.close(); }
 }
 let answers = [], asked = [], sent = [], bridge = {}, home, ids;
@@ -318,8 +318,8 @@ const TESTS = {
     let t = open([zone(1, "BP1"), zone(2, "BP1", {schedule: true, on: false, target: 500, follows: false, scheduled: {on: true, target: 2050}, ends: "next"}),
       zone(3, null, {schedule: undefined}), zone(4, null, {on: undefined}), zone(5, null, {schedule: true, follows: true, scheduled: {on: true, target: 1900}})], [receiver(1), valve(11, 1), valve(12, 2)], base);
     t.draw("zones");
-    has(card("z1"), "No schedule. The current setting is kept.");
-    has(card("z2"), "Manual: off. Scheduled: 20.5 °C.");
+    has(card("z1"), "No schedule. Set to 20 °C.");
+    has(card("z2"), "Manual: off until the next scheduled change. Scheduled: 20.5 °C.");
     has(card("z3"), "Loading...");
     has(card("z4"), "Waiting for data from its devices.");
     has(card("z5"), "On schedule: 19 °C.");
@@ -335,14 +335,14 @@ const TESTS = {
     sent.length = 0;
     takes("zones/1/schedule");
     await press("Add a schedule");
-    await t.choose(ids.list, "Manual changes last", "yes");
+    await t.choose(ids.list, "Manual changes last", "indefinite");
     await press("Save");
-    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00", 1700), at("06:30", 2000), at("22:30", 1700)]}], ends: "changed"})]);
+    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00", 1700), at("06:30", 2000), at("22:30", 1700)]}], ends: "indefinite"})]);
     is(t.said(), "Saved");
     /* One that is there, with its days grouped as the page has no choice for, and copied to another zone. */
     sent.length = 0;
     t.draw("zones");
-    bridge["GET zones/2/schedule"] = {ends: "changed", week: [{days: ["mon", "sun"], blocks: [{...at("00:00"), target: 500}, at("07:00", 2150)]}, {days: EVERY.slice(1, 6), blocks: [at("00:00", 1500)]}]};
+    bridge["GET zones/2/schedule"] = {ends: "indefinite", week: [{days: ["mon", "sun"], blocks: [{...at("00:00"), target: 500}, at("07:00", 2150)]}, {days: EVERY.slice(1, 6), blocks: [at("00:00", 1500)]}]};
     takes("zones/2/schedule");
     takes("zones/1/schedule");
     await press("Edit schedule");
@@ -352,7 +352,7 @@ const TESTS = {
     other.onchange({target: {checked: true}});
     await press("Save");
     const each = EVERY.map(d => ({days: [d], blocks: d === "mon" || d === "sun" ? [at("00:00"), at("07:00", 2150)] : [at("00:00", 1500)]}));
-    is(sent, ["PUT zones/2/schedule " + JSON.stringify({week: each, ends: "changed"}), "PUT zones/1/schedule " + JSON.stringify({week: each})]);
+    is(sent, ["PUT zones/2/schedule " + JSON.stringify({week: each, ends: "indefinite"}), "PUT zones/1/schedule " + JSON.stringify({week: each})]);
     is(t.said(), "Saved");
     /* The bridge has another one afterwards, or refuses it: it stays open. */
     for (const [answer, words] of [[{error: "no_time_zone"}, "Set the time zone first."], [undefined, "Try again."], [{state: "locked"}, "Configuration was locked."]]) {
@@ -379,6 +379,67 @@ const TESTS = {
     await press("Edit schedule");
     await press("Delete schedule", "yes");
     is(sent, ["DELETE hot_water/schedule"]);
+  },
+  /* A change by hand, with an end of its own only where that is not the zone's default. */
+  async manual() {
+    const t = open([zone(1, "BP1"), zone(2, "BP1", {schedule: true, follows: true, scheduled: {on: true, target: 2050}}), zone(3, null, {on: undefined}),
+      zone(4, null, {on: false, target: 500}), zone(5, null, {schedule: true, ends: 3600, left_s: 1200, scheduled: {on: false}, command: "sending"}),
+      zone(6, null, {ends: 900, left_s: 0, command: "given_up"})], [receiver(1)], {time_zone: "GMT0", day: 2, time: "23:50"});
+    t.draw("zones");
+    const press = async (card, words, ...says) => {
+      answers = says;
+      card.all().find(n => n.tag === "button" && n.textContent === words).onclick();
+      await new Promise(r => setTimeout(r, 60));
+      const now = sent;
+      sent = [];
+      return now;
+    };
+    const set = (values, answer = "yes") => () => {
+      const menus = ids.more.all().filter(n => n.tag === "select");
+      for (const [words, value] of Object.entries(values)) {
+        const s = menus.find(n => n.ariaLabel === words);
+        assert(s && offers(s).includes(String(value)), words + " offers " + value + ": " + menus.map(n => n.ariaLabel + " " + offers(n)));
+        s.value = String(value);
+        s.onchange();
+      }
+      return answer;
+    };
+    const z = n => t.card("Room " + n);
+    is(await press(z(1), "Set temperature", set({Temperature: 21.5})), ['PUT zones/1/manual {"on":true,"target":2150}']);
+    is(await press(z(1), "Set temperature", set({Temperature: "off", Duration: 5400})), ['PUT zones/1/manual {"on":false,"ends":5400}']);
+    is(await press(z(1), "Set temperature", set({Temperature: 18}, "")), []);
+    is(await press(z(1), "Set temperature", () => { is(offers(ids.more.all().filter(n => n.tag === "select")[1]).includes("next"), false); return ""; }), []);
+    /* With a schedule its default counts, and one that is not in the list is offered. */
+    bridge["GET zones/2/schedule"] = {ends: 1200, week: []};
+    is(await press(z(2), "Set temperature", set({Temperature: 19})), ['PUT zones/2/manual {"on":true,"target":1900}']);
+    is(await press(z(2), "Set temperature", set({Duration: 1200})), ['PUT zones/2/manual {"on":true,"target":2000}']);
+    is(await press(z(2), "Set temperature", set({Duration: "next"})), ['PUT zones/2/manual {"on":true,"target":2000,"ends":"next"}']);
+    is(await press(z(2), "Set temperature", set({Duration: "indefinite"})), ['PUT zones/2/manual {"on":true,"target":2000,"ends":"indefinite"}']);
+    bridge["GET zones/2/schedule"] = {error: "busy"};
+    is(await press(z(2), "Set temperature", "yes"), []);
+    delete bridge["GET zones/2/schedule"];
+    assert(!z(3).text.includes("Set temperature"));
+    is(await press(z(4), "Set temperature", "yes"), ['PUT zones/4/manual {"on":false}']);
+    assert(/Manual: 20 °C until [0-9:]+[^.]*\. Scheduled: off\./.test(z(5).text), z(5).text); /* by this browser's clock */
+    has(z(5), "Sending.");
+    is(await press(z(5), "Resume schedule"), ["DELETE zones/5/manual"]);
+    has(z(6), "ending now");
+    has(z(6), "The device did not confirm the latest change.");
+    assert(!z(6).text.includes("End now"));
+    /* A build that sends nothing says so. */
+    bridge["PUT zones/1/manual"] = {error: "not_here"};
+    await press(z(1), "Set temperature", "yes");
+    has({text: t.said()}, "does not send commands");
+    /* Hot water of a relay, and over OpenTherm. */
+    for (const relay of [true, false]) {
+      home.hot_water = {name: "Tank", device: "BP1", control: null, reach: "heard", schedule: false, on: true, ends: 1800, left_s: 60, ...(relay ? {} : {target: 5000, min: 3000, max: 6000})};
+      if (!relay) home.devices[0].interface = 71;
+      t.draw("zones");
+      has(t.card("Tank"), relay ? "Manual: on until" : "Manual: 50 °C until");
+      is(await press(t.card("Tank"), "End now"), ["DELETE hot_water/manual"]);
+      is(await press(t.card("Tank"), relay ? "Turn on or off" : "Set temperature", set(relay ? {"Hot water": "on", Duration: 3600} : {Temperature: 55, Duration: 3600})),
+        [relay ? 'PUT hot_water/manual {"on":true,"ends":3600}' : 'PUT hot_water/manual {"on":true,"target":5500,"ends":3600}']);
+    }
   },
   /* While it listens to another bridge there is no home to ask for. */
   async listening() {

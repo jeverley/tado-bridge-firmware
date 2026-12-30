@@ -1192,7 +1192,8 @@ static void given_up(void) {
     for (unsigned how = 0; how < 3u; how++) {
         CHECK_EQ(begin(A), 0);
         CHECK_EQ(write_week(A, A, &other), 0);
-        CHECK_EQ(schedule_until_changed_set(1, how % 2u == 0u), SCHEDULE_OK); /* on the page */
+        CHECK_EQ(schedule_ends_set(1, how % 2u == 0u ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT),
+                 SCHEDULE_OK); /* on the page */
         hear_week(A);
         if (how == 0u) {
             now += 31000; /* it runs out */
@@ -1257,13 +1258,13 @@ static void water_week(void) {
     CHECK_EQ(activate(W, W), 0); /* that ends the boost */
     CHECK(water_follows());
     water_waits(3);
-    CHECK(mt_boost == 0u && water_follows());
+    CHECK(!boost_there() && water_follows());
     /* Another week in a boost: the boost goes on, and then back to the new one. */
     CHECK_EQ(boost(W, 3000), 0);
     week.c[0].minute = 300;
     CHECK_EQ(set_week(W, W, &week), 0);
     CHECK_EQ(boost_stop(W), 0);
-    settle();
+    water_waits(2);
     CHECK(water_follows() && !bridge_hot_water_get()->on);
     is_the_week(W, 0, &week);
     CHECK_EQ(mode(W, WATER_OFF), 0);
@@ -1339,7 +1340,7 @@ static void water_random_weeks(void) {
     CHECK_EQ(read_week(W, &q), 1);
 }
 
-/* The next block ends a boost, whatever there was before it. */
+/* A block that begins in a boost leaves it, and counts afterwards, whatever there was before. */
 static void water_next_block(void) {
     for (unsigned i = 0; i < 8u; i++) {
         bool     goes_on = i % 2u != 0u;
@@ -1364,11 +1365,11 @@ static void water_next_block(void) {
         CHECK(connect(true));
         CHECK_EQ(boost(W, 3600), 0);
         water_waits(500);
-        CHECK(bridge_hot_water_get()->on && mt_boost != 0u);
+        CHECK(bridge_hot_water_get()->on && boost_there());
         water_waits(200);
-        CHECK(bridge_hot_water_get()->on == goes_on && water_follows() && mt_boost == 0u);
+        CHECK(bridge_hot_water_get()->on && boost_there());
         water_waits(3700);
-        CHECK(bridge_hot_water_get()->on == goes_on && water_follows());
+        CHECK(bridge_hot_water_get()->on == goes_on && water_follows() && !boost_there());
     }
 }
 
@@ -1386,15 +1387,14 @@ static void water_lost_end(void) {
         CHECK(way != 2u || activate(W, W) == 0u);
         CHECK(home_do("water gets all") && home_do("water says"));
         CHECK(bridge_hot_water_get()->on);
-        water_waits(310);
-        CHECK(!bridge_hot_water_get()->on && water_follows() && mt_boost == 0u);
+        water_waits(620);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && !boost_there());
     }
 }
 
-/* The end got lost, and the next block begins before its device is heard again. The framework then
- * sends the block at once, with the "on" by hand still in it. */
+/* The end got lost, and the next block begins before its device is heard again. */
 static void water_lost_end_and_block(void) {
-    for (unsigned i = 0; i < 6u; i++) {
+    for (unsigned i = 0; i < 4u; i++) {
         uint8_t  day;
         uint16_t minute;
         water_too();
@@ -1402,30 +1402,23 @@ static void water_lost_end_and_block(void) {
         unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
         struct plan p = {2, {{0x7F, last, 5500}, {0x7F, next, OFF}}};
         CHECK_EQ(set_week(W, 0, &p), 0);
-        CHECK_EQ(schedule_until_changed_set(0, i % 2u != 0u), SCHEDULE_OK);
+        CHECK_EQ(schedule_ends_set(0, i % 2u != 0u ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT),
+                 SCHEDULE_OK);
         CHECK_EQ(mode(W, WATER_PLAN), 0);
         water_waits(5);
         CHECK_EQ(boost(W, 20), 0);
         CHECK(home_do("water gets nothing"));
-        water_waits(i / 2u != 1u ? 850 : 4200);
-        CHECK(mt_boost != 0u);
-        if (i >= 4u) { /* and that block gets lost too */
-            CHECK(home_do("water says"));
-            water_waits(100);
-            CHECK(bridge_hot_water_get()->on && mt_boost != 0u);
-            water_waits(140);
-        }
+        water_waits(i < 2u ? 850 : 4200);
+        CHECK(boost_there());
         CHECK(home_do("water gets all") && home_do("water says"));
-        water_waits(5); /* after a long time its next turn is due, and it goes at once */
-        CHECK_EQ(bridge_hot_water_get()->on, i / 2u != 1u);
-        water_waits(310);
-        CHECK(!bridge_hot_water_get()->on && water_follows() && mt_boost == 0u);
+        water_waits(620);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && !boost_there());
     }
 }
 
 /* Off by hand before a boost, and a block that has it on begins while its device hears nothing:
  * after the end of the boost, or in the boost. The block wins, also if the device is silent for
- * hours, and not where a manual change is to hold until it is changed. */
+ * hours, and not where a manual change is indefinite: it is off again then. */
 static void water_lost_off_and_block(void) {
     for (unsigned i = 0; i < 12u; i++) {
         bool     holds = i % 2u != 0u, in_it = i / 2u % 2u != 0u;
@@ -1437,28 +1430,28 @@ static void water_lost_off_and_block(void) {
         unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
         struct plan p = {2, {{0x7F, last, OFF}, {0x7F, next, 5500}}};
         CHECK_EQ(set_week(W, 0, &p), 0);
-        CHECK_EQ(schedule_until_changed_set(0, holds), SCHEDULE_OK);
+        CHECK_EQ(schedule_ends_set(0, holds ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT), SCHEDULE_OK);
         CHECK_EQ(turn(W, false), 0);
         water_waits(5);
         CHECK_EQ(boost(W, in_it ? 1200 : 20), 0);
-        CHECK(bridge_hot_water_get()->on && mt_boost == (MT_BOOST | MT_BOOST_OFF));
+        CHECK(bridge_hot_water_get()->on && boost_there());
         CHECK(home_do("water gets nothing"));
         water_waits(silent == 0u ? 1250 : silent == 1u ? 4000 : 14000);
         CHECK(home_do("water gets all") && home_do("water says"));
         water_waits(300); /* one that was under way is given up */
         CHECK(home_do("water says"));
         water_waits(700);
-        CHECK_EQ(bridge_hot_water_get()->on, !holds || silent == 2u);
+        CHECK_EQ(bridge_hot_water_get()->on, !holds);
         CHECK_EQ(water_follows(), !holds);
-        CHECK_EQ(mt_boost, 0);
+        CHECK(!boost_there());
     }
 }
 
-/* A boost at 65 over a target of 45, and a block that begins shortly before its end. Its device
- * gets neither, and says that it is on at 65. The block has the last word, and then 45 counts
- * again. With a second boost, back at 45, which gets lost too, it is no different. */
+/* A boost at 65 over a target of 45, and a block that has it off begins shortly before its end.
+ * The block counts afterwards, and then 45 counts again. If a second boost, back at 45, or the end
+ * gets lost, it is no different. */
 static void water_block_after_hot(void) {
-    for (unsigned i = 0; i < 4u; i++) {
+    for (unsigned i = 0; i < 8u; i++) {
         uint8_t  day;
         uint16_t minute;
         water_too();
@@ -1469,43 +1462,25 @@ static void water_block_after_hot(void) {
         CHECK_EQ(write_int(W, THERMOSTAT, TARGET, 4500), 0);
         CHECK(i % 2u != 0u || turn(W, false) == 0u);
         water_waits(5);
-        CHECK_EQ(boost_at(W, 610, 6500), 0);
+        CHECK_EQ(boost_at(W, 700, 6500), 0);
         water_waits(400);
-        CHECK(home_do("water gets nothing"));
-        CHECK(i < 2u || boost(W, 210) == 0u);
-        water_waits(225);
-        CHECK_EQ(mt_boost, 0);
-        CHECK_EQ(bridge_hot_water_get()->on, i >= 2u); /* else the block went out at once */
-        water_waits(240);
-        home_refuse = true; /* the block cannot go out again yet */
-        CHECK(home_do("water says"));
-        water_waits(3);
-        CHECK(bridge_hot_water_get()->on && water_at(W, 6500, 6500));
-        home_refuse = false;
-        CHECK(home_do("water gets all"));
-        water_waits(700);
-        CHECK(!bridge_hot_water_get()->on && water_at(W, 4500, 6500));
+        CHECK(water_at(W, 4500, 6500));
+        CHECK(i < 2u || home_do("water gets nothing"));
+        CHECK(i < 4u || boost(W, 300) == 0u);
+        water_waits(400);
+        CHECK(i < 2u || boost_there());
+        if (i >= 6u) { /* and it is silent for hours */
+            water_waits(9000);
+        }
+        CHECK(i < 2u || (home_do("water gets all") && home_do("water says")));
+        water_waits(240); /* one that was under way is given up */
+        CHECK(i < 2u || home_do("water says"));
+        water_waits(900);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && !boost_there());
+        CHECK(water_at(W, 4500, 4500));
         CHECK_EQ(turn(W, true), 0);
         CHECK(water_at(W, 4500, 4500));
     }
-    /* The boost ends while the block still waits for its turn. */
-    uint8_t  day;
-    uint16_t minute;
-    water_too();
-    CHECK(home_do("water wired 71") && home_time_get(&day, &minute));
-    unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
-    struct plan p = {2, {{0x7F, last, 4500}, {0x7F, next, OFF}}};
-    CHECK_EQ(set_week(W, 0, &p), 0);
-    CHECK_EQ(mode(W, WATER_PLAN), 0);
-    water_waits(5);
-    CHECK_EQ(boost_at(W, 610, 6500), 0);
-    water_waits(400);
-    home_refuse = true;
-    water_waits(225);
-    CHECK(mt_boost == 0u && bridge_hot_water_get()->on && water_at(W, 6500, 6500));
-    home_refuse = false;
-    water_waits(60);
-    CHECK(!bridge_hot_water_get()->on && water_at(W, 4500, 6500));
 }
 
 /* A week for OpenTherm runs, and then a relay switches it. */
@@ -1627,7 +1602,8 @@ static const struct {
     const char *name;
     void (*run)(void);
 } tests[] = {
-#define T(f) {#f, f}
+#define T(f) \
+    { #f, f }
     T(what_there_is),
     T(active),
     T(random_weeks),

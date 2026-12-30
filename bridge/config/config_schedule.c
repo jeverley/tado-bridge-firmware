@@ -5,17 +5,29 @@
 
 #include <stdio.h>
 
+const char *config_ends_get(uint32_t ends, char out[CONFIG_ENDS_MAX]) {
+    if (ends == BRIDGE_ENDS_NEXT) {
+        return "\"next\"";
+    }
+    if (ends == BRIDGE_ENDS_NEVER) {
+        return "\"indefinite\"";
+    }
+    snprintf(out, CONFIG_ENDS_MAX, "%lu", (unsigned long)ends);
+    return out;
+}
+
 /* *at is 0 for the start, then 1 and the place in the week: of a day program, or of a block. */
-size_t
-config_week_next(unsigned *at, uint8_t zone, const uint8_t *week, size_t n, bool until, char *out) {
+size_t config_week_next(
+    unsigned *at, uint8_t zone, const uint8_t *week, size_t n, uint32_t ends, char *out) {
     static const char *const       DAYS[] = {"mon", "tue", "wed", "thu", "fri", "sat", "sun"};
     const struct bridge_hot_water *h      = bridge_hot_water_get();
     const unsigned                 to     = *at - 1u;
     size_t                         from = 0, k = 0;
     if (*at == 0) {
+        char text[CONFIG_ENDS_MAX];
         *at = 1;
         return (size_t)snprintf(
-            out, PAGE_PIECE_MAX, "{\"ends\":\"%s\",\"week\":[", until ? "changed" : "next");
+            out, PAGE_PIECE_MAX, "{\"ends\":%s,\"week\":[", config_ends_get(ends, text));
     }
     if (to >= n) {
         *at = (unsigned)n + 2u;
