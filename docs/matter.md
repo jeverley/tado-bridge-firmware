@@ -143,7 +143,7 @@ It is there if the device that switches the hot water says that it is connected 
 - **Off by hand before the boost** is off again afterwards. If that was only until the schedule's next change, and that came meanwhile, the hot water goes to its schedule.
 - **"Off" or "Schedule" picked in a boost** is its end, so it is sent again too if it gets lost. An "Off" without a boost, "Manual" and a new target are not: the framework tries for nearly four minutes, and then the app shows what the device says.
 - **An update from an image of before 2026-12-30 in the middle of a boost** loses its end, as that image kept it elsewhere. With no schedule the hot water stays on.
-- **After 60 boosts in a row,** only one every 10 minutes is written to the flash. The others work too, but a restart ends them.
+- **After 60 boosts in a row,** only one every 10 minutes is written to the flash. The others work too, but a restart ends them, or leaves them until the schedule's next change if that is the zone's default.
 - **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
 - **A boost is the hot water on with a duration of its own** (`bridge/include/bridge.h`, `struct bridge_manual`), whoever began it. So one from the config page or the API shows as a boost in every app, with its events, and can be stopped there. Hot water that is on for the duration that is the default shows as "Manual".
 

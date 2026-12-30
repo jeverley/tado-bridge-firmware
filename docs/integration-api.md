@@ -513,7 +513,7 @@ flowchart TD
   | :--- | :--- |
   | What the flash has, with the same number | Goes on with it, to the end that is in the flash |
   | What the flash has as the one before | The new one never arrived. The one before stands, with its end |
-  | 3, and something else than the flash has | A first one, whose second never arrived. It ends when the second would have |
+  | 3, and something else than the flash has, which ends by itself too | A first one, whose second never arrived. It ends when the second would have |
   | 3, and the flash has no end for it | Until the schedule's next change if that is the zone's default, as such a change is not in the flash. Else it ends at once, as nobody knows its end |
   | 2, and the flash has none, or one that ends by itself | Somebody was at the dial. It gets the zone's default end |
 
@@ -528,10 +528,11 @@ flowchart TD
   | At the dial, with a duration as the default | About half a second after the device's report, which the bridge looks at as it comes (`exchange_reports_get()`) | 2 |
   | At the dial, with another default | No | 0 |
 
-- **One that is not kept but takes the place of one that is** also waits, until that is out of the flash. Else its device would be on a 3 that a restart takes for the old one. That is the write of the old one's end, so there is none more.
+- **One that ends by itself and is not kept, but takes the place of one of that kind that is,** also waits, until that is out of the flash. Else its device would be on a 3 that a restart takes for the old one. That is the write of the old one's end, so there is none more. In the place of one until it is cancelled it goes at once, as the two numbers tell them apart.
+- **A command that never arrives** leaves the device on what it was on. Once it says so, that stands again: a change until it is cancelled or until the next one is written again if it is not the default, and a duration at the dial counts anew. One from an app whose end was replaced ends at once, or at the schedule's next change if that is the default.
 - **After a power cut before a dial's change is written,** the bridge knows nothing of it, and it gets the zone's default anew.
 - **That a duration is over is not written,** as the flash has the moment of its end. The old entry goes with the next change of its zone, or with any other write. It is written if one is stopped early, if its device does not hear the end within a minute, or if the bridge never knew the time. A dial's is written, as its device has it as a 2, and the same temperature chosen later looks the same.
-- **Wear:** changes that come together share one write, also those of different zones, and so do all that come during a write. Setting all zones at once is one write. After 60 such writes in a row there is one every 10 minutes (`MANUAL_IN_A_ROW`). The changes between work too and are sent at once, but the flash does not know them, so a restart ends those with a duration.
+- **Wear:** changes that come together share one write, also those of different zones, and so do all that come during a write. Setting all zones at once is one write. After 60 such writes in a row there is one every 10 minutes (`MANUAL_IN_A_ROW`). The changes between work too and are sent at once, but the flash does not know them, so a restart ends those with a duration, or leaves them until the schedule's next change if that is the default.
 - **How long the flash lasts [I]:** it is good for 100,000 erases (`design.md:25`), and two sectors take turns, so for 200,000 writes. This is from its data sheet, not measured. 50 changes with a duration each day, each alone, reach that after about 11 years, and 50 with two writes each after 5.5. A program at the limit of one every 10 minutes that also stops each one early writes up to three times for each, and gets there after about 1.3 years. Other settings share these sectors.
 - **Not built: an append log** (fork owner, 2026-12-30: noted for later). Today each write erases a sector and writes the whole store. A log would add each change as a short entry behind the last one, and erase only when the sector is full. A sector of 4,096 bytes takes about 200 entries of 20 bytes, so it would last some 200 times longer for these changes **[I]**. It would also spare the erase before most changes go out, 58 to 240 ms. It needs a sector pair of its own, a check for an entry that was cut short, and a start that reads the log. Worth it if many changes each day turn out to be normal.
 - **Room:** at most 243 bytes for 16 zones and the hot water, so the store grew by 208 bytes of memory, to 2,768 (`bridge/storage/kvs.h`, `KVS_ARENA_MAX`). An older image refuses a store that is larger than its own, which only a home with nearly everything in use would have.
@@ -603,7 +604,7 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 
 **Step 4** takes 4.0 to 5.0 KB of program flash and 1.0 KB of memory: 193,732, 38,140 and 102,856 bytes are left. With Matter it is the least, as the boost's own clock and its repeats are gone. The three images use 106,640, 121,388 and 116,700 of the 131,072 bytes of memory.
 
-**Writing first and then sending** takes 0.5 KB more and about 150 bytes of memory: 193,220, 37,628 and 102,344 bytes are left.
+**Writing first and then sending,** and telling a device whether a change ends by itself, take about 1.5 KB more and about 150 bytes of memory: 192,324, 36,796 and 101,576 bytes are left.
 
 ## Steps
 

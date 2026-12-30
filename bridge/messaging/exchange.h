@@ -105,8 +105,8 @@ bool exchange_load(const uint8_t *in, size_t len);
  * builds its writes (PROTOCOL.md:197-201): Uri-Port ffff, Content-Format
  * 42, a random token, the tags in the order 6160 6180 6020 61e0 [6200]
  * 6240 [6260] [6280] 62e0, with no 6440. It changes 6240 to 2 (manual),
- * as a turn of the wheel does, or to 3 for one with a duration, which it
- * does not name (PROTOCOL.md:277-292), 6260 to on or off and 6280 to the setpoint
+ * as a turn of the wheel does, or to 3 for one that ends by itself, with
+ * no word of when (PROTOCOL.md:277-302), 6260 to on or off and 6280 to the setpoint
  * (none when off, PROTOCOL.md:352-357).
  *
  * The owner's answer (an ACK, by Message ID, or a response by token) is

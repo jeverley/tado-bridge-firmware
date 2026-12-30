@@ -343,7 +343,7 @@ static void begin(
     const struct manual was = *s;
     if (!is_over_or_timed(&was)) { /* else back to what was before that one */
         s->was_off  = was.phase == HELD && !was.on;
-        s->was_ends = was.ends;
+        s->was_ends = was.phase == HELD ? was.ends : BRIDGE_ENDS_NEVER;
         s->was_on   = was.phase == HELD ? was.on : p->on;
         s->was_hand = was.phase == HELD;
         s->was_c100 = was.phase == HELD ? was.c100 : p->on && p->c100_known ? p->c100 : 0;
@@ -408,7 +408,7 @@ static void as_before(struct manual *s, const struct exchange_program *p) {
     const bool stale = s->kept && !s->own && past;
     unsaved          = unsaved || (s->kept && !stale);
     s->stale         = s->stale || stale;
-    s->kept          = s->kept && s->own;
+    s->kept          = s->own && (s->kept || has_turn(looked_ms));
     s->until         = 0;
 }
 
@@ -436,8 +436,12 @@ static uint32_t after_ends(const struct manual *s, enum after to) {
 
 /* Not as another change. False if it could not be sent. */
 static bool resend(struct manual *s, bool on, int16_t c100, uint32_t ends) {
-    struct exchange_program p;
-    bool                    ok;
+    struct exchange_program        p;
+    bool                           ok;
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    if (s->zone == 0 && c100 > h->max_c100) {
+        c100 = h->max_c100; /* what the boiler takes now */
+    }
     sending = true;
     if (on && c100 != 0) {
         ok = bridge_command_ends_send(s->zone, BRIDGE_COMMAND_TARGET, c100, ends);
@@ -585,8 +589,7 @@ static void look(struct manual *s, uint32_t now_ms) {
         }
     } else if (s->phase == NONE || p.changes != s->changes) {
         found(s, &p, now_ms);
-    } else if (!is_same(s, &p)
-               || (p.settled && p.timed && s->ends == BRIDGE_ENDS_NEVER && !is_on_it(s, &p))) {
+    } else if (!is_same(s, &p) || (p.settled && s->ends == BRIDGE_ENDS_NEVER && !is_on_it(s, &p))) {
         /* A command got lost, and the device still has what was before it. With one until it is
          * cancelled a duration from before that would have no end. */
         if (is_before(s, &p)) {
@@ -616,14 +619,18 @@ void manual_command_before(uint8_t zone) {
     }
 }
 
+/* The flash has one of the zone that ends by itself. */
+static bool is_mistaken(const struct manual *s) {
+    return s->stale || (s->kept && s->marked);
+}
+
 bool manual_is_kept(uint8_t zone, uint32_t ends) {
     const struct manual *s   = of(zone);
     const bool           own = ends != BRIDGE_ENDS_DEFAULT;
     if (!own) {
         (void)ends_default(zone, &ends);
     }
-    return own || is_timed(ends)
-           || (ends != BRIDGE_ENDS_NEVER && s != NULL && (s->kept || s->stale));
+    return own || is_timed(ends) || (ends != BRIDGE_ENDS_NEVER && s != NULL && is_mistaken(s));
 }
 
 bool manual_ends_itself(uint8_t zone, uint32_t ends) {
@@ -643,7 +650,7 @@ bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
     const bool own = ends != BRIDGE_ENDS_DEFAULT;
     /* What the flash has of the zone goes first: after a restart its device could not tell this one
      * from that. */
-    const bool replaces = p.timed && (s->kept || s->stale);
+    const bool replaces = p.timed && is_mistaken(s);
     if (!own) {
         (void)ends_default(zone, &ends);
     }

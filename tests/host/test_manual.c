@@ -1433,6 +1433,84 @@ static void test_before(void) {
     CHECK(by_hand(0) && man(3).own && man(3).ends == BRIDGE_ENDS_NEXT);
 }
 
+/* The device goes out of reach, a command for it is given up, and it is back on what it had. */
+static void command_lost(enum bridge_command what, int32_t v, uint32_t ends) {
+    dev.away = true;
+    CHECK(cmd(3, what, v, ends));
+    run(300);
+    dev.away = false;
+    device_tells();
+    run(5);
+}
+
+/* What stands again after that has its end, also after a restart. */
+static void test_stands_again(void) {
+    /* A dial's with a duration, under one until it is cancelled: that counts anew. */
+    for (unsigned on = 0; on < 2u; on++) {
+        home(true);
+        CHECK_EQ(schedule_ends_set(3, 1800), SCHEDULE_OK);
+        dial(on ? 2100 : 0);
+        run(60);
+        command_lost(BRIDGE_COMMAND_TARGET, 2300, BRIDGE_ENDS_NEVER);
+        run(60);
+        CHECK(by_hand(on ? 2100 : 0) && man(3).ends == 1800 && !man(3).own);
+        run(1900);
+        CHECK(!dev.manual);
+    }
+    /* Off for the summer, and the other way round. */
+    for (unsigned summer = 0; summer < 2u; summer++) {
+        const uint32_t ends = summer ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT;
+        home(true);
+        CHECK_EQ(schedule_ends_set(3, summer ? BRIDGE_ENDS_NEXT : BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+        CHECK(OFF(ends));
+        run(5);
+        command_lost(BRIDGE_COMMAND_TARGET, 2100, BRIDGE_ENDS_DEFAULT);
+        CHECK(by_hand(0) && man(3).own && man(3).ends == ends);
+        restart();
+        run(60);
+        CHECK(by_hand(0) && man(3).own && man(3).ends == ends);
+        until(AT(0, 9, 1));
+        CHECK(summer ? by_hand(0) : !dev.manual);
+        if (summer) { /* the power fails as another takes its place */
+            for (unsigned at = 0; at < 12u; at++) {
+                CHECK(OFF(BRIDGE_ENDS_NEVER));
+                run(5);
+                /* At once, as its device has it as another kind than what the flash has. */
+                CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2100, BRIDGE_ENDS_DEFAULT)
+                      && by_hand(2100));
+                for (unsigned i = 0; i < at; i++) {
+                    moment();
+                }
+                power_cut();
+                run(60);
+                CHECK(by_hand(2100) && man(3).ends == BRIDGE_ENDS_NEXT);
+            }
+        }
+    }
+    /* The hot water with no schedule, off before a boost: that is until it is cancelled. */
+    water(true, 0);
+    CHECK_EQ(schedule_clear(0), SCHEDULE_OK);
+    run(5);
+    const unsigned n = writes_n();
+    CHECK(WATER(1, 600));
+    run(700);
+    CHECK(by_hand(0) && man(0).ends == BRIDGE_ENDS_NEVER && !man(0).own && writes_n() == n + 1u);
+    /* The boiler takes less than what the hot water stays on at: its device hears of the end. */
+    water(false, 6000);
+    CHECK(cmd(0, BRIDGE_COMMAND_TARGET, 6000, BRIDGE_ENDS_NEVER));
+    run(5);
+    CHECK(cmd(0, BRIDGE_COMMAND_TARGET, 6000, 600));
+    run(5);
+    CHECK(dev.timed);
+    dev.away = true;
+    run(1000); /* given up */
+    dev.max = 5000;
+    zone_hot_water_max_set(5000);
+    dev.away = false;
+    run(7300);
+    CHECK(by_hand(5000) && !dev.timed);
+}
+
 /* A duration by the default is as one of its own: one write, and the same end after a restart. */
 static void test_default_duration(void) {
     home(true);
@@ -1744,6 +1822,14 @@ static void test_random(void) {
         }
         /* A device is on one that ends by itself only if the bridge knows its end. */
         CHECK(!dev.manual || !dev.timed || (by && (m.left_s != 0 || m.ends == BRIDGE_ENDS_NEXT)));
+        /* What stays until it is cancelled does so over a restart as well. */
+        if (by && m.ends == BRIDGE_ENDS_NEVER) {
+            const bool    on   = dev.on;
+            const int16_t c100 = dev.c100;
+            restart();
+            run(2 * 3600);
+            CHECK(dev.manual && dev.on == on && (!on || dev.c100 == c100));
+        }
         if (t_failed != 0) {
             printf("round %u\n", round);
             return;
@@ -1776,6 +1862,7 @@ int main(void) {
     test_one_write();
     test_until_next();
     test_before();
+    test_stands_again();
     test_default_duration();
     test_replaced();
     test_none_left();

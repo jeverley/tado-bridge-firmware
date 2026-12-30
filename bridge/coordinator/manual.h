@@ -69,10 +69,11 @@ bool manual_end(uint8_t zone, uint32_t now_ms);
 #define MANUAL_ENTRY    14u
 #define MANUAL_SAVE_MAX (1u + (BRIDGE_ZONES_MAX + 1u) * MANUAL_ENTRY)
 /* A change is written before its message goes out. If the power fails between the two, the device
- * is not on it after the restart, and the entry goes. If it is on another one with a duration, that
- * one ends when the one in the flash would have, and at once if the flash has none. A duration that
- * is over writes nothing: its entry says when that was. It goes with the next change of its zone,
- * or the next write. One at a dial is written as soon as it is known. Those that come within
+ * is not on it after the restart, and the entry goes. If it is on another one that ends by itself,
+ * that one ends when the one in the flash would have. If the flash has none, it ends at the
+ * schedule's next change if that is the default, which is not kept, and else at once. A duration
+ * that is over writes nothing: its entry says when that was. It goes with the next change of its
+ * zone, or the next write. One at a dial is written as soon as it is known. Those that come within
  * MANUAL_GATHER_MS, or during a write, share one. */
 #define MANUAL_GATHER_MS 250u
 #define MANUAL_WAIT_MS   1000u
