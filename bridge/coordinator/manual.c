@@ -408,7 +408,7 @@ static void as_before(struct manual *s, const struct exchange_program *p) {
     const bool stale = s->kept && !s->own && past;
     unsaved          = unsaved || (s->kept && !stale);
     s->stale         = s->stale || stale;
-    s->kept          = s->own && (s->kept || has_turn(looked_ms));
+    s->kept          = s->own && (s->kept || has_turn(bridge_ms_get()));
     s->until         = 0;
 }
 
@@ -571,7 +571,9 @@ static void look(struct manual *s, uint32_t now_ms) {
         s->had_one = false; /* it has arrived */
         if (p.timed && s->ends == BRIDGE_ENDS_NEVER && s->again_s == 0 && !by_command) {
             /* Its device has the same from one before it, or the default was another. */
-            (void)resend(s, s->on, s->c100, BRIDGE_ENDS_NEVER);
+            if (resend(s, s->on, s->c100, BRIDGE_ENDS_NEVER) && exchange_program_get(s->zone, &p)) {
+                s->c100 = p.manual_on ? p.manual_c100 : 0; /* the boiler can take less now */
+            }
             return;
         }
     }
@@ -614,7 +616,7 @@ void manual_command_before(uint8_t zone) {
     struct manual *s = of(zone);
     if (s != NULL && !sending) {
         by_command = true;
-        look(s, looked_ms);
+        look(s, bridge_ms_get());
         by_command = false;
     }
 }
@@ -696,7 +698,7 @@ bool manual_block_began(uint8_t zone) {
     if (s == NULL) {
         return false;
     }
-    look(s, looked_ms);
+    look(s, bridge_ms_get());
     if (is_over_or_timed(s)) {
         if (s->was_off && s->was_ends == BRIDGE_ENDS_NEXT) {
             s->was_off = s->was_hand = false;

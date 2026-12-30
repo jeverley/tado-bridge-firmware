@@ -1509,6 +1509,55 @@ static void test_stands_again(void) {
     dev.away = false;
     run(7300);
     CHECK(by_hand(5000) && !dev.timed);
+    /* With an end of its own, which that keeps. */
+    water(true, 6000);
+    CHECK(cmd(0, BRIDGE_COMMAND_TARGET, 6000, 36000));
+    run(5);
+    dev.away = true;
+    CHECK(cmd(0, BRIDGE_COMMAND_TARGET, 6000, BRIDGE_ENDS_NEVER));
+    run(400);
+    dev.max = 5000;
+    zone_hot_water_max_set(5000);
+    dev.away = false;
+    run(7300);
+    CHECK(by_hand(5000) && !dev.timed && man(0).own && man(0).ends == BRIDGE_ENDS_NEVER);
+}
+
+/* The limit on writes holds also if a dial and a command come right after a new one is allowed. */
+static void test_limit_holds(void) {
+    for (unsigned at = 0; at < 9u; at++) {
+        home(true);
+        CHECK_EQ(schedule_ends_set(3, 7200), SCHEDULE_OK);
+        run(5);
+        for (unsigned k = 0; k < 5u; k++) {
+            moment(); /* between two looks at the zones */
+        }
+        CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 1750, 7200));
+        const uint32_t from = now_ms;
+        run(2);
+        for (unsigned i = 0; i < 62u; i++) {
+            CHECK(HEAT(1800 + 10 * (int32_t)i, 7200));
+            run(2);
+        }
+        while (now_ms - from < MANUAL_TURN_MS - 5000u) {
+            run(1);
+        }
+        for (unsigned i = 0; i < 12u; i++) { /* around the moment when there is one more */
+            for (unsigned k = 0; k < at; k++) {
+                moment();
+            }
+            CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, i % 2u ? 2300 : 2350, 7200));
+            dial(i % 2u ? 2000 : 2050);
+            CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, i % 2u ? 2100 : 2150, 7200));
+            run(1);
+        }
+        const unsigned n = kvs_hurries;
+        for (unsigned i = 0; i < 20u; i++) {
+            CHECK(HEAT(1800 + 10 * (int32_t)i, 7200));
+            run(2);
+        }
+        CHECK(kvs_hurries <= n + 1u);
+    }
 }
 
 /* A duration by the default is as one of its own: one write, and the same end after a restart. */
@@ -1863,6 +1912,7 @@ int main(void) {
     test_until_next();
     test_before();
     test_stands_again();
+    test_limit_holds();
     test_default_duration();
     test_replaced();
     test_none_left();
