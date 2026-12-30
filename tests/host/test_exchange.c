@@ -77,6 +77,9 @@ bool bridge_command_ends_send(uint8_t             zone,
     (void)ends;
     return bridge_command_send(zone, what, value);
 }
+uint32_t bridge_ms_get(void) {
+    return bridge_seconds_get() * 1000u;
+}
 #endif
 
 /* Slot 61's device was removed after the exchange heard it: no address to
