@@ -55,6 +55,14 @@ idf.py -B build/heltec_v4 -p PORT flash monitor
 
 If nothing starts, press reset (RST on the V4).
 
+**Or in place of step 4, from a browser,** with [Espressif's web flasher](https://espressif.github.io/esptool-js/) in Chrome or Edge on a computer. It needs one file for the whole flash, made in the build's folder:
+
+```sh
+(cd build/heltec_v4 && python -m esptool --chip esp32s3 merge_bin -o full.bin @flash_args)
+```
+
+Connect, set the address to `0x0`, choose `full.bin`, leave the flash settings on "keep", tick "Erase all" and select Program. That file is for the first flash only: later it would put back the first of the two places for an image and clear the settings, also without "Erase all". The config page takes the `.update` file and not this one.
+
 **The V4's log should have:**
 
 | Line | Meaning |
