@@ -387,7 +387,7 @@ static void timed(void) {
     n = model_now_us < at_ms(50) ? 0 : n;
     if (air.sync_us == NEVER && n < 20u && model_now_us > at_ms(100)) {
         n++;
-        send_at(model_now_us + 5000u, 40, true, n % 2u ? -50 : -51);
+        send_at(model_now_us + 5000u, 40, true, BOARD_STRONG_DBM - (n % 2u ? 0 : 1));
     }
 }
 static void too_long(void) {

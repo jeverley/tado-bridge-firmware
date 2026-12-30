@@ -7,6 +7,7 @@
 #include "network.h"
 #include "screen_text.h"
 #include "settings.h"
+#include "sx1262_board.h"
 
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
@@ -19,10 +20,10 @@
 
 #include <string.h>
 
-#define PIN_POWER GPIO_NUM_36 /* low is on */
-#define PIN_RESET GPIO_NUM_21
-#define PIN_SDA   GPIO_NUM_17
-#define PIN_SCL   GPIO_NUM_18
+#define PIN_POWER ((gpio_num_t)BOARD_SCREEN_POWER) /* low is on */
+#define PIN_RESET ((gpio_num_t)BOARD_SCREEN_RESET)
+#define PIN_SDA   ((gpio_num_t)BOARD_SCREEN_SDA)
+#define PIN_SCL   ((gpio_num_t)BOARD_SCREEN_SCL)
 #define ADDRESS   0x3Cu
 #define SCL_HZ    400000u
 #define WAIT_MS   50u /* for its power, and at most for an answer, as the bridge waits too */

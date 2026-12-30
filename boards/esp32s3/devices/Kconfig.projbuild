@@ -14,8 +14,8 @@ menu "Bridge's devices"
         config BRIDGE_DEVICES_SX1262
             bool "An SX1262 radio, for the listener alone"
             help
-                Heltec's WiFi LoRa 32 V4 (docs/sx1262.md). Never run on a real
-                board yet. The bridge reaches no device with it.
+                Never run on a real board yet (docs/sx1262.md). The bridge
+                reaches no device with it.
 
         config BRIDGE_DEVICES_PRETEND
             bool "Pretend devices, for the emulator"
@@ -29,6 +29,18 @@ menu "Bridge's devices"
             help
                 The chip of the host tests in place of a CC1101, with made-up
                 frames on its air. For test_emulator.sh.
+    endchoice
+
+    choice BRIDGE_BOARD
+        prompt "The board with the SX1262"
+        depends on BRIDGE_DEVICES_SX1262
+        default BRIDGE_BOARD_HELTEC_V4
+
+        config BRIDGE_BOARD_HELTEC_V4
+            bool "Heltec's WiFi LoRa 32 V4"
+
+        config BRIDGE_BOARD_XIAO_SX1262
+            bool "Seeed's XIAO ESP32S3 with the Wio-SX1262"
     endchoice
 
     config BRIDGE_LISTEN_CHANNEL

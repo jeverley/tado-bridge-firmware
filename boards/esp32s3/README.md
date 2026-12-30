@@ -62,16 +62,30 @@ It receives on its network's channel, or without one on 26, a new network's. As 
 
 ### With an SX1262
 
-For Heltec's WiFi LoRa 32 V4, version 4.2 or 4.3 ([`docs/sx1262.md`](../../docs/sx1262.md#hardware)). **Attach the antenna before power.** **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
+For two boards ([`docs/sx1262.md`](../../docs/sx1262.md#hardware)): Heltec's WiFi LoRa 32 V4, version 4.2 or 4.3, and Seeed's XIAO ESP32S3 & Wio-SX1262 kit, which nobody here has. **Attach the antenna before power.** **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
 
 ```sh
 idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
     "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.heltec_v4;sdkconfig.psram" build
 ```
 
+For the XIAO the last line is:
+
+```sh
+    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.xiao_sx1262;sdkconfig.psram;sdkconfig.octal_psram" build
+```
+
 Delete `build/sx1262` and `build/sx1262.sdkconfig` first if they are from another board or an older version, as the old settings would win.
 
-It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the one marked PRG (GPIO0), and its light the board's LED (GPIO35). The screen has the set-up's password, the board's address and what it hears, for a minute after a start or a press of PRG ([`docs/config-page.md`](../../docs/config-page.md#the-screen)).
+It listens from the first start. Turned off on the page, the radio is held in reset.
+
+| | Heltec's V4 | XIAO |
+| :--- | :--- | :--- |
+| The page's button | Marked PRG (GPIO0) | The kit's own (GPIO21) |
+| Its light | The board's LED (GPIO35) | GPIO48 |
+| Screen | Yes | None |
+
+The V4's screen has the set-up's password, the board's address and what it hears, for a minute after a start or a press of PRG ([`docs/config-page.md`](../../docs/config-page.md#the-screen)).
 
 ## Test in the emulator
 
