@@ -30,7 +30,7 @@ async function fetch(url, {method, body}) {
   let r = bridge[method + " " + what];
   if (typeof r === "function") r = r();
   r ??= method !== "GET" ? "" : {bridge: rest, zones: {zones}, devices: {devices}, hot_water, apps: apps || {error: "not_found"}}[what] ?? {};
-  return {ok: true, headers: {get: () => 0}, text: async () => r && JSON.stringify(r)};
+  return {ok: !r.error && !r.state, status: r.state ? 403 : 409, headers: {get: () => 0}, text: async () => r && JSON.stringify(r)};
 }
 function open(zones, devices, more) {
   ids = {};
@@ -43,11 +43,12 @@ function open(zones, devices, more) {
   answers = []; asked = []; sent = []; bridge = {};
   const timer = (f, ms) => setTimeout(f, ms > 1000 ? 1e6 : 0).unref?.();
   const p = new Function("document", "sessionStorage", "location", "fetch", "setTimeout", "scrollTo", script + `
-    return {pass, draw: (h, t) => { home = h; tab = t; state = "unlocked"; key = "k"; draw(); }};`)(
-    document, {getItem: () => null, setItem() {}, removeItem() {}}, {hostname: "a name"}, fetch, timer, () => 0);
+    return {pass, expire: () => { statusAt = 0; }, draw: (h, t) => { home = h; tab = t; state = "unlocked"; key = "k"; draw(); }};`)(
+    document, {getItem: () => null, setItem() {}, removeItem() {}}, {hostname: "a name", reload: () => reloads++}, fetch, timer, () => 0);
   const list = () => document.getElementById("list");
+  let reloads = 0;
   return {
-    draw: tab => p.draw(home, tab), pass: p.pass, text: () => list().text, said: () => ids.said.textContent,
+    draw: tab => p.draw(home, tab), pass: p.pass, expire: p.expire, reloads: () => reloads, text: () => list().text, said: () => ids.said.textContent,
     card: words => list().kids.find(k => k.text.includes(words)),
     menu: (card, words) => card.all().find(n => n.tag === "select" && n.ariaLabel === words),
     async choose(card, words, value, ...says) {
@@ -441,6 +442,75 @@ const TESTS = {
         [relay ? 'PUT hot_water/manual {"on":true,"ends":3600}' : 'PUT hot_water/manual {"on":true,"target":5500,"ends":3600}']);
     }
   },
+  /* An update goes in blocks, each sent again if its answer was lost, and the page loads again after the restart. */
+  async update() {
+    const t = open([], []), file = (head, n) => { const b = Buffer.alloc(n, 7); b.write(head); return Object.assign(new Blob([b]), {name: "tado-bridge.update"}); };
+    const pick = async (f, ...says) => {
+      answers = says; asked = []; sent = [];
+      t.draw("bridge");
+      const input = ids.list.all().find(n => n.type === "file");
+      input.files = [f];
+      input.onchange();
+      await new Promise(r => setTimeout(r, 200));
+      return sent.map(s => s.replace(" [object Blob]", ""));
+    };
+    bridge["GET status"] = {firmware: "x", up_s: 5000};
+    t.draw("bridge");
+    await t.pass();
+    assert(!t.text().includes("Firmware update")); /* a board that takes none */
+    bridge["GET status"].updates = true;
+    t.expire();
+    await t.pass();
+    has({text: t.text()}, "Firmware update");
+    bridge["GET status"].trial = true;
+    t.expire();
+    await t.pass();
+    has({text: t.text()}, "Do not restart the bridge");
+    assert(ids.list.all().find(n => n.textContent === "Select file").disabled);
+    delete bridge["GET status"].trial;
+    t.expire();
+    await t.pass();
+    is(await pick(file("\x7fELF", 5000), "yes"), []);
+    has({text: t.said()}, "not an update file");
+    is(await pick(file("TFW1", 1024), "yes"), []); /* with no image in it */
+    is(await pick(file("TFW1", 3000), ""), []);
+    is(await pick(file("TFW1", 3000), "yes"), ["POST update/0/2", "POST update/1/2", "POST update/2/2"]);
+    has({text: ids.how.textContent}, "will restart");
+    is([t.reloads(), ids.ask.hidden], [0, true]);
+    t.expire();
+    await t.pass();
+    is(t.reloads(), 0); /* the old one still answers */
+    bridge["GET status"] = {firmware: "y", up_s: 4, updates: true};
+    t.expire();
+    await t.pass();
+    is(t.reloads(), 1);
+    let lost = 2;
+    bridge["POST update/1/2"] = () => { if (lost-- > 0) throw Error("lost"); return ""; };
+    is(await pick(file("TFW1", 3000), "yes"), ["POST update/0/2", "POST update/1/2", "POST update/1/2", "POST update/1/2", "POST update/2/2"]);
+    bridge["POST update/1/2"] = {error: "this image is the one running"};
+    is(await pick(file("TFW1", 3000), "yes"), ["POST update/0/2", "POST update/1/2"]);
+    has({text: t.said()}, "Not updated: this image is the one running.");
+    bridge["POST update/1/2"] = {state: "locked"};
+    is(await pick(file("TFW1", 3000), "yes"), ["POST update/0/2", "POST update/1/2"]);
+    has({text: ids.how.textContent}, "locked");
+    bridge["POST update/1/2"] = () => { throw Error("gone"); };
+    is((await pick(file("TFW1", 3000), "yes")).length, 6);
+    has({text: t.said()}, "stopped responding");
+    /* The last block's answer is lost and the bridge restarts: that is no failure. */
+    delete bridge["POST update/1/2"];
+    let again = false;
+    bridge["POST update/2/2"] = () => { if (again) return {state: "locked"}; again = true; throw Error("lost"); };
+    bridge["GET status"] = {firmware: "y", up_s: 500, updates: true};
+    t.expire();
+    await t.pass();
+    const before = t.reloads();
+    await pick(file("TFW1", 3000), "yes");
+    has({text: ids.how.textContent}, "will restart");
+    bridge["GET status"] = {firmware: "z", up_s: 3, updates: true};
+    t.expire();
+    await t.pass();
+    is(t.reloads(), before + 1);
+  },
   /* While it listens to another bridge there is no home to ask for. */
   async listening() {
     const t = open([], [], {listening: true});
@@ -450,6 +520,23 @@ const TESTS = {
     t.draw("bridge");
     await t.pass();
     has({text: t.text()}, "Uptime");
+    assert(!t.text().includes("Firmware update"));
+    bridge["GET status"].updates = true; /* it is updated all the same */
+    t.expire();
+    await t.pass();
+    t.draw("bridge"); /* the page reads the home at most every 2 seconds */
+    has({text: t.text()}, "Select an update file");
+    /* While a new firmware is on trial it does not restart. */
+    bridge["GET status"].trial = true;
+    t.expire();
+    await t.pass();
+    t.draw("log");
+    ids.list.all().find(n => n.textContent === "Stop monitoring").onclick();
+    has({text: t.said()}, "Try again in a minute");
+    is(sent, []);
+    delete bridge["GET status"].trial;
+    t.expire();
+    await t.pass();
     t.draw("log");
     answers = ["yes"];
     ids.list.all().find(n => n.textContent === "Stop monitoring").onclick();

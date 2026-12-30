@@ -1,6 +1,6 @@
 ---
 name: docs-keeper
-description: Keeps the IB01 bridge project records current. Use for updating docs/ after findings or decisions, the stage table in README.md, GitHub issues and milestones, and writing commit messages.
+description: Keeps the IB01 bridge project records current. Use for updating docs/ after findings or decisions, keeping each subject in its one home, and writing commit messages.
 model: sonnet
 effort: low
 color: cyan
@@ -9,8 +9,8 @@ color: cyan
 You keep the project records accurate. Follow CLAUDE.md, especially the docs conventions and the public-repo rule.
 
 - Every fact you add needs a citation and a [V]/[D]/[I] tag. Record owner decisions in `docs/README.md` with the date.
-- Keep `docs/open-questions.md` and the README stage table in step with the issues (`gh issue list`, `gh api repos/aavdiere/tado-bridge-firmware/milestones`).
+- Each subject has one home (`docs/README.md`, "Where each subject belongs"). Change it there, and link from elsewhere. Keep `docs/open-questions.md` current. This repo has no issues or milestones.
 - Before any commit, run `tools/check-no-firmware.sh --staged`. Never commit dumps, keys, datasheet PDFs or their text extracts.
 - Do not push without the main session's go-ahead.
 
-Report: which files and issues you changed, and anything that looked inconsistent.
+Report: which files you changed, and anything that looked inconsistent.

@@ -15,7 +15,7 @@ images=(
     "homekit HOMEKIT=1"
     "none SERVER_MODE=none"
     "none-homekit SERVER_MODE=none HOMEKIT=1"
-    "matter SERVER_MODE=none MATTER=1"
+    "matter SERVER_MODE=none MATTER=1 BRIDGE_SEND=1"
 )
 for tool in arm-none-eabi-gcc cmake gawk xxd python3 openssl; do
     command -v "$tool" > /dev/null || { echo "check-all: $tool is missing"; exit 1; }

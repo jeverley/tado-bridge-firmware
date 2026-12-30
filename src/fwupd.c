@@ -109,7 +109,7 @@ bool fwupd_op_run(struct fwupd_op *op) {
             op->found = fwimg_boot_load(&op->boot);
             op->blank = !op->found && read_back(FLASH_BOOT_A, NULL, FLASH_SECTOR)
                         && read_back(FLASH_BOOT_B, NULL, FLASH_SECTOR);
-            ok        = true;
+            ok = true;
             break;
         case FWUPD_OP_BOOT_WRITE:
             ok = fwimg_boot_write(&op->boot);
@@ -134,7 +134,7 @@ static struct {
     uint32_t          boot_ms, last_tick_ms, healthy_ms, confirm_at, boot_retry_at;
     bool              confirm_wait; /* a CONFIRMED write failed: wait until confirm_at */
     /* The transfer. */
-    bool             active, done;
+    bool             active, done, done_seen;
     struct fwimg_hdr hdr;
     uint32_t         next, blocks, last_ms, done_ms;
     const char      *why;
@@ -159,8 +159,8 @@ static mbedtls_sha256_context sha;
     } while (0)
 
 static bool op(struct fwupd_op *o) {
-    o->done    = false;
-    o->network = false;
+    o->done     = false;
+    o->identity = false;
     return fwupd_port_op(o);
 }
 
@@ -180,7 +180,7 @@ static bool program(uint32_t addr, const uint8_t *src, uint32_t n) {
         uint32_t        room = FLASH_PAGE - (addr + off) % FLASH_PAGE;
         uint32_t        k    = n - off < room ? n - off : room;
         struct fwupd_op o    = {
-            .kind = FWUPD_OP_PROGRAM, .addr = addr + off, .len = k, .src = src + off};
+               .kind = FWUPD_OP_PROGRAM, .addr = addr + off, .len = k, .src = src + off};
         if (!op(&o)) {
             return false;
         }
@@ -364,8 +364,8 @@ start(const uint8_t *data, size_t len, bool more, bool session_ok, uint32_t now_
                     "boot state not read (flash not ready or radio task not running)");
     }
     boot_learn(&o);
-    if (!o.network) {
-        return fail(FWUPD_REFUSED, "no network record in use");
+    if (!o.identity) { /* no image would ever count as good (src/server/session.h) */
+        return fail(FWUPD_REFUSED, "this bridge has no identity record");
     }
     struct fwimg_boot b = u.boot;
     if (b.state == FWIMG_BOOT_TESTING || b.state == FWIMG_BOOT_PENDING
@@ -411,7 +411,7 @@ static __attribute__((noinline)) bool pending_landed(const struct fwimg_boot *wa
 
 /* The last block is in: check the whole candidate, write its header, check
  * the previous slot again, then PENDING. */
-static enum fwupd_rc finish(uint32_t now_ms) {
+static enum fwupd_rc finish(void) {
     uint8_t s[FWIMG_SHA_LEN];
     if (!slot_hash(FLASH_SLOT_CAND + FLASH_SLOT_IMAGE, u.hdr.size, s)) {
         return fail(FWUPD_FAILED, "candidate not read back, or its head is not an application");
@@ -437,13 +437,13 @@ static enum fwupd_rc finish(uint32_t now_ms) {
         if (!pending_landed(&b)) {
             return fail(FWUPD_FAILED, "boot state PENDING not written");
         }
-        LOCKED(u.active = false; u.done = true; u.done_ms = now_ms);
+        LOCKED(u.active = false; u.done = true);
         rbuf_free();
         set_why("image verified, previous image saved, PENDING written (found on a reload after "
                 "its read-back failed): restarting");
         return FWUPD_DONE;
     }
-    LOCKED(u.active = false; u.done = true; u.done_ms = now_ms; u.boot = b);
+    LOCKED(u.active = false; u.done = true; u.boot = b);
     rbuf_free();
     set_why("image verified, previous image saved, PENDING written: restarting");
     return FWUPD_DONE;
@@ -495,7 +495,7 @@ enum fwupd_rc fwupd_block(
     }
     LOCKED(u.next++; u.last_ms = now_ms);
     if (last) {
-        return finish(now_ms);
+        return finish();
     }
     set_why("block stored");
     return FWUPD_CONTINUE;
@@ -514,6 +514,12 @@ enum fwupd_event fwupd_tick(uint32_t now_ms, bool healthy) {
     uint32_t dt    = now_ms - u.last_tick_ms;
     u.last_tick_ms = now_ms;
     if (u.done) {
+        /* From the first tick after it, as the check of a large image takes about as long as the
+         * wait, which is there for the last answer to go out. */
+        if (!u.done_seen) {
+            u.done_seen = true;
+            u.done_ms   = now_ms;
+        }
         return now_ms - u.done_ms >= FWUPD_RESTART_MS ? FWUPD_EV_RESTART : FWUPD_EV_NONE;
     }
     if (u.active && now_ms - u.last_ms >= FWUPD_IDLE_MS) {

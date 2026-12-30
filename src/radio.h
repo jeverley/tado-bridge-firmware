@@ -62,8 +62,8 @@ void radio_request_local_reset(void);
 /* The update task (#24, src/fwupd_task.c): run one flash operation of the
  * update (src/fwupd.h) in the radio task, which owns SPI1, at its next
  * moment for flash work (no frame arriving, the coordinator idle, and held
- * while the operation waits), and wait for it. Returns op->ok; op->network
- * tells whether a network is active. If the radio task has not taken the
+ * while the operation waits), and wait for it. Returns op->ok; op->identity
+ * tells whether the bridge has an identity. If the radio task has not taken the
  * operation within RADIO_UPDATE_OP_WAIT_MS (its loop does not run: the
  * radio did not come up), it is withdrawn and never runs, and this returns
  * false with op->done false (src/handoff.h). FWUPD_OP_RESTART restarts the

@@ -86,7 +86,7 @@ The coordinator sits where the session is. An uplink that the framework gives to
 | Device configuration | `d/config`: zones and roles, temperature offset, boiler interface | Server | H6a keeps it, H6c and H6d edit it |
 | Zone configuration | `h/<home>/z/N/config`: members, open window detection, controller gains | Server | H6a keeps it, H6c and H6d edit it |
 | Zone state | Follow it, and get a command to the owner | Server, and the zone's owner | H6b |
-| Open window, away | Functionality, above the framework | Server | Not in this plan |
+| Open window, away | See [`integration-api.md`](integration-api.md) | Server | Agreed for later, not built |
 | End of a manual change | `bridge/coordinator/manual.h` | Server | Built, host-tested (`integration-api.md`, "The timer") |
 | Zones | Create, rename, delete, move a device, choose the measuring device | Server | H6c |
 | New and removed devices | Pairing works; the new device needs a zone, which it gets by itself since 2026-12-29 ("Zones and devices"), and a removed one leaves a gap | Server | H6c |
@@ -94,7 +94,7 @@ The coordinator sits where the session is. An uplink that the framework gives to
 | Bridge updates and support | Updating the firmware, reading logs | Server | Before H6 leaves the bench |
 | Schedules | The week and the block changes | Server | H7: the bridge runs the week (H7a, built) |
 | Boiler | Flow limit, interface, fault codes | Server and thermostat | H8 |
-| Hot water | On, off, target, timer | Server | H8 |
+| Hot water | On, off, target, timer | Server | Built, host-tested. Not for a real home before H8 |
 | Child lock, identify | `d/lock`, `d/identify` | Server | After H8 |
 | Device firmware | Acknowledge `fw/state`, offer nothing | Server | H6a; no updates, see "What is lost" |
 
@@ -126,7 +126,7 @@ In `bridge/coordinator/`, beside the model and portable like it, reached by a pr
 | `coord_sntp` | A time server's packets; the bridge's own |
 | `coord_port` | The bridge's side of it all, which stands in for `src/server/session.c` behind `src/server/session.h`: it hands each message to `bridge/include/bridge_network.h`, which has it answered, and asks for the time |
 
-The commands exist; nothing configures zones yet (see "Zones and devices").
+The config page and the API configure zones ("Zones and devices").
 
 ## What each request gets
 
@@ -137,8 +137,8 @@ The commands exist; nothing configures zones yet (see "Zones and devices").
 | `GET d/<serial>/config`, `h/<home>/z/N/config`, `h/<home>/c/N/config` | See "Adopting a network" | `:596-735`, `:1961-2030` |
 | `GET h/<home>/z/N/s` | 2.05 with the zone's block. Not known yet: an empty 2.05, which changes nothing in the device | `:1285-1340` |
 | `PUT h/<home>/z/N/overlay`, `DELETE` | 2.05. The dial was turned, or the change ended | `:309-345` |
-| `PUT h/<home>/z/N/ow` | 2.05. Nothing is written back, and the model does not keep it (`bridge/coordinator/request.c:221-223`). A status in the model is proposed ([`integration-api.md`](integration-api.md), "What tado's API teaches") | `:1345-1361` |
-| `GET h/<home>/z/N/sched` | 2.03 until H7, with or without an ETag. An empty body or one without all seven days would stop the stored week | `:582-585` |
+| `PUT h/<home>/z/N/ow` | 2.05. Nothing is written back, and the model does not keep it (`bridge/coordinator/request.c:221-223`). A status in the model is agreed, not built ([`integration-api.md`](integration-api.md), "What tado's API teaches") | `:1345-1361` |
+| `GET h/<home>/z/N/sched` | 2.03 until H7b, the devices' own copy, with or without an ETag. An empty body or one without all seven days would stop the stored week | `:582-585` |
 | `GET d/<serial>/lock` | 2.03 with or without an ETag, as the lock's state is not known here. 2.05 with it once the bridge manages the lock | `:843-846` |
 | `sen`, `act`, `mnt`, `err`, `fallback`, `fw/state`, `hvac/...` | 2.04 | `server-api.md` |
 | Anything else | 4.04, and a log line, so gaps show on the bench | |
@@ -272,7 +272,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
 - **A new home** gets a random home number with its first device. If a thermostat or receiver has a server's documents, or a device has not said what it is, the bridge waits, as the home may have a number.
 - **A device leaves the network** only by the button on it; nothing sent by radio can do it (`:1251-1252`) **[D]**. tanoclo's notes list a debug command that may, which nobody here has tried (`open-questions.md` row 50). The bridge can forget it without that ("Removing a device").
-- **Nothing calls them yet.** The framework's interface offers them as its configure part (`bridge/include/bridge.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
+- **Who calls them:** the config page and the API, through the configure part of the framework's interface (`bridge/include/bridge.h`).
 
 The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
 
@@ -431,7 +431,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 
 | Lost with the server | Instead |
 | :--- | :--- |
-| **Updating the bridge.** Updates come through tanoclo (`b/fw`), and in tado mode there is no path | An upload over the home network, signed with the owner's key ("Updating the bridge" below) |
+| **Updating the bridge.** Updates come through tanoclo (`b/fw`), and in tado mode there is no path | A file sent by the unlocked config page ("Updating the bridge" below) |
 | Opening pairing from an app | The bridge's button, later a local protocol |
 | Device firmware updates | None. A device needing one goes back to tado for it |
 | History, energy, geofencing, weather, notifications | Home Assistant |
@@ -486,30 +486,58 @@ The cloud sends a document only when it changes, so each device's offset is chan
 
 ## Updating the bridge
 
-Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/update_direct/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
+Decided by the fork owner on 2026-12-30, in place of the signed upload of 2026-12-22. Built and host-tested, and the page tried in a browser over the real framework, not on hardware **[V host]**. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: the unlocked config page.
 
-1. `tools/update/upload.py keygen` makes the key, once, in `~/.config/tado-bridge/update-key`, and prints its public half. Keep a copy of the file: without it only the debug probe can update the bridge.
-2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The build refuses a mistyped key. It cannot tell another person's key from yours. The first such image goes on with the debug probe or through tanoclo.
-3. `tools/update/upload.py direct build-none/tado-bridge.bin <address>` sends an image and stays until the bridge has kept it or gone back. `direct-status <address>` shows what runs.
+1. `make SERVER_MODE=none BUILD_DIR=build-none` makes `tado-bridge.update` beside the image: a first block with its size and SHA-256, and then the image (`tools/update/upload.py body`). The first image with no server goes on with the debug probe or through tanoclo.
+2. On the config page, unlocked with the bridge's button, under Bridge: Firmware update, Select file.
+3. The page sends the file, the bridge restarts on it, and the page loads again.
+
+```mermaid
+flowchart LR
+  U["Page unlocked"] --> S["File sent, SHA-256 checked"] --> R["Restart on the new image"]
+  R -->|"runs a minute with its network up"| K["Kept"]
+  R -->|"crashes, or has no network, 3 starts"| B["The old image is back"]
+```
 
 **The rules [V host]:**
 
-- The script signs the image's header, which holds its SHA-256, together with a random number the bridge has just made up (ECDSA on P-256 with SHA-256, checked by the mbedTLS the firmware already has). So no byte of an image can change, and a recorded update cannot be sent again. Nothing is written before the signature is checked.
-- After the restart the script signs in to the new image. Without that the image is not confirmed, and the old one is back after 3 starts of 10 minutes each. This holds for an image that crashes, one built with another key or none, and a script that was stopped too early. **It also holds for a no-server image sent through tanoclo:** run `upload.py direct --watch-only <image> <address>`, which also takes over after an interrupted update.
-- The script refuses an image without its own key, unless `--other-key` is given. An image for a server has none: it is kept by its server's connection. One for tado's cloud then takes no update at all.
-- The upload is not encrypted. An image holds no secret of the owner's.
-- An older image is taken like any other, so that you can go back to one. The signature covers one image and one connection, so only the holder of the key can do that.
-- One connection at a time, 10 s for its request and 30 s for each block. Someone on the home network can keep the port busy, and with that hold up an update, but not write anything.
+- **There is no key and no signature.** Who may change the home may update the bridge. The SHA-256 finds a damaged file and not a wrong one.
+- **The unlock is asked for with every block** of 1024 bytes. A page that is locked in between sends no more, and what was sent is never installed.
+- **A block is answered once it is in the flash** (`config_page_waits()`). A block whose answer was lost is sent again and counts once.
+- **The new image is kept by itself,** with nothing to do on the page: after a minute with an identity, the network and the radio (`src/server/session.h`). One that has them for no minute in 10 starts again, and after 3 starts the old one is back.
+- **An older image is taken like any other,** so that you can go back to one. The exception is one with no server built from 2026-12-22 to 2026-12-30: it waits for a sign-in by the old tool, and the newer image returns. An image for a server is taken too, and is kept only if it reaches its server. One for tado's cloud then takes no update at all.
+- **Other programs cannot update the bridge.** Their key opens no request of the page's own (`integration-api.md`).
+- **A bridge with nothing paired takes updates too** (fork owner, 2026-12-30). Until then the IB01 refused one without a network record. The notes give no reason for that, and it would have kept a bridge whose record is damaged from its repair. One without an identity record is still refused, as no new image would ever be kept there.
+- **One sender at a time,** as before (`bridge_update_begin()`).
 
-This changes the earlier decision that update images are not signed for this path alone; updates through a server stay as they are.
+**What this leaves open,** accepted by the fork owner:
+
+- An image that runs and has its network, but whose config page is broken, is kept. Then only the debug probe can replace it.
+- The page is not encrypted. Someone who listens on the home network while it is unlocked can copy its key and install an image until it locks (`config-page.md`, "What protects it").
+
+### On the ESP32-S3
+
+Decided by the fork owner on 2026-12-30. Built, and run in the emulator, not on a real board (`boards/esp32s3/main/update.c`, `test_emulator.sh`). The page and its requests are the same. What is under them is ESP-IDF's own: two places for an image, its check, and its rollback.
+
+| | IB01 | ESP32-S3 |
+| :--- | :--- | :--- |
+| The file | `tado-bridge.update`: size and checksum, then the image | `bridge-heltec_v4.update` or that of another board: the image itself, which ESP-IDF closes with a SHA-256 |
+| Another board's file | Refused | Refused, by the board's name in the image (`main/board_id.cmake`) |
+| Kept after | A minute with its identity, network and radio | A minute with an address in the home network. A listener needs no identity, and one whose radio fails can still be updated on its page |
+| The old one is back after | 3 starts of 10 minutes at most | **Any** restart before it is kept, a power cut too, or 10 minutes without the network. The page says so meanwhile |
+
+- **The first image over USB brings the rollback along,** as it is a setting of the start program, which an update never replaces.
+- **Speed:** 36 ms for each block of 1 KB in the emulator's time, so about 35 s for the V4's image of 955 blocks. Wi-Fi adds to that, and has not been measured **[I]**. The board could take larger blocks. 1 KB is the IB01's size, and one size keeps one page and one set of rules.
+- **While the flash is erased or written** the radio can lose frames, as with every write there.
+
 
 ## Safety
 
-- **A new image counts as good** once `upload.py` has signed in to it with the owner's key and it has had an identity, the network and the radio for a minute since (`src/server/session.h`). So an image that could not be updated again is not kept. The time is not asked for, so that an outage of the internet never undoes an update.
+- **A new image counts as good** once it has had an identity, the network and the radio for a minute (`src/server/session.h`). The time is not asked for, so that an outage of the internet never undoes an update.
 - **Never two coordinators on one network.** Going to no server means the other server is off for this bridge. A stock bridge on the same network key must be off.
 - **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a zone.
 - **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.
-- **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be, before H8 takes hot water over.
+- **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be known before this bridge runs a real home's hot water. The control itself is built and has met no real boiler.
 - **The live network's channel.** It is on 26, where our firmware sends near it only with the owner's approval. H6 runs with the spare valve on 16. A network adopted there keeps its channel, as the record decides it. Moving the live home is a separate decision.
 
 ## Stages
@@ -523,7 +551,7 @@ This changes the earlier decision that update images are not signed for this pat
 | H6d | Built and host-tested 2026-12-22, not on hardware yet. The same with the wall thermostat that drives the boiler | A thermostat takes the bridge's document and still drives its boiler |
 | H6e | The status page: built 2026-12-22 **[V host]**. Recording what tado sends the receiver: proposed | The facts of the live home read from the page |
 | H7 | Schedules | `schedules.md` |
-| H8 | Boiler, hot water and the wireless receiver | Needs captures from the owner's own set-up (Q8) |
+| H8 | Boiler, hot water and the wireless receiver, proven. The control of hot water and the receiver's documents are built and host-tested | Needs captures from the owner's own set-up (Q8) |
 
 Each stage that transmits something new needs a `fw-reviewer` verdict, and so do the new records. Host tests replay freedo's documented messages against each part.
 
@@ -534,7 +562,7 @@ Each stage that transmits something new needs a `fw-reviewer` verdict, and so do
 | C1 | Adopt devices as they are, or write every document anew? | **Decided: adopt** (fork owner, 2026-12-22) |
 | C2 | Where does the time come from? | **Decided: SNTP** (fork owner, 2026-12-22), the router's server first, then a public one. The time zone is a setting in the bridge, needed from H7. A controller that offers the time, as Matter's can, is a bonus and never required |
 | C3 | When does a manual change end, once schedules exist? | **Decided: not the framework's** (fork owner, 2026-12-22). A target stays until something changes it; the functionality above may end it. Proposed as a setting for each zone (`schedules.md`, S1). **Changed** (fork owner, 2026-12-30): three ends, the next block, a duration or indefinite, as the zone's default and for each change, with one timer in the framework. Built ([`integration-api.md`](integration-api.md), "The timer") |
-| C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-22): a signed upload on the home network**, no button press; a new image is kept once `upload.py` has signed in to it; only images with no server take it |
+| C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-30): a file on the unlocked config page**, with no key; a new image is kept once it has run for a minute with its network up; only images with no server take it. Replaces the signed upload of 2026-12-22 |
 | C5 | How does the live home on channel 26 move over? | Open, and needed for H6e: recording there means running this firmware on channel 26 beside tado's cloud |
 | C6 | How does an owner without a debug probe see what the bridge knows? | **Decided (fork owner, 2026-12-22): a read-only status page** on the home network, with nothing private on it. With no server the config page has replaced it (2026-12-24). The log itself stays on the probe |
 

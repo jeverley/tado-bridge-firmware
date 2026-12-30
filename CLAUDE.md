@@ -7,7 +7,8 @@ A bridge framework for tado's devices (`bridge/`), with protocols (a server, `ma
 - `docs/README.md`: index of the design notes and every project decision.
 - `docs/open-questions.md`: what is still open, with a status summary at the top.
 - `docs/test-bench.md`: bench setup, what Claude may do on hardware, and how the stock network is protected.
-- `docs/prototype-plan.md`: stages P0-P8. Each stage is a GitHub milestone, and its tasks are issues (`gh issue list`).
+- `docs/hardware-plan.md`: the way to real hardware. The plan of each part is in its own note.
+- `docs/prototype-plan.md` and `docs/status.md`: the stages up to v0.1.0, as history. Their milestones and issue numbers (`#N`) are the original project's. This repo has no issues.
 - Source citations such as `freedo/...`, `tanoclo/...`, `Tado_Hardware_Teardown.wiki/...` refer to sibling folders of this repo (`../freedo`, `../tanoclo`, ...).
 
 Before changing code, read the docs for that part, found through `docs/README.md`. For anything in `bridge/`, start with `docs/bridge-framework.md` and `docs/bridge-interfaces.md`, and add `docs/coordinator.md` for rooms, schedules and `SERVER_MODE=none`. If the docs and the code disagree, say so before building on either.
@@ -31,7 +32,7 @@ Before changing code, read the docs for that part, found through `docs/README.md
 - **In this order:** the tests of the changed files while working, then the review if one is due, and then one full round. A review leads to changes, so a full round before it only has to run again.
 - **Ask before the long checks** (fork owner, 2026-12-30). Before the final review, the runs with real apps and `tools/check-all.sh`, put every open point to the owner in one message and wait for the answer: known gaps, trade-offs that Claude chose, limits, and anything that the final report would list as "worth knowing". The answers can change the code, and the long checks would then have to run again. With nothing open, go on without asking.
 - **While working:** the tests of the files that changed, such as `make -C tests/host run-test_store`. Add a test for each change of behaviour.
-- **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images and the Matter one, `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded.
+- **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images and the Matter one (which sends commands, `BRIDGE_SEND=1`), `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded.
 - **When storage, radio or what a device is sent has changed:** also break the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
 - **When Matter code that takes in messages has changed** (`matter/`): also a few minutes of the fuzzer before the push (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out (fork owner, 2026-12-25).
 - **Runs with real apps** (`tests/host/matter/`, about 7 minutes for all, side by side). While working, run only the one that the change affects. Run all of them once, when the code is finished and reviewed, before the push (fork owner, 2026-12-25). Not beside `tools/check-all.sh`, as they count seconds.
@@ -45,12 +46,11 @@ Before changing code, read the docs for that part, found through `docs/README.md
 - Cite every factual claim with a path and line number. Tag claims **[V]** measured on hardware, **[D]** documented, **[I]** our inference.
 - Change the docs in the same commit as the code, including the target drawing in `docs/bridge-interfaces.md` when the design changes. Draw diagrams in Mermaid.
 - Record conflicts between sources instead of silently picking one. Record owner decisions in `docs/README.md` under "Project decisions".
-- Update docs as findings arrive. Keep the stage table in the root `README.md` current.
-- Close issues from commits (`Closes #N`) when a task is done.
+- Update docs as findings arrive. **Each subject has one home** (`docs/README.md`, "Where each subject belongs"): state a fact and what is built there, and link to it from elsewhere. A decision that replaces an older one is marked on the older one in the same commit.
 
 ## Delegate work to the matching subagent
 
-Pick the subagent by the task, not by the stage. Each one has its own model and effort set in `.claude/agents/`. Delegate one issue or one coherent task per subagent call, and give it the issue number and the relevant docs. Do not switch models in the middle of a task.
+Pick the subagent by the task, not by the stage. Each one has its own model and effort set in `.claude/agents/`. Delegate one coherent task per subagent call, and give it the relevant docs. Do not switch models in the middle of a task.
 
 | Task | Subagent | Model, effort |
 | :--- | :--- | :--- |
@@ -61,7 +61,7 @@ Pick the subagent by the task, not by the stage. Each one has its own model and 
 | Review before anything is flashed, and of any change to bootloader, storage format or radio timing | `fw-reviewer` | Opus, high, read-only |
 | RTL-SDR: channel scans, GFSK demodulation, frequency offset, ACK and beacon timing over the air | `rf-bench` | Opus, high |
 | Reading long RTT logs, OpenOCD output, logic captures, size reports | `log-reader` | Haiku, low, read-only |
-| Docs upkeep, issue and milestone updates, commit messages | `docs-keeper` | Sonnet, low |
+| Docs upkeep, commit messages | `docs-keeper` | Sonnet, low |
 
 The main session coordinates: it talks to the owner, splits the work, delegates, and checks the results. Anything the owner must do by hand (cabling, probing, pressing buttons) is asked of the owner. Flashing and testing on the bench are allowed within `docs/test-bench.md`.
 

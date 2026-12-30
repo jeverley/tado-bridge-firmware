@@ -255,6 +255,22 @@ void board_log_write(const char *line) {
     CHECK(strstr(line, "123456789") == NULL && strstr(line, "424242") == NULL);
     snprintf(logged + at, sizeof logged - at, "%s\n", line);
 }
+uint32_t bridge_update_begin(uint32_t now_ms) {
+    (void)now_ms;
+    return 0;
+}
+bool bridge_update_is_held(uint32_t ticket) {
+    (void)ticket;
+    return false;
+}
+bool bridge_update_block(uint32_t ticket, uint32_t now_ms, uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in) {
+    (void)ticket, (void)now_ms, (void)num, (void)more, (void)data, (void)len, (void)signed_in;
+    return false;
+}
+bool bridge_update_result_take(uint32_t ticket, enum bridge_update_result *rc, char *why, size_t cap) {
+    (void)ticket, (void)rc, (void)why, (void)cap;
+    return false;
+}
 void bridge_info_get(struct bridge_info *out) {
     *out = (struct bridge_info){.build = "abc1234", .server = "in a test"};
 }

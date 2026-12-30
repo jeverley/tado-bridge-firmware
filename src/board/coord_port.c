@@ -6,13 +6,11 @@
  * Nothing is sent to a device that did not ask, except a local protocol's
  * commands, the zones' schedules and a read of a zone's state from its owner.
  *
- * The bridge itself is updated over the home network by the owner's tool
- * (coord_update.h). */
+ * The bridge itself is updated from the config page
+ * (bridge/config/config_page.c). */
 #include "server/session.h"
 
 #include "coord_sntp.h"
-#include "update_direct/coord_update.h"
-#include "update_direct/coord_update_port.h"
 
 #include "board.h"
 #include "bridge_network.h"
@@ -46,7 +44,7 @@ static uint32_t now_ms(void) {
 }
 
 bool session_ready(void) {
-    return ready && coord_update_signed_in();
+    return ready;
 }
 
 bool session_unix_time(uint32_t *now) {
@@ -181,11 +179,10 @@ void session_poll(bool net_up, const ip_addr_t *server, bool *busy) {
         return;
     }
     bridge_uplink_poll(now_ms());
-    /* For the update task: an image is good that runs its network and that
-     * the owner's tool has signed in to, so that it can be updated again.
+    /* For the update task: an image is good that has its home network, where
+     * the config page takes the next one (fork owner, 2026-12-30).
      * Not the time: an outage of the internet never undoes an update. */
     ready = net_up;
-    coord_update_port_poll(now_ms());
     ntp_poll(net_up);
     leds(net_up);
 }

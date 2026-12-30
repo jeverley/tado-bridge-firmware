@@ -1,6 +1,8 @@
 CONFIG_IDF_TARGET="esp32s3"
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_PARTITION_TABLE_CUSTOM=y
+# A new image that does not confirm itself is given up at the next start (main/update.c).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # 1 ms a tick, as on the IB01.
 CONFIG_FREERTOS_HZ=1000
 # A task that hangs restarts the board.

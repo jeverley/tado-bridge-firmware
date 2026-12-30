@@ -1,6 +1,6 @@
 # The radio on an ESP32-S3
 
-Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a CC1101 radio to [`boards/esp32s3/`](../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens.
+Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a CC1101 radio to [`boards/esp32s3/`](../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens. The SX1262 ([`sx1262.md`](sx1262.md)) is the other radio, and both stay supported (fork owner, 2026-12-30).
 
 **The radio is to become an SX1262** (fork owner, 2026-12-28): [`sx1262.md`](sx1262.md). What is said here about two cores, flash, PSRAM and the steps holds for it as well.
 

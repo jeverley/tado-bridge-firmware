@@ -18,3 +18,12 @@ if(NOT commit)
 endif()
 set(PROJECT_VER ${commit})
 project(bridge_esp32s3 C CXX ASM)
+
+# What the config page takes as an update: the image, which names its board.
+idf_build_get_property(sdkconfig_cmake SDKCONFIG_CMAKE)
+include(${sdkconfig_cmake})
+include(${CMAKE_CURRENT_LIST_DIR}/main/board_id.cmake)
+idf_build_get_property(build_dir BUILD_DIR)
+idf_build_get_property(bin EXECUTABLE_NAME)
+add_custom_target(update_file ALL DEPENDS gen_project_binary
+    COMMAND ${CMAKE_COMMAND} -E copy ${build_dir}/${bin}.bin ${build_dir}/bridge-${board_id}.update)

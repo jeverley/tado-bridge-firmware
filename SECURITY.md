@@ -27,4 +27,6 @@ Out of scope:
 
 ## Image trust
 
-Images are not signed. An update is trusted because it arrives over TLS from your server and matches its SHA-256 (see [`README.md`](README.md), "Status").
+With a server, images are not signed. An update is trusted because it arrives over TLS from your server and matches its SHA-256 (see [`README.md`](README.md), "Status"). With no server, an update is trusted because it comes from the config page after a press of the bridge's button ([`docs/coordinator.md`](docs/coordinator.md), "Updating the bridge").
+
+**Known risk with no server:** the config page is not encrypted. Someone who listens on the home network while it is unlocked can copy its key, and until it locks change the heating or install their own firmware. Lock the page when you are done, and use it only on a network you trust.

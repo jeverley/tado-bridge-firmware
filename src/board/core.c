@@ -95,11 +95,13 @@ void board_info_get(struct bridge_info *out) {
     /* Their number too, as the tick count starts again after 49 days. */
     TimeOut_t t;
     vTaskSetTimeOutState(&t);
-    out->up_s   = (uint32_t)((((uint64_t)(uint32_t)t.xOverflowCount << 32) + t.xTimeOnEntering)
-                             * portTICK_PERIOD_MS / 1000u);
-    out->server = SERVER_MODE_NONE   ? "with no server"
-                  : SERVER_MODE_TADO ? "beside tado's cloud"
-                                     : "beside its own server";
+    out->up_s = (uint32_t)((((uint64_t)(uint32_t)t.xOverflowCount << 32) + t.xTimeOnEntering)
+                           * portTICK_PERIOD_MS / 1000u);
+    out->takes_updates = true;
+    out->on_trial      = in.testing;
+    out->server        = SERVER_MODE_NONE   ? "with no server"
+                         : SERVER_MODE_TADO ? "beside tado's cloud"
+                                            : "beside its own server";
     const struct store_id *id;
     if (board_identity_get(&id) == BRIDGE_IDENTITY_READY && id) {
         strncpy(out->serial, id->serial, sizeof out->serial - 1u); /* cleared above */

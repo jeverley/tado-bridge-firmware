@@ -66,7 +66,7 @@ Experimental. Keep a way to control the heating by hand.
 **Built since, and tested on a computer only:**
 
 - The bridge framework, with a status page.
-- A bridge without a server, with zones, schedules, a config page and signed updates (`SERVER_MODE=none`).
+- A bridge without a server, with zones, schedules, a config page and updates from it (`SERVER_MODE=none`).
 - HomeKit (`HOMEKIT=1`).
 - Matter with up to five apps (`SERVER_MODE=none MATTER=1`). It runs against Home Assistant's server and the official controller on a computer. **Not to be flashed yet.**
 - The first step to an ESP32-S3.
@@ -76,7 +76,7 @@ Experimental. Keep a way to control the heating by hand.
 
 - The stock network is not imported. Every device must be re-paired to the new network.
 - One bench unit was tested. Other IB01 units may differ.
-- Images for a server are not signed. An update is checked by SHA-256 and delivered over TLS, whose trust is the server's certificate.
+- Images are not signed. An update is checked by SHA-256. From a server it comes over TLS, whose trust is the server's certificate. With no server it comes from the unlocked config page, which is not encrypted ([`SECURITY.md`](SECURITY.md), "Image trust").
 - tanoclo needs changes that are on a fork, branch `bridge-pairing-support` at <https://github.com/aavdiere/tanoclo>, until upstream tanoclo merges them (#38 of the original project).
 
 The stage-by-stage development history up to v0.1.0 is in [`docs/status.md`](docs/status.md).

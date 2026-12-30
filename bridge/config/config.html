@@ -120,6 +120,7 @@ const DOOR = {
   rest: "Wait 30 seconds, then try again.",
   in_use: "Configuration is in use in another browser. It becomes available when Done is selected there, or after 10 minutes of inactivity.",
   lost: "The bridge is not responding. Reconnecting...",
+  updating: "The bridge is installing the update and will restart. This takes about a minute. The page then reloads.",
   name: "Open this page using the bridge's IP address, such as http://192.168.1.20, instead of its name."
 };
 let key = sessionStorage.getItem("key") || "", state = "locked", tab = "zones", home = null, shown = "", busy = false, status = null, statusAt = 0;
@@ -127,9 +128,9 @@ let key = sessionStorage.getItem("key") || "", state = "locked", tab = "zones", 
 /* One at a time, as the bridge answers one at a time, mostly over one connection. What only reads is asked for again.
  * Programs make the same requests under v1/ (docs/integration-api.md). A refusal is {error: a word}, or {state} if the page is locked. */
 let last = Promise.resolve();
-function call(method, path, body, as) {
+function call(method, path, body, as, wait) {
   const once = async () => {
-    const r = await fetch("/api/" + path, {method, body, headers: {"X-Config-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(as ? 300000 : 20000)});
+    const r = await fetch("/api/" + path, {method, body, headers: {"X-Config-Key": key || "none"}, cache: "no-store", signal: AbortSignal.timeout(wait || (as ? 300000 : 20000))});
     const t = await r.text();
     return as ? as(r, t) : JSON.parse(t || "{}");
   };
@@ -165,7 +166,7 @@ function door(now) {
   $("how").textContent = now === "locked" && listening() ? "The log is visible without unlocking. To change settings, select Unlock, then confirm by pressing the button on the bridge." : DOOR[now] || DOOR.locked;
   $("brief").hidden = open || !status || now === "lost";
   showLog();
-  $("ask").hidden = now === "checking" || now === "waiting" || now === "lost" || now === "name";
+  $("ask").hidden = now === "checking" || now === "waiting" || now === "lost" || now === "updating" || now === "name";
 }
 function forget() {
   key = "";
@@ -510,7 +511,7 @@ function brief() {
   const devices = [];
   if (s.incomplete) devices.push(them(s.incomplete) + (s.incomplete === 1 ? " requires" : " require") + " attention");
   if (s.due) devices.push(them(s.due) + " with an update pending");
-  const all = [["Firmware", s.firmware], ["Uptime", runs(s.up_s)]];
+  const all = [["Firmware", s.firmware + (s.trial ? " (new, being checked: do not restart the bridge)" : "")], ["Uptime", runs(s.up_s)]];
   return listening() ? all : [...all, ["Devices", !s.devices ? "None paired" : devices.length ? devices.join(", ") : "All up to date"]];
 }
 const rows = list => list.map(([words, text]) => row(words, text));
@@ -616,6 +617,7 @@ async function listen() {
     ["Losses", now.incomplete + " incomplete messages, " + now.lost + " dropped frames"]]));
 }
 async function setListen(on) {
+  if (status && status.trial) return say("Not now. New firmware is being checked, and a restart would bring the previous one back. Try again in a minute.");
   if (await ask(on ? "Monitor another tado bridge?" : "Stop monitoring?", on
     ? "The bridge will restart and record the radio messages of the other bridge and its devices. While monitoring is on, it does not control its own heating, and anyone on this network can read the log."
     : "The bridge will restart and resume normal operation. The log will be deleted, so save it first. The network key is kept.", [["yes", on ? "Start monitoring" : "Stop monitoring"]])) {
@@ -629,14 +631,69 @@ function drawLog() {
   })))];
 }
 function drawBridge() {
-  if (listening()) return [el("section", {}, ...rows(brief()))];
+  if (listening()) return [el("section", {}, ...rows(brief())), ...drawUpdate()];
   const apps = home.apps ? [drawApps(), drawAccess()] : [drawAccess()];
   if (status && status.listening === false) apps.push(el("section", {}, el("h2", {textContent: "Radio monitoring"}), soft("Record the messages between another tado bridge and its devices."), keysOf(button("Start monitoring", () => setListen(true)))));
+  apps.push(...drawUpdate());
   if (!status) return [soft("Waiting for the bridge status."), ...apps];
   return [el("section", {}, ...rows([...brief(),
     ["Schedules", {none: "None", no_time_zone: "Time zone not set", no_time: "Waiting for the current time", running: "Active"}[status.schedules]],
     ["Changes", status.saved ? "All saved" : "Saving..."]])), drawTime(), ...apps];
 }
+/* --- An update of the bridge --- */
+/* The file goes in blocks of 1 KB. On the IB01 the first has the image's size and checksum (tools/update/upload.py
+ * body), and on the ESP32-S3 the file is the image. The bridge checks all of it. A block whose answer was lost is sent again. */
+let sending = "", updated = 0; /* what shows meanwhile; how long the bridge had run when it had the whole image */
+const TRIAL = "New firmware is installed and is being checked. Do not restart the bridge until this message disappears, normally after a minute. Otherwise the previous firmware may return.";
+function drawUpdate() {
+  if (!status || !status.updates) return [];
+  const file = el("input", {type: "file", hidden: true, onchange: () => file.files[0] && update(file.files[0])});
+  return [el("section", {}, el("h2", {textContent: "Firmware update"}), Object.assign(soft(sending || (status.trial ? TRIAL : "Select an update file for this bridge (.update).")), {id: "sent"}),
+    file, keysOf(Object.assign(button("Select file", () => { file.value = ""; file.click(); }), {disabled: !!(sending || status.trial)})))];
+}
+/* Each board has its own kind, and checks it. */
+const isUpdate = b => String.fromCharCode(...b) === "TFW1" || b[0] === 0xE9;
+async function update(file) {
+  const last = Math.ceil(file.size / 1024) - 1;
+  if (busy || sending) return say("Not started. The previous change is still in progress.");
+  if (last < 1 || !isUpdate(new Uint8Array(await file.slice(0, 4).arrayBuffer()))) return say("This is not an update file for this bridge.");
+  if (!await ask("Update the bridge?", file.name + ". Keep this page open until the file has been sent. The bridge then restarts. If the new firmware does not start properly, the previous one returns." + (listening() ? " The log will be deleted, so save it first." : ""), [["yes", "Update"]])) return;
+  busy = true;
+  say("");
+  let r = {}, ran = status.up_s, began = Date.now();
+  for (let i = 0; i <= last && !r.error && !r.state; i++) {
+    sending = i ? "Sending: " + Math.floor(i * 100 / last) + "%" : "Preparing. This can take 2 minutes.";
+    if (i < 2) draw();
+    else if ($("sent")) $("sent").textContent = sending;
+    r = await sendBlock(i, last, file.slice(i * 1024, i * 1024 + 1024));
+  }
+  sending = "";
+  busy = false;
+  if (r.state) door(r.state);
+  else if (r.error) {
+    say(r.error === "gone" ? "The bridge stopped responding. Check its firmware version, then try again." : "Not updated: " + (WHY[r.error] || r.error + "."));
+    draw();
+  } else {
+    updated = ran + (Date.now() - began) / 1000 - 2;
+    forget();
+    door("updating");
+  }
+}
+/* The first one can take minutes, as flash is cleared, and the last one checks the whole image. If the
+ * last one's answer is lost and the bridge then says nothing, or no longer knows this page, it has
+ * most likely restarted on the new image. */
+async function sendBlock(i, last, part) {
+  for (let tries = 0; tries < 5; tries++) {
+    try {
+      const r = await call("POST", "update/" + i + "/" + last, part, (r, t) => r.ok ? {} : {error: r.status === 403 ? "locked" : "HTTP " + r.status, ...JSON.parse(t || "{}")}, i ? i < last ? 20000 : 60000 : 300000);
+      return i === last && tries && r.state === "locked" ? {} : r;
+    } catch (e) {
+      await new Promise(done => setTimeout(done, 1000));
+    }
+  }
+  return i === last ? {} : {error: "gone"};
+}
+
 /* --- Schedules --- */
 const DAYS = {every: ["Every day"], week: ["Monday to Friday", "Saturday", "Sunday"], each: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]};
 const MASKS = {every: [127], week: [31, 32, 64], each: [1, 2, 4, 8, 16, 32, 64]};
@@ -971,12 +1028,15 @@ async function look() {
 async function news() {
   status = await call("GET", "status");
   statusAt = Date.now();
+  /* It has restarted, maybe with another page. Or it never did, and this page starts over. */
+  if (updated && (status.up_s < updated || status.up_s > updated + 120)) location.reload();
   if (state !== "unlocked") $("brief").replaceChildren(...rows(brief()));
   if (state === "lost" && !key) state = "locked";
   if (state !== "unlocked") door(state);
   showLog();
 }
 async function pass() {
+  if (sending) return again();
   try {
     let now = state;
     if (key && !busy && state !== "unlocked") {

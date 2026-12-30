@@ -142,7 +142,7 @@ Only for a home with no server. With one, the server decides and the bridge rela
 | 3 | No refusal where a thermostat is said to switch nothing, and no warnings in the framework | Done, see below |
 | 4 | Another safety review, then commit | Done |
 | 5 | The zone rules above | Done, host-tested. Nothing of it has run on hardware |
-| 6 | The config page ([`config-page.md`](config-page.md)) | Built, but for schedules. Off until it is turned on |
+| 6 | The config page ([`config-page.md`](config-page.md)) | Built, with schedules. In every image with no server |
 | Later | A thermostat with its own valve beside a receiver | Needs a capture, H3 |
 
 **What the review of 2026-12-24 found, and what was done:**

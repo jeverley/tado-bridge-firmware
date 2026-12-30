@@ -209,7 +209,7 @@ Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interfac
 | Power and temperature are apart, and a zone that is off need have no temperature | `on` and `target` are apart too. A zone that is off has its frost protection as `target` |
 | Each zone says what it can do | `min` and `max` |
 | Each manual change can have its own end: the next block, a timer, or none. The zone has a default | **Built:** the same three ends as tado, as the zone's default and for each change ("How a manual change ends") |
-| An open window is part of a zone's state: detected, and apart from that active | **Proposed, not built:** "detected" in the model |
+| An open window is part of a zone's state: detected, and apart from that active | **Agreed, not built:** "detected" in the model |
 
 **The open window [I].** The bridge answers a device's `PUT h/<home>/z/N/ow` and drops what it says (`bridge/coordinator/request.c:221-223`) **[D]**. The model would get one field for each zone and a change bit, with a test. The bridge would still do nothing about it, as that is above the framework ([`coordinator.md`](coordinator.md), "In short"). It is a job of its own and no step here waits for it. Whether devices report a window with the documents that this bridge gives them was not checked, and only hardware can show that they do.
 
@@ -217,7 +217,7 @@ Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interfac
 
 ## Home and away
 
-**Proposed as a later step, not decided or built** (fork owner, 2026-12-29: the schedule should have the same options as tado's). The bridge cannot know who is at home, but an integration can tell it. The schedule keeps tado's options, but away itself is a state of each zone.
+**Agreed for later, not built** (fork owner, 2026-12-30, "Decided", 12; asked for on 2026-12-29, as the schedule should have the same options as tado's). The bridge cannot know who is at home, but an integration can tell it. The schedule keeps tado's options, but away itself is a state of each zone.
 
 ### How tado has it
 

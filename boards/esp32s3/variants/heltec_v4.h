@@ -22,7 +22,7 @@
  * about 20. */
 #define BOARD_STRONG_DBM (-50)
 
-/* Its screen (main/screen.c), whose power is on while the pin is low. */
+/* Its screen (main/screen.c). */
 #define BOARD_SCREEN_POWER 36
 #define BOARD_SCREEN_RESET 21
 #define BOARD_SCREEN_SDA   17

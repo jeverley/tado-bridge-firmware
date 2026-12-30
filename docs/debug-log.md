@@ -91,7 +91,7 @@ While it listens the page has two tabs, Log and Bridge. Log shows the state, whe
 The state is: listening or not, the key (none, wrapped, found, or found and in use), and counts of messages, repeats, damaged frames, frames that the key does not open, messages with a missing part, and frames lost because the board was too slow.
 
 - **The log opens without the button, but only while the board listens** (fork owner, 2026-12-27). Nobody can press a button from afar. So anyone in the home network, or on a tailnet that reaches it, can read it.
-- **Turning it on or off, and forgetting the key, need the button,** as every change does. No other change is taken while it listens.
+- **Turning it on or off, and forgetting the key, need the button,** as every change does. No other change is taken while it listens, but an update of the firmware is ([`coordinator.md`](coordinator.md), "Updating the bridge").
 - **The page never shows the key.**
 - **From afar** it needs something in the home that shares its network over Tailscale. The board has no Tailscale of its own.
 
@@ -162,7 +162,7 @@ L4 needs the board, the CC1101 and an antenna.
 
 ## Left out, to keep it simple
 
-Explaining values, marking differences, notes on the page, the encrypted originals, sending the log elsewhere (syslog), and updates over Wi-Fi: a new version goes on over USB.
+Explaining values, marking differences, notes on the page, the encrypted originals, and sending the log elsewhere (syslog).
 
 # 2. A debug log to share
 

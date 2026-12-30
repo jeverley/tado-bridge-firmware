@@ -20,7 +20,7 @@
 
 #include <string.h>
 
-#define PIN_POWER ((gpio_num_t)BOARD_SCREEN_POWER) /* low is on */
+#define PIN_POWER ((gpio_num_t)BOARD_SCREEN_POWER)
 #define PIN_RESET ((gpio_num_t)BOARD_SCREEN_RESET)
 #define PIN_SDA   ((gpio_num_t)BOARD_SCREEN_SDA)
 #define PIN_SCL   ((gpio_num_t)BOARD_SCREEN_SCL)
@@ -34,11 +34,29 @@ static struct screen_light    light;
 static bool                   woken = true, lit;
 static char                   shown[SCREEN_LINES][SCREEN_SIGNS + 1u];
 
-static esp_err_t open_it(esp_lcd_panel_handle_t *out) {
-    const gpio_config_t power = {.pin_bit_mask = BIT64(PIN_POWER), .mode = GPIO_MODE_OUTPUT};
-    esp_err_t           e     = gpio_set_level(PIN_POWER, 0);
-    e                         = e != ESP_OK ? e : gpio_config(&power);
+static i2c_master_bus_handle_t bus;
+static esp_lcd_panel_handle_t  opened; /* also while `panel` is NULL */
+static int                     power;  /* the level of its pin that is taken for on */
+
+/* With its power at this level. */
+static esp_err_t wake_up(int level) {
+    power       = level;
+    esp_err_t e = gpio_set_level(PIN_POWER, (uint32_t)level);
     vTaskDelay(pdMS_TO_TICKS(WAIT_MS));
+    e = e != ESP_OK ? e : esp_lcd_panel_reset(opened);
+    /* Before the first command, so that a board without a screen costs one question. */
+    e = e != ESP_OK ? e : i2c_master_probe(bus, ADDRESS, WAIT_MS);
+    e = e != ESP_OK ? e : esp_lcd_panel_init(opened);
+    /* Upright, as Heltec's own library has it. */
+    e = e != ESP_OK ? e : esp_lcd_panel_mirror(opened, true, true);
+    if (e == ESP_OK) {
+        ESP_LOGI("screen", "answers, power pin %s", level != 0 ? "high" : "low");
+    }
+    return e;
+}
+
+static esp_err_t open_it(void) {
+    const gpio_config_t out = {.pin_bit_mask = BIT64(PIN_POWER), .mode = GPIO_MODE_OUTPUT};
     const i2c_master_bus_config_t       bc = {.i2c_port                     = -1,
                                               .sda_io_num                   = PIN_SDA,
                                               .scl_io_num                   = PIN_SCL,
@@ -53,17 +71,12 @@ static esp_err_t open_it(esp_lcd_panel_handle_t *out) {
                                               .lcd_param_bits         = 8,
                                               .transaction_timeout_ms = WAIT_MS};
     const esp_lcd_panel_dev_config_t    pc = {.reset_gpio_num = PIN_RESET, .bits_per_pixel = 1};
-    i2c_master_bus_handle_t             bus;
     esp_lcd_panel_io_handle_t           io;
-    e = e != ESP_OK ? e : i2c_new_master_bus(&bc, &bus);
+    esp_err_t                           e = gpio_set_level(PIN_POWER, 0);
+    e                                     = e != ESP_OK ? e : gpio_config(&out);
+    e                                     = e != ESP_OK ? e : i2c_new_master_bus(&bc, &bus);
     e = e != ESP_OK ? e : esp_lcd_new_panel_io_i2c(bus, &ic, &io);
-    e = e != ESP_OK ? e : esp_lcd_new_panel_ssd1306(io, &pc, out);
-    e = e != ESP_OK ? e : esp_lcd_panel_reset(*out);
-    /* Before the first command, so that a board without a screen costs one question. */
-    e = e != ESP_OK ? e : i2c_master_probe(bus, ADDRESS, WAIT_MS);
-    e = e != ESP_OK ? e : esp_lcd_panel_init(*out);
-    /* Upright, as Heltec's own library has it. */
-    return e != ESP_OK ? e : esp_lcd_panel_mirror(*out, true, true);
+    return e != ESP_OK ? e : esp_lcd_new_panel_ssd1306(io, &pc, &opened);
 }
 
 /* For good, and dark: it would go on showing what it had. Neither pin needs an answer from it. */
@@ -71,14 +84,19 @@ static void give_up(const char *what, esp_err_t e) {
     ESP_LOGW("screen", "%s: %s", what, esp_err_to_name(e));
     panel = NULL;
     (void)gpio_set_level(PIN_RESET, 0);
-    (void)gpio_set_level(PIN_POWER, 1);
+    (void)gpio_set_level(PIN_POWER, power != 0 ? 0 : 1);
 }
 
+/* Sources differ on which level is on (docs/sx1262.md, "Heltec's V4"), so it is low first, then
+ * high. */
 void screen_start(void) {
-    esp_lcd_panel_handle_t p = NULL;
-    const esp_err_t        e = open_it(&p);
+    esp_err_t e = open_it();
     if (e == ESP_OK) {
-        panel = p;
+        e = wake_up(0);
+        e = e == ESP_OK ? e : wake_up(1);
+    }
+    if (e == ESP_OK) {
+        panel = opened;
     } else {
         give_up("none", e);
     }
@@ -149,7 +167,11 @@ void screen_poll(uint32_t now_ms) {
         e   = esp_lcd_panel_disp_on_off(panel, on);
         lit = on;
     }
-    if (e != ESP_OK) {
+    if (e != ESP_OK && power == 0 && wake_up(1) == ESP_OK) {
+        /* It had answered on what was left of its power. */
+        lit   = false;
+        woken = true;
+    } else if (e != ESP_OK) {
         give_up("stopped", e);
     }
 }

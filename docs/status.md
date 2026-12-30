@@ -1,6 +1,6 @@
 # Development status
 
-This file keeps the stage table of the project: what each development stage set out to do and how it ended, in the order the work ran. It is the development history, not a user guide. For what works today and its limits, see the Status section of the root [`README.md`](../README.md). The plan behind the stages is in [`prototype-plan.md`](prototype-plan.md). Each stage is a GitHub milestone, and its tasks are issues.
+This file keeps the stage table of the project: what each development stage set out to do and how it ended, in the order the work ran. It is the development history, not a user guide. For what works today and its limits, see the Status section of the root [`README.md`](../README.md). The plan behind the stages is in [`prototype-plan.md`](prototype-plan.md). Each stage was a GitHub milestone of the original project, and its tasks were issues there.
 
 | Stage | Goal | Status |
 | :--- | :--- | :--- |

@@ -287,9 +287,9 @@ So zones can be in four different groups for each app in all, where the standard
 - Zones, which device is in which, the measuring device, each zone's controller, and all boiler settings.
 - The time zone.
 - "Add an app", and the list of apps with a way to remove one.
-- Schedules for zones and hot water: built on the config page (`schedule-page.md`).
+- Schedules for zones and hot water: built on the config page (`schedules.md`).
 
-Pairing a TRV stays with the bridge's button, and firmware updates with the update tool. Nothing here depends on Matter 1.7 ("Matter 1.7").
+Pairing a TRV stays with the bridge's button, and firmware updates with the config page. Nothing here depends on Matter 1.7 ("Matter 1.7").
 
 ## Weekly schedules
 
@@ -370,7 +370,7 @@ sequenceDiagram
 
 **Built, by the owner's decision of 25 December 2026,** before the first run on a bridge. Editing schedules from an app is the main reason to offer Matter as well as HomeKit. It costs 4 KB of flash, and the image even takes a little less memory than before, as a table that was kept for it since M1 got smaller.
 
-**Schedules on the config page stay** (`schedule-page.md`). They work with any app, and need no Home Assistant. Both show and change the same week.
+**Schedules on the config page stay** (`schedules.md`). They work with any app, and need no Home Assistant. Both show and change the same week.
 
 ## How it is built
 
@@ -383,7 +383,7 @@ flowchart LR
 ```
 
 - **An own small stack in C.** The official one is too big. For comparison, rs-matter, a small one in Rust, gives 600 to 650 KB of flash and about 80 KB of memory for its smallest build (S8) **[D]**.
-- **A folder of its own,** `matter/`, that knows no board and no operating system. `MATTER=1` chooses it, and the default stays off. It is refused together with `HOMEKIT=1` or a server, and it needs `BRIDGE_SEND=1` to change anything.
+- **A folder of its own,** `matter/`, that knows no board and no operating system. `MATTER=1` chooses it, and the default stays off. It is refused together with `HOMEKIT=1` or a server (one with a server is wanted later, with no schedules or timed changes: `README.md`, "Project decisions", 2026-12-30), and it needs `BRIDGE_SEND=1` to change anything.
 - **No new task.** It runs in the network task, through the same hooks as HomeKit (`src/local_protocol.h`). That is the framework's own task, so nothing has to be handed over.
 - **Known code for the cryptography,** mbedTLS, which is already in the image. Only the protocols around it are new.
 
@@ -470,7 +470,7 @@ What it can do: be found over IPv6, pair five apps with a setup code each, make 
 | **Left with full features** | **97,812** | **8,080** | **7,778** |
 | **Needed to pass** | **20,480** | **4,096** | **2,048** |
 
-Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
+Flash and fixed memory are read from linked images **[V build]**. The image is `SERVER_MODE=none MATTER=1 BRIDGE_SEND=1` with an update key, which was removed on 2026-12-30. Images without Matter do not change with it: up to M7 the default one kept its size to the byte. Since then it grew by 236 bytes of flash, as its factory reset clears the apps' keys too. `HOMEKIT=1` and the one with no server grew by the framework's own new parts alone, by 832 and 2,368 bytes of flash up to M3. M4, M5 and M7 change neither.
 
 Nothing is an estimate any more. For M6 32,260 bytes of flash and 584 of memory were kept, which was far too much: its table was in the image since M1, and is a little smaller now. The framework's own growth since M1 is a line of its own: quiet devices, and the part of the config page for apps. The framework's records for larger data are only in an image that asks for them, as `MATTER=1` does since M4. They count in the line of M4.
 
@@ -625,7 +625,7 @@ Images linked with Ubuntu's `arm-none-eabi-gcc` 13.2.1, not the bench toolchain.
 | Image, all at `1ac3385` | Flash | Fixed memory |
 | :--- | ---: | ---: |
 | `SERVER_MODE=none` | 242,852 | 109,916 |
-| The same, with `BRIDGE_SEND=1` and an update key | 243,996 | 109,924 |
+| The same, with `BRIDGE_SEND=1` and an update key (removed 2026-12-30) | 243,996 | 109,924 |
 | That, with HomeKit | 399,072 | 122,872 |
 | That, with Matter's cryptography instead | 260,508 | 110,052 |
 | That, with IPv6 and multicast | 275,132 | 112,620 |

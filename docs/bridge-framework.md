@@ -7,7 +7,7 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 ## In short
 
 - The shared files move into one folder, `bridge/`, which needs nothing outside itself.
-- A board provides 37 functions in one header, `board_interface.h`: 25 for the core, which every image has, 10 for the model, 1 for the coordinator and 1 for a local protocol that keeps something (`bridge-interfaces.md`, with the target's diagram).
+- A board provides the functions of one header, `board_interface.h`. An image needs only those of the parts that it has (`bridge-interfaces.md`, "The board", counts them).
 - A board calls the framework through one header as well, in the same way with a server and without.
 - A server's connection plugs in at a header of its own, and the framework relays its messages.
 - The folder becomes a repository of its own, used as a git submodule, once a second firmware needs it. Until then one commit can change both sides.
@@ -131,12 +131,12 @@ The left column is the code before step 1.
 | `src/local/local_port.c` | Split. Choosing what becomes of a command, noticing a reused device slot and the log lines go to the framework; reading the device list and the locks stay, in `src/board/` |
 | `src/local/coordinator/coord_port.c` | Split. The order in which a device's message is answered goes to the framework; members, joiners, the time server and the LED stay, in `src/board/` |
 | `src/local/model/kvs_flash.c`, `src/local/coordinator/schedule_flash.c` | One file in the firmware, behind the five storage functions |
-| `src/local/coordinator/coord_update*` | Stays in the firmware, in `src/update_direct/` |
+| `src/local/coordinator/coord_update*` | Stayed in the firmware, in `src/update_direct/`, until the config page replaced it on 2026-12-30 (`coordinator.md`, "Updating the bridge") |
 | `src/status/status_page.*` | `bridge/status/` |
 | `src/web/web_tcp.c`, `src/homekit/` | Stay in the firmware |
 | `src/coap.[ch]` | `bridge/core/`, its header in `bridge/include/`; the rest of the firmware includes it from there |
 
-**Updates stay out [I].** `coord_update.c` builds without the board, but it is written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the framework.
+**Updates stay out [I].** `coord_update.c` (removed 2026-12-30) built without the board, but it was written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the framework.
 
 **CRC-32 [I].** `src/crc32.h` is one function of ten lines, which the firmware's own records and relay use too. The framework has a copy under its own name (`bridge_crc32.h`), so that neither side needs the other for it.
 
@@ -295,7 +295,7 @@ This repository's MIT licence and copyright notice go with the files. `bridge/mo
 1. **Narrow the port, in place. Built 2026-12-22 [V host].** The 13 functions and `bridge_network.h`, with the files still where they were. The host tests' own checks are unchanged, apart from two lines of the status page's text, and `tests/host/test_bridge.c` runs the framework as a whole on a board of plain RAM. Not run on hardware.
 2. **Move the files. Built 2026-12-22 [V host].** Into `bridge/` as renames, with only the includes and the build files changed, so that the history follows them. The firmware's include path has only `bridge/include/`, so it cannot use what is behind it. The framework builds without `src/`. Not run on hardware.
 3. **Relay through the framework. Built 2026-12-22 [V host].** At first in images that had the framework, since 2026-12-23 in every image ("A server"). Not run on hardware.
-4. **Build it under ESP-IDF. Built 2026-12-23, run in an emulator only.** `bridge/CMakeLists.txt` makes it a component, and `boards/esp32s3/` is a first board, with real storage and no radio. No file of the framework had to change. Its own test, `test_bridge.c`, passes on the ESP32-S3's processor with a server and without. The tests stay in `tests/host/` until step 5.
+4. **Build it under ESP-IDF. Built 2026-12-23, run in an emulator only.** `bridge/CMakeLists.txt` makes it a component, and `boards/esp32s3/` is a first board, with real storage and at that time no radio. No file of the framework had to change. Its own test, `test_bridge.c`, passes on the ESP32-S3's processor with a server and without. The tests stay in `tests/host/` until step 5.
 5. **Split it off** with its history when an ESP32 has exchanged a message with a device, and use it here as a submodule.
 
 After step 2 the files were sorted into the layout above, with no change in what they do or keep (2026-12-22) **[V host]**. A second review compared the code before and after and found the same three images safe to flash. The whole then took the name "bridge framework", before that "local framework", as names only.

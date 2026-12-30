@@ -1,0 +1,15 @@
+# Which board the image is for: in the image, which another board then refuses as an update
+# (update.c), and in the name of the update file.
+if(CONFIG_BRIDGE_BOARD_HELTEC_V4)
+    set(board_id heltec_v4)
+elseif(CONFIG_BRIDGE_BOARD_XIAO_SX1262)
+    set(board_id xiao_sx1262)
+elseif(CONFIG_BRIDGE_NETWORK_EMULATOR)
+    set(board_id emulator)
+elseif(CONFIG_SPIRAM_MODE_OCT)
+    set(board_id cc1101_r8)
+elseif(CONFIG_SPIRAM)
+    set(board_id cc1101_r2)
+else()
+    set(board_id cc1101)
+endif()

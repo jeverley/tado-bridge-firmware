@@ -1,6 +1,6 @@
 # The config page: zones and devices in a browser
 
-Design, 2026-12-24. **Built: steps S1 to S3, and the schedules** ([`schedule-page.md`](schedule-page.md)). Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
+Design, 2026-12-24. **Built: steps S1 to S3, and the schedules** ([`schedules.md`](schedules.md)). Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -23,10 +23,10 @@ flowchart LR
 
 | Place | The owner can |
 | :--- | :--- |
-| Zones | See a zone that is new, and put its device in with another. See why a device that has paired has no zone yet, and give it one. Rename a zone. Choose its measuring device, if it has more than one, and its Zone Controller. Give each zone and the hot water a weekly schedule ([`schedule-page.md`](schedule-page.md)). Go from a zone to one of its devices or to its controller's settings. With no app paired, add one |
+| Zones | See a zone that is new, and put its device in with another. See why a device that has paired has no zone yet, and give it one. Rename a zone. Choose its measuring device, if it has more than one, and its Zone Controller. Give each zone and the hot water a weekly schedule ([`schedules.md`](schedules.md)). Go from a zone to one of its devices or to its controller's settings. With no app paired, add one |
 | Devices | Put a device in a zone or in a new one, set its temperature offset, remove it |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank (with a Zone Controller on OpenTherm: hot water control) and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
-| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. Set the time zone. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
+| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. Set the time zone. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)). Update the firmware from a file, on a board that takes updates ([`coordinator.md`](coordinator.md), "Updating the bridge") |
 
 **The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no zone and no device.
 
@@ -62,7 +62,7 @@ Temperatures and on or off can be set too, for as long as the owner chooses ([`i
 
 One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a zone rule is not valid: an eighth device in a zone, or a second wall thermostat or sensor. There is no preview, as the states above and the list of zones show what follows. The page warns only before an 11th zone on one Zone Controller, as tado allows 10.
 
-**The page asks before four changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks before an update of the firmware, and before four changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
@@ -84,6 +84,7 @@ The page reads and changes the home with the same requests as any other program,
 | `POST /api/unlock` | Asks for access. The answer is the key, which counts from the press | No |
 | `GET /api/unlock` | Waiting, unlocked, or locked | Yes |
 | `POST /api/lock` | Locks again | Yes |
+| `POST /api/update/3/247` | Block 3 of an update whose last block is 247, up to 1024 bytes as they are. 204 once it is in the flash. A refusal is `{"error":"..."}` with a sentence: 400 or 409 for the image, 411 or 413 for the length, 503 while the bridge sends or stores something else | Yes |
 | `/api/v1/...` | All that the home has, and each change ([`integration-api.md`](integration-api.md), "The requests" and "Step 3: changes") | Yes |
 | `GET /api/listener`, `GET /api/log`, `GET /api/log/1234` | The state of the listener, the last lines of its log, and its lines from a place on. The header `X-Log-At` says where the text begins, which is another place if that one is gone. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
 
@@ -116,7 +117,9 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | `due` | Devices that have not read the last change yet |
 | `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
 | `saved` | All changes are in flash |
-| `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening` |
+| `updates` | Only on a board that takes updates from this page: `true` |
+| `trial` | Only while a new firmware has not been kept yet: `true`. A restart may bring the old one back |
+| `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening`. An update of the firmware is taken |
 
 ## Unlocking
 
@@ -150,7 +153,7 @@ stateDiagram-v2
 
 **Other programs** have a key of their own, which opens none of the page's requests. They and the page make the same requests for the home ([`integration-api.md`](integration-api.md)), and three of those are for the unlocked page alone: to make a key, to remove it, and to add an app.
 
-**The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
+**The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks, also to install firmware ([`coordinator.md`](coordinator.md), "Updating the bridge").
 
 **What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
 
@@ -203,13 +206,13 @@ Heltec's V4 has a small one, 128 by 64 dots, on which four lines of 16 signs fit
 - **It lights for a minute** after a start, a new address and a short press of the button, and as long as a browser waits. In the set-up it is 10 minutes. Its dots wear, and it may disturb the radio **[I]**, so it is dark the rest of the time.
 - **To find a good place for the board,** carry it about and look at "Last ... ago". A device reports about every half hour (`bridge/include/bridge.h`, `BRIDGE_QUIET_S`) **[I]**, so give each place time. **It counts every good frame,** also those of your tado bridge and of a neighbour's, so keep away from the tado bridge. Which devices are heard is on the page's Log tab.
 - **It never shows a key, a serial number or a room's name.** The password is that of the board's own Wi-Fi, which is on only for the set-up. It stays the same for later ones, so do not set the board up where a stranger can read it.
-- **If it does not answer** its power is switched off, the log says so, and the bridge runs on without it until the next start.
+- **If it does not answer,** at neither level of its power pin, it is held in reset and so dark, the log says so, and the bridge runs on without it until the next start.
 
 The code is `boards/esp32s3/main/screen.c`, with Espressif's driver, and `screen_text.c`. The font is `font8x8`, in the public domain.
 
 ## Schedules
 
-They are entered here, on the card of their zone ([`schedule-page.md`](schedule-page.md)). Other programs can set them too ([`integration-api.md`](integration-api.md), "A week").
+They are entered here, on the card of their zone ([`schedules.md`](schedules.md)). Other programs can set them too ([`integration-api.md`](integration-api.md), "A week").
 
 ## Steps
 
@@ -218,7 +221,7 @@ They are entered here, on the card of their zone ([`schedule-page.md`](schedule-
 | S1, built | The lock and reading the home, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3, built | The page | Tried in a browser against the framework on a computer |
-| P1 and P2, built | Schedules, first on a tab of their own | [`schedule-page.md`](schedule-page.md) |
+| P1 and P2, built | Schedules, first on a tab of their own | [`schedules.md`](schedules.md) |
 
 S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The zone rules do, and come before it as a change of their own.
 

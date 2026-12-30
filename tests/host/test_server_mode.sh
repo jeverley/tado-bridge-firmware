@@ -67,7 +67,6 @@ mk pass ""
 mk pass "" SERVER_MODE=tanoclo
 mk pass "" SERVER_MODE=tado
 mk pass "" SERVER_MODE=none
-mk pass "" SERVER_MODE=none UPDATE_KEY=$(printf '5a%.0s' {1..64})
 mk fail "SERVER_MODE=none needs BRIDGE_MODEL=1" SERVER_MODE=none BRIDGE_MODEL=0
 mk fail "BRIDGE_MODEL must be 0 or 1" BRIDGE_MODEL=2
 mk pass "" BRIDGE_MODEL=1 BRIDGE_SEND=1
@@ -134,8 +133,6 @@ cm() {
 }
 cm "must be tanoclo, tado or none" -DSERVER_MODE=cloud
 cm "must be tanoclo, tado or none" -DSERVER_MODE=
-# The update key: only with no server, 128 hex digits, a point on
-# the curve (test_direct_tool.sh has the keys that pass).
 cm "SERVER_MODE=none needs BRIDGE_MODEL=1" -DSERVER_MODE=none
 cm "HOMEKIT=1 needs BRIDGE_MODEL=1" -DHOMEKIT=1
 cm "BRIDGE_SEND=1 needs BRIDGE_MODEL=1" -DBRIDGE_SEND=1
@@ -145,10 +142,6 @@ cm "STATUS_PAGE=1 needs BRIDGE_MODEL=1" -DSTATUS_PAGE=1
 cm "must be 0 or 1" -DBRIDGE_MODEL=1 -DSTATUS_PAGE=yes
 cm "with none the config page is in its place" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DSTATUS_PAGE=1
 cm "BRIDGE_FRAMEWORK is now BRIDGE_MODEL" -DBRIDGE_FRAMEWORK=1
-cm "UPDATE_KEY is only for SERVER_MODE=none" -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
-cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=5a5a
-cm "UPDATE_KEY must be the 128 hex digits" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=$(printf '5z%.0s' {1..64})
-cm "UPDATE_KEY was refused: error: not a public key" -DSERVER_MODE=none -DBRIDGE_MODEL=1 -DUPDATE_KEY=$(printf '5a%.0s' {1..64})
 cm "is not tado's root CA" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/other.pem"
 cm "exactly one" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/two.pem"
 cm "never a key" -DSERVER_MODE=tado -DSERVER_CA_PEM="$T/key.pem"

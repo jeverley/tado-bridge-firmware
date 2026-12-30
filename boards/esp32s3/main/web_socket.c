@@ -76,16 +76,22 @@ static void finish(void) {
 /* What the client sends: its request, and then nothing that matters. False if
  * it is gone. */
 static bool receive(void) {
-    uint8_t       b[128];
-    const ssize_t n = recv(page.s, b, sizeof b, MSG_DONTWAIT);
-    if (n < 0) {
-        return would_wait();
+    uint8_t b[512];
+    /* A block of an update takes three of these: all in one pass. */
+    for (unsigned i = 0; i < 4u; i++) {
+        const ssize_t n = recv(page.s, b, sizeof b, MSG_DONTWAIT);
+        if (n < 0) {
+            return would_wait();
+        }
+        if (n == 0) {
+            return page.asked; /* it may close its side once it asked */
+        }
+        page.heard = true;
+        page.asked = config_page_input(&page.req, b, (size_t)n);
+        if (page.asked) {
+            break;
+        }
     }
-    if (n == 0) {
-        return page.asked; /* it may close its side once it asked */
-    }
-    page.heard = true;
-    page.asked = config_page_input(&page.req, b, (size_t)n);
     return true;
 }
 
@@ -149,6 +155,10 @@ void web_socket_poll(uint32_t now_ms) {
         }
     }
     if (page.s < 0) {
+        return;
+    }
+    if (page.asked && config_page_waits(&page.req)) {
+        page.moved_ms = now_ms;
         return;
     }
     const uint32_t wait_ms = page.kept && !page.heard ? PAGE_KEEP_MS : PAGE_MS;

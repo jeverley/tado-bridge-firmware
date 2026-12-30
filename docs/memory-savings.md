@@ -1,6 +1,6 @@
 # Memory savings
 
-Where the firmware can use less memory, part by part, and what each saving costs. Fixed memory comes first, then the heap's highest use, then flash. One image is to hold a server's connection and Matter together, and `HOMEKIT=1` beside a server had 520 bytes left.
+Where the firmware can use less memory, part by part, and what each saving costs. Fixed memory comes first, then the heap's highest use, then flash. One image is to hold a server's connection and Matter together one day (low priority, and with no schedules from Matter: `README.md`, "Project decisions", 2026-12-30), and `HOMEKIT=1` beside a server had 520 bytes left.
 
 ## Part 0: the device tables across parts
 

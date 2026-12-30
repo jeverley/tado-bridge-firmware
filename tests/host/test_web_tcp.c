@@ -63,75 +63,30 @@ void board_random_get(uint8_t *out, size_t n) {
     static uint8_t x;
     memset(out, ++x, n);
 }
-/* The integrations' requests have a test of their own (test_config_api.c). */
-bool config_access_get(uint8_t key[16]) {
-    return false;
+#include "page_stubs.h"
+/* An update whose flash is ready at flash_ms. */
+#include "bridge_manage.h"
+static uint32_t flash_ms;
+static unsigned blocks;
+static bool     block_out;
+uint32_t        bridge_update_begin(uint32_t ms) {
+    return 1;
 }
-enum access config_access_check(char *said, const char *target) {
-    return ACCESS_NO;
+bool bridge_update_is_held(uint32_t ticket) {
+    return ticket == 1u;
 }
-uint32_t config_access_nonce_next(void) {
-    return 0;
+bool bridge_update_block(uint32_t ticket, uint32_t ms, uint32_t num, bool more, const uint8_t *data, size_t len, bool in) {
+    CHECK(num == 3u && more && len == 1024u && data[0] == 'x' && data[1023] == 'x' && in);
+    blocks++;
+    return block_out = true;
 }
-void config_access_nonce_text(uint32_t nonce, char out[ACCESS_NONCE_MAX]) {
-    *out = 0;
-}
-static unsigned changes, taken;
-bool config_edit_start(struct config_edit *e, const struct state_of *of, const char *method) {
-    taken = 0;
-    return strcmp(method, "PATCH") == 0;
-}
-void config_edit_methods_get(uint8_t kind, char out[EDIT_METHODS_MAX]) {
-    out[0] = '\0';
-}
-void config_edit_put(struct config_edit *e, char c) {
-    CHECK(c == "a change"[taken]);
-    taken++;
-}
-void config_edit_make(struct config_edit *e,
-                      bool                is_owner,
-                      uint32_t            now_ms,
-                      uint8_t            *week,
-                      struct edit_result *out) {
-    CHECK(taken == 8u && is_owner);
-    changes++;
-    *out = (struct edit_result){.code = 201, .zone = 7};
-}
-uint16_t config_edit_code(enum bridge_rc rc) {
-    return 409;
-}
-bool config_state_find(const char *path, struct state_of *of) {
-    of->kind = STATE_ZONES;
-    return strcmp(path, "zones") == 0;
-}
-uint32_t config_state_sum(uint32_t sum, const char *s, size_t n) {
-    return sum;
-}
-size_t config_week_next(
-    unsigned *at, uint8_t zone, const uint8_t *week, size_t n, uint32_t ends, char *out) {
-    return 0;
-}
-const char *config_change_word(enum bridge_rc rc) {
-    return "";
-}
-enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
-    return BRIDGE_NO_ZONE;
-}
-enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
-    return BRIDGE_NO_ZONE;
-}
-#define PIECES 80u
-size_t config_state_next(const struct state_of *of, unsigned *at, char *out, uint32_t *sum) {
-    return *at == PIECES ? 0 : (size_t)snprintf(out, PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
-}
-size_t config_listener_text(char *out) {
-    return 0 * (size_t)out[0];
-}
-const struct bridge_listener *bridge_listener_get(void) {
-    return NULL;
-}
-size_t config_status_text(char *out) {
-    return (size_t)snprintf(out, PAGE_PIECE_MAX, "how it is\n");
+bool bridge_update_result_take(uint32_t ticket, enum bridge_update_result *rc, char *why, size_t cap) {
+    if (!block_out || (int32_t)(now_ms - flash_ms) < 0) {
+        return false;
+    }
+    *rc = BRIDGE_UPDATE_CONTINUE;
+    block_out = false;
+    return true;
 }
 extern const char config_html[], config_html_end[];
 static void page_check(const char *text, size_t n) {
@@ -406,6 +361,33 @@ static void test_config(void) {
     turn(2000);
     CHECK(a.end && changes == 1u && strstr(a.text, "{\"id\":7}") != NULL);
     c_close(&a);
+    /* A block of an update is answered once it is in the flash, however long that takes, and the
+     * next client waits so long. */
+    char block[1025];
+    memset(block, 'x', 1024);
+    block[1024] = '\0';
+    snprintf(text, sizeof text, "POST /api/update/3/9 HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
+             "Content-Length: 1024\r\n\r\n", key);
+    flash_ms = now_ms + 90000u;
+    c_open(&a);
+    c_ask(&a, text);
+    c_ask(&a, block);
+    turn(85000);
+    CHECK(!a.end && !a.lost && a.n == 0 && blocks == 1u);
+    turn(7000);
+    CHECK(a.end && !a.lost && blocks == 1u && strstr(a.text, "204 No Content") != NULL);
+    c_close(&a);
+    /* Its client goes: the page is free for the next at once. */
+    flash_ms = now_ms + 90000u;
+    c_open(&a);
+    c_ask(&a, text);
+    c_ask(&a, block);
+    turn(1000);
+    tcp_abort(a.pcb);
+    a.pcb = NULL;
+    turn(1000);
+    ask("GET /api/status", "none");
+    CHECK(strstr(a.text, "how it is") != NULL);
 }
 
 /* Requests one after another on one connection. */

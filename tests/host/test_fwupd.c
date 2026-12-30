@@ -47,11 +47,11 @@ static struct {
     long     prog_fail_in; /* the n-th program from now leaves a byte unprogrammed */
     unsigned app_programs, app_erases, ext_reads;
     unsigned int_writes_by_app;
-    bool     net_on; /* what the radio task reports: a network is active */
     unsigned restarts;
     /* The radio task does not take operations (its loop does not run, #24
      * review M1): fwupd_port_op() fails as radio_update_op() does after
      * its time limit, with nothing run (src/handoff.h). */
+    bool     nobody; /* the bridge has no identity */
     bool     ops_lost;
     unsigned lost;
     /* After the commit mark of a boot-state record (a 4-byte program at the
@@ -220,13 +220,13 @@ void bl_port_kick(void) {}
 /* --- fwupd port: the radio task's side, run in place ----------------------------- */
 bool fwupd_port_op(struct fwupd_op *op) {
     CHECK_EQ(m.locked, 0); /* no flash work under the status lock */
+    op->identity = !m.nobody;
     if (m.ops_lost) {
         m.lost++;
         op->ok   = false; /* withdrawn after the time limit: never run */
         op->done = false;
         return false;
     }
-    op->network = m.net_on;
     if (op->kind == FWUPD_OP_RESTART) {
         m.restarts++;
         op->ok = true;
@@ -362,7 +362,6 @@ static void reset_models(void) {
     uint32_t keep = m.rnd;
     memset(&m, 0, sizeof m);
     m.rnd    = keep;
-    m.net_on = true;
     for (uint32_t a = 0; a < FLASH_SIZE; a++) {
         ext[a] = (uint8_t)(rnd() | 0x01u); /* stock data, never all 0xFF */
     }
@@ -529,8 +528,9 @@ static void test_update_cycle(void) {
     /* The last block's answer again: the same answer; another block: no. */
     CHECK_EQ(send(img_b, SZ_B, nblocks(SZ_B), t), FWUPD_DONE);
     CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_REFUSED);
-    CHECK_EQ(ticks(&t, 2000, true), FWUPD_EV_NONE);
-    CHECK_EQ(ticks(&t, 2000, true), FWUPD_EV_RESTART); /* FWUPD_RESTART_MS after the last block */
+    t += 10000; /* the check of the image took so long: the answer still has its time */
+    CHECK_EQ(ticks(&t, 3000, true), FWUPD_EV_NONE);
+    CHECK_EQ(ticks(&t, 1000, true), FWUPD_EV_RESTART); /* FWUPD_RESTART_MS after the first tick */
 
     /* The bootloader installs B; B starts under test and confirms after
      * 60 s healthy, not before, and an unhealthy tick starts the count again. */
@@ -618,10 +618,10 @@ static void test_refusals(void) {
     block0(img_b, SZ_B, blk);
     CHECK_EQ(fwupd_block(0, true, blk, FWUPD_BLOCK, false, t), FWUPD_REFUSED); /* no session */
     CHECK(strstr(fwupd_why(), "session") != NULL);
-    m.net_on = false;
+    m.nobody = true;
     CHECK_EQ(fwupd_block(0, true, blk, FWUPD_BLOCK, true, t), FWUPD_REFUSED);
-    CHECK(strstr(fwupd_why(), "network") != NULL);
-    m.net_on = true;
+    CHECK(strstr(fwupd_why(), "identity") != NULL);
+    m.nobody = false;
     CHECK_EQ(fwupd_block(0, false, blk, FWUPD_BLOCK, true, t), FWUPD_BAD); /* M = 0 */
     CHECK_EQ(fwupd_block(0, true, blk, 512, true, t), FWUPD_BAD);
     for (unsigned bit = 0; bit < FWIMG_HDR_LEN * 8u; bit += 7u) {
