@@ -383,7 +383,7 @@ flowchart LR
 ```
 
 - **An own small stack in C.** The official one is too big. For comparison, rs-matter, a small one in Rust, gives 600 to 650 KB of flash and about 80 KB of memory for its smallest build (S8) **[D]**.
-- **A folder of its own,** `matter/`, that knows no board and no operating system. `MATTER=1` chooses it, and the default stays off. It is refused together with `HOMEKIT=1` or a server, and it needs `BRIDGE_SEND=1` to change anything.
+- **A folder of its own,** `matter/`, that knows no board and no operating system. `MATTER=1` chooses it, and the default stays off. It is refused together with `HOMEKIT=1` or a server (one with a server is wanted later, with no schedules or timed changes: `README.md`, "Project decisions", 2026-12-30), and it needs `BRIDGE_SEND=1` to change anything.
 - **No new task.** It runs in the network task, through the same hooks as HomeKit (`src/local_protocol.h`). That is the framework's own task, so nothing has to be handed over.
 - **Known code for the cryptography,** mbedTLS, which is already in the image. Only the protocols around it are new.
 
