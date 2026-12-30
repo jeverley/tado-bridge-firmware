@@ -245,7 +245,7 @@ Heltec's V4 has a small one, 128 by 64 dots, on which four lines of 16 signs fit
 - **It lights for a minute** after a start, a new address and a short press of the button, and as long as a browser waits. In the set-up it is 10 minutes. Its dots wear, and it may disturb the radio **[I]**, so it is dark the rest of the time.
 - **To find a good place for the board,** carry it about and look at "Last ... ago". A device reports about every half hour (`bridge/include/bridge.h`, `BRIDGE_QUIET_S`) **[I]**, so give each place time. **It counts every good frame,** also those of your tado bridge and of a neighbour's, so keep away from the tado bridge. Which devices are heard is on the page's Log tab.
 - **It never shows a key, a serial number or a room's name.** The password is that of the board's own Wi-Fi, which is on only for the set-up. It stays the same for later ones, so do not set the board up where a stranger can read it.
-- **If it does not answer,** at neither level of its power pin, its power is switched off, the log says so, and the bridge runs on without it until the next start.
+- **If it does not answer,** at neither level of its power pin, it is held in reset and so dark, the log says so, and the bridge runs on without it until the next start.
 
 The code is `boards/esp32s3/main/screen.c`, with Espressif's driver, and `screen_text.c`. The font is `font8x8`, in the public domain.
 
