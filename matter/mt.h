@@ -274,16 +274,16 @@ void                      mt_failsafe_undo(void);
 
 /* --- What there is to read --------------------------------------------------- */
 /* A spot is a line of the tables below: 0 the bridge itself, 1 the aggregator,
- * which holds the rest, then a line for each room, each device and the hot
- * water. A room's line is its slot in the framework. An app knows a spot by
- * its endpoint, a number that is never given to another room or device. */
-#define MT_ROOMS      16u /* BRIDGE_ZONES_MAX and BRIDGE_DEVICES_MAX of bridge.h */
+ * which holds the rest, then a line for each zone, each device and the hot
+ * water. A zone's line is its slot in the framework. An app knows a spot by
+ * its endpoint, a number that is never given to another zone or device. */
+#define MT_ZONES      16u /* BRIDGE_ZONES_MAX and BRIDGE_DEVICES_MAX of bridge.h */
 #define MT_DEVICES    64u
-#define MT_PLACES     (MT_ROOMS + MT_DEVICES + 1u)
+#define MT_PLACES     (MT_ZONES + MT_DEVICES + 1u)
 #define MT_SPOTS      (2u + MT_PLACES)
 #define MT_NO_SPOT    0xFFu
-#define MT_ROOMS_AT   2u
-#define MT_DEVICES_AT (MT_ROOMS_AT + MT_ROOMS)
+#define MT_ZONES_AT   2u
+#define MT_DEVICES_AT (MT_ZONES_AT + MT_ZONES)
 #define MT_WATER_AT   (MT_DEVICES_AT + MT_DEVICES)
 struct mt_place {
     uint16_t endpoint; /* 0: free */
@@ -291,15 +291,6 @@ struct mt_place {
 };
 #define MT_SHOWN 0x8000u
 extern struct mt_place mt_places[MT_PLACES];
-/* Whether the hot water has a boost, and what it had before: its schedule, unless it was on or off
- * by hand. It stays on afterwards if it was on and had no schedule. Kept with the table. */
-#define MT_BOOST       1u
-#define MT_BOOST_ON    2u
-#define MT_BOOST_OFF   4u
-#define MT_BOOST_STAYS 8u
-extern uint8_t mt_boost;
-extern int16_t mt_water_before; /* the target from before a boost, kept with it */
-
 /* mt_home.c */
 uint16_t                 mt_endpoint_at(unsigned spot); /* MT_ANY_EP: nothing is there */
 uint8_t                  mt_spot_of(uint16_t endpoint); /* or MT_NO_SPOT */
@@ -328,7 +319,7 @@ enum {
     MT_C_HEATING,
     MT_C_PLAN,
     MT_C_NEW,
-    /* These have none of a room's others: */
+    /* These have none of a zone's others: */
     MT_C_BATTERY = MT_C_TARGET, /* of a device */
     MT_C_ON      = MT_C_TARGET  /* of the hot water */
 };
@@ -535,9 +526,9 @@ void mt_unique(char text[17], uint16_t endpoint);
 #define MT_ONLY_READ(id, rev, feat, a, rd) \
     {id, feat, rev, 0, a, NULL, NULL, MT_N(a), 0, 0, rd, NULL, NULL}
 
-/* mt_group.c: groups of rooms, and the keys of messages to them. For one app the standard's least
- * of key sets, and of groups what one room can be in. The rows are for all apps together, enough
- * for two. A room or the hot water is a bit of `members`.
+/* mt_group.c: groups of zones, and the keys of messages to them. For one app the standard's least
+ * of key sets, and of groups what one zone can be in. The rows are for all apps together, enough
+ * for two. A zone or the hot water is a bit of `members`.
  * Kept as they are here: a change of a row needs another VERSION in mt_keep.c. */
 #define MT_GROUPS      4u
 #define MT_KEYSETS     2u /* and the one for connecting */
@@ -608,20 +599,19 @@ enum mt_status mt_keep_result(uint8_t app); /* MT_S_AGAIN: not yet */
 void           mt_keep_forget(uint8_t app);
 bool           mt_keep_is_forgotten(uint8_t app);
 bool           mt_keep_is_stuck(uint8_t app); /* it cannot be erased, so far */
-/* Not too many writes that an app asks for: its own, the names of rooms and hot water and
+/* Not too many writes that an app asks for: its own, the names of zones and hot water and
  * the schedules by all of them, and pairings that the owner did not open the window for. */
 bool     mt_keep_has_turn(uint8_t app);
 bool     mt_keep_names_have_turn(void);
 bool     mt_keep_pairing_has_turn(void);
 bool     mt_keep_weeks_have_turn(void);
 bool     mt_keep_groups_have_turn(void);
-bool     mt_keep_boosts_have_turn(void);
 bool     mt_keep_events_have_turn(void);
 void     mt_keep_new(uint8_t app);
 void     mt_keep_table(void);
 bool     mt_keep_poll(bool answered);
 uint32_t mt_keep_next(void);
-/* An endpoint that no room or device had before. 0: not now, it is written first
+/* An endpoint that no zone or device had before. 0: not now, it is written first
  * that it is used. */
 uint16_t       mt_endpoint_new(void);
 extern uint8_t mt_last_index; /* the last app's, so that the next one's is another */

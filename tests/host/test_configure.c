@@ -36,7 +36,8 @@ static void test_reasons(void) {
                                       [ZONE_CONFIG_NOT_FOR_ZONE] = BRIDGE_NOT_FOR_ZONE,
                                       [ZONE_CONFIG_CONTROLLER_NOT_KNOWN] = BRIDGE_CONTROLLER_NOT_KNOWN,
                                       [ZONE_CONFIG_CONTROLLER_NOT_READY] = BRIDGE_CONTROLLER_NOT_READY,
-                                      [ZONE_CONFIG_INVALID]          = BRIDGE_INVALID};
+                                      [ZONE_CONFIG_INVALID]          = BRIDGE_INVALID,
+                                      [ZONE_CONFIG_CONTROLLERS_FULL] = BRIDGE_CONTROLLERS_FULL};
     for (unsigned i = 0; i < sizeof W / sizeof W[0]; i++) {
         CHECK_EQ(schedule_rc((enum schedule_rc)i), W[i]);
     }
@@ -49,10 +50,10 @@ static void test_schedule(void) {
     start(AT(0, 8, 0));
     uint8_t w[600], got[BRIDGE_SCHEDULE_MAX];
     size_t  n = pack(w, USUAL, 2), m;
-    bool    on;
+    uint32_t ends;
     CHECK(BRIDGE_CONFIGURABLE);
     CHECK_EQ(bridge_schedule_get(3, got, &m), BRIDGE_NO_SCHEDULE);
-    CHECK_EQ(bridge_schedule_until_changed_get(3, &on), BRIDGE_NO_SCHEDULE);
+    CHECK_EQ(bridge_schedule_ends_get(3, &ends), BRIDGE_NO_SCHEDULE);
     CHECK_EQ(bridge_schedule_set(9, w, n), BRIDGE_NO_ZONE);
     CHECK_EQ(bridge_schedule_set(3, w, n - 1u), BRIDGE_INVALID);
     CHECK(!bridge_schedule_changes_take(3));
@@ -62,13 +63,13 @@ static void test_schedule(void) {
     seconds(3);
     CHECK(bridge_schedule_changes_take(3) && !bridge_schedule_changes_take(3) && !bridge_schedule_changes_take(4));
     CHECK(bridge_schedule_get(3, got, &m) == BRIDGE_OK && m == n && memcmp(got, w, n) == 0);
-    CHECK(is(3, 210)); /* and the room follows it */
+    CHECK(is(3, 210)); /* and the zone follows it */
 
-    CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_OK && !on);
-    CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_OK);
-    CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_OK && on);
+    CHECK(bridge_schedule_ends_get(3, &ends) == BRIDGE_OK && ends == BRIDGE_ENDS_NEXT);
+    CHECK_EQ(bridge_schedule_ends_set(3, 3600), BRIDGE_OK);
+    CHECK(bridge_schedule_ends_get(3, &ends) == BRIDGE_OK && ends == 3600);
     CHECK(bridge_schedule_changes_take(3));
-    CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_OK);
+    CHECK_EQ(bridge_schedule_ends_set(3, 3600), BRIDGE_OK);
     CHECK(!bridge_schedule_changes_take(3)); /* no change */
     seconds(3);
 
@@ -94,7 +95,7 @@ static void test_schedule_now(void) {
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100 && !s.due);
     /* A block began that ends it, and is not sent while a command waits. */
     skip_to(AT(0, 8, 59));
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, now_ms / 1000u));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, 0, now_ms / 1000u));
     skip_to(AT(0, 9, 0));
     second();
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2100 && s.due);
@@ -232,6 +233,18 @@ static void test_wired(void) {
     CHECK_EQ(bridge_zone_create("Loft", 1, &y), BRIDGE_OK);
     CHECK(bridge_device_needs_get(2, &needs) == BRIDGE_OK && needs == 0);
     CHECK(bridge_device_is_due(2) && bridge_device_offset_set(1, 10) == BRIDGE_OK);
+    /* A device that pairs, and the zone that it gets. */
+    port_gone = ~(uint64_t)0x86u;
+    zone_config_device_paired(7);
+    CHECK_EQ(bridge_device_wait_get(7), BRIDGE_WAIT_NOT_KNOWN);
+    CHECK(!bridge_zone_is_new(y) && bridge_zone_new_clear(y) == BRIDGE_OK);
+    says(7, "d/SU1234567897/sen", 0x03);
+    zone_config_poll(1000);
+    const uint8_t own = bridge_device_get(7)->zone;
+    CHECK(own != 0 && bridge_device_wait_get(7) == BRIDGE_WAIT_NONE && bridge_zone_is_new(own));
+    CHECK(strcmp(bridge_zone_get(own)->name, "Zone 3") == 0);
+    CHECK(bridge_zone_new_clear(own) == BRIDGE_OK && !bridge_zone_is_new(own));
+    CHECK_EQ(bridge_zone_new_clear(BRIDGE_ZONE_NUMBER_MAX), BRIDGE_NO_ZONE);
 }
 
 int main(void) {
@@ -260,11 +273,11 @@ static void test_schedule_now(void) {
     CHECK_EQ(bridge_schedule_now_get(0, &s), BRIDGE_NO_ZONE);
     zone_add(3, "Lounge");
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_NOT_KNOWN && !s.on && !s.c100_known);
-    cloud_room_write(5, 3, 0);
+    cloud_zone_write(5, 3, 0);
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.on && s.c100_known && s.c100 == 2000);
     CHECK(!s.manual);
     /* A manual change to 19.0 stands over it. */
-    cloud_room_write(5, 3, 2);
+    cloud_zone_write(5, 3, 2);
     CHECK(bridge_schedule_now_get(3, &s) == BRIDGE_OK && s.manual && s.c100 == 2000);
     CHECK_EQ(bridge_zone_get(3)->target_c100, 1900);
     zone_hot_water_add();
@@ -276,14 +289,15 @@ int main(void) {
     uint8_t w[BRIDGE_SCHEDULE_MAX] = {0x7F, 1}, z = 77;
     char    rule[BRIDGE_TIME_ZONE_MAX] = "x";
     size_t  n                         = 5;
+    uint32_t ends                       = 5;
     bool    on                        = true;
     bridge_schedule_block_put(w + 2, 0, 200);
     CHECK(!BRIDGE_CONFIGURABLE);
     CHECK_EQ(bridge_schedule_set(3, w, 5), BRIDGE_NOT_HERE);
     CHECK(bridge_schedule_get(3, w, &n) == BRIDGE_NOT_KNOWN && n == 0);
     CHECK_EQ(bridge_schedule_clear(3), BRIDGE_NOT_HERE);
-    CHECK_EQ(bridge_schedule_until_changed_set(3, true), BRIDGE_NOT_HERE);
-    CHECK(bridge_schedule_until_changed_get(3, &on) == BRIDGE_NOT_KNOWN && !on);
+    CHECK_EQ(bridge_schedule_ends_set(3, BRIDGE_ENDS_NEVER), BRIDGE_NOT_HERE);
+    CHECK(bridge_schedule_ends_get(3, &ends) == BRIDGE_NOT_KNOWN && ends == BRIDGE_ENDS_NEXT);
     CHECK(!bridge_schedule_changes_take(3) && !bridge_time_zone_changes_take());
     CHECK_EQ(bridge_schedule_count_get(), 0u);
     CHECK_EQ(bridge_time_zone_set("GMT0", 1), BRIDGE_NOT_HERE);
@@ -313,6 +327,8 @@ int main(void) {
     CHECK(bridge_hot_water_device_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_hot_water_control_get(&z) == BRIDGE_NOT_KNOWN && z == BRIDGE_DEVICE_NONE);
     CHECK(bridge_device_needs_get(2, &z) == BRIDGE_NOT_HERE && z == 0);
+    CHECK(bridge_device_wait_get(1) == BRIDGE_WAIT_NONE && !bridge_zone_is_new(3));
+    CHECK_EQ(bridge_zone_new_clear(3), BRIDGE_NOT_HERE);
     return TEST_REPORT("test_configure beside a server");
 }
 #endif

@@ -8,7 +8,7 @@ set -eu
 O=$(mkdir -p "$1" && cd "$1" && pwd)
 cd "$(dirname "$0")/.."
 flags=(-std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DMATTER=1
-    -DBRIDGE_COORDINATOR=1 -I../../bridge/include -I../../bridge -I. -I../../src -I../../matter
+    -DBRIDGE_COORDINATOR=1 -DBRIDGE_SEND=1 -I../../bridge/include -I../../bridge -I. -I../../src -I../../matter
     -I../../matter/include -I../../vendor/mbedtls/include
     '-DMBEDTLS_CONFIG_FILE="tado_mbedtls_config.h"' -Wno-everything)
 for f in ../../matter/*.c; do
@@ -24,6 +24,6 @@ objdump -h "$O/stack.O" | awk '
 # shellcheck disable=SC2046
 objcopy $(cat "$O/sections") "$O/stack.O"
 clang "${flags[@]}" -fsanitize=fuzzer -DLIBFUZZER test_matter_random.c matter/home.c \
-    ../../bridge/model/{zone,device}.c ../../bridge/coordinator/{schedule,time_zone}.c \
+    ../../bridge/model/{zone,device}.c ../../bridge/coordinator/{schedule,manual,time_zone}.c ../../bridge/command.c \
     ../../bridge/storage/{schedule_store,flash_pair,flash_wipe}.c "$O/stack.O" \
     $(ls ../../build/host-tests-psa/matter/*.o | grep -v stack.o) -o "$O/fuzz"

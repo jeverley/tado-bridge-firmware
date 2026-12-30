@@ -827,7 +827,7 @@ static bool takes(const struct mt_cluster *k, uint32_t command) {
     return false;
 }
 
-/* The same command to each room of a group that the group may tell it to. What each would answer
+/* The same command to each zone of a group that the group may tell it to. What each would answer
  * is written over by the next one's. On its own, so that pairing does not carry its stack. */
 __attribute__((noinline)) static void invoke_group(const struct mt_command *all,
                                                    uint32_t                 cluster,

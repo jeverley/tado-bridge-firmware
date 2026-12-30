@@ -10,13 +10,13 @@ exec 5<> /dev/shm/home
 tcpdump -i tap0 -U -w /out/net.pcap 2> /dev/null &
 
 # The homes. All names and serial numbers are made up.
-two_rooms='room 1 Lounge\ntemp 1 1950\nhumidity 1 4510\nplan 1 1800\nroom 2 Kitchen\ntemp 2 2040\nhumidity 2 5230\n'
-devices='room 1 Lounge\nwall 1 1\nserial 1 RU0123456789\ntemp 1 1950\nhumidity 1 4510\nplan 1 1800\nvalve 20 1\nserial 20 VA0123456789\ntemp 20 2110\nbattery 20 2800\nroom 2 Kitchen\nvalve 2 2\nserial 2 VA1123456789\ntemp 2 2040\nhumidity 2 5230\nwater off\n'
-rooms16() {
-    for i in $(seq 16); do printf 'room %d Room %d\ntemp %d %d\n' "$i" "$i" "$i" $((1900 + i)); done
+two_zones='zone 1 Lounge\ntemp 1 1950\nhumidity 1 4510\nplan 1 1800\nzone 2 Kitchen\ntemp 2 2040\nhumidity 2 5230\n'
+devices='zone 1 Lounge\nwall 1 1\nserial 1 RU0123456789\ntemp 1 1950\nhumidity 1 4510\nplan 1 1800\nvalve 20 1\nserial 20 VA0123456789\ntemp 20 2110\nbattery 20 2800\nzone 2 Kitchen\nvalve 2 2\nserial 2 VA1123456789\ntemp 2 2040\nhumidity 2 5230\nwater off\n'
+zones16() {
+    for i in $(seq 16); do printf 'zone %d Zone %d\ntemp %d %d\n' "$i" "$i" "$i" $((1900 + i)); done
 }
 full() {
-    for i in $(seq 16); do printf 'room %d Room number %d\n' "$i" "$i"; done
+    for i in $(seq 16); do printf 'zone %d Zone number %d\n' "$i" "$i"; done
     for i in $(seq 63); do
         kind=wall name=RU battery=4200
         [ "$i" -gt 16 ] && kind=valve name=VA battery=2800
@@ -62,8 +62,8 @@ case $1 in
         node "$H/$driver" "$CODE" > /out/pair.txt 2>&1
         ;;
     five_apps | five_weeks)
-        if [ "$1" = five_weeks ]; then rooms16 >&5; export STEP=40; driver=weeks.py
-        else printf "$two_rooms" >&5; export STEP=100; driver=five.py; fi
+        if [ "$1" = five_weeks ]; then zones16 >&5; export STEP=40; driver=weeks.py
+        else printf "$two_zones" >&5; export STEP=100; driver=five.py; fi
         bash "$H/bridge.sh" /out/record
         sleep 4
         code
@@ -80,6 +80,15 @@ case $1 in
         python "$H/page_apps.py" < /dev/shm/do > /out/ctl.txt 2>&1 &
         sleep 3
         node "$H/page.cjs" > /out/pair.txt 2>&1
+        ;;
+    pairing)
+        mkfifo /dev/shm/button /dev/shm/do
+        exec 6<> /dev/shm/button 7<> /dev/shm/do
+        page
+        server --disable-dashboard --log-level debug
+        python "$H/page_apps.py" < /dev/shm/do > /out/ctl.txt 2>&1 &
+        sleep 3
+        node "$H/pairing.cjs" > /out/pair.txt 2>&1
         ;;
     schedules)
         mkfifo /dev/shm/button

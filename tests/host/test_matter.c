@@ -1,11 +1,12 @@
 #define _GNU_SOURCE /* memmem() */
 /* The Matter stack (matter/): its cryptography and certificates against the
  * public test data of the Matter SDK, and all of it against a small app that
- * pairs, connects, reads, sets rooms, is told of changes and sends nonsense.
- * The rooms are in the framework's own tables (matter/home.h). That real controllers pair with
+ * pairs, connects, reads, sets zones, is told of changes and sends nonsense.
+ * The zones are in the framework's own tables (matter/home.h). That real controllers pair with
  * it is checked by hand, with matter/tap.c. */
 #include "bridge.h"
 #include "bridge_apps.h"
+#include "coordinator/schedule.h"
 #include "matter/home.h"
 #include "matter/vectors.h"
 #include "mt.h"
@@ -1432,7 +1433,7 @@ static void test_lossy(void) {
     busy = 0;
 }
 
-/* --- The rooms ------------------------------------------------------------- */
+/* --- The zones ------------------------------------------------------------- */
 #define THERMOSTAT 0x201u
 #define ABOUT      0x39u
 #define TARGET     0x12u
@@ -1458,10 +1459,10 @@ static uint64_t parts(uint16_t endpoint) {
     return f != NULL ? f->set : 0u;
 }
 
-static void test_rooms(void) {
-    CHECK(home_do("room 1 Lounge") && home_do("temp 1 1950") && home_do("humidity 1 4510")
+static void test_zones(void) {
+    CHECK(home_do("zone 1 Lounge") && home_do("temp 1 1950") && home_do("humidity 1 4510")
           && home_do("plan 1 1800"));
-    CHECK(home_do("room 2 Kitchen"));
+    CHECK(home_do("zone 2 Kitchen"));
     settle();
     CHECK(connect(true));
     facts_n = 0;
@@ -1489,7 +1490,7 @@ static void test_rooms(void) {
     CHECK_EQ(is_now(3, THERMOSTAT, PRESET), -1);
     CHECK_EQ(fact(3, THERMOSTAT, 0x50)->items, 0);
     /* 40 bytes are the framework's most, 32 an app's: cut between two letters. */
-    CHECK(home_do("room 2 Bedroom of the two children a\xc3\xa9\xc3\xa9"));
+    CHECK(home_do("zone 2 Bedroom of the two children a\xc3\xa9\xc3\xa9"));
     CHECK_EQ(read_all(3, ABOUT, 5), 1);
     CHECK(strcmp(fact(3, ABOUT, 5)->text, "Bedroom of the two children a\xc3\xa9") == 0);
     CHECK_EQ(write_name(3, "Bedroom of the two children a\xc3\xa9"), 0);
@@ -1522,7 +1523,7 @@ static unsigned warmer(uint16_t endpoint, unsigned mode, int tenths) {
 }
 
 /* What an app sets reaches the framework, and what the framework refuses the
- * app hears of. Room 1 is endpoint 2 and follows its schedule at 18. */
+ * app hears of. Zone 1 is endpoint 2 and follows its schedule at 18. */
 static void test_setting(void) {
     unsigned n = home_sent;
     /* What it already is does not end the schedule. */
@@ -1581,7 +1582,7 @@ static void test_setting(void) {
     CHECK_EQ(preset(2, "schedule"), MT_S_FAILURE);
     CHECK(zone(1)->target_c100 == 500 && zone(1)->heat);
     home_refuse = false;
-    /* Everywhere at once: each room that has it. */
+    /* Everywhere at once: each zone that has it. */
     CHECK_EQ(write_int(MT_ANY_EP, THERMOSTAT, TARGET, 1900), 0);
     CHECK(zone(1)->target_c100 == 1900 && zone(2)->target_c100 == 1900);
     /* An app that may only set does not rename, and one that only looks does neither. */
@@ -1648,9 +1649,9 @@ static void test_told(void) {
     CHECK_EQ(hear(70000), 0);
 }
 
-/* A room that is made, renamed and removed while the app watches. */
-static void test_rooms_change(void) {
-    CHECK(home_do("room 3 Study") && home_do("temp 3 1800"));
+/* A zone that is made, renamed and removed while the app watches. */
+static void test_zones_change(void) {
+    CHECK(home_do("zone 3 Study") && home_do("temp 3 1800"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(0), 1u << 1 | 1u << 2 | 1u << 3 | 1u << 4);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 4);
@@ -1658,7 +1659,7 @@ static void test_rooms_change(void) {
     CHECK_EQ(is_now(4, THERMOSTAT, 0), 1800);
     CHECK_EQ(fact(4, THERMOSTAT, 0xFFFB)->items, 22);
     CHECK(fact(2, THERMOSTAT, 0) == NULL);
-    CHECK(home_do("room 3 Office"));
+    CHECK(home_do("zone 3 Office"));
     CHECK_EQ(hear(1000), 2);
     CHECK(strcmp(fact(4, ABOUT, 5)->text, "Office") == 0);
     CHECK_EQ(write_name(4, "Den"), 0);
@@ -1672,13 +1673,13 @@ static void test_rooms_change(void) {
     CHECK_EQ(refused, 1);
     CHECK_EQ(write_int(4, THERMOSTAT, TARGET, 2000), MT_S_NO_ENDPOINT);
     CHECK_EQ(preset(4, NULL), MT_S_NO_ENDPOINT);
-    /* The next room, in the same slot and even with the same number, is a new
+    /* The next zone, in the same slot and even with the same number, is a new
      * one: the app must not take it for the old one. */
-    CHECK(home_do("room 3 Study"));
+    CHECK(home_do("zone 3 Study"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 5);
     /* Made and removed between two looks. */
-    CHECK(home_do("gone 3") && home_do("room 4 Attic"));
+    CHECK(home_do("gone 3") && home_do("zone 4 Attic"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
     CHECK(strcmp(fact(6, ABOUT, 5)->text, "Attic") == 0);
@@ -1686,7 +1687,7 @@ static void test_rooms_change(void) {
     CHECK(home_do("leave 4"));
     CHECK(hear(1000) > 0);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3);
-    CHECK(home_do("room 4 Attic"));
+    CHECK(home_do("zone 4 Attic"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(parts(1), 1u << 2 | 1u << 3 | 1u << 6);
     CHECK(home_do("gone 4"));
@@ -1694,23 +1695,23 @@ static void test_rooms_change(void) {
     /* A full home. */
     char line[40];
     for (unsigned i = 3; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room number %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone number %u", i, i);
         CHECK(home_do(line));
     }
-    CHECK(!home_do("room 17 Too many"));
+    CHECK(!home_do("zone 17 Too many"));
     CHECK(hear(1000) > 14 * 40);
     CHECK_EQ(fact(1, 0x1D, 3)->items, 16);
     CHECK_EQ(subscribe(60) != 0u, 1);
     CHECK_EQ(fact(0, 0x1D, 3)->items, 17);
     /* One takes the slot of another between two looks. */
     long last = is_now(1, 0x1D, 3);
-    CHECK(home_do("gone 16") && home_do("room 17 Cellar"));
+    CHECK(home_do("gone 16") && home_do("zone 17 Cellar"));
     CHECK(hear(1000) > 40);
     CHECK_EQ(is_now(1, 0x1D, 3), last + 1);
     CHECK(strcmp(fact((uint16_t)(last + 1), ABOUT, 5)->text, "Cellar") == 0);
     CHECK(home_do("gone 17"));
     /* What changes while a long report goes out comes with the next. */
-    CHECK(home_do("room 16 Shed"));
+    CHECK(home_do("zone 16 Shed"));
     settle();
     CHECK(news.n != 0u);
     CHECK(home_do("temp 1 1234"));
@@ -1800,7 +1801,7 @@ static void test_subscriptions(void) {
     CHECK_EQ(last_value, 2050);
     /* It goes in the middle of a long report. */
     CHECK(subscribe(60) != 0u);
-    CHECK(home_do("room 5 Hall") && home_do("room 6 Bath"));
+    CHECK(home_do("zone 5 Hall") && home_do("zone 6 Bath"));
     settle();
     CHECK(news.n != 0u);
     answer_news(MT_OP_ACK, all_right, 0);
@@ -1867,8 +1868,8 @@ static long parts_n(void) {
 
 static void test_devices(void) {
     CHECK(connect(true) && subscribe(60) != 0u);
-    CHECK_EQ(parts_n(), 2); /* the two rooms */
-    CHECK(home_do("room 1 Lounge") && home_do("valve 20 1") && home_do("serial 20 VA0123456789"));
+    CHECK_EQ(parts_n(), 2); /* the two zones */
+    CHECK(home_do("zone 1 Lounge") && home_do("valve 20 1") && home_do("serial 20 VA0123456789"));
     CHECK(hear_all() > 40);
     look();
     uint16_t trv = named("Lounge TRV");
@@ -1885,7 +1886,7 @@ static void test_devices(void) {
     CHECK(is_now(trv, ABOUT, 0x11) == 1);
     CHECK(fact(trv, POWER, 0x1F)->items == 1u && is_now(trv, POWER, 0x1F) == trv);
     CHECK_EQ(is_now(trv, POWER, 0xFFFC), 2);
-    /* Its own readings, which are not the room's. */
+    /* Its own readings, which are not the zone's. */
     CHECK(home_do("temp 20 2215") && home_do("humidity 20 3900"));
     CHECK_EQ(hear(1000), 2);
     CHECK(is_now(trv, TEMPERATURE, 0) == 2215 && is_now(trv, HUMIDITY, 0) == 3900);
@@ -1917,26 +1918,26 @@ static void test_devices(void) {
     look();
     CHECK(named("Lounge wall thermostat") == wall
           && strcmp(fact(wall, ABOUT, 0xF)->text, "RU0123456789") == 0);
-    /* A second of a kind has a number, and a name follows the room's. */
+    /* A second of a kind has a number, and a name follows the zone's. */
     CHECK(home_do("valve 22 1") && home_do("serial 22 VA1123456789") && hear_all() > 40);
     look();
     uint16_t second = named("Lounge TRV 2");
     CHECK(second != 0u && named("Lounge TRV") == trv);
-    CHECK(home_do("room 1 Bedroom of the two children a\xc3\xa9\xc3\xa9") && hear_all() > 0);
+    CHECK(home_do("zone 1 Bedroom of the two children a\xc3\xa9\xc3\xa9") && hear_all() > 0);
     look();
     CHECK(named("Bedroom of the two childre TRV 2") == second);
     CHECK(named("Bedroom of the t wall thermostat") == wall);
-    CHECK(home_do("room 1 Bedroom of the two children \xc3\xa9\xc3\xa9"));
-    CHECK(home_do("room 1 123456789012345678901234 \xc3\xa9\xc3\xa9") && hear_all() > 0);
+    CHECK(home_do("zone 1 Bedroom of the two children \xc3\xa9\xc3\xa9"));
+    CHECK(home_do("zone 1 123456789012345678901234 \xc3\xa9\xc3\xa9") && hear_all() > 0);
     look();
     CHECK(named("123456789012345678901234 TRV 2") == second);
-    CHECK(home_do("room 1 Lounge") && hear_all() > 0);
-    /* It moves to another room: the same device under another name. */
+    CHECK(home_do("zone 1 Lounge") && hear_all() > 0);
+    /* It moves to another zone: the same device under another name. */
     CHECK(home_do("valve 22 2") && hear_all() > 0);
     look();
     CHECK(strcmp(fact(second, ABOUT, 5)->text, zone(2)->name) != 0 && parts_n() == 5);
     CHECK(strstr(fact(second, ABOUT, 5)->text, " TRV") != NULL);
-    /* In no room for a time, and back. */
+    /* In no zone for a time, and back. */
     CHECK(home_do("loose 22") && hear_all() > 0 && parts_n() == 4);
     CHECK(home_do("temp 22 2000") && home_do("valve 22 1") && hear_all() > 40);
     look();
@@ -1965,7 +1966,7 @@ static void test_devices(void) {
     CHECK(home_do("leave 22") && hear_all() > 0);
 }
 
-/* Quiet by the framework's rule: the device goes, and its room only once it has
+/* Quiet by the framework's rule: the device goes, and its zone only once it has
  * no device that speaks. */
 static void test_quiet(void) {
     look();
@@ -2103,10 +2104,17 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    CHECK(home_sent == n && water_shows(water, true, false, WATER_MANUAL));
+    water_waits(2);
+    CHECK(home_sent == n + 1u && water_shows(water, true, false, WATER_MANUAL));
 }
 
 static void restart(void);
+/* A boost, or the end of one that its device does not have yet. */
+static bool boost_there(void) {
+    struct bridge_manual m;
+    return bridge_manual_get(0, &m) && m.own && m.ends != BRIDGE_ENDS_NEXT
+           && m.ends != BRIDGE_ENDS_NEVER;
+}
 /* What an app sees as the target, and what the water is on at or was last. */
 static bool water_at(uint16_t water, long shown, int16_t is) {
     facts_n = 0;
@@ -2255,14 +2263,17 @@ static void water_boost_at(uint16_t water) {
                     water_waits(3);
                     CHECK(water_at(water, 5700, 5700));
                     continue;
-                default:
+                default: /* it goes on after a restart, and then runs out */
+                    water_waits(4);
                     restart();
                     CHECK(connect(true));
+                    CHECK(water_shows(water, true, true, in) && water_at(water, 5000, 6500));
+                    water_waits(58);
                     break;
             }
             water_waits(3);
-            CHECK(water_shows(water, on, false, in) && mt_boost == 0u);
-            CHECK(water_at(water, 5000, on ? 5000 : 6500));
+            CHECK(water_shows(water, on, false, in) && !boost_there());
+            CHECK(water_at(water, 5000, 5000));
             CHECK_EQ(turn(water, true), 0);
             water_waits(3);
             CHECK(water_at(water, 5000, 5000));
@@ -2275,7 +2286,7 @@ static void water_boost_at(uint16_t water) {
         CHECK_EQ(boost_at(water, 60, 6500), 0);
         CHECK(home_do("water off"));
         water_waits(3);
-        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 6500));
+        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 5000));
         CHECK_EQ(i == 0u ? turn(water, true) : boost(water, 60), 0);
         CHECK(water_at(water, 5000, 5000));
     }
@@ -2283,72 +2294,73 @@ static void water_boost_at(uint16_t water) {
     /* On without a schedule: that it is back at 50 got lost, and is sent again. */
     CHECK(home_do("water at 5000"));
     CHECK_EQ(boost_at(water, 20, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     water_waits(22 + 232);
     CHECK(home_do("water says"));
-    CHECK(water_at(water, 5000, 6500) && mt_boost != 0u);
+    CHECK(water_at(water, 5000, 6500) && boost_there());
     CHECK(home_do("water gets all"));
-    water_waits(310);
+    water_waits(380);
     CHECK(water_shows(water, true, false, WATER_MANUAL) && water_at(water, 5000, 5000));
-    CHECK(mt_boost == 0u);
-    /* The same, and its device is not heard at all: that goes out again all the same. */
+    CHECK(!boost_there());
+    /* The same, and its device is not heard: that goes out again once it is. */
     CHECK_EQ(boost_at(water, 20, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     water_waits(22 + 232);
     unsigned n = home_sent;
     water_waits(310);
-    CHECK(home_sent == n + 1u && mt_boost != 0u);
-    CHECK(home_do("water gets all"));
+    CHECK(home_sent == n && boost_there());
+    CHECK(home_do("water gets all") && home_do("water says"));
     water_waits(900);
-    CHECK(mt_boost == 0u && water_at(water, 5000, 5000));
+    CHECK(!boost_there() && water_at(water, 5000, 5000));
     /* Off after a boost, the target from before stays also if the boiler takes less, but not over
      * a schedule that has it on, though at the boost's. */
     CHECK_EQ(boost_at(water, 60, 6500), 0);
     CHECK_EQ(turn(water, false), 0);
     CHECK(home_do("water max 6000"));
     water_waits(3);
-    CHECK(water_at(water, 5000, 6000));
+    CHECK(water_at(water, 5000, 5000));
     CHECK(home_do("water max 6500") && home_do("water plan 6500"));
     water_waits(3);
     CHECK(water_at(water, 6500, 6500));
     CHECK_EQ(turn(water, false), 0);
     CHECK(water_at(water, 6500, 6500) && home_do("water plan 0"));
     /* That of a boost long over does not come back with a restart. */
-    CHECK_EQ(mt_water_before, 0);
-    mt_water_before = 4500;
-    mt_keep_table();
     settle();
     restart();
     CHECK(connect(true) && water_at(water, 6500, 6500));
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
-    /* So long as it is not heard the pause gets longer, as after any boost. */
+    /* Not heard for hours. */
     CHECK_EQ(boost_at(water, 20, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     water_waits(3600);
-    CHECK(mt_boost != 0u);
+    CHECK(boost_there());
     CHECK(home_do("water gets all") && home_do("water says"));
     water_waits(5000);
     CHECK(connect(true));
-    CHECK(mt_boost == 0u && water_at(water, 5000, 5000) && home_do("water says"));
+    CHECK(!boost_there() && water_at(water, 5000, 5000) && home_do("water says"));
     CHECK(water_at(water, 5000, 5000));
-    /* A second boost, back at the target, gets lost: the end is sent for all that. */
+    /* A second boost, back at the target, gets lost: the end arrives for all that. */
     CHECK_EQ(boost_at(water, 600, 6500), 0);
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
     CHECK_EQ(boost(water, 600), 0);
     CHECK(home_do("water gets all"));
-    n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    water_waits(3);
-    CHECK(home_sent == n + 1u && mt_boost == 0u && water_at(water, 5000, 5000));
+    water_waits(240);
+    CHECK(home_do("water says"));
+    water_waits(620);
+    CHECK(!boost_there() && water_at(water, 5000, 5000));
+    CHECK(home_do("water says") && water_at(water, 5000, 5000));
     /* A boost that got lost, and the same one once more. */
     CHECK(home_do("water gets nothing"));
     CHECK_EQ(boost_at(water, 600, 6500), 0);
     CHECK(home_do("water gets all"));
     n = home_sent;
     CHECK_EQ(boost_at(water, 600, 6500), 0);
-    CHECK_EQ(home_sent, n + 1u);
-    CHECK_EQ(boost_at(water, 600, 6500), 0);
-    CHECK_EQ(home_sent, n + 1u);
+    CHECK(home_sent == n + 1u && water_at(water, 5000, 6500));
     CHECK_EQ(boost_stop(water), 0);
     /* An app that sets the boost's own temperature means it. */
     CHECK_EQ(boost_at(water, 60, 6500), 0);
@@ -2356,28 +2368,25 @@ static void water_boost_at(uint16_t water) {
     CHECK_EQ(turn(water, false), 0);
     CHECK(water_at(water, 6500, 6500));
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 5000), 0);
-    /* On before, and "Off" is picked in it. That gets lost, and then the power goes, also in a
-     * second boost: off is what counts. */
-    for (unsigned i = 0; i < 2u; i++) {
-        CHECK_EQ(turn(water, true), 0);
-        CHECK_EQ(boost_at(water, 600, 6500), 0);
-        CHECK(home_do("water gets nothing"));
-        CHECK_EQ(mode(water, WATER_OFF), 0);
-        CHECK(i == 0u || boost_at(water, 600, 6500) == 0u);
-        water_waits(235);
-        CHECK(home_do("water says") && home_do("water gets all"));
-        restart();
-        CHECK(connect(true));
-        water_waits(3);
-        CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 6500));
-        water_waits(3);
-    }
+    /* On before, and "Off" is picked in it. That gets lost, and then the power goes. */
     CHECK_EQ(turn(water, true), 0);
-    /* A boost at the target that it is on at already needs nothing afterwards. */
+    CHECK_EQ(boost_at(water, 600, 6500), 0);
+    water_waits(2); /* it is written first */
+    CHECK(home_do("water gets nothing"));
+    CHECK_EQ(mode(water, WATER_OFF), 0);
+    water_waits(235);
+    CHECK(home_do("water says") && home_do("water gets all"));
+    restart();
+    CHECK(connect(true));
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 5000));
+    CHECK_EQ(turn(water, true), 0);
+    /* A boost at the target that it is on at already: its device is told that it is over. */
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    CHECK(home_sent == n && mt_boost == 0u && water_at(water, 5000, 5000));
+    water_waits(2);
+    CHECK(home_sent == n + 1u && !boost_there() && water_at(water, 5000, 5000));
     /* In it the boiler takes less, and then its device is a relay. */
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), 0);
     CHECK_EQ(boost_at(water, 60, 6500), 0);
@@ -2413,14 +2422,15 @@ static void water_by_schedule(uint16_t water) {
     /* If its end cannot be sent, it is tried again. */
     home_refuse = true;
     water_waits(40);
-    CHECK(water_shows(water, true, true, WATER_PLAN));
+    CHECK(water_shows(water, true, false, WATER_PLAN));
     home_refuse = false;
-    water_waits(2);
+    water_waits(62);
     CHECK(water_shows(water, false, false, WATER_PLAN));
     /* Stopped, "eco" in Home Assistant. */
     CHECK_EQ(boost(water, 60), 0);
     CHECK_EQ(turn(water, true), 0);
     CHECK_EQ(boost_stop(water), 0);
+    water_waits(2);
     CHECK(water_shows(water, false, false, WATER_PLAN));
     /* Off stays off, though Home Assistant then stops the boost too. */
     CHECK(home_do("water plan 6000") && hear_all() > 0);
@@ -2435,6 +2445,20 @@ static void water_by_schedule(uint16_t water) {
     CHECK(water_shows(water, false, false, WATER_OFF));
     CHECK_EQ(mode(water, WATER_PLAN), 0);
     CHECK(water_shows(water, true, false, WATER_PLAN));
+    /* One that the page or a program began is a boost too, but not one that the default ends. */
+    CHECK(bridge_command_ends_send(0, BRIDGE_COMMAND_HOT_WATER, 1, 600));
+    CHECK(water_shows(water, true, true, WATER_PLAN));
+    CHECK_EQ(boost_stop(water), 0);
+    water_waits(2);
+    CHECK_EQ(schedule_ends_set(0, 600), SCHEDULE_OK);
+    water_waits(2);
+    CHECK_EQ(mode(water, WATER_MANUAL), 0);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && boost_stop(water) == 0u);
+    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    water_waits(603);
+    CHECK(water_shows(water, true, false, WATER_PLAN));
+    CHECK_EQ(schedule_ends_set(0, BRIDGE_ENDS_NEXT), SCHEDULE_OK);
+    water_waits(2);
     /* Any mode ends it, and so does someone at its device. */
     for (unsigned m = 0; m < 3u; m++) {
         CHECK_EQ(boost(water, 60), 0);
@@ -2453,36 +2477,33 @@ static void water_by_schedule(uint16_t water) {
 
 /* The end of a boost of 20 s gets lost, and its device then says that it is still on. */
 static void water_loses_end(uint16_t water) {
+    water_waits(2); /* it is written first */
     CHECK(home_do("water gets nothing"));
-    water_waits(22 + 232);
+    water_waits(20 + 232);
     CHECK(home_do("water says"));
     (void)hear(1000);
-    CHECK(water_shows(water, true, false, WATER_MANUAL));
+    CHECK(bridge_hot_water_get()->on && is_now(water, BOOST, 5) != 1);
     CHECK(home_do("water gets all"));
     unsigned n = home_sent;
     water_waits(290);
     CHECK(home_sent == n && bridge_hot_water_get()->on);
-    water_waits(20);
+    water_waits(90);
     CHECK(!bridge_hot_water_get()->on);
 }
 
 /* "Off", or its schedule, picked in a boost or just after it, gets lost: it is sent again, by a
  * relay as well as over OpenTherm. What is picked after that counts. */
 static void water_loses_mode(uint16_t water) {
-    /* Picked after some tries it has all of its own. */
+    /* Picked long after the end that got lost. */
     CHECK(home_do("water plan 0") && home_do("water off") && home_do("water wired 1"));
     CHECK_EQ(boost(water, 20), 0);
     CHECK(home_do("water gets nothing"));
     water_waits(2500);
     CHECK_EQ(mode(water, WATER_OFF), 0);
-    unsigned n = home_sent;
-    water_waits(225 + 290);
-    CHECK_EQ(home_sent, n);
-    water_waits(30);
-    CHECK_EQ(home_sent, n + 1u);
-    CHECK(home_do("water gets all"));
-    water_waits(1000);
-    CHECK_EQ(mt_boost, 0);
+    water_waits(235);
+    CHECK(home_do("water gets all") && home_do("water says"));
+    water_waits(620);
+    CHECK(water_shows(water, false, false, WATER_OFF) && !boost_there());
     for (unsigned i = 0; i < 16u; i++) {
         bool     plan = i % 2u != 0u, hot = i / 4u % 2u != 0u,
                  over = i / 2u % 2u != 0u && (plan || hot); /* a relay that stays on has no end */
@@ -2494,6 +2515,7 @@ static void water_loses_mode(uint16_t water) {
         CHECK(!plan || home_do("water plan off"));
         CHECK_EQ(mode(water, WATER_MANUAL), 0);
         CHECK_EQ(hot ? boost_at(water, 60, 6500) : boost(water, 60), 0);
+        water_waits(2); /* it is written first */
         CHECK(home_do("water gets nothing"));
         CHECK(!over || boost_stop(water) == 0u);
         CHECK_EQ(mode(water, to), 0);
@@ -2505,9 +2527,9 @@ static void water_loses_mode(uint16_t water) {
         if (i >= 8u) {
             CHECK_EQ(mode(water, WATER_MANUAL), 0);
         }
-        water_waits(310);
-        CHECK(water_shows(water, i >= 8u, false, i >= 8u ? WATER_MANUAL : to) && mt_boost == 0u);
-        CHECK(!hot || water_at(water, 4500, i >= 8u ? 4500 : 6500));
+        water_waits(620);
+        CHECK(water_shows(water, i >= 8u, false, i >= 8u ? WATER_MANUAL : to) && !boost_there());
+        CHECK(!hot || water_at(water, 4500, 4500));
     }
     CHECK(home_do("water plan 0") && home_do("water off") && home_do("water wired 1"));
     now += 20u * 600000u;
@@ -2550,7 +2572,7 @@ static void water_boost_goes_back(uint16_t water) {
     CHECK_EQ(mode(water, WATER_MANUAL), 0);
     CHECK_EQ(boost(water, 20), 0);
     CHECK(home_do("water plan 0"));
-    CHECK(water_shows(water, true, true, WATER_MANUAL));
+    CHECK(water_shows(water, true, true, WATER_OFF));
     water_waits(22);
     CHECK(water_shows(water, false, false, WATER_OFF));
     /* On by hand without a schedule, and one is made meanwhile. */
@@ -2572,36 +2594,21 @@ static void water_boost_ends(uint16_t water) {
     CHECK_EQ(boost(water, 20), 0);
     water_waits(22);
     CHECK(water_shows(water, false, false, WATER_OFF));
-    CHECK(mt_boost == 0u);
+    CHECK(!boost_there());
     CHECK_EQ(boost(water, 20), 0);
     water_loses_end(water);
     water_waits(2);
-    CHECK(water_shows(water, false, false, WATER_OFF) && mt_boost == 0u);
-    /* Its device is never heard: again after 5, 10, 20, 40 and 80 minutes, and no more. */
+    CHECK(water_shows(water, false, false, WATER_OFF) && !boost_there());
+    /* Its device is not heard for hours. Once it is, it gets the end. */
     CHECK_EQ(boost(water, 20), 0);
     CHECK(home_do("water gets nothing"));
     water_waits(22);
-    for (unsigned i = 0; i < 5u; i++) {
-        unsigned n    = home_sent;
-        uint32_t from = now, want = 1000u * (230u + (300u << i));
-        while (home_sent == n && now - from < 2u * want) {
-            water_waits(1);
-        }
-        CHECK(now - from + 10000u > want && now - from < want + 10000u);
-    }
     unsigned last = home_sent;
     water_waits(9000);
-    CHECK(home_sent == last && mt_boost == 0u);
-    /* Lost twice, and then its device says that it is still on: no longer pause than after once. */
-    CHECK(home_do("water gets all") && home_do("water off"));
-    CHECK_EQ(boost(water, 20), 0);
-    CHECK(home_do("water gets nothing"));
-    water_waits(22 + 232 + 302 + 232);
-    CHECK(home_do("water says") && home_do("water gets all"));
-    water_waits(280);
-    CHECK(bridge_hot_water_get()->on);
-    water_waits(40);
-    CHECK(water_shows(water, false, false, WATER_OFF) && mt_boost == 0u);
+    CHECK(home_sent == last && boost_there());
+    CHECK(home_do("water gets all") && home_do("water says"));
+    water_waits(5);
+    CHECK(water_shows(water, false, false, WATER_OFF) && !boost_there());
     /* While its end is sent or waits to be sent again, "on" at the device is what it was before,
      * and the end goes on. Off there is newer, and so is what an app picks. */
     for (unsigned i = 0; i < 4u; i++) {
@@ -2609,7 +2616,7 @@ static void water_boost_ends(uint16_t water) {
         CHECK_EQ(boost(water, 20), 0);
         CHECK(home_do("water gets nothing"));
         water_waits(i % 2u == 0u ? 100 : 400);
-        CHECK(mt_boost != 0u);
+        CHECK(boost_there());
         unsigned n = home_sent;
         if (i < 2u) {
             CHECK(home_do("water on") && home_do("water off"));
@@ -2621,16 +2628,8 @@ static void water_boost_ends(uint16_t water) {
             water_waits(1000);
             CHECK(home_sent == n + 1u && water_shows(water, true, false, WATER_MANUAL));
         }
-        CHECK(mt_boost == 0u);
+        CHECK(!boost_there());
     }
-    /* A schedule that is made meanwhile has the last word over "off". */
-    CHECK(home_do("water gets all") && home_do("water off"));
-    CHECK_EQ(boost(water, 20), 0);
-    CHECK(home_do("water gets nothing"));
-    water_waits(300);
-    CHECK(home_do("water plan 5500"));
-    water_waits(1000);
-    CHECK(water_shows(water, true, false, WATER_PLAN) && mt_boost == 0u);
     CHECK(home_do("water plan 0") && home_do("water gets all"));
     /* That is no boost any more: someone at home has it on, soon or much later. */
     CHECK(home_do("water on"));
@@ -2641,7 +2640,7 @@ static void water_boost_ends(uint16_t water) {
     water_waits(700);
     CHECK(home_do("water on"));
     water_waits(20);
-    CHECK(water_shows(water, true, false, WATER_MANUAL) && mt_boost == 0u);
+    CHECK(water_shows(water, true, false, WATER_MANUAL) && !boost_there());
     /* An app has it on or boosts it again after a boost. */
     CHECK(home_do("water off"));
     CHECK_EQ(boost(water, 20), 0);
@@ -2682,7 +2681,7 @@ static void water_boost_ends(uint16_t water) {
     /* The home has no hot water for a while, and it is on when it is back. */
     CHECK(home_do("water none"));
     settle();
-    CHECK(mt_boost == 0u);
+    CHECK(!boost_there());
     CHECK(home_do("water on"));
     water_waits(100);
     CHECK(bridge_hot_water_get()->on);
@@ -2699,15 +2698,13 @@ static void water_boost_ends(uint16_t water) {
     CHECK(now - began >= 3598000u && now - began <= 3602000u);
     CHECK(connect(true) && subscribe(60) != 0u);
     (void)hear_all();
-    /* Twenty in a row and then one in ten minutes, as each is written to the flash. */
-    unsigned done = 0;
-    while (done < 40u && boost(water, 60) == 0u) {
+    /* As many in a row as an app likes: the framework counts what goes to the flash. */
+    for (unsigned i = 0; i < 40u; i++) {
+        CHECK_EQ(boost(water, 60), 0);
         CHECK_EQ(boost_stop(water), 0);
-        done++;
     }
-    CHECK(done > 0u && done <= 20u);
-    CHECK_EQ(boost(water, 60), MT_S_BUSY);
-    CHECK(!bridge_hot_water_get()->on);
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_OFF));
     /* Far in the future, for what follows. */
     now += 20u * 600000u;
     CHECK(connect(true) && subscribe(60) != 0u);
@@ -2757,6 +2754,10 @@ static void water_boost_words(uint16_t water) {
     CHECK_EQ(command_at(water, BOOST, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
     CHECK_EQ(command_at(water, BOOST, 2, NULL, 0).status, MT_S_NO_COMMAND);
     CHECK_EQ(command_at(water, MODES, 0, NULL, 0).status, MT_S_INVALID_COMMAND);
+    /* A report that came amid these was not acknowledged. */
+    now += 600000u;
+    CHECK(connect(true) && subscribe(60) != 0u);
+    (void)hear_all();
 }
 
 static void test_hot_water(void) {
@@ -2764,6 +2765,9 @@ static void test_hot_water(void) {
     look();
     uint16_t water = named("Hot water");
     CHECK(water != 0u && parts_n() == 5);
+    /* What each is, beside its name. */
+    CHECK(read_all(water, ABOUT, 3) == 1 && strcmp(fact(water, ABOUT, 3)->text, "Hot water") == 0);
+    CHECK(read_all(2, ABOUT, 3) == 1 && strcmp(fact(2, ABOUT, 3)->text, "Zone") == 0);
     facts_n = 0;
     CHECK(read_all(water, MT_ANY, MT_ANY) > 20u);
     CHECK_EQ(fact(water, 0x1D, 0)->items, 2);
@@ -2777,7 +2781,7 @@ static void test_hot_water(void) {
     water_boost_goes_back(water);
     water_boost_ends(water);
     water_boost_words(water);
-    CHECK(home_do("water plan 0") && home_do("water on"));
+    CHECK(home_do("water plan 0") && home_do("water on") && hear_all() > 0);
     struct mt_rule was       = mt_rules[0][0];
     mt_rules[0][0].privilege = MT_OPERATE;
     CHECK_EQ(mode(water, WATER_MANUAL), 0);
@@ -2806,9 +2810,9 @@ static void test_hot_water(void) {
     CHECK(home_do("heard 40") && hear(1000) > 0);
     CHECK_EQ(is_now(water, ABOUT, 0x11), 1);
     (void)hear_all();
-    /* A room that is gone has the number 0, which is the hot water's: an app
-     * that still knows the room does not reach it. */
-    CHECK(home_do("room 3 Study") && home_do("plan 3 1900") && home_do("wall 3 3")
+    /* A zone that is gone has the number 0, which is the hot water's: an app
+     * that still knows the zone does not reach it. */
+    CHECK(home_do("zone 3 Study") && home_do("plan 3 1900") && home_do("wall 3 3")
           && hear_all() > 40);
     look();
     uint16_t study = named("Study");
@@ -2829,12 +2833,12 @@ static void test_hot_water(void) {
     CHECK_EQ(named("Cylinder"), water);
 }
 
-/* All that a home can have: 16 rooms, 64 devices less the one that no line can
+/* All that a home can have: 16 zones, 64 devices less the one that no line can
  * name, and hot water. An app reads it and is told of a change. */
 static void test_full_home(void) {
     char line[40];
     for (unsigned i = 1; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room number %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone number %u", i, i);
         CHECK(home_do(line));
     }
     for (unsigned i = 1; i < BRIDGE_DEVICES_MAX; i++) {
@@ -2853,7 +2857,7 @@ static void test_full_home(void) {
     CHECK(facts_n > 80u * 40u && first_count > facts_n); /* a list is told by its items */
     CHECK_EQ(fact(1, 0x1D, 3)->items, 80);
     CHECK_EQ(fact(0, 0x1D, 3)->items, 81);
-    uint16_t last = named("Room number 15 TRV 3");
+    uint16_t last = named("Zone number 15 TRV 3");
     CHECK(last != 0u && is_now(last, TEMPERATURE, 0) == 1563);
     unsigned same = 0;
     for (unsigned i = 0; i < facts_n; i++) { /* each has a name and a text of its own */
@@ -2876,8 +2880,8 @@ static void test_full_home(void) {
     CHECK_EQ(parts_n(), 0);
 }
 
-/* Messages of a room that are changed at random. */
-static void test_rooms_nonsense(void) {
+/* Messages of a zone that are changed at random. */
+static void test_zones_nonsense(void) {
     static const uint8_t set[] = {0x15, 0x28, 0x00, 0x28, 0x01, 0x36, 0x02, 0x15, 0x37, 0x01, 0x24,
                                   0x02, 0x02, 0x25, 0x03, 0x01, 0x02, 0x24, 0x04, 0x12, 0x18, 0x21,
                                   0x02, 0xD0, 0x07, 0x18, 0x18, 0x28, 0x03, 0x24, 0xff, 0x0c, 0x18};
@@ -2903,7 +2907,7 @@ static void test_rooms_nonsense(void) {
         }
         n -= dice(4) == 0u ? dice((uint32_t)n) : 0u;
         if (dice(8) == 0u) {
-            (void)home_do(dice(2) != 0u ? "room 7 Loft" : "gone 7");
+            (void)home_do(dice(2) != 0u ? "zone 7 Loft" : "gone 7");
         }
         const uint8_t *p = say(true, true, 1, of[k].op, m, n, &op);
         while (p != NULL && op == 5u && dice(8) != 0u) {
@@ -3018,6 +3022,7 @@ static void restart(void) {
     calls  = 0;
     news.n = 0;
     now += 5000;
+    home_restart();
     CHECK(!matter_is_ready() && matter_apps_count() == 0u);
     matter_init(now);
     settle();
@@ -3097,8 +3102,8 @@ static int label(const char *s) {
 
 static void home_first(void) {
     home_reset();
-    CHECK(home_do("room 1 Lounge") && home_do("valve 1 1") && home_do("serial 1 VA0123456789")
-          && home_do("temp 1 2000") && home_do("room 2 Kitchen") && home_do("wall 2 2")
+    CHECK(home_do("zone 1 Lounge") && home_do("valve 1 1") && home_do("serial 1 VA0123456789")
+          && home_do("temp 1 2000") && home_do("zone 2 Kitchen") && home_do("wall 2 2")
           && home_do("serial 2 RU0123456780") && home_do("valve 3 1")
           && home_do("serial 3 VA0123456781") && home_do("water on"));
 }
@@ -3119,8 +3124,8 @@ static void test_restart(void) {
     CHECK_EQ(write_rules(3, MT_OPERATE, 0x77, 2), 0);
     CHECK_EQ(rules_count(0), 3);
     CHECK(read_all(1, 0x1D, 3) != 0u);
-    unsigned rooms = fact(1, 0x1D, 3)->items;
-    CHECK_EQ(rooms, 6); /* two rooms, three devices and the hot water */
+    unsigned zones = fact(1, 0x1D, 3)->items;
+    CHECK_EQ(zones, 6); /* two zones, three devices and the hot water */
     struct mt_app  a        = mt_apps[0];
     struct mt_rule rules[4] = {{.privilege = 0}};
     memcpy(rules, mt_rules[0], sizeof rules);
@@ -3142,10 +3147,10 @@ static void test_restart(void) {
     CHECK(memcmp(was, mt_places, sizeof was) == 0);
     CHECK(connect(true));
     CHECK(read_all(1, 0x1D, 3) != 0u);
-    CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, zones);
     CHECK(read_all(0, 0x3E, MT_ANY) > 10u); /* its certificates among them */
     /* A bridge that lost its radio network: the wait ends, nothing is forgotten,
-     * and its rooms and devices are the same once they are there again. */
+     * and its zones and devices are the same once they are there again. */
     home_unknown = true;
     restart();
     now += 11000;
@@ -3157,12 +3162,13 @@ static void test_restart(void) {
     now += 1000;
     settle();
     CHECK(read_all(1, 0x1D, 3) != 0u);
-    CHECK_EQ(fact(1, 0x1D, 3)->items, rooms);
+    CHECK_EQ(fact(1, 0x1D, 3)->items, zones);
     CHECK(memcmp(was, mt_places, sizeof was) == 0);
-    /* The power fails in a boost: the start ends it, once the hot water has spoken. */
+    /* The power fails in a boost: it goes on, once the hot water has spoken, and then ends. */
     look();
     uint16_t water = named("Hot water");
-    CHECK(home_do("water plan off") && boost(water, 3600) == 0u);
+    CHECK(home_do("water plan off") && boost(water, 600) == 0u);
+    now += 3000;
     settle();
     CHECK(water_shows(water, true, true, WATER_PLAN));
     home_unknown = true;
@@ -3171,41 +3177,33 @@ static void test_restart(void) {
     home_unknown = false;
     now += 2000;
     settle();
-    CHECK(!bridge_hot_water_get()->on && connect(true));
+    CHECK(connect(true) && water_shows(water, true, true, WATER_PLAN));
+    water_waits(600);
     CHECK(water_shows(water, false, false, WATER_PLAN));
-    /* It was off by hand, which the flash has too. */
-    CHECK(home_do("water plan 5500") && mode(water, WATER_OFF) == 0u && boost(water, 3600) == 0u);
-    settle();
+    /* It can be stopped before the hot water has spoken. */
+    CHECK_EQ(boost(water, 600), 0);
+    water_waits(3);
     home_unknown = true;
     restart();
+    CHECK(connect(true) && boost_stop(water) == 0u);
     home_unknown = false;
-    now += 2000;
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_PLAN) && !boost_there());
+    /* It was off by hand, which the flash has too. Its time runs out in the power cut. */
+    CHECK(home_do("water plan 5500") && mode(water, WATER_OFF) == 0u && boost(water, 60) == 0u);
+    now += 3000;
     settle();
-    CHECK(connect(true) && water_shows(water, false, false, WATER_OFF));
-    CHECK(home_do("water plan off"));
-    /* The water goes on only once the flash has it that there is a boost, and the one before
-     * is no longer watched. */
-    CHECK(subscribe(60) != 0u);
-    water_waits(610);
-    CHECK(mt_boost == 0u);
-    budget = 0;
-    CHECK(boost(water, 60) != 0u);
-    for (unsigned i = 0; i < 20u; i++) {
-        now += 100u;
-        settle();
-        CHECK(!bridge_hot_water_get()->on);
-    }
-    budget = UINT32_MAX;
+    home_unknown = true;
+    now += 100000;
     restart();
-    now += 2000;
-    settle();
-    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u && connect(true));
-    broken = true;
-    CHECK_EQ(boost(water, 60), MT_S_FAILURE);
-    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u);
-    broken = false;
-    now += 10000;
-    settle();
+    home_unknown = false;
+    CHECK(connect(true));
+    water_waits(3);
+    CHECK(water_shows(water, false, false, WATER_OFF));
+    CHECK(home_do("water plan off"));
+    CHECK(subscribe(60) != 0u);
+    water_waits(10);
+    CHECK(!boost_there());
     /* After a start the framework has it as off until its device has spoken. An app that turns
      * it off then is not told that it is done. */
     CHECK(home_do("water on"));
@@ -3237,9 +3235,9 @@ static void test_restart(void) {
         }
         CHECK(home_do("leave 3") && home_do("gone 2"));
         settle();
-        CHECK(home_do("valve 3 1") && home_do("serial 3 VA0123456700") && home_do("room 2 Study"));
+        CHECK(home_do("valve 3 1") && home_do("serial 3 VA0123456700") && home_do("zone 2 Study"));
         settle();
-        CHECK(mt_places[1].endpoint > last && mt_places[MT_ROOMS + 3u].endpoint > last);
+        CHECK(mt_places[1].endpoint > last && mt_places[MT_ZONES + 3u].endpoint > last);
         memcpy(was, mt_places, sizeof was);
         restart();
         CHECK(memcmp(was, mt_places, sizeof was) == 0);
@@ -3268,16 +3266,16 @@ static uint16_t newest_endpoint(void) {
 
 static void test_power_cut(void) {
     unsigned whole = 0, none = 0;
-    /* An app may have seen a new room before the table with it was written. The
-     * number of that room is not given to another one after the power cut. */
+    /* An app may have seen a new zone before the table with it was written. The
+     * number of that zone is not given to another one after the power cut. */
     start_anew();
     uint16_t old = newest_endpoint();
     budget       = 0;
-    CHECK(home_do("room 3 Study"));
+    CHECK(home_do("zone 3 Study"));
     settle();
     uint16_t seen = newest_endpoint();
     CHECK(seen > old);
-    CHECK(home_do("gone 3") && home_do("room 4 Attic"));
+    CHECK(home_do("gone 3") && home_do("zone 4 Attic"));
     budget = UINT32_MAX;
     restart();
     CHECK(newest_endpoint() > seen);
@@ -3586,7 +3584,7 @@ static void test_rules_written(void) {
     CHECK_EQ(rules_count(0), 1);
     CHECK_EQ(write_rules(2, MT_VIEW, 1, MT_TARGETS + 1u), MT_S_EXHAUSTED);
     CHECK_EQ(write_uint(0, 0x1F, 2, 1), MT_S_NO_WRITE);
-    /* The rules are what counts: a room to look at, and no more. */
+    /* The rules are what counts: a zone to look at, and no more. */
     CHECK_EQ(write_rules(2, MT_OPERATE, 0x77, 1), 0);
     mt_rules[0][0].subjects[0] = 0x99;
     mt_rules[0][1].subjects[0] = OURS;
@@ -4291,12 +4289,12 @@ int MATTER_MAIN(void) {
     test_lossy();
     window_open();
     pair_and_connect();
-    test_rooms();
+    test_zones();
     test_setting();
     test_told();
-    test_rooms_change();
+    test_zones_change();
     test_subscriptions();
-    test_rooms_nonsense();
+    test_zones_nonsense();
     test_told_lossy();
     news.n = 0;
     test_devices();

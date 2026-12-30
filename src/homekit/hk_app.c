@@ -109,8 +109,8 @@ static HAPAccessory bridge = {
 
 /* --- Zones, devices and hot water (bridge/include/bridge.h) ----------------------- */
 /* The zone and device accessories are const (src/homekit/hk_device_db.h);
- * only this list of those shown is RAM, and listed and rooms_listed mark
- * them, as only a listed accessory may raise events. A room or device
+ * only this list of those shown is RAM, and listed and zones_listed mark
+ * them, as only a listed accessory may raise events. A zone or device
  * shown later is listed at the next
  * start: when what HomeKit would show has differed from what it shows for
  * HK_RELAYOUT_MS, the server stops and starts again with a new
@@ -120,13 +120,13 @@ static HAPAccessory        hot_water_acc;
 static const HAPAccessory *bridged[BRIDGE_ZONES_MAX + BRIDGE_DEVICES_MAX + 2u];
 static uint64_t            listed;       /* device slots shown at the start */
 static uint64_t            gens;         /* ... and their generations */
-static uint16_t            rooms_listed; /* room slots shown at the start */
-static uint16_t            room_gens;    /* ... and theirs */
-_Static_assert(BRIDGE_ZONES_MAX <= 16u, "rooms_listed has a bit for each room");
+static uint16_t            zones_listed; /* zone slots shown at the start */
+static uint16_t            zone_gens;    /* ... and theirs */
+_Static_assert(BRIDGE_ZONES_MAX <= 16u, "zones_listed has a bit for each zone");
 _Static_assert(BRIDGE_DEVICES_MAX <= 64u, "listed has a bit for each device");
 
-/* The room slots HomeKit would show now, and their generations. */
-static void rooms_now(uint16_t *l, uint16_t *g) {
+/* The zone slots HomeKit would show now, and their generations. */
+static void zones_now(uint16_t *l, uint16_t *g) {
     *l = *g = 0;
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         if (bridge_zone_is_shown(i)) {
@@ -168,10 +168,10 @@ static void build_bridged(void) {
         };
         bridged[n++] = &hot_water_acc;
     }
-    rooms_now(&rooms_listed, &room_gens);
+    zones_now(&zones_listed, &zone_gens);
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
-        if (rooms_listed >> i & 1u) {
-            bridged[n++] = &hk_zone_accessories[HK_ZONE_ACCESSORY(i, room_gens >> i & 1u)];
+        if (zones_listed >> i & 1u) {
+            bridged[n++] = &hk_zone_accessories[HK_ZONE_ACCESSORY(i, zone_gens >> i & 1u)];
         }
     }
     shown_now(&listed, &gens);
@@ -206,14 +206,14 @@ bool hk_device_db_port_serial(uint8_t dev, char *buf, size_t n) {
 }
 
 /* Domain 0x00 is the firmware's own (src/homekit/hk_pal.c keys 0-2): the
- * hash of the last start's rooms, kept over a HomeKit reset like the setup
+ * hash of the last start's zones, kept over a HomeKit reset like the setup
  * information. The layout it is worked out from is the bridge framework's
  * (bridge/storage/snapshot.h). */
 #define KVS_DOMAIN_OWN      0x00u
 #define KVS_KEY_CONFIG_HASH 0x03u
 #define HK_RELAYOUT_MS      30000u
 
-/* The model's, which holds the rooms shown and their generations, and
+/* The model's, which holds the zones shown and their generations, and
  * which device slots are shown under which generation, as an accessory's
  * aid follows its generation. */
 static uint32_t config_hash_of(uint64_t l, uint64_t g) {
@@ -317,7 +317,7 @@ void local_protocol_boot(void) {
     booted                            = true;
 }
 
-/* A new configuration number when the devices or rooms changed since
+/* A new configuration number when the devices or zones changed since
  * the last start, so controllers read the attribute database again. */
 static uint32_t started_hash;
 
@@ -343,7 +343,7 @@ static void relayout(void) {
     if (relayout_stopping) {
         if (restart_due) {
             relayout_stopping = restart_due = false;
-            LOG("homekit: devices or rooms changed: starting again with the new list");
+            LOG("homekit: devices or zones changed: starting again with the new list");
             start_bridge();
         }
         return;
@@ -376,9 +376,9 @@ static void start(struct netif *netif) {
 
     static const HAPAccessoryServerCallbacks callbacks = {.handleUpdatedState = state_changed};
     HAPAccessoryServerOptions                options   = {
-        .maxPairings = kHAPPairingStorage_MinElements,
-        .ip          = {.transport              = &kHAPAccessoryServerTransport_IP,
-                        .accessoryServerStorage = &ip_storage},
+                         .maxPairings = kHAPPairingStorage_MinElements,
+                         .ip          = {.transport              = &kHAPAccessoryServerTransport_IP,
+                                         .accessoryServerStorage = &ip_storage},
     };
     HAPAccessoryServerCreate(&server, &options, &platform, &callbacks, NULL);
     start_bridge();
@@ -427,12 +427,12 @@ bool local_protocol_poll(struct netif *netif, bool has_addr) {
     more = hk_tcp_poll();
     hk_runloop_poll();
     relayout();
-    /* A room's changes go to its zone accessory, a device's to its own. */
+    /* A zone's changes go to its zone accessory, a device's to its own. */
     for (size_t i = 0; i < BRIDGE_ZONES_MAX; i++) {
         uint8_t c = bridge_zone_changes_take(i);
-        if (c && !relayout_stopping && (rooms_listed >> i & 1u)) {
+        if (c && !relayout_stopping && (zones_listed >> i & 1u)) {
             hk_device_db_raise(
-                &server, &hk_zone_accessories[HK_ZONE_ACCESSORY(i, room_gens >> i & 1u)], c);
+                &server, &hk_zone_accessories[HK_ZONE_ACCESSORY(i, zone_gens >> i & 1u)], c);
         }
     }
     for (uint8_t d = 0; d < BRIDGE_DEVICES_MAX; d++) {

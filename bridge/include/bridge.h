@@ -69,7 +69,7 @@
 #define BRIDGE_DEVICE_NONE 0xFFu /* no device: a zone's measuring device unknown */
 #define BRIDGE_DEMAND_NONE 0xFFu /* no demand reported yet */
 
-/* A room's target, 0.01 C, as in the tado app. */
+/* A zone's target, 0.01 C, as in the tado app. */
 #define BRIDGE_TARGET_C100_MIN 500
 #define BRIDGE_TARGET_C100_MAX 2500
 
@@ -93,7 +93,7 @@ struct bridge_zone {
     bool     follows;     /* it follows its schedule, under no manual change; never with a server */
     uint8_t  demand;      /* 0-100 %, the measuring device's 40a0; 0 until reported */
     uint8_t  measuring;   /* the zone's owner, its measuring device; BRIDGE_DEVICE_NONE */
-    uint8_t  flags;       /* ZONE_ROOM_* */
+    uint8_t  flags;       /* BRIDGE_ZONE_HAS_* */
     uint8_t  reach;       /* enum bridge_reach: quiet only if all its devices are */
     int16_t  target_c100; /* 0.01 °C */
     int16_t  temp_c100;   /* from the measuring device, see bridge_zone_temp_source_get() */
@@ -296,6 +296,39 @@ enum bridge_command {
 };
 bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value);
 
+/* When a manual change ends: at the schedule's next change, never, which is until somebody changes
+ * it, or after so many seconds. Else as the zone's default says (bridge_schedule_ends_set()), which
+ * counts for changes at the devices and by bridge_command_send() too. */
+#define BRIDGE_ENDS_NEXT    0u
+#define BRIDGE_ENDS_NEVER   0xFFFFFFFFu
+#define BRIDGE_ENDS_DEFAULT 0xFFFFFFFEu
+#define BRIDGE_ENDS_MAX_S   86400u /* as a default, and then in whole minutes */
+/* bridge_command_send() with an end of its own, not for BRIDGE_COMMAND_RESUME. False also for
+ * BRIDGE_ENDS_NEXT in a zone with no schedule, and with a server for all but
+ * BRIDGE_ENDS_DEFAULT. */
+bool bridge_command_ends_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t ends);
+/* Ends a change with a duration as if that were over. False if there is none, or with a server. */
+bool bridge_manual_end(uint8_t zone);
+
+/* The manual change that a zone is on. After a duration the zone follows its schedule. But one that
+ * was off by hand is off again, unless a block would have ended that meanwhile, and with no
+ * schedule it is as before. A restart changes nothing of that. */
+enum bridge_then { BRIDGE_THEN_SCHEDULE, BRIDGE_THEN_OFF, BRIDGE_THEN_ON };
+struct bridge_manual {
+    uint32_t ends;   /* BRIDGE_ENDS_NEXT, _NEVER, or the whole duration in seconds */
+    uint32_t left_s; /* with a duration */
+    bool     own;    /* not the zone's default */
+    bool is_over; /* the duration is, or somebody ended it, and the device does not have it yet */
+    uint8_t then; /* enum bridge_then: what the zone goes back to after a duration */
+    bool    was_manual; /* another manual change stood before it */
+    int16_t was_c100;   /* the target before it, 0 if it had none */
+    /* It stood before a restart, and its device has not said yet whether it still does. The rest is
+     * filled in, and the answer is false. */
+    bool is_open;
+};
+/* False if there is none, or it is not known. */
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m);
+
 /* What became of the last message that sets the zone, 0 the hot water: a command, or the
  * schedule's own at a block, which carries the whole state and so takes the command's place. One
  * that could not be sent changes nothing here. */
@@ -350,6 +383,8 @@ enum bridge_rc {
     BRIDGE_CONTROLLER_NOT_KNOWN,
     /* The zone has one, and it is not in the network. */
     BRIDGE_CONTROLLER_NOT_READY,
+    /* The home has as many devices that control the heating as it can, 10, without this one. */
+    BRIDGE_CONTROLLERS_FULL,
     BRIDGE_NO_APP, /* bridge_apps.h */
 };
 
@@ -364,8 +399,9 @@ struct bridge_schedule_now {
     bool    manual;     /* a manual change stands over it */
     /* A block began that is to end the manual change, and the device does not have it yet: it
      * waits, is being sent, or got no answer and goes again. The rest here is of the block before
-     * until it is sent. A command sent now drops the block. Never with "until changed", beside a
-     * server, or for a block that began before a restart. */
+     * until it is sent. A command sent now drops the block. So it is when a duration is over, and
+     * the schedule follows. Never for a change that never ends, beside a server, or for a block
+     * that began before a restart. */
     bool due;
 };
 enum bridge_rc bridge_schedule_now_get(uint8_t zone, struct bridge_schedule_now *s);
@@ -395,10 +431,10 @@ enum bridge_rc bridge_schedule_set(uint8_t zone, const uint8_t *schedule, size_t
 enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n);
 /* The zone keeps the target it has. */
 enum bridge_rc bridge_schedule_clear(uint8_t zone);
-/* When a manual change ends: once it is changed, else at the next block,
- * which is what a zone with a new schedule has. */
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on);
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on);
+/* The zone's default for when a manual change ends, BRIDGE_ENDS_NEXT with a new schedule. A
+ * duration is of whole minutes, up to BRIDGE_ENDS_MAX_S. */
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends);
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends);
 /* True once after the zone's schedule or that setting may have changed, or a
  * write of its schedule failed. */
 bool bridge_schedule_changes_take(uint8_t zone);
@@ -455,7 +491,41 @@ enum bridge_rc bridge_zone_measuring_set(uint8_t zone, uint8_t dev);
  * bridge_device_is_due() says whether it has read what it was told.
  * _set() is kept also while the one before cannot be told: it goes on until it has read that. */
 enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev);
+/* A controller that came to the home, or a thermostat that was set to control the heating, while
+ * zones were set to call none: often one was replaced. Those zones stay as they are, as the owner
+ * may have wanted that, so the owner is asked once whether they call it. _get(): the device, and
+ * the zones it is about, a bit for each slot of bridge_zone_slot_get(), as many as it can take
+ * beside its own (10 in all, tado's number). 0 if there is nothing to ask. It stays over a restart
+ * until it is answered or no such zone is left. _answer(): yes makes them call the device. */
+uint16_t       bridge_controller_question_get(uint8_t *dev);
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes);
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev);
+/* A device that pairs and is in no zone gets one of its own by itself, once it has said what it is
+ * and nothing is in the way. The zone is called "Zone 3" if the home has two others, or by the next
+ * number that no zone has as its name: it need not be the zone's own number. It calls the home's
+ * only zone controller, or the device itself if that is one. _wait_get(): why a device that has
+ * paired has none yet. A zone that the owner gives it ends that too. It stays over a restart.
+ * BRIDGE_WAIT_NONE also for a device that did not pair with this bridge, as in a home that was
+ * taken over: only the owner gives that one a zone. */
+enum bridge_wait {
+    BRIDGE_WAIT_NONE,
+    BRIDGE_WAIT_NOT_KNOWN,       /* it has not said what it is */
+    BRIDGE_WAIT_CONTROLLER_FULL, /* the zone controller has 10 zones, tado's number */
+    BRIDGE_WAIT_CONTROLLERS,     /* there are several: the owner chooses */
+    /* All zones are in use. Or it is a wall thermostat more than the bridge keeps, which can be in
+     * none. */
+    BRIDGE_WAIT_NO_ZONE,
+    /* A home that a server ran before: a device there has not said yet which zone it is in, or what
+     * it is. A new zone could be taken for its own. It ends once each such device has said so, was
+     * removed or has a zone. Some never say it: docs/pairing-journey.md lists them. */
+    BRIDGE_WAIT_HOME_NOT_KNOWN,
+};
+enum bridge_wait bridge_device_wait_get(uint8_t dev);
+/* One of those that BRIDGE_WAIT_HOME_NOT_KNOWN waits for. */
+bool bridge_device_is_unplaced(uint8_t dev);
+/* The bridge made this zone as a device paired, and the owner is not done with it: _clear(). */
+bool           bridge_zone_is_new(uint8_t zone);
+enum bridge_rc bridge_zone_new_clear(uint8_t zone);
 /* The device's temperature offset, 0.01 C, at most 10 C either way. A wireless sensor's
  * is taken as 0 while bridge_device_offset_get() knows none: the owner is to check it. */
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
@@ -469,7 +539,9 @@ enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100);
  * wireless receiver. A receiver always does. Once the owner made a setting of the thermostat as a
  * controller, or it read a document that says so, a receiver that joins changes nothing until the
  * owner says so.
- * _set() to false: its zones get the home's only other controller, else none. */
+ * _set() to false: its zones get the home's only other controller, else none. To true:
+ * BRIDGE_CONTROLLERS_FULL beside 10 others. One that controls by itself as an eleventh is held
+ * back, BRIDGE_DEVICE_NEEDS_CIRCUIT, and no zone can be set to call it. */
 enum bridge_rc bridge_device_controls_set(uint8_t dev, bool controls);
 enum bridge_rc bridge_device_controls_get(uint8_t dev, bool *controls);
 /* How a controller is wired, 015d. A fact, not a choice: a wall thermostat reports
@@ -510,16 +582,22 @@ bool bridge_device_is_due(uint8_t dev);
 #define BRIDGE_DEVICE_NEEDS_WATER_MAX 0x02u
 #define BRIDGE_DEVICE_NEEDS_HOT_WATER 0x04u /* bridge_hot_water_device_set() */
 /* The home's number, its offset, or what a device in its zone is: the devices tell it, so wait. Or
- * the one that measures there is lost: bridge_zone_measuring_set(). */
+ * the one that measures there is lost: bridge_zone_measuring_set(). Or it is a controller that
+ * heats a zone by a server's documents, and which device is in that one is not known yet: it would
+ * forget the zone. */
 #define BRIDGE_DEVICE_NEEDS_REPORTS    0x08u
 #define BRIDGE_DEVICE_NEEDS_CONTROLLER 0x10u /* a zone's: bridge_zone_controller_set() */
-/* The home has more wall thermostats and receivers than the bridge keeps, and its zone has one that
- * is not kept. */
+/* The home has more wall thermostats and receivers than the bridge keeps, and it is one that is not
+ * kept, or its zone has such a one. */
 #define BRIDGE_DEVICE_NEEDS_PLACE 0x20u
+/* The home has more devices that control the heating than it can have, 10, and it is one too many,
+ * or its zone's controller is. Another is to be removed, or a wall thermostat is to control none:
+ * bridge_device_controls_set(). */
+#define BRIDGE_DEVICE_NEEDS_CIRCUIT 0x40u
 enum bridge_rc bridge_device_needs_get(uint8_t dev, uint8_t *needs);
 /* The device leaves the home: its zone goes on with the others, and bridge_device_is_present() soon
  * turns false. It still holds the network key until it is reset by its own button, which nothing
- * sent to it can do. Pairing brings it back, in no zone. BRIDGE_BUSY: ask again. */
+ * sent to it can do. Pairing brings it back as a new one. BRIDGE_BUSY: ask again. */
 enum bridge_rc bridge_device_remove(uint8_t dev);
 
 /* --- Keep: a protocol's own state ------------------------------------------ */

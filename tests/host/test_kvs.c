@@ -37,6 +37,9 @@ static struct {
     /* The net task's turn during a program cycle: the next program first
      * runs this. */
     void (*during_program)(void);
+    /* The same, once the record is complete and is read back. */
+    void (*late)(void);
+    unsigned late_from; /* programs until then */
     /* A passing read error: the read of this slot's header (its first
      * bytes) on the given visit fails, once. 0: none. */
     uint32_t fail_base;
@@ -82,6 +85,11 @@ bool store_port_read(uint32_t addr, uint8_t *dst, size_t n) {
     if (fm.fail_visit && addr == fm.fail_base && ++fm.visits == fm.fail_visit) {
         fm.fail_visit = 0;
         return false;
+    }
+    if (fm.late && fm.programs != fm.late_from) {
+        void (*f)(void) = fm.late;
+        fm.late         = NULL;
+        f();
     }
     memcpy(dst, mem + addr, n);
     return true;
@@ -344,6 +352,12 @@ static void net_turn(void) {
     CHECK(bridge_kvs_set(0x90, 0x30, during_val, sizeof during_val, now));
 }
 
+static void late_turn(void) {
+    during_val[0]++;
+    net_turn();
+    (void)kvs_hurry(KVS_PROTOCOL);
+}
+
 static void test_change_during_write(void) {
     blank_flash();
     reboot(true, NULL);
@@ -381,6 +395,59 @@ static void test_change_during_write(void) {
     CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     reboot(true, &info);
     CHECK(has(0x90, 0x22, v, sizeof v) && has(0x90, 0x30, during_val, sizeof during_val));
+}
+
+/* A write that somebody waits for does not wait for more changes. */
+static void test_hurry(void) {
+    blank_flash();
+    reboot(true, NULL);
+    uint8_t  v[200];
+    uint32_t seq;
+    memset(v, 0x42, sizeof v);
+    CHECK(kvs_is_written(KVS_PROTOCOL, kvs_hurry(KVS_PROTOCOL)) && !kvs_is_due(KVS_PROTOCOL, now));
+    CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now));
+    uint32_t is = kvs_hurry(KVS_PROTOCOL);
+    CHECK(kvs_is_due(KVS_PROTOCOL, now) && !kvs_is_written(KVS_PROTOCOL, is));
+    CHECK(!kvs_is_due(KVS_FRAMEWORK, now)); /* the other store */
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    CHECK(kvs_is_written(KVS_PROTOCOL, is));
+    /* The next change waits for more again. */
+    CHECK(bridge_kvs_set(0x90, 0x22, v, sizeof v, now));
+    CHECK(!kvs_is_due(KVS_PROTOCOL, now + KVS_SETTLE_MS - 1u) && kvs_is_written(KVS_PROTOCOL, is));
+    /* Something changes during the write: it starts over at once, and has both. */
+    is                = kvs_hurry(KVS_PROTOCOL);
+    fm.during_program = net_turn;
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_CHANGED);
+    CHECK(!kvs_is_written(KVS_PROTOCOL, is) && kvs_is_due(KVS_PROTOCOL, now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    CHECK(kvs_is_written(KVS_PROTOCOL, is) && kvs_is_saved());
+    /* Another one waits for its write, and this one is already past the look for changes. */
+    v[1] = 1;
+    CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
+    is           = kvs_hurry(KVS_PROTOCOL);
+    fm.late      = late_turn;
+    fm.late_from = fm.programs;
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    CHECK(kvs_is_written(KVS_PROTOCOL, is) && !kvs_is_saved() && fm.late == NULL);
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    /* A failed one is tried again no sooner than any other. */
+    v[0] = 1;
+    CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
+    is           = kvs_hurry(KVS_PROTOCOL);
+    fm.prog_fail = true;
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_FLASH_FAIL);
+    fm.prog_fail = false;
+    CHECK(!kvs_is_written(KVS_PROTOCOL, is) && !kvs_is_due(KVS_PROTOCOL, now + 1u));
+    now += KVS_SETTLE_MS;
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    CHECK(kvs_is_written(KVS_PROTOCOL, is));
+    /* Nothing to wait for with no flash. */
+    reboot(false, NULL);
+    CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
+    CHECK(kvs_is_written(KVS_PROTOCOL, kvs_hurry(KVS_PROTOCOL)));
 }
 
 /* A failed program is retried after another settle time. */
@@ -767,6 +834,7 @@ int main(void) {
     test_ops();
     test_cuts();
     test_change_during_write();
+    test_hurry();
     test_fail_and_retry();
     test_undone();
     test_fail_backs_off();

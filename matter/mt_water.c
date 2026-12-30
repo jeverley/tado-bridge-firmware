@@ -3,24 +3,17 @@
  * how warm the water is. */
 #include "mt_home.h"
 
-/* A boost: the water is on for a time, and then as it was before. The byte is kept in the flash
- * before the water goes on, as a power cut would otherwise leave it on. After a restart nothing
- * is left of its time, which ends it.
- *
- * That its end was sent does not mean that the device got it. If the framework gave it up, it is
- * sent again a few times, with a longer pause each time as nobody knows what the water is on. If
- * the device says that it is still on, the pause stays short. */
-uint8_t         mt_boost;
-static uint32_t boost_left;    /* seconds */
-static uint16_t boost_over;    /* 1 once its end was sent, and seconds since that was given up */
-static uint8_t  boost_again;   /* so often its end was sent again */
-static uint32_t boost_tick_at; /* the next second */
-static bool     seen;          /* the hot water, since the start */
-#define AGAIN_S   300u
-#define AGAIN_MAX 5u
-
+/* A boost is the water on by hand with a duration of its own, which the framework ends
+ * (bridge.h, struct bridge_manual), whoever began it. */
+static bool is_a_boost(const struct bridge_manual *m) {
+    return m->own && m->ends != BRIDGE_ENDS_NEXT && m->ends != BRIDGE_ENDS_NEVER;
+}
+static bool boost_get(struct bridge_manual *m) {
+    return bridge_manual_get(0, m) && is_a_boost(m);
+}
 static bool is_boosted(void) {
-    return mt_boost != 0u && boost_over == 0u;
+    struct bridge_manual m;
+    return boost_get(&m) && !m.is_over && bridge_hot_water_get()->on;
 }
 
 static bool has_schedule(void) {
@@ -40,23 +33,18 @@ static bool follows(void) {
     return has_schedule() && is_manual(&manual) && !manual;
 }
 
-/* A boost can have a temperature of its own. The target that an app sees stays the one from before
- * it, which is kept in the flash with the boost. The framework goes on with the boost's for the
- * next "on", also once the water is off, so the one from before counts here until it is on
- * again. If the end got lost, that can still be the boost's "on". */
-int16_t        mt_water_before; /* 0.01 C, 0 for none */
-static int16_t boost_own;       /* the last temperature of a boost that was not that one */
-
 /* The highest target, or 0 if there is the one target of a relay. It can change at any time. */
 static int16_t top(void) {
     return bridge_hot_water_get()->max_c100;
 }
 
+/* A boost can have a temperature of its own. The target that an app sees stays the one from before
+ * it. */
 static int16_t target(void) {
-    int16_t most = top();
-    int16_t c100 = mt_water_before != 0 && (mt_boost != 0u || !bridge_hot_water_get()->on)
-                       ? mt_water_before
-                       : bridge_hot_water_get()->target_c100;
+    struct bridge_manual m;
+    int16_t              most = top();
+    int16_t              c100 =
+        boost_get(&m) && m.was_c100 != 0 ? m.was_c100 : bridge_hot_water_get()->target_c100;
     return most == 0 ? MT_WATER_C100 : c100 > most ? most : c100;
 }
 
@@ -74,10 +62,11 @@ static bool on_at(int16_t c100) {
 /* A boost is no mode: it goes over the one that there was, which it leaves as it is. */
 enum { MODE_OFF, MODE_MANUAL, MODE_SCHEDULE, MODES };
 static uint8_t mode_now(void) {
-    if (is_boosted()) {
-        return (mt_boost & MT_BOOST_ON) != 0u                       ? MODE_MANUAL
-               : (mt_boost & MT_BOOST_OFF) != 0u || !has_schedule() ? MODE_OFF
-                                                                    : MODE_SCHEDULE;
+    struct bridge_manual m;
+    if (bridge_hot_water_get()->on && boost_get(&m)) { /* also until its end has arrived */
+        return m.then == BRIDGE_THEN_OFF                                  ? MODE_OFF
+               : m.then == BRIDGE_THEN_ON || (m.was_manual && !m.is_over) ? MODE_MANUAL
+                                                                          : MODE_SCHEDULE;
     }
     return follows() ? MODE_SCHEDULE : bridge_hot_water_get()->on ? MODE_MANUAL : MODE_OFF;
 }
@@ -85,84 +74,28 @@ bool mt_water_follows(void) {
     return mode_now() == MODE_SCHEDULE;
 }
 
-/* The framework has what was sent. Its device has that too unless it got lost. */
-static bool is_with_device(void) {
-    enum bridge_command_state s = bridge_command_state_get(0);
-    return s != BRIDGE_COMMAND_SENDING && s != BRIDGE_COMMAND_GIVEN_UP;
-}
-
-/* On by hand, as a boost has it. */
-static bool is_held_on(void) {
-    bool manual;
-    return is_manual(&manual) && manual && bridge_hot_water_get()->on;
-}
-
-/* What the app that has it asked for, and whether it is still being written to the flash. */
-static uint8_t boost_flags;
-static int16_t boost_c100;
-static bool    boost_waits;
-static void    boost_begun(void) {
+/* --- Its events ------------------------------------------------------------------- */
+static bool known; /* what it is on, since the start */
+static bool told;  /* that there is a boost */
+static void boost_begun(uint32_t seconds, int16_t c100, uint8_t flags) {
     struct mt_event *e = mt_event_add(MT_E_BOOST, MT_WATER_AT);
-    e->value           = boost_left;
-    e->more            = (uint32_t)boost_c100;
-    e->flags           = boost_flags & 31u;
-    boost_waits        = false;
+    e->value           = seconds;
+    e->more            = (uint32_t)c100;
+    e->flags           = flags & 31u;
+    told               = true;
 }
 static void boost_ended(void) {
-    if (is_boosted() && !boost_waits) {
+    if (told) {
         (void)mt_event_add(MT_E_BOOST_ENDED, MT_WATER_AT);
     }
-}
-
-static void boost_is(uint8_t is) {
-    boost_ended();
-    mt_boost = is;
-    mt_keep_table();
-    boost_over    = 0;
-    boost_again   = 0;
-    boost_tick_at = mt_now + 1000u;
-    mt_touch(MT_WATER_AT, MT_C_ON);
-}
-static void boost_forget(void) {
-    if (mt_boost != 0u) {
-        boost_is(0);
-    }
-}
-
-/* An end was sent, and mt_water_poll() sees to it that its device gets it. */
-static enum mt_status boost_end_sent(void) {
-    boost_ended();
-    boost_over = 1;
-    mt_touch(MT_WATER_AT, MT_C_ON);
-    return MT_S_OK;
-}
-
-/* Off or its schedule, picked in a boost or while its end is not there yet: that is its end now,
- * whatever there was before. The flash is told once for each boost, however often an app changes
- * its mind until its device is heard. */
-static enum mt_status boost_becomes(uint8_t before) {
-    if (mt_boost != 0u) {
-        bool first = is_boosted();
-        (void)boost_end_sent();
-        mt_boost    = MT_BOOST | before;
-        boost_again = 0;
-        if (first) {
-            mt_keep_table();
-        }
-    }
-    return MT_S_OK;
+    told = false;
 }
 
 /* By hand from now on, whatever the schedule says. That ends a boost. */
 static enum mt_status turn(bool on) {
-    if (on ? !on_at(target()) : !bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0)) {
-        return MT_S_FAILURE;
-    }
-    if (!on) {
-        return boost_becomes(MT_BOOST_OFF);
-    }
-    boost_forget();
-    return MT_S_OK;
+    return (on ? on_at(target()) : bridge_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0))
+               ? MT_S_OK
+               : MT_S_FAILURE;
 }
 
 /* The tado app has whole degrees only, so that is what a device is known to take. The present
@@ -171,129 +104,48 @@ static int16_t whole(int32_t c100) {
     int32_t near = (c100 + 50) / 100 * 100;
     return (int16_t)(c100 == target() ? c100 : near > top() ? top() : near);
 }
-/* A new target turns it on, as in a room. The present one changes nothing. */
+/* A new target turns it on, as in a zone. The present one changes nothing. */
 static enum mt_status target_set(int32_t c100) {
     c100 = whole(c100);
     if (c100 == target()) {
         return MT_S_OK;
     }
-    if (!on_at((int16_t)c100)) {
-        return MT_S_FAILURE;
-    }
-    boost_forget();
-    mt_water_before = 0;
-    return MT_S_OK;
+    return on_at((int16_t)c100) ? MT_S_OK : MT_S_FAILURE;
 }
 
 enum mt_status mt_water_resume(void) {
-    if (follows()) {
-        if (is_boosted()) {
-            boost_forget();
-        }
-        return MT_S_OK; /* the end of a boost can still turn out to be lost */
-    }
-    if (!bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0)) {
-        return MT_S_FAILURE;
-    }
-    return boost_becomes(0);
-}
-
-/* A block that has begun meanwhile ends the manual change, once its device can be told. Matter's
- * own end would be a newer change by hand, and the hot water off until the block after it. */
-static bool block_is_due(void) {
-    struct bridge_schedule_now s;
-    return bridge_schedule_now_get(0, &s) == BRIDGE_OK && s.due;
-}
-
-/* On before the boost with no schedule, it stays on, at the target from before. */
-static bool boost_stays(void) {
-    return (mt_boost & MT_BOOST_STAYS) != 0u && !has_schedule();
-}
-
-/* On by hand before, it goes back to its schedule all the same: Home Assistant turns it on before
- * it asks for a boost. */
-static enum mt_status boost_end(void) {
-    if (block_is_due()) {
-        boost_forget();
-        return MT_S_OK;
-    }
-    bool stays = boost_stays(), off = (mt_boost & MT_BOOST_OFF) != 0u || !has_schedule();
-    if (stays
-        && (top() == 0 || (is_with_device() && bridge_hot_water_get()->target_c100 == target()))) {
-        boost_forget();
-        return MT_S_OK;
-    }
-    if (stays
-            ? !on_at(target())
-            : !bridge_command_send(0, off ? BRIDGE_COMMAND_HOT_WATER : BRIDGE_COMMAND_RESUME, 0)) {
-        return MT_S_FAILURE;
-    }
-    return boost_end_sent();
-}
-
-/* Its end was sent: until the device has it, or something newer than that end. Nobody but Matter
- * turns the hot water on through the bridge, which forgets the boost. So "on" by hand that has
- * arrived is a block of the schedule, which goes out with the manual change that the device still
- * has: the end was lost. */
-static void boost_end_second(void) {
-    enum bridge_command_state s  = bridge_command_state_get(0);
-    bool                      on = is_held_on();
-    bool                      lost =
-        s == BRIDGE_COMMAND_GIVEN_UP || (s == BRIDGE_COMMAND_ARRIVED && on && !boost_stays());
-    /* The device says that it is still on, or on at the boost's temperature. */
-    bool     still = on && !(boost_stays() && bridge_hot_water_get()->target_c100 == target());
-    uint32_t pause = still ? AGAIN_S : AGAIN_S << boost_again;
-    if (s == BRIDGE_COMMAND_SENDING) {
-        boost_over = 1;
-    } else if (!lost || boost_again == AGAIN_MAX
-               || ((mt_boost & MT_BOOST_OFF) != 0u && follows())) {
-        boost_forget();
-    } else if (boost_over <= pause) {
-        boost_over++;
-    } else if (boost_end() == MT_S_OK) {
-        boost_again++;
-    }
-}
-
-static void boost_second(void) {
-    bool manual;
-    if (!is_manual(&manual)) {
-        return;
-    }
-    if (boost_over == 0u) {
-        if (!is_held_on()) {
-            boost_forget(); /* its schedule or someone at home had the last word */
-        } else if (boost_left == 0u || --boost_left == 0u) {
-            (void)boost_end(); /* if it cannot be sent, again in a second */
-        }
-    } else {
-        boost_end_second();
-    }
+    return follows() || bridge_command_send(0, BRIDGE_COMMAND_RESUME, 0) ? MT_S_OK : MT_S_FAILURE;
 }
 
 void mt_water_gone(void) {
-    if (seen) { /* else it may only not be known yet */
-        boost_forget();
+    if (known) { /* else it may only not be known yet */
+        boost_ended();
     }
 }
 
-/* What an app sees is worked out when it asks. Here is whether it changed. */
+/* What an app sees is worked out when it asks. Here is whether it changed. A boost from before a
+ * restart was told of then, and its end is still to be told. */
 void mt_water_poll(void) {
-    static uint32_t was;
-    seen = true;
-    /* Not between the steps of the command that begins it. The count of steps stays as it is once
-     * a message is done, until the next one comes. */
-    bool begins = mt_rx.n != 0u && mt_rx.step != 0u;
-    if (mt_boost != 0u && !begins && mt_due(boost_tick_at)) {
-        boost_tick_at += 1000u;
-        boost_second();
+    static uint32_t      was;
+    struct bridge_manual m;
+    bool                 manual, boosted = is_boosted();
+    (void)bridge_manual_get(0, &m);
+    if (!known && is_a_boost(&m) && !m.is_over) {
+        told = true;
     }
-    if (mt_boost == 0u && bridge_hot_water_get()->on
-        && !(is_held_on()
-             && (!is_with_device() || bridge_hot_water_get()->target_c100 == boost_own))) {
-        mt_water_before = 0;
+    if (m.is_open && m.is_over) {
+        boost_ended(); /* stopped before its device has spoken: another restart may come first */
     }
-    uint32_t is = (uint32_t)top() << 16 | (uint32_t)target() << 2 | mode_now();
+    if (is_manual(&manual) && !m.is_open) {
+        if (boosted && !told) {
+            boost_begun(m.left_s, bridge_hot_water_get()->target_c100, MT_E_HAS_TARGET);
+        } else if (!boosted) {
+            boost_ended();
+        }
+        known = true;
+    }
+    uint32_t is =
+        (uint32_t)top() << 16 | (uint32_t)target() << 3 | (boosted ? 4u : 0u) | mode_now();
     if (is != was) {
         was = is;
         mt_touch(MT_WATER_AT, MT_C_ON);
@@ -369,14 +221,14 @@ thermostat_write(const struct mt_ask *a, uint16_t id, const struct mt_reader *v)
     if (v->value != OFF && v->value != HEAT) {
         return MT_S_CONSTRAINT;
     }
-    /* As with a room, what it already is does not end its schedule, nor a boost. After a start
+    /* As with a zone, what it already is does not end its schedule, nor a boost. After a start
      * it is not known until its device has spoken, though the framework has it as off. */
     bool on = v->value == HEAT, manual;
     return is_manual(&manual) && on == bridge_hot_water_get()->on ? MT_S_OK : turn(on);
 }
 
 /* Warmer or colder, by tenths, and by one degree at least. A relay's stays at its one target, and
- * water that is off stays off: this can be a message to all rooms of a group. */
+ * water that is off stays off: this can be a message to all zones of a group. */
 static enum mt_status thermostat_do(struct mt_command *c, uint8_t command) {
     struct mt_reader r;
     if (command != 0u) {
@@ -416,32 +268,18 @@ static enum mt_status boost(const struct mt_ask *a, uint16_t id, int tag, unsign
     return MT_S_OK;
 }
 
-/* The water goes on once the flash has it that there is a boost. */
-static enum mt_status boost_kept(void) {
-    enum mt_status s = mt_keep_result(MT_APPS); /* of the table */
-    if (s == MT_S_OK && !on_at(boost_c100)) {
-        s = MT_S_FAILURE;
-    }
-    if (s == MT_S_FAILURE) {
-        boost_forget();
-    }
-    if (s == MT_S_OK) {
-        boost_begun();
-    }
-    boost_tick_at = mt_now + 1000u;
-    return s;
-}
-
 static enum mt_status boost_do(struct mt_command *c, uint8_t command) {
     struct mt_reader in, f;
     uint32_t         seconds = 0;
-    uint8_t          flags   = 0;
-    int16_t          c100    = target(), least, most;
+    bool             manual;
+    uint8_t          flags = 0;
+    int16_t          c100  = target(), least, most;
     if (command == 1u) {
-        return is_boosted() ? boost_end() : MT_S_OK;
-    }
-    if (mt_rx.step != 0u) {
-        return boost_kept();
+        struct bridge_manual m; /* one from before a restart may still stand */
+        (void)bridge_manual_get(0, &m);
+        return !(is_boosted() || (m.is_open && is_a_boost(&m))) || bridge_manual_end(0)
+                   ? MT_S_OK
+                   : MT_S_FAILURE;
     }
     if (!mt_field(c, 0, &in) || in.type != MT_STRUCT || !mt_enter(&in, &f)) {
         return MT_S_INVALID_COMMAND;
@@ -473,39 +311,17 @@ static enum mt_status boost_do(struct mt_command *c, uint8_t command) {
     if (f.bad || seconds == 0u) {
         return MT_S_INVALID_COMMAND;
     }
-    if (c100 != target()) {
-        boost_own = c100;
-    }
-    if (is_boosted() && is_held_on()) {
-        if (top() != 0 && (!is_with_device() || bridge_hot_water_get()->target_c100 != c100)
-            && !on_at(c100)) {
-            return MT_S_FAILURE;
-        }
-        boost_c100  = c100;
-        boost_left  = seconds; /* from now on */
-        boost_flags = flags;
-        boost_begun();
-        return MT_S_OK;
-    }
-    bool manual;
-    if (!is_manual(&manual)) {
+    /* Longer than this no clock here can count, and it is 68 years. */
+    uint32_t most_s = INT32_MAX, ends = seconds < most_s ? seconds : most_s;
+    if (!is_manual(&manual)
+        || !bridge_command_ends_send(0,
+                                     top() != 0 ? BRIDGE_COMMAND_TARGET : BRIDGE_COMMAND_HOT_WATER,
+                                     top() != 0 ? c100 : 1,
+                                     ends)) {
         return MT_S_FAILURE;
     }
-    if (!mt_keep_boosts_have_turn()) {
-        return MT_S_BUSY;
-    }
-    /* On while there is a schedule, it does not stay on if that is deleted meanwhile. */
-    uint8_t before  = follows()                     ? 0u
-                      : !bridge_hot_water_get()->on ? MT_BOOST_OFF
-                      : has_schedule()              ? MT_BOOST_ON
-                                                    : MT_BOOST_ON | MT_BOOST_STAYS;
-    mt_water_before = target();
-    boost_c100      = c100;
-    boost_is(MT_BOOST | before);
-    boost_left  = seconds;
-    boost_flags = flags;
-    boost_waits = true;
-    return MT_S_AGAIN;
+    boost_begun(seconds, c100, flags);
+    return MT_S_OK;
 }
 
 /* --- Mode ---------------------------------------------------------------------------- */

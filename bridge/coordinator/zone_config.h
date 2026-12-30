@@ -81,6 +81,7 @@ enum zone_config_rc {
     ZONE_CONFIG_CONTROLLER_NOT_KNOWN, /* the zone's, which can be set */
     ZONE_CONFIG_CONTROLLER_NOT_READY, /* it is not in the network */
     ZONE_CONFIG_INVALID,              /* a setting of a controller's or the hot water's */
+    ZONE_CONFIG_CONTROLLERS_FULL,     /* ZONE_CONFIG_CIRCUITS control the heating already */
 };
 #define ZONE_CONFIG_MEMBERS_MAX 7u /* as the tado app has it. A server's zone can have more */
 
@@ -100,13 +101,25 @@ enum zone_config_rc zone_config_measuring_set(uint8_t zone, uint8_t dev);
 /* bridge/include/bridge.h, bridge_zone_controller_set(). */
 enum zone_config_rc zone_config_controller_set(uint8_t zone, uint8_t dev);
 enum zone_config_rc zone_config_controller_get(uint8_t zone, uint8_t *dev);
+/* bridge/include/bridge.h, bridge_controller_question_get(). */
+#define ZONE_CONFIG_CONTROLLER_ZONES 10u /* as tado's help has it. The owner can set more */
+uint16_t            zone_config_question_get(uint8_t *dev);
+enum zone_config_rc zone_config_question_answer(uint8_t dev, bool yes);
+/* bridge/include/bridge.h, bridge_device_wait_get(). */
+enum bridge_wait    zone_config_device_wait_get(uint8_t dev);
+bool                zone_config_is_unplaced(uint8_t dev);
+bool                zone_config_is_new(uint8_t zone);
+enum zone_config_rc zone_config_new_clear(uint8_t zone);
 /* The device's temperature offset, 0.01 C, where it cannot be learned: a
  * wireless sensor's readings do not tell it. A device that has its documents
  * from here gets it; any other keeps what it has. */
 enum zone_config_rc zone_config_offset_set(uint8_t dev, int16_t c100);
 
 /* The controllers and the hot water: bridge/include/bridge.h. */
-#define ZONE_CONFIG_CONTROLLERS_MAX 8u /* as SYSTEM_RELAYS_MAX: controlling or not */
+#define ZONE_CONFIG_CONTROLLERS_MAX 25u /* as SYSTEM_RELAYS_MAX: controlling or not */
+/* The numbers of circuits, from 1, and so how many can control the heating: a device's table of
+ * them has 11 entries, by the number (freedo tado/config.go:781-783). */
+#define ZONE_CONFIG_CIRCUITS 10u
 enum zone_config_rc zone_config_controls_set(uint8_t dev, bool controls);
 enum zone_config_rc zone_config_controls_get(uint8_t dev, bool *controls);
 enum zone_config_rc zone_config_interface_set(uint8_t dev, uint16_t id);
@@ -143,6 +156,11 @@ bool zone_config_document_answer(uint8_t                dev,
 #define ZONE_CONFIG_REFUSE_MS 3600000u
 bool zone_config_hot_water_refuse(uint8_t dev, const struct coap_msg *m, uint32_t now_ms);
 
+/* The device has just paired. If it is in no zone, zone_config_poll() makes it one of its own, now
+ * or once nothing is in the way any more (docs/pairing-journey.md). One of a network that was taken
+ * over did not pair with this bridge, and gets none by itself: that could split a real one. */
+void zone_config_device_paired(uint8_t dev);
+
 /* Before what is known of this device goes, as its slot is not its own any
  * more: the next pass tells the others of its zone, if they have this
  * bridge's documents. by_owner: the owner removed it, so they get them in any
@@ -155,7 +173,8 @@ void zone_config_device_drop(uint8_t dev, bool by_owner);
 void zone_config_boot(void);
 /* Every pass of the net task's loop once the device list is loaded, as a
  * device that is not in it has left the network: tells the next device that its
- * documents have changed, and keeps an edit over a restart. */
+ * documents have changed, makes the zones of devices that have paired, and keeps an edit over a
+ * restart. */
 #define ZONE_CONFIG_TELL_MS  60000u
 #define ZONE_CONFIG_TELL_MAX 5u /* then its own hourly look */
 void zone_config_poll(uint32_t now_ms);
@@ -172,21 +191,32 @@ uint64_t zone_config_due_get(void);
  * it was last in u8 | the number that a new zone's comes after u8 | then for each zone: number u8 |
  * measuring device's slot u8 | flags u8: bit 0 its devices are still to hear of a change, bit 1 it
  * was created here, bit 2 its controller is none, bit 3 it is the one at the place in bits 4 to 6,
- * bit 7 its measuring device has yet to read that it is | the name's length u8 | the name; and one
- * with number 0 for the hot water, if it was given a name. The controllers: version u8 | then each
- * place: interface identifier, 8 bytes (all ff: free) | interface u16 (0 not known) | the highest
- * water temperature u8, C (0 not set) | its circuit's number u8 (0 none yet) | flags u8, in
- * zone_config.c | the slot it was last in u8 (ff: lost) |
- * its kind u8. */
+ * bit 7 its measuring device has yet to read that it is | the name's length u8, and in its bits 6
+ * and 7 the rest of the place: an image that knows 8 places refuses a record with a higher one |
+ * the name; and one with number 0 for the hot water, if it was given a name. The controllers:
+ * version u8 | then each place up to the last in use, at least 8: interface identifier, 8 bytes
+ * (all ff: free) | interface u16 (0 not known) | the highest water temperature u8, C (0 not set) |
+ * its circuit's number u8 (0 none yet) | flags u8, in zone_config.c | the slot it was last in u8
+ * (ff: lost) | its kind u8. The question, and what follows a pairing: version u8 | the place of the
+ * controller that it is about u8, ff for none | the devices that have paired and have no zone yet,
+ * a bit per slot, u64 | the zones that are new, a bit per slot of the model, u16. Version 1 ends
+ * after the question. An image with version 1 takes this one for damaged, and writes its own over
+ * it with its next change of the zones: then nobody waits. An older one leaves it alone. */
 #define ZONE_CONFIG_KEY             0x03u
 #define ZONE_CONFIG_CONTROLLERS_KEY 0x05u
+#define ZONE_CONFIG_QUESTION_KEY    0x06u
 #define ZONE_CONFIG_SAVE_VERSION    11u
 #define ZONE_CONFIG_SAVE_HEAD       25u
 #define ZONE_CONFIG_SAVE_ZONE       4u /* and its name */
 #define ZONE_CONFIG_SAVE_MAX \
     (ZONE_CONFIG_SAVE_HEAD   \
      + (BRIDGE_ZONES_MAX + 1u) * (ZONE_CONFIG_SAVE_ZONE + BRIDGE_ZONE_NAME_MAX - 1u))
-#define ZONE_CONFIG_CONTROLLER_LEN  15u
+#define ZONE_CONFIG_CONTROLLER_LEN   15u
+#define ZONE_CONFIG_QUESTION_VERSION 2u
+#define ZONE_CONFIG_QUESTION_LEN     12u
+#define ZONE_CONFIG_QUESTION_LEN_1   2u /* version 1's */
+/* The record has as many places as are in use, but at least the 8 that an older image has. */
+#define ZONE_CONFIG_CONTROLLERS_MIN 8u
 #define ZONE_CONFIG_CONTROLLERS_LEN (1u + ZONE_CONFIG_CONTROLLERS_MAX * ZONE_CONFIG_CONTROLLER_LEN)
 
 #endif

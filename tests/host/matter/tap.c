@@ -2,7 +2,7 @@
  * pair with: tap <interface> [<record>]. The record holds every step, for
  * replay.c. It prints the setup code once an app may pair. What it stores is in
  * the file TAP_STORE, if that is given, and is there again at the next start. Each step that takes
- * long on the bridge can be made to take as long here: TAP_STEP_MS. Its home has the rooms that the
+ * long on the bridge can be made to take as long here: TAP_STEP_MS. Its home has the zones that the
  * lines on its standard input make (home.h), and they change as those say. */
 #include "home.h"
 #include "tap_port.h"

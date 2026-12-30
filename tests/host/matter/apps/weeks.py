@@ -68,7 +68,7 @@ async def main():
     await until('server is up',lambda: os.path.exists('/dev/shm/ha.up'),200)
     p=await ctl[2].OpenCommissioningWindow(N[2],300,5000,777,CommissioningWindowPasscode.kTokenWithRandomPin); open('/dev/shm/ha.code.new','w').write(p.setupManualCode); os.rename('/dev/shm/ha.code.new','/dev/shm/ha.code')
     await until('HA paired',lambda: os.path.exists('/dev/shm/ha.paired') and open('/dev/shm/ha.paired').read()=='yes',150)
-    A=C.BridgedDeviceBasicInformation; r=await ctl[0].ReadAttribute(N[0],[A.Attributes.NodeLabel]); eps={v[A][A.Attributes.NodeLabel]:e for e,v in r.items()}; eps={int(k.split()[1]):e for k,e in eps.items()}; say('ROOMS',len(eps))
+    A=C.BridgedDeviceBasicInformation; r=await ctl[0].ReadAttribute(N[0],[A.Attributes.NodeLabel]); eps={v[A][A.Attributes.NodeLabel]:e for e,v in r.items()}; eps={int(k.split()[1]):e for k,e in eps.items()}; say('ZONES',len(eps))
     for i in range(4): await watch(i)
     bad=[]
     for n in range(1,17):

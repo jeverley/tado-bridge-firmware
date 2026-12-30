@@ -350,8 +350,8 @@ FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix core/,coap.c relay.c manage.c members.c uplink_hold.c) \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c flash_pair.c flash_wipe.c records.c schedule_store.c) \
-    $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
-    status/status_page.c $(addprefix config/,config_change.c config_home.c config_lock.c config_page.c config_schedule.c config_status.c)
+    $(addprefix coordinator/,manual.c request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
+    status/status_page.c $(addprefix config/,config_access.c config_change.c config_edit.c config_json.c config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
 $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh check_parts.sh | $(OUT)
 	./check_layers.sh $(ROOT)
@@ -366,12 +366,12 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6 $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_matter_random $(OUT)/test_matter_attacks $(OUT)/test_matter_week $(OUT)/test_matter_group $(OUT)/test_matter_event $(OUT)/test_coord_update
+PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_manual $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_config_page_send $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6 $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_matter_random $(OUT)/test_matter_attacks $(OUT)/test_matter_week $(OUT)/test_matter_group $(OUT)/test_matter_event $(OUT)/test_coord_update
 # make run, and side by side make -j4 run: each test is a target of its own, run-<test>,
 # such as run-test_store. All of them run even if one fails. The slow ones come first,
 # so that none is left alone at the end.
 SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
-    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page
+    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page test_page_zones test_config_api
 # These run as four programs each, which share the test that takes them longest.
 PARTS   := 0 1 2 3
 IN_PARTS := test_boot test_matter_attacks
@@ -405,8 +405,11 @@ run-test_upload_tool: $(OUT)/test_fwupd
 	@./test_upload_tool.sh $< $(OUT)/upload-tool
 run-test_direct_tool: $(OUT)/test_coord_update
 	@./test_direct_tool.sh $< $(OUT)/direct-tool
-run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_server_mode: run-test_%: | $(OUT)
+run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_page_zones run-test_server_mode: run-test_%: | $(OUT)
 	@./test_$*.sh $(OUT)/$(subst _,-,$*)
+
+run-test_config_api: $(OUT)/config_serve
+	@./test_config_api.sh $<
 
 .PHONY: identity-tool server-tool
 identity-tool:
@@ -474,7 +477,7 @@ $(SESSION_TESTS): $(OUT)/test_session_%: test_session.c test.h $(SESSION_SRCS) s
 # The bridge framework's tests (docs/bridge.md) that link more than
 # one of its parts.
 FRAMEWORK_CFLAGS := -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all \
-    -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -I. $(FW_INC) -I$(FW)
+    -Wall -Wextra -Werror -Wshadow -Wno-unused-parameter -I. $(FW_INC) -I$(FW) -I$(OUT)
 
 # The model alone (bridge/model/device.h, zone.h).
 MODEL_SRCS := $(FW)/model/device.c $(FW)/model/zone.c
@@ -495,47 +498,64 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
 
+# The config page, compressed as in an image: config_html.S finds it by -I$(OUT).
+PAGE_GZ := $(OUT)/config.html.gz
+$(PAGE_GZ): $(FW)/config/config.html | $(OUT)
+	gzip -9nc $< > $@
+# SHA-256, as a board gives it.
+BOARD_SHA := $(OUT)/board_sha256.o $(OUT)/sha256.o $(OUT)/platform_util.o
+
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
 # and nothing else. Built as test_command is.
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
 # Managing the bridge (core/manage.c) has test_manage.
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
-$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) | $(OUT)
+$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(PAGE_GZ) $(BOARD_SHA) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) \
 	    -DBRIDGE_PROTOCOL_KVS=$(if $(filter server_1 none_0,$*),1,0) $< \
-	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
+	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) $(BOARD_SHA) -o $@
 
 # The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
-CONFIG_SRCS := $(addprefix $(FW)/config/,config_change.c config_home.c config_html.S config_lock.c config_page.c config_schedule.c config_status.c)
-$(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/config.html | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
+CONFIG_SRCS := $(addprefix $(FW)/config/,config_access.c config_change.c config_edit.c config_json.c config_html.S config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
+HOME_SRCS   := $(addprefix $(FW)/config/,config_access.c config_state.c config_schedule.c config_json.c)
+# board_sha256_get(), as the boards have it.
+$(OUT)/board_sha256.o: board_sha256.c mbedtls_host_config.h | $(OUT)
+	$(CC) $(MBEDTLS_CFLAGS) $(FW_INC) -c $< -o $@
+# Also as a build that sends commands.
+$(OUT)/test_config_page $(OUT)/test_config_page_send: test_config_page.c test_config_api.c test_config_edit.c test.h $(CONFIG_SRCS) $(PAGE_GZ) $(BOARD_SHA) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_SEND=$(if $(findstring _send,$@),1,0) -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) $(BOARD_SHA) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
-SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c $(FW)/storage/schedule_store.c
+SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/manual.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c $(FW)/storage/schedule_store.c
 # What changes the home, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
-$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
-	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(HOME_SRCS) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(HOME_SRCS) $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) -o $@
 
 # The page itself, in a browser over the real framework and a made-up home. Not a test:
 #   make config-serve && ../../build/host-tests-psa/config_serve
 .PHONY: config-serve
 config-serve: $(OUT)/config_serve
-$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
-	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(PAGE_GZ) $(BOARD_SHA) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FW)/command.c | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_SEND=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FW)/command.c $(BOARD_SHA) -o $@
 
 # The same with changes at random. More of them: test_zone_random <first seed> <seeds>.
-$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
-	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(HOME_SRCS) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(HOME_SRCS) $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) -o $@
 
 # The zones' schedules, over the real exchange and a flash that can lose power.
 $(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion \
 	    -Wno-sign-conversion $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+
+# When a manual change ends, with the commands as they are.
+$(OUT)/test_manual: test_manual.c test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FW)/command.c | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -DBRIDGE_SEND=1 -Wconversion \
+	    -Wno-sign-conversion -Wno-unused-function -Wno-unused-variable $< $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(FW)/command.c -o $@
 
 # A local protocol's records, on a flash that can lose power.
 RECORDS_SRCS := $(FW)/storage/records.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c
@@ -568,11 +588,11 @@ $(OUT)/test_web_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(FW)/include/st
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c $(WEB_LWIP) -o $@
 # The same port with the config page in the image.
-$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(SRC)/lwipopts.h | $(OUT)
+$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(PAGE_GZ) $(SRC)/lwipopts.h | $(OUT)
 	$(BUILD) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
-	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
+	    -I. -I$(SRC) $(FW_INC) -I$(FW) -I$(OUT) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c \
 	    $(FW)/config/config_html.S $(FW)/config/config_lock.c $(FW)/config/config_page.c $(WEB_LWIP) -o $@
 
 # Frames from the Ethernet chip to lwIP (src/net_rx.c), with 4 and with 6 receive
@@ -667,13 +687,13 @@ $(HK_SEND_TESTS): $(OUT)/test_hk_send_%: test_hk_send.c test_hk_accessories.c te
 # controllers: matter/build.sh, and matter/measure.sh for stack and heap.
 MATTER_MBEDTLS := $(sort $(TLS_MBEDTLS) ccm hkdf pkcs5)
 MATTER_CFLAGS  := -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -DMATTER=1 \
-                  -DBRIDGE_COORDINATOR=1 $(FW_INC) -I$(FW) -I. -I$(SRC) -I$(ROOT)/matter -I$(ROOT)/matter/include -I$(MBEDTLS)/include \
+                  -DBRIDGE_COORDINATOR=1 -DBRIDGE_SEND=1 $(FW_INC) -I$(FW) -I. -I$(SRC) -I$(ROOT)/matter -I$(ROOT)/matter/include -I$(MBEDTLS)/include \
                   -DMBEDTLS_CONFIG_FILE='"tado_mbedtls_config.h"'
 $(OUT)/matter:
 	mkdir -p $@
 $(OUT)/matter/%.o: $(MBEDTLS)/library/%.c $(SRC)/tado_mbedtls_config.h | $(OUT)/matter
 	$(CC) $(MATTER_CFLAGS) -c $< -o $@
-MATTER_HOME := matter/home.c $(MODEL_SRCS) $(SCHEDULE_SRCS)
+MATTER_HOME := matter/home.c $(MODEL_SRCS) $(SCHEDULE_SRCS) $(FW)/command.c
 # The stack in one piece, with all its variables in two sections of their own: the
 # test puts them back to what they were at the start, as a restart does.
 MATTER_STACK := $(patsubst $(ROOT)/matter/%.c,$(OUT)/matter/stack/%.o,$(wildcard $(ROOT)/matter/*.c))

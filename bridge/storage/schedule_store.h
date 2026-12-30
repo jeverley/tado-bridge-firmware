@@ -23,7 +23,7 @@
 #include <stdint.h>
 
 #define SCHEDULE_STORE_SLOTS   17u         /* 16 zones and the hot water */
-#define SCHEDULE_STORE_MAX     268u        /* payload: zone u8 | flags u8 | the schedule */
+#define SCHEDULE_STORE_MAX     270u        /* payload: coordinator/schedule.h */
 #define SCHEDULE_STORE_MAGIC   0x314B4557u /* "WEK1" */
 #define SCHEDULE_STORE_VERSION 1u
 #define SCHEDULE_STORE_NONE    0xFFu

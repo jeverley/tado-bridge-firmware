@@ -1,6 +1,6 @@
 # Schedules with no server
 
-Design, 2026-12-22. Its first step, H7a, is built and tested on the host only: the bridge runs each zone's week. A week is entered on the config page's Schedules tab ([`schedule-page.md`](schedule-page.md)). Entering one from Home Assistant is H7c. The devices' copy (H7b) is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server owns the week.
+Design, 2026-12-22. Its first step, H7a, is built and tested on the host only: the bridge runs each zone's week. A week is entered on the config page, on the zone's card ([`schedule-page.md`](schedule-page.md)). Entering one from Home Assistant is H7c. The devices' copy (H7b) is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server owns the week.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. `:nnn` is a line of `freedo/docs/PROTOCOL.md`. Nothing here has been tried on a device by us.
 
@@ -58,20 +58,20 @@ One rule covers everything: **each second, compare what the week says now with t
 
 The message is the cloud's own at a block change, captured on 2026-12-03 (`:267-271`) **[D]**: `PUT z/s?id=<N>` to the owner with `6160`=1, `61e0`, `6200`, `6240` and `62e0`, and no `6440`. The owner passes it on. A manual change is restated in it as it stands. Resending is that of the commands (`coordinator.md`, "Following the state and getting a command through").
 
-A block turned off sends `61e0`=0. The device then uses 5 °C for a room (`:534-539`) **[D]**.
+A block turned off sends `61e0`=0. The device then uses 5 °C for a zone (`:534-539`) **[D]**.
 
 ## Manual changes
 
-A dial always sends the same manual change, and the devices do not know when it should end: that was a room setting in tado's cloud (`:309-325`) **[D]**. So it needs something in the bridge.
+A dial always sends the same manual change, and the devices do not know when it should end: that was a room setting in tado's cloud (`:309-325`) **[D]**. So it needs something in the bridge. A timer from tado's app, or "until the next block", is sent as another kind, `6240`=3, but with no end either (`:277-302`) **[D]**.
 
 The framework has two parts, and no opinion:
 
 - `resume(zone)` ends the manual change, `6240`=0 in the message above;
 - it tells the layer above when a zone's block changes.
 
-On top, one setting for each room: **until the next block**, or **until changed**. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change, and a timer is not part of it. Midnight is no block change when the day starts with the target the evening ended on.
+On top, one setting for each zone: **until the next block**, **for a duration**, or **indefinitely**. One change can have an end of its own. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change. The timer for a duration, and what comes after one, is in [`integration-api.md`](integration-api.md), "The timer". Midnight is no block change when the day starts with the target the evening ended on.
 
-A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. Matter needs it at the end of a hot water boost: sending "off" again then would keep the hot water off until the block after. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
+A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. The end of a duration is owed to the device in the same way. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
 
 A protocol's "follow the schedule", such as a thermostat's Auto, is `resume`. Off, on and a new target are manual changes.
 
@@ -82,7 +82,7 @@ From freedo's reading of the firmware (`:532-590`) **[D]**: a device with `02b3`
 - The bridge makes the document from the stored week each time, 128 bytes at a time, with a tag to tell whether it changed. Days that are the same are sent once.
 - After an edit or a clock change each device of the zone gets the `POST`.
 - `02b3`=1 and `02b2`=0 go into the documents the bridge already makes for zones set up here. A device that kept tado's document needs a new one: a command of its own, refused under the rules zone edits have, one valve a minute.
-- Hot water never gets a copy: devices run the week for rooms only (`6020`=1).
+- Hot water never gets a copy: devices run the week for heating zones only (`6020`=1).
 - While the bridge is off, a clock change is missed until it is back: the devices are an hour out.
 
 The copy and the bridge follow the same week, so if a device ever ran its copy while the bridge is there, both would say the same.
@@ -108,9 +108,9 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 
 ## Limits, storage and cost
 
-- 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Rooms 5 to 25 °C, hot water 30 to 65 °C, or to the boiler's own limit if that is lower ([`boiler-connection.md`](boiler-connection.md)), or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
-- 3 bytes a block, at most 284 bytes a zone with the header and the checksum. 16 rooms and the hot water, each with its own two 4 KB sectors: 136 KB from `0x110000`, which no firmware has used on the bench unit. It is a new writable area, which only an image with no server can select. A write goes to the older of the two sectors and is read back, so a power cut leaves the week before.
-- Written only when a week or its rule for manual changes really changes. The time zone goes into the framework's store. A local protocol's own reset leaves them, a factory reset clears both.
+- 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Heating zones 5 to 25 °C, hot water 30 to 65 °C, or to the boiler's own limit if that is lower ([`boiler-connection.md`](boiler-connection.md)), or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
+- 3 bytes a block, at most 284 bytes a zone with the header and the checksum. 16 zones and the hot water, each with its own two 4 KB sectors: 136 KB from `0x110000`, which no firmware has used on the bench unit. It is a new writable area, which only an image with no server can select. A write goes to the older of the two sectors and is read back, so a power cut leaves the week before.
+- Written only when a week or its rule for manual changes really changes. A rule that is a duration takes two bytes more. The time zone goes into the framework's store. A local protocol's own reset leaves them, a factory reset clears both.
 - 1.2 KB of RAM and 6 KB of code. The image with no server then has 7.0 KB above its reserve.
 
 **Reading the flash.** The flash shares its bus with the radio, and a frame must be acknowledged within microseconds, so the radio task alone drives it. Any other task asks. The net task posts one read or write (`bridge/storage/schedule_store.h`), the radio task does it at its next quiet moment, and the net task finds the result at a later pass of its loop. That takes up to 100 ms, and about 2 s more while a device is being reached **[I]**. Nothing waits for it:
@@ -134,7 +134,7 @@ A local protocol reaches all but the last through the framework's interface (`br
 
 A local protocol gives these commands through `bridge/include/bridge.h`. HomeKit gives only "Resume a zone", as Auto; nothing sets a week yet.
 
-Over HomeKit, a companion integration in Home Assistant gives them through the pairing Home Assistant already has, with one request and one answer characteristic ([`companion.md`](companion.md)).
+A program such as a Home Assistant integration gives them over the API ([`integration-api.md`](integration-api.md), "A week"). It replaced a draft that sent them over HomeKit ([`companion.md`](companion.md)).
 
 ## Steps
 
@@ -142,7 +142,7 @@ Over HomeKit, a companion integration in Home Assistant gives them through the p
 | :--- | :--- | :--- |
 | H7a, **built** | The week, its record, the time zone, the engine, `resume`, the rule for manual changes | Host tests; later a spare valve follows a week on channel 16 |
 | H7b | The devices' copy | Host tests; later the week runs with the bridge off |
-| H7c, designed in `companion.md` | The messages over HomeKit, the companion integration | A week set from the companion integration |
+| H7c, replaced 2026-12-30 by the API (`integration-api.md`) | Setting a week from another program: built. An integration for Home Assistant: not begun | A week set from the integration |
 
 Hot water runs in H7a wherever the bridge can already command it; the wireless receiver waits for H8.
 
@@ -161,3 +161,5 @@ The fork owner took all three as proposed (2026-12-22).
 | S1 | When does a manual change end, if nothing is chosen? | At the next block, as freedo has it. The other choice is one setting away |
 | S2 | Devices' copy: a step of its own? | Yes, after the bridge runs the week |
 | S3 | A week in UTC for the devices, or the offset in their documents? | UTC |
+
+**Proposed, not decided** (2026-12-29): no zone gets a schedule by itself. The page offers one when it shows a new zone ([`pairing-journey.md`](pairing-journey.md), "Schedules").

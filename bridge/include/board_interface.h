@@ -108,6 +108,9 @@ void board_log_write(const char *line);
 void *board_memory_borrow(size_t n);
 void  board_memory_give_back(void *p);
 
+/* === For the config page alone, with no server ==================================== */
+void board_sha256_get(const uint8_t *p, size_t n, uint8_t out[32]);
+
 /* === For the framework's model of the home alone ================================= */
 
 /* --- Storage: raw flash, in erase units of BOARD_FLASH_UNIT bytes --------------- */

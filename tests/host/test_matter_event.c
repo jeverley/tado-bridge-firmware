@@ -297,7 +297,15 @@ static void boosts(void) {
     CHECK(home_do("water off"));
     CHECK_EQ(boost_stop(W), 0); /* of none */
     CHECK_EQ(told_in(3), 0);
-    /* A power cut in one: its end is told of all the same. */
+    /* One that the page or a program began. */
+    CHECK(bridge_command_ends_send(0, BRIDGE_COMMAND_TARGET, 5800, 60));
+    CHECK_EQ(told_in(3), 1);
+    CHECK(is(0, W, BOOST, 0) && has(0, 0, 60) && has(0, 3, 5800));
+    heard_n = 0;
+    water_waits(62);
+    CHECK(heard_n == 1u && is(0, W, BOOST, 1));
+    heard_n = 0;
+    /* A power cut in one, which goes on after it: its end is told of, and it is no new one. */
     CHECK_EQ(boost(W, 600), 0);
     CHECK_EQ(told_in(3), 1);
     number = heard[0].number;
@@ -305,7 +313,78 @@ static void boosts(void) {
     CHECK(connect(true)
           && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
     water_waits(20);
+    CHECK_EQ(heard_n, 0);
+    water_waits(600);
     CHECK(heard_n == 1u && is(0, W, BOOST, 1) && heard[0].number > number);
+    /* The device speaks at any moment after it, and the power can be off for longer than that. */
+    CHECK(home_do("water plan off"));
+    for (unsigned way = 0; way < 12u; way++) {
+        const bool over = way >= 10u;
+        CHECK_EQ(boost(W, 600), 0);
+        (void)told_in(3);
+        number = heard[heard_n - 1u].number;
+        now += over ? 700000u : 0u;
+        home_unknown    = true;
+        home_flash_slow = way % 3u == 2u ? UINT32_MAX : 0u; /* the schedules are read late */
+        restart();
+        CHECK(connect(true)
+              && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
+        water_waits(3);
+        for (unsigned i = 0; i < way; i++) {
+            now += 100u;
+            settle();
+        }
+        CHECK_EQ(heard_n, 0);
+        home_unknown = false;
+        if (home_flash_slow != 0u) {
+            water_waits(20);
+            CHECK(heard_n == 0u && !boost_there());
+            home_flash_slow = 0;
+        } else {
+            CHECK(over || boost_there());
+        }
+        water_waits(20);
+        CHECK_EQ(heard_n, over ? 1 : 0);
+        CHECK_EQ(boost_stop(W), 0);
+        water_waits(20);
+        CHECK(heard_n == 1u && is(0, W, BOOST, 1) && !bridge_hot_water_get()->on);
+    }
+}
+
+/* Stopped after a restart, before its device has spoken: told at once, and once, also if another
+ * restart comes first. */
+static void stopped_early(void) {
+    hot_water();
+    CHECK(home_do("water plan off"));
+    for (unsigned way = 0; way < 4u; way++) {
+        CHECK_EQ(boost(W, 600), 0);
+        (void)told_in(3);
+        uint32_t number = 0;
+        read_events((struct ask){W, BOOST, MT_ANY}, -1);
+        number       = heard[heard_n - 1u].number;
+        home_unknown = true;
+        restart();
+        CHECK(connect(true)
+              && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
+        water_waits(3);
+        CHECK_EQ(heard_n, 0);
+        if (way % 2u == 0u) {
+            CHECK_EQ(boost_stop(W), 0);
+        } else {
+            CHECK(bridge_manual_end(0)); /* on the page */
+        }
+        water_waits(3);
+        CHECK(heard_n == 1u && is(0, W, BOOST, 1));
+        if (way >= 2u) {
+            number = heard[0].number;
+            restart();
+            CHECK(connect(true)
+                  && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
+        }
+        home_unknown = false;
+        water_waits(20);
+        CHECK(heard_n == (way >= 2u ? 0u : 1u) && !bridge_hot_water_get()->on && !boost_there());
+    }
 }
 
 /* The end that has to be sent again, as it got lost, is one end. */
@@ -316,9 +395,22 @@ static void lost_end(void) {
     CHECK(home_do("water gets nothing"));
     water_waits(900);
     CHECK(home_do("water gets all") && home_do("water says"));
-    water_waits(400);
-    CHECK(!bridge_hot_water_get()->on && mt_boost == 0u);
+    water_waits(620);
+    CHECK(!bridge_hot_water_get()->on && !boost_there());
     CHECK(heard_n == 2u && is(0, W, BOOST, 0) && is(1, W, BOOST, 1));
+    /* Also if there is a restart before the device has it. */
+    CHECK_EQ(boost(W, 20), 0);
+    water_waits(3);
+    CHECK(home_do("water gets nothing"));
+    water_waits(300);
+    const uint32_t number = heard[heard_n - 1u].number;
+    CHECK(heard_n == 4u && is(3, W, BOOST, 1));
+    restart();
+    CHECK(connect(true)
+          && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
+    CHECK(home_do("water gets all") && home_do("water says"));
+    water_waits(900);
+    CHECK(heard_n == 0u && !bridge_hot_water_get()->on && !boost_there());
 }
 
 /* No event is told before the flash has a number above it, also if more come during a writing. */
@@ -388,15 +480,17 @@ static void waits_for_endpoint(void) {
 }
 
 /* The flash does not take it, or takes its time: a boost that did not begin has no events, and
- * none is told whose number could come again. */
+ * no event is told whose number could come again. */
 static void flash(void) {
     hot_water();
     CHECK(subscribe_events(ALL, -1, false));
     (void)told_in(3);
-    broken = true;
+    home_refuse = true;
     CHECK(boost(W, 600) != 0u);
     CHECK_EQ(told_in(3), 0);
-    unsigned n = 0;
+    home_refuse = false;
+    broken      = true;
+    unsigned n  = 0;
     for (unsigned k = 0; k < 80u; k++) {
         CHECK(home_do(k % 2u == 0u ? "quiet 2" : "heard 2"));
         n += told_in(1);
@@ -453,7 +547,7 @@ static void reach(void) {
     CHECK_EQ(told_in(3), 1);
     CHECK(is(0, trv, ABOUT, 3) && has(0, 0, 0) && heard[0].priority == 1u);
     CHECK(home_do("quiet 3"));
-    CHECK_EQ(told_in(3), 2); /* and with it the room */
+    CHECK_EQ(told_in(3), 2); /* and with it the zone */
     CHECK(has(0, 0, 0) && has(1, 0, 0) && (heard[0].endpoint == 2u || heard[1].endpoint == 2u));
     CHECK(home_do("heard 1"));
     CHECK_EQ(told_in(3), 2);
@@ -559,7 +653,7 @@ static void numbers(void) {
         heard_n = 0;
         if (k % 2u != 0u) {
             water_waits(1);
-            CHECK_EQ(heard_n, 4); /* it is the only one in its room */
+            CHECK_EQ(heard_n, 4); /* it is the only one in its zone */
             for (unsigned i = 0; i < 4u; i++) {
                 CHECK_EQ(heard[i].number, ++last);
             }
@@ -621,6 +715,7 @@ static const struct {
 } event_tests[] = {
     T(starts),
     T(boosts),
+    T(stopped_early),
     T(lost_end),
     T(flash),
     T(written_late),

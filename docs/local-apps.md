@@ -78,8 +78,9 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 
 | Request | New |
 | :--- | :--- |
-| `GET /api/home` | `apps`, if there is a protocol: `name`, `open_s` and `code` while a window is open, and a `list` of `id` and `name` |
-| `POST /api/change` | `app_window` with `open` or `close`, and `app_remove` with the app's `id` |
+| `GET /api/v1/apps` | 404 without such a protocol. Else `name`, `open_s` and `code` while a window is open, and a `list` of `id` and `name` |
+| `POST` and `DELETE /api/v1/apps/window` | Lets one more app be added, or stops that. Only the unlocked page can do the first, and sees the `code` |
+| `DELETE /api/v1/apps/7` | Removes an app, by its `id` |
 
 - **All of it needs the key.** `GET /api/status` says nothing of apps.
 - **An app's name is shown as text,** as an app chooses it. One without a name shows as "App 2", by its number.
@@ -97,28 +98,28 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 
 **Why 90 minutes.** A device reports about every half hour and looks for changes every hour (`bridge.h`) **[D]**. So a quiet device has missed about three reports and one look. A limit of 60 minutes would call a device quiet when its hourly look is only a little late **[I]**. The number is in one place and can be changed once a real home shows how regular they are.
 
-**A room** is quiet only if all its devices are. Otherwise one empty battery would stop the owner from changing a room that still works. It is "not known yet" if none was heard and one is not known yet.
+**A zone** is quiet only if all its devices are. Otherwise one empty battery would stop the owner from changing a zone that still works. It is "not known yet" if none was heard and one is not known yet.
 
 **The hot water** goes by the device that switches it, such as the receiver at the tank. If that has no power, a switch in an app would do nothing, so it is unavailable. The device that the hot water is only controlled from does not count.
 
 **What an app shows.** A quiet device is unavailable. "Not known yet" shows as available, or all would be unavailable after each restart.
 
-**Being told of it.** The framework notes the moment that a device, a room or the hot water becomes quiet or is heard again, and gives it with the other changes (`BRIDGE_CHANGE_REACH`). It looks once a minute, so a device can show as available for a minute longer.
+**Being told of it.** The framework notes the moment that a device, a zone or the hot water becomes quiet or is heard again, and gives it with the other changes (`BRIDGE_CHANGE_REACH`). It looks once a minute, so a device can show as available for a minute longer.
 
 **On the config page nothing changes.** It already says when each device was last heard.
 
-## Two small things from Matter's rooms
+## Two small things from Matter's zones
 
 | | Decision |
 | :--- | :--- |
 | The limits of 5 and 25 °C have no name in `bridge.h`, so Matter and HomeKit each have their own copy | They have one: `BRIDGE_TARGET_C100_MIN` and `BRIDGE_TARGET_C100_MAX` |
-| `bridge.h` does not tell when a room is renamed | Leave it. Matter compares the names itself, and that works |
+| `bridge.h` does not tell when a zone is renamed | Leave it. Matter compares the names itself, and that works |
 
 ## Steps
 
 | Step | Content | Tests |
 | :--- | :--- | :--- |
-| P1, built | C and the names for the limits | Every answer for a device and a room, the change by the clock alone, and a restart |
+| P1, built | C and the names for the limits | Every answer for a device and a zone, the change by the clock alone, and a restart |
 | P2, built | A, on both boards | Power cuts at every step of a write and an erase, a full store, a sector that fails, both resets, and the schedules' tests as they are. Then the safety review |
 | P3, built | B | The requests against a made-up protocol, refusals without the key, and the page in a browser |
 

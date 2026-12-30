@@ -80,7 +80,7 @@ bridge/
   messaging/            what messages mean
     exchange            reading messages, sending commands until answered
   coordinator/          what is decided, with no server only
-    zone_config         creating and changing zones
+    zone_config         creating and changing zones, and one for each device that pairs
     schedule            setting and running schedules
     request             answering devices' requests
     utc_clock           the time
@@ -117,7 +117,7 @@ These are the project's own rules [I]:
 - "The bridge framework" is this code. "The bridge" is the box.
 - The verbs mean one thing each. `get` reads and `set` writes a value. `take` reads what changed and clears it. `receive` hands over a message, `send` sends one. `read` takes in a message or a record. `poll` is called again and again. `load` and `save` are for what is kept over a restart.
 - `coap.h` keeps the names it had, as the rest of the firmware uses it too, and the counters (`exchange_counts()`, `schedule_counts()`) have no verb.
-- A zone is a zone everywhere in the code. "Room" stays only in names that people read, such as "Room 3".
+- A zone is a zone everywhere in the code and in the names that the bridge makes up, "Zone 3" (2026-12-29, [`pairing-journey.md`](pairing-journey.md), "What the page says") **[V host]**. So is the product name that a Matter app reads for a zone's endpoint (fork owner, 2026-12-29; `matter/mt_home.c:333`) **[V host]**. "Room" stays in a name stored before.
 
 ### Where the files came from
 
@@ -180,6 +180,7 @@ void board_device_serial_set(unsigned slot, const uint8_t iid[8], const uint8_t 
 
 /* --- Others ------------------------------------------------------------------- */
 void board_random_get(uint8_t *out, size_t n); /* cryptographic quality */
+void board_sha256_get(const uint8_t *p, size_t n, uint8_t out[32]); /* for the config page */
 
 /* --- For people -------------------------------------------------------------- */
 void board_log_write(const char *line); /* no serial, key or home number is in it */

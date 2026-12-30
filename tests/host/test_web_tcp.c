@@ -6,8 +6,10 @@
 #if SERVER_MODE_NONE
 #include "bridge.h"
 #include "bridge_listener.h"
+#include "config/config_access.h"
 #include "config/config_change.h"
-#include "config/config_home.h"
+#include "config/config_edit.h"
+#include "config/config_state.h"
 #include "config/config_status.h"
 #include "config_page.h"
 #else
@@ -61,25 +63,66 @@ void board_random_get(uint8_t *out, size_t n) {
     static uint8_t x;
     memset(out, ++x, n);
 }
-static unsigned changes;
-bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
-    CHECK(strcmp(text, "a change") == 0);
+/* The integrations' requests have a test of their own (test_config_api.c). */
+bool config_access_get(uint8_t key[16]) {
+    return false;
+}
+enum access config_access_check(char *said, const char *target) {
+    return ACCESS_NO;
+}
+uint32_t config_access_nonce_next(void) {
+    return 0;
+}
+void config_access_nonce_text(uint32_t nonce, char out[ACCESS_NONCE_MAX]) {
+    *out = 0;
+}
+static unsigned changes, taken;
+bool config_edit_start(struct config_edit *e, const struct state_of *of, const char *method) {
+    taken = 0;
+    return strcmp(method, "PATCH") == 0;
+}
+void config_edit_methods_get(uint8_t kind, char out[EDIT_METHODS_MAX]) {
+    out[0] = '\0';
+}
+void config_edit_put(struct config_edit *e, char c) {
+    CHECK(c == "a change"[taken]);
+    taken++;
+}
+void config_edit_make(struct config_edit *e,
+                      bool                is_owner,
+                      uint32_t            now_ms,
+                      uint8_t            *week,
+                      struct edit_result *out) {
+    CHECK(taken == 8u && is_owner);
     changes++;
-    *out = (struct config_result){"ok", 7};
-    return true;
+    *out = (struct edit_result){.code = 201, .zone = 7};
+}
+uint16_t config_edit_code(enum bridge_rc rc) {
+    return 409;
+}
+bool config_state_find(const char *path, struct state_of *of) {
+    of->kind = STATE_ZONES;
+    return strcmp(path, "zones") == 0;
+}
+uint32_t config_state_sum(uint32_t sum, const char *s, size_t n) {
+    return sum;
+}
+size_t config_week_next(
+    unsigned *at, uint8_t zone, const uint8_t *week, size_t n, uint32_t ends, char *out) {
+    return 0;
+}
+const char *config_change_word(enum bridge_rc rc) {
+    return "";
+}
+enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
+    return BRIDGE_NO_ZONE;
+}
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
+    return BRIDGE_NO_ZONE;
 }
 #define PIECES 80u
-size_t config_home_next(unsigned *at, char *out) {
+size_t config_state_next(const struct state_of *of, unsigned *at, char *out, uint32_t *sum) {
     return *at == PIECES ? 0 : (size_t)snprintf(out, PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
-}
-size_t config_schedules_next(unsigned *at, uint32_t now_ms, char *out) {
-    return 0;
-}
-const char *config_schedule_read(uint8_t room, uint8_t *week, size_t *n) {
-    return "busy";
-}
-size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
-    return 0;
 }
 size_t config_listener_text(char *out) {
     return 0 * (size_t)out[0];
@@ -235,7 +278,7 @@ static void test_page(void) {
         CHECK(a.up);
         c_ask(&a, "GET / HTTP/1.1\r\n");
         c_ask(&a, "\r\n");
-        turn(10000); /* much less than the 20 s that an answer may take */
+        turn(12000); /* much less than the 20 s that an answer may take */
         CHECK(a.end && !a.lost);
         page_check(a.text, a.n);
         c_close(&a);
@@ -251,6 +294,25 @@ static void test_refused(void) {
     c_close(&a);
 }
 
+/* The next client waits while one asks, and is served after it with no new try of its own. */
+static void test_waits(void) {
+    c_open(&a);
+    c_ask(&a, "GET / HT");
+    turn(100);
+    c_open(&b);
+    CHECK(!b.up && !b.lost && !a.lost);
+    c_ask(&a, "TP/1.1\r\n\r\n");
+    turn(12000);
+    CHECK(a.end && !a.lost && b.up && !b.lost);
+    page_check(a.text, a.n);
+    c_ask(&b, "GET / HTTP/1.1\r\n\r\n");
+    turn(12000);
+    CHECK(b.end && !b.lost);
+    page_check(b.text, b.n);
+    c_close(&a);
+    c_close(&b);
+}
+
 /* One at a time; a client that says nothing gives way to the next. One that takes
  * nothing, or asks for nothing, is dropped after a while and the next one is served. */
 static void test_slow(void) {
@@ -259,10 +321,12 @@ static void test_slow(void) {
     CHECK(b.lost && !a.lost);
     c_ask(&a, "GET / HT");
     turn(100);
+    turn(12000); /* lwIP as a client tries six times, each 3 s */
     c_open(&b);
-    CHECK(b.lost && !a.lost);
-    turn(21000);
-    CHECK(a.lost);
+    CHECK(!b.up && !b.lost && !a.lost);
+    turn(12000);
+    CHECK(a.lost && b.up);
+    c_close(&b);
     c_open(&a);
     a.deaf = true;
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
@@ -271,7 +335,7 @@ static void test_slow(void) {
     c_close(&a);
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(10000);
+    turn(12000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -297,10 +361,10 @@ static void test_gives_way(u8_t prio) {
     for (unsigned i = 0; i + 1u < MEMP_NUM_TCP_PCB; i++) {
         tcp_abort(p[i]);
     }
-    /* And with room again it answers. */
+    /* And with zone again it answers. */
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(10000);
+    turn(12000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -324,15 +388,15 @@ static void test_config(void) {
     const char *k = strstr(a.text, "\"key\":\"");
     CHECK(k != NULL && strstr(a.text, "waiting") != NULL);
     memcpy(key, k + 7, 32);
-    ask("GET /api/home", key);
+    ask("GET /api/v1/zones", key);
     CHECK(strstr(a.text, "403") != NULL && strstr(a.text, "piece") == NULL);
     config_page_press();
-    ask("GET /api/home", key);
+    ask("GET /api/v1/zones", key);
     CHECK(strstr(a.text, "piece 000") != NULL && strstr(a.text, "piece 079") != NULL);
     CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 317u);
     /* A change, its text in a packet of its own, is made once. */
     char text[200];
-    snprintf(text, sizeof text, "POST /api/change HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
+    snprintf(text, sizeof text, "PATCH /api/v1/zones HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
              "Content-Length: 8\r\n\r\n", key);
     c_open(&a);
     c_ask(&a, text);
@@ -340,7 +404,7 @@ static void test_config(void) {
     CHECK(!a.end && changes == 0);
     c_ask(&a, "a change");
     turn(2000);
-    CHECK(a.end && changes == 1u && strstr(a.text, "{\"result\":\"ok\",\"room\":7}") != NULL);
+    CHECK(a.end && changes == 1u && strstr(a.text, "{\"id\":7}") != NULL);
     c_close(&a);
 }
 
@@ -370,7 +434,7 @@ static void test_kept(void) {
     c_open(&b);
     CHECK(a.end && !a.lost && b.up && !b.lost);
     c_ask(&b, "GET / HTTP/1.1\r\n\r\n");
-    turn(10000);
+    turn(12000);
     CHECK(b.end && !b.lost);
     page_check(b.text, b.n);
     c_close(&a);
@@ -381,23 +445,26 @@ static void test_kept(void) {
     turn(1000);
     c_ask(&a, "GET /api/st");
     turn(100);
+    turn(12000);
     c_open(&b);
-    CHECK(b.lost && !a.lost && !a.end);
-    turn(21000);
-    CHECK(a.lost); /* and has no longer than any other */
+    CHECK(!b.up && !b.lost && !a.lost && !a.end);
+    turn(12000);
+    CHECK(a.lost && b.up); /* and has no longer than any other */
     c_close(&a);
-    /* Another was sent away in between: it is not kept after this answer. */
+    c_close(&b);
+    /* The other waits for this answer, and then goes first. */
     c_open(&a);
     c_ask(&a, GET);
     turn(1000);
     c_ask(&a, "GET /api/st");
     turn(100);
     c_open(&b);
-    CHECK(b.lost && !a.end);
+    CHECK(!b.up && !b.lost && !a.end);
     c_ask(&a, GET + 11);
-    turn(1000);
-    CHECK(a.end && !a.lost);
+    turn(4000);
+    CHECK(a.end && !a.lost && b.up && !b.lost);
     c_close(&a);
+    c_close(&b);
     /* Left alone it is closed. */
     c_open(&a);
     c_ask(&a, GET);
@@ -431,6 +498,7 @@ int main(void) {
     turn(100);
     test_page();
     test_refused();
+    test_waits();
     test_slow();
 #if SERVER_MODE_NONE
     test_config();

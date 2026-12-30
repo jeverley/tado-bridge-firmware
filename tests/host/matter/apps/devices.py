@@ -45,10 +45,10 @@ async def main():
     home('battery 2 2500'); await until('battery',lambda: got.get((lab['Kitchen TRV'],'BatPercentRemaining')) is not None)
     home('fault 20 13'); await until('battery low',lambda: got.get((trv,'BatChargeLevel'))==2)
     home('fault 20 0'); await until('battery fine',lambda: got.get((trv,'BatChargeLevel'))==0)
-    home('quiet 20'); await until('TRV quiet',lambda: got.get((trv,'Reachable'))==False); say('its room',got.get((2,'Reachable')))
+    home('quiet 20'); await until('TRV quiet',lambda: got.get((trv,'Reachable'))==False); say('its zone',got.get((2,'Reachable')))
     home('heard 20'); await until('TRV heard',lambda: got.get((trv,'Reachable'))==True)
-    home('quiet 2'); await until('the room with its only TRV quiet',lambda: got.get((lab['Kitchen'],'Reachable'))==False)
-    home('heard 2'); await until('that room again',lambda: got.get((lab['Kitchen'],'Reachable'))==True)
+    home('quiet 2'); await until('the zone with its only TRV quiet',lambda: got.get((lab['Kitchen'],'Reachable'))==False)
+    home('heard 2'); await until('that zone again',lambda: got.get((lab['Kitchen'],'Reachable'))==True)
     evs=[]
     es=await ctl.ReadEvent(N,[(water,C.WaterHeaterManagement,1)],reportInterval=(0,10),keepSubscriptions=True)
     es.SetEventUpdateCallback(lambda e,t: (evs.append(e),say('EVENT',e.Header.EventNumber,e.Data)))

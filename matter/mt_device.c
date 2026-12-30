@@ -75,7 +75,7 @@ static enum mt_status power(const struct mt_ask *a, uint16_t id, int tag, unsign
     return MT_S_OK;
 }
 
-/* Its name follows its room's, so that an app cannot set it. */
+/* Its name follows its zone's, so that an app cannot set it. */
 static const uint16_t about_a[] = {
     3, 5 | MT_TELLS(MT_C_ABOUT), 0x0F | MT_TELLS(MT_C_ABOUT), MT_ABOUT_REST};
 

@@ -1,4 +1,4 @@
-/* Weekly schedules over Matter: an app reads, makes, changes and removes a room's week, over the
+/* Weekly schedules over Matter: an app reads, makes, changes and removes a zone's week, over the
  * framework's own schedules on a pretend flash (matter/home.c). What a week means is worked out
  * here a second time, minute by minute, and never with the code under test. Each test runs in a
  * process of its own: test_matter_week [name's start]. */
@@ -272,7 +272,7 @@ static void     schedule_read_by_app(const struct mt_reader *s, struct plan *p) 
         }
     }
 }
-/* The room's schedules, 0 or 1, the week in `p`; or -1 and the status in last_value. */
+/* The zone's schedules, 0 or 1, the week in `p`; or -1 and the status in last_value. */
 static int read_week(uint16_t endpoint, struct plan *p) {
     size_t           op;
     int              schedules = 0;
@@ -314,52 +314,52 @@ static int read_week(uint16_t endpoint, struct plan *p) {
     return schedules;
 }
 
-/* What the config page sees of it: the same calls as its own (bridge/config/config_home.c). */
-static enum bridge_rc page_get(uint8_t room, uint8_t *w, size_t *n) {
+/* What the config page sees of it: the same calls as its own (bridge/config/config_page.c). */
+static enum bridge_rc page_get(uint8_t zone, uint8_t *w, size_t *n) {
     enum bridge_rc rc = BRIDGE_BUSY;
     for (unsigned i = 0; i < 100u && rc == BRIDGE_BUSY; i++) {
-        rc = bridge_schedule_get(room, w, n);
+        rc = bridge_schedule_get(zone, w, n);
         home_run(now += 20u);
     }
     settle();
     return rc;
 }
 
-static uint16_t rooms[17]; /* the endpoint of each */
-static void     rooms_find(void) {
+static uint16_t zones[17]; /* the endpoint of each */
+static void     zones_find(void) {
     facts_n = 0;
     CHECK(read_all(MT_ANY_EP, ABOUT, 5) != 0u);
     char name[20];
     for (unsigned i = 1; i <= 16u; i++) {
-        snprintf(name, sizeof name, "Room %u", i);
-        rooms[i] = named(name);
+        snprintf(name, sizeof name, "Zone %u", i);
+        zones[i] = named(name);
     }
 }
-static uint16_t A, B; /* the endpoints of rooms 1 and 2 */
+static uint16_t A, B; /* the endpoints of zones 1 and 2 */
 static void     one_app(void) {
     memset(records, 0, sizeof records);
     home_reset();
-    CHECK(home_do("room 1 Room 1") && home_do("valve 1 1") && home_do("temp 1 2000")
-          && home_do("room 2 Room 2") && home_do("wall 2 2") && home_do("water on"));
+    CHECK(home_do("zone 1 Zone 1") && home_do("valve 1 1") && home_do("temp 1 2000")
+          && home_do("zone 2 Zone 2") && home_do("wall 2 2") && home_do("water on"));
     restart();
     CHECK_EQ(matter_apps_count(), 0);
     crowd_at = 0;
     window_open();
     pair_and_connect();
-    rooms_find();
-    A = rooms[1];
-    B = rooms[2];
+    zones_find();
+    A = zones[1];
+    B = zones[2];
     CHECK(A != 0u && B != 0u);
 }
 
-/* The room has this week, and an app and the page both see it. */
-static void is_the_week(uint16_t endpoint, uint8_t room, const struct plan *want) {
+/* The zone has this week, and an app and the page both see it. */
+static void is_the_week(uint16_t endpoint, uint8_t zone, const struct plan *want) {
     static int16_t     a[MINUTES], b[MINUTES], c[MINUTES];
     static struct plan p;
     uint8_t            w[BRIDGE_SCHEDULE_MAX];
     size_t             n = 0;
     plan_means(want, a);
-    CHECK_EQ(page_get(room, w, &n), BRIDGE_OK);
+    CHECK_EQ(page_get(zone, w, &n), BRIDGE_OK);
     week_means(w, n, b);
     CHECK(memcmp(a, b, sizeof a) == 0);
     CHECK_EQ(read_week(endpoint, &p), 1);
@@ -407,7 +407,7 @@ static struct plan dice_plan(unsigned most) {
     }
     return p;
 }
-/* 84 different changes, the most a room can have, in the longest numbers. */
+/* 84 different changes, the most a zone can have, in the longest numbers. */
 static struct plan full_plan(unsigned seed) {
     struct plan p = {.n = 84};
     for (unsigned i = 0; i < 84u; i++) {
@@ -423,7 +423,7 @@ static const uint8_t *page_week; /* 5 bytes */
 static void           page_saves(void) {
     (void)bridge_schedule_set(1, page_week, 5);
 }
-static void room_is_gone(void) {
+static void zone_is_gone(void) {
     CHECK(home_do("gone 1"));
 }
 
@@ -450,7 +450,7 @@ static void what_there_is(void) {
     week = simple(2100);
     CHECK_EQ(set_week(A, A, &week), 0);
     is_the_week(A, 1, &week);
-    CHECK_EQ(set_week(A, B, &week), MT_S_NOT_FOUND); /* the other room's */
+    CHECK_EQ(set_week(A, B, &week), MT_S_NOT_FOUND); /* the other zone's */
     CHECK_EQ(set_week(B, B, &week), MT_S_NOT_FOUND); /* it has none yet */
 }
 
@@ -772,7 +772,7 @@ static void two_at_once(void) {
     be(1);
     CHECK_EQ(set_week(A, A, &a), 0);
     is_the_week(A, 1, &a);
-    /* The flash is at work on what the page saved for another room: the commit waits for it. */
+    /* The flash is at work on what the page saved for another zone: the commit waits for it. */
     CHECK_EQ(begin(A), 0);
     CHECK_EQ(write_week(A, A, &b), 0);
     home_flash_slow = 100;
@@ -864,33 +864,33 @@ static void left_open(void) {
     is_the_week(B, 2, &p);
 }
 
-/* The room goes in the middle, and the next one with its number is another. */
-static void room_goes(void) {
+/* The zone goes in the middle, and the next one with its number is another. */
+static void zone_goes(void) {
     one_app();
     struct plan p = simple(2000);
     CHECK_EQ(begin(A), 0);
     CHECK_EQ(write_week(A, 0, &p), 0);
     CHECK(home_do("gone 1"));
-    CHECK(home_do("room 1 Room 1"));
+    CHECK(home_do("zone 1 Zone 1"));
     now += 1000;
     settle();
     CHECK_EQ(commit(A), MT_S_NO_ENDPOINT);
     CHECK_EQ(bridge_schedule_count_get(), 0);
     CHECK_EQ(set_week(B, 0, &p), 0); /* another edit can be begun */
-    rooms_find();
-    CHECK(rooms[1] != 0u && rooms[1] != A);
-    CHECK_EQ(read_week(rooms[1], &p), 0);
+    zones_find();
+    CHECK(zones[1] != 0u && zones[1] != A);
+    CHECK_EQ(read_week(zones[1], &p), 0);
     /* At any time of the commit. */
     p = simple(2000);
     for (unsigned i = 0; i < 60u; i++) {
-        rooms_find();
-        uint16_t at = rooms[1];
+        zones_find();
+        uint16_t at = zones[1];
         CHECK(at != 0u);
         now += 600001u;
         CHECK_EQ(begin(at), 0);
         CHECK_EQ(write_week(at, 0, &p), 0);
         home_flash_slow = 5;
-        owner_does      = room_is_gone;
+        owner_does      = zone_is_gone;
         owner_after     = i;
         unsigned s      = commit(at);
         owner_does      = NULL;
@@ -899,19 +899,19 @@ static void room_goes(void) {
         CHECK(s == 0u || s == MT_S_NOT_FOUND || s == MT_S_NO_ENDPOINT || s == MT_S_FAILURE);
         if (bridge_zone_get(1) != NULL) {
             CHECK_EQ(s, 0);
-            room_is_gone();
+            zone_is_gone();
         }
         settle();
-        CHECK(home_do("room 1 Room 1"));
+        CHECK(home_do("zone 1 Zone 1"));
         now += 2000;
         settle();
-        CHECK_EQ(bridge_schedule_count_get(), 1); /* room 2's */
+        CHECK_EQ(bridge_schedule_count_get(), 1); /* zone 2's */
         CHECK_EQ(begin(B), 0);
         CHECK_EQ(rollback(B), 0);
     }
 }
 
-/* The flash fails: the app hears of it, and the room has the week it had. */
+/* The flash fails: the app hears of it, and the zone has the week it had. */
 static void flash_fails(void) {
     one_app();
     struct plan old = simple(1900), p = simple(2000), got;
@@ -924,7 +924,7 @@ static void flash_fails(void) {
     /* An error, and not an empty list, which would say that there is none. */
     CHECK_EQ(read_week(A, &got), -1);
     CHECK_EQ(last_value, MT_S_FAILURE);
-    /* All else of the room is still read. */
+    /* All else of the zone is still read. */
     facts_n = 0;
     CHECK(read_all(MT_ANY_EP, MT_ANY, MT_ANY) > 100u);
     CHECK_EQ(refused, 0);
@@ -936,7 +936,7 @@ static void flash_fails(void) {
     is_the_week(A, 1, &old);
     CHECK_EQ(set_week(A, A, &p), 0);
     is_the_week(A, 1, &p);
-    /* The first of a room. */
+    /* The first of a zone. */
     home_flash_broken = true;
     CHECK_EQ(set_week(B, 0, &p), MT_S_FAILURE);
     home_flash_broken = false;
@@ -1062,12 +1062,12 @@ static struct plan heated(struct plan p, bool any) {
     return p;
 }
 
-/* 16 rooms and the hot water with full weeks, and five apps that read them all at once. */
+/* 16 zones and the hot water with full weeks, and five apps that read them all at once. */
 static void full_home(void) {
     water_too();
     char line[40];
     for (unsigned i = 3; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone %u", i, i);
         CHECK(home_do(line));
     }
     now += 1000;
@@ -1076,18 +1076,18 @@ static void full_home(void) {
         pair_another(1111 * i, i);
         be(0);
     }
-    rooms_find();
+    zones_find();
     struct plan p;
     for (unsigned i = 1; i <= 16u; i++) {
         struct plan full = full_plan(i);
-        CHECK(rooms[i] != 0u);
-        CHECK_EQ(set_week(rooms[i], 0, &full), 0);
+        CHECK(zones[i] != 0u);
+        CHECK_EQ(set_week(zones[i], 0, &full), 0);
     }
     for (unsigned i = 1; i <= 16u; i++) {
         struct plan full = full_plan(i);
         be(i % 5u);
-        is_the_week(rooms[i], (uint8_t)i, &full);
-        CHECK_EQ(read_week(rooms[i], &p), 1);
+        is_the_week(zones[i], (uint8_t)i, &full);
+        CHECK_EQ(read_week(zones[i], &p), 1);
         CHECK_EQ(p.n, 84);
     }
     CHECK(home_do("water wired 71"));
@@ -1109,12 +1109,12 @@ static void full_home(void) {
     }
 }
 
-/* A flash that takes its time, with a clock that goes on: an app that reads all rooms at once has
+/* A flash that takes its time, with a clock that goes on: an app that reads all zones at once has
  * the week of each, however long that takes. One that cannot be had is told later. */
 static unsigned weeks_heard(void) {
     unsigned n = fact(W, THERMOSTAT, WEEK) != NULL;
     for (unsigned i = 1; i <= 16u; i++) {
-        n += rooms[i] != 0u && fact(rooms[i], THERMOSTAT, WEEK) != NULL;
+        n += zones[i] != 0u && fact(zones[i], THERMOSTAT, WEEK) != NULL;
     }
     return n;
 }
@@ -1122,15 +1122,15 @@ static void slow_flash(void) {
     water_too();
     char line[40];
     for (unsigned i = 3; i <= 16u; i++) {
-        snprintf(line, sizeof line, "room %u Room %u", i, i);
+        snprintf(line, sizeof line, "zone %u Zone %u", i, i);
         CHECK(home_do(line));
     }
     now += 1000;
     settle();
-    rooms_find();
+    zones_find();
     for (unsigned i = 1; i <= 16u; i++) {
         struct plan p = simple(2000 + 10 * (int32_t)i);
-        CHECK_EQ(set_week(rooms[i], 0, &p), 0);
+        CHECK_EQ(set_week(zones[i], 0, &p), 0);
     }
     struct plan hot = {2, {{0x7F, 360, 5500}, {0x7F, 450, OFF}}};
     CHECK_EQ(set_week(W, 0, &hot), 0);
@@ -1143,12 +1143,12 @@ static void slow_flash(void) {
         CHECK_EQ(read_all(MT_ANY_EP, THERMOSTAT, WEEK), 17);
         CHECK_EQ(weeks_heard(), 17);
     }
-    /* After a save that took long the next room's has its own time. */
+    /* After a save that took long the next zone's has its own time. */
     home_flash_slow = 230;
     struct plan p   = simple(2200), q;
-    CHECK_EQ(set_week(rooms[1], rooms[1], &p), 0);
+    CHECK_EQ(set_week(zones[1], zones[1], &p), 0);
     home_flash_slow = 50;
-    CHECK_EQ(read_week(rooms[2], &q), 1);
+    CHECK_EQ(read_week(zones[2], &q), 1);
     /* Too long for some of them: later, once the flash is well again. */
     home_flash_slow = 400;
     facts_n         = 0;
@@ -1162,7 +1162,7 @@ static void slow_flash(void) {
     }
     CHECK_EQ(heard, 17);
     CHECK_EQ(hear(100000), -1);
-    /* A flash that never answers costs one wait and not one for each room. */
+    /* A flash that never answers costs one wait and not one for each zone. */
     home_flash_slow = 1000000;
     uint32_t t      = now;
     facts_n         = 0;
@@ -1173,10 +1173,10 @@ static void slow_flash(void) {
     settle();
     /* How long one app can hold up the others with a flash that never answers. */
     home_flash_slow = 1000000;
-    CHECK_EQ(begin(rooms[1]), 0);
-    CHECK_EQ(write_week(rooms[1], rooms[1], &q), 0);
+    CHECK_EQ(begin(zones[1]), 0);
+    CHECK_EQ(write_week(zones[1], zones[1], &q), 0);
     t = now;
-    CHECK_EQ(commit(rooms[1]), MT_S_TIMEOUT);
+    CHECK_EQ(commit(zones[1]), MT_S_TIMEOUT);
     CHECK(now - t >= 10000u && now - t < 13000u); /* and the 2 s of a report after it */
     pace = 0;
 }
@@ -1192,7 +1192,8 @@ static void given_up(void) {
     for (unsigned how = 0; how < 3u; how++) {
         CHECK_EQ(begin(A), 0);
         CHECK_EQ(write_week(A, A, &other), 0);
-        CHECK_EQ(schedule_until_changed_set(1, how % 2u == 0u), SCHEDULE_OK); /* on the page */
+        CHECK_EQ(schedule_ends_set(1, how % 2u == 0u ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT),
+                 SCHEDULE_OK); /* on the page */
         hear_week(A);
         if (how == 0u) {
             now += 31000; /* it runs out */
@@ -1231,7 +1232,7 @@ static void water_week(void) {
     CHECK_EQ(fact(W, THERMOSTAT, 0xFFF9)->items, 3);
     CHECK_EQ(fact(W, THERMOSTAT, 0xFFF8)->items, 1);
     CHECK_EQ(activate(W, W), MT_S_INVALID_COMMAND);                  /* there is none */
-    CHECK_EQ(atomic_of(W, BEGIN, 0x50, 1000), MT_S_INVALID_COMMAND); /* only a room has that */
+    CHECK_EQ(atomic_of(W, BEGIN, 0x50, 1000), MT_S_INVALID_COMMAND); /* only a zone has that */
     CHECK_EQ(set_week(W, W, &week), MT_S_NOT_FOUND);
     CHECK_EQ(set_week(W, 0, &week), 0);
     is_the_week(W, 0, &week);
@@ -1257,13 +1258,13 @@ static void water_week(void) {
     CHECK_EQ(activate(W, W), 0); /* that ends the boost */
     CHECK(water_follows());
     water_waits(3);
-    CHECK(mt_boost == 0u && water_follows());
+    CHECK(!boost_there() && water_follows());
     /* Another week in a boost: the boost goes on, and then back to the new one. */
     CHECK_EQ(boost(W, 3000), 0);
     week.c[0].minute = 300;
     CHECK_EQ(set_week(W, W, &week), 0);
     CHECK_EQ(boost_stop(W), 0);
-    settle();
+    water_waits(2);
     CHECK(water_follows() && !bridge_hot_water_get()->on);
     is_the_week(W, 0, &week);
     CHECK_EQ(mode(W, WATER_OFF), 0);
@@ -1310,7 +1311,7 @@ static void water_targets(void) {
     CHECK_EQ(set_week(W, W, &hotter), MT_S_CONSTRAINT);
     CHECK_EQ(set_week(W, W, &hot), 0);
     is_the_week(W, 0, &hot);
-    /* A room's stay as they are. */
+    /* A zone's stay as they are. */
     struct plan p = simple(2600);
     CHECK_EQ(set_week(A, 0, &p), MT_S_CONSTRAINT);
 }
@@ -1339,7 +1340,7 @@ static void water_random_weeks(void) {
     CHECK_EQ(read_week(W, &q), 1);
 }
 
-/* The next block ends a boost, whatever there was before it. */
+/* A block that begins in a boost leaves it, and counts afterwards, whatever there was before. */
 static void water_next_block(void) {
     for (unsigned i = 0; i < 8u; i++) {
         bool     goes_on = i % 2u != 0u;
@@ -1364,11 +1365,11 @@ static void water_next_block(void) {
         CHECK(connect(true));
         CHECK_EQ(boost(W, 3600), 0);
         water_waits(500);
-        CHECK(bridge_hot_water_get()->on && mt_boost != 0u);
+        CHECK(bridge_hot_water_get()->on && boost_there());
         water_waits(200);
-        CHECK(bridge_hot_water_get()->on == goes_on && water_follows() && mt_boost == 0u);
+        CHECK(bridge_hot_water_get()->on && boost_there());
         water_waits(3700);
-        CHECK(bridge_hot_water_get()->on == goes_on && water_follows());
+        CHECK(bridge_hot_water_get()->on == goes_on && water_follows() && !boost_there());
     }
 }
 
@@ -1379,6 +1380,7 @@ static void water_lost_end(void) {
         CHECK(home_do("water plan off"));
         settle();
         CHECK_EQ(boost(W, 20), 0);
+        water_waits(2); /* it is written first */
         CHECK(home_do("water gets nothing"));
         water_waits(253);
         CHECK(connect(true));
@@ -1386,15 +1388,14 @@ static void water_lost_end(void) {
         CHECK(way != 2u || activate(W, W) == 0u);
         CHECK(home_do("water gets all") && home_do("water says"));
         CHECK(bridge_hot_water_get()->on);
-        water_waits(310);
-        CHECK(!bridge_hot_water_get()->on && water_follows() && mt_boost == 0u);
+        water_waits(620);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && !boost_there());
     }
 }
 
-/* The end got lost, and the next block begins before its device is heard again. The framework then
- * sends the block at once, with the "on" by hand still in it. */
+/* The end got lost, and the next block begins before its device is heard again. */
 static void water_lost_end_and_block(void) {
-    for (unsigned i = 0; i < 6u; i++) {
+    for (unsigned i = 0; i < 4u; i++) {
         uint8_t  day;
         uint16_t minute;
         water_too();
@@ -1402,34 +1403,28 @@ static void water_lost_end_and_block(void) {
         unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
         struct plan p = {2, {{0x7F, last, 5500}, {0x7F, next, OFF}}};
         CHECK_EQ(set_week(W, 0, &p), 0);
-        CHECK_EQ(schedule_until_changed_set(0, i % 2u != 0u), SCHEDULE_OK);
+        CHECK_EQ(schedule_ends_set(0, i % 2u != 0u ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT),
+                 SCHEDULE_OK);
         CHECK_EQ(mode(W, WATER_PLAN), 0);
         water_waits(5);
         CHECK_EQ(boost(W, 20), 0);
+        water_waits(2); /* it is written first */
         CHECK(home_do("water gets nothing"));
-        water_waits(i / 2u != 1u ? 850 : 4200);
-        CHECK(mt_boost != 0u);
-        if (i >= 4u) { /* and that block gets lost too */
-            CHECK(home_do("water says"));
-            water_waits(100);
-            CHECK(bridge_hot_water_get()->on && mt_boost != 0u);
-            water_waits(140);
-        }
+        water_waits(i < 2u ? 850 : 4200);
+        CHECK(boost_there());
         CHECK(home_do("water gets all") && home_do("water says"));
-        water_waits(5); /* after a long time its next turn is due, and it goes at once */
-        CHECK_EQ(bridge_hot_water_get()->on, i / 2u != 1u);
-        water_waits(310);
-        CHECK(!bridge_hot_water_get()->on && water_follows() && mt_boost == 0u);
+        water_waits(620);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && !boost_there());
     }
 }
 
 /* Off by hand before a boost, and a block that has it on begins while its device hears nothing:
  * after the end of the boost, or in the boost. The block wins, also if the device is silent for
- * hours, and not where a manual change is to hold until it is changed. */
+ * hours, and not where a manual change is indefinite: it is off again then. */
 static void water_lost_off_and_block(void) {
-    for (unsigned i = 0; i < 12u; i++) {
-        bool     holds = i % 2u != 0u, in_it = i / 2u % 2u != 0u;
-        unsigned silent = i / 4u;
+    for (unsigned i = 0; i < 24u; i++) {
+        bool     holds = i % 2u != 0u, in_it = i / 2u % 2u != 0u, lost = i >= 12u;
+        unsigned silent = i % 12u / 4u;
         uint8_t  day;
         uint16_t minute;
         water_too();
@@ -1437,28 +1432,29 @@ static void water_lost_off_and_block(void) {
         unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
         struct plan p = {2, {{0x7F, last, OFF}, {0x7F, next, 5500}}};
         CHECK_EQ(set_week(W, 0, &p), 0);
-        CHECK_EQ(schedule_until_changed_set(0, holds), SCHEDULE_OK);
+        CHECK_EQ(schedule_ends_set(0, holds ? BRIDGE_ENDS_NEVER : BRIDGE_ENDS_NEXT), SCHEDULE_OK);
         CHECK_EQ(turn(W, false), 0);
         water_waits(5);
         CHECK_EQ(boost(W, in_it ? 1200 : 20), 0);
-        CHECK(bridge_hot_water_get()->on && mt_boost == (MT_BOOST | MT_BOOST_OFF));
+        CHECK(bridge_hot_water_get()->on && boost_there());
+        water_waits(lost ? 0 : 2); /* it is written first, or its device never gets it */
         CHECK(home_do("water gets nothing"));
         water_waits(silent == 0u ? 1250 : silent == 1u ? 4000 : 14000);
         CHECK(home_do("water gets all") && home_do("water says"));
         water_waits(300); /* one that was under way is given up */
         CHECK(home_do("water says"));
         water_waits(700);
-        CHECK_EQ(bridge_hot_water_get()->on, !holds || silent == 2u);
+        CHECK_EQ(bridge_hot_water_get()->on, !holds);
         CHECK_EQ(water_follows(), !holds);
-        CHECK_EQ(mt_boost, 0);
+        CHECK(!boost_there());
     }
 }
 
-/* A boost at 65 over a target of 45, and a block that begins shortly before its end. Its device
- * gets neither, and says that it is on at 65. The block has the last word, and then 45 counts
- * again. With a second boost, back at 45, which gets lost too, it is no different. */
+/* A boost at 65 over a target of 45, and a block that has it off begins shortly before its end.
+ * The block counts afterwards, and then 45 counts again. If a second boost, back at 45, or the end
+ * gets lost, it is no different. */
 static void water_block_after_hot(void) {
-    for (unsigned i = 0; i < 4u; i++) {
+    for (unsigned i = 0; i < 8u; i++) {
         uint8_t  day;
         uint16_t minute;
         water_too();
@@ -1469,43 +1465,25 @@ static void water_block_after_hot(void) {
         CHECK_EQ(write_int(W, THERMOSTAT, TARGET, 4500), 0);
         CHECK(i % 2u != 0u || turn(W, false) == 0u);
         water_waits(5);
-        CHECK_EQ(boost_at(W, 610, 6500), 0);
+        CHECK_EQ(boost_at(W, 700, 6500), 0);
         water_waits(400);
-        CHECK(home_do("water gets nothing"));
-        CHECK(i < 2u || boost(W, 210) == 0u);
-        water_waits(225);
-        CHECK_EQ(mt_boost, 0);
-        CHECK_EQ(bridge_hot_water_get()->on, i >= 2u); /* else the block went out at once */
-        water_waits(240);
-        home_refuse = true; /* the block cannot go out again yet */
-        CHECK(home_do("water says"));
-        water_waits(3);
-        CHECK(bridge_hot_water_get()->on && water_at(W, 6500, 6500));
-        home_refuse = false;
-        CHECK(home_do("water gets all"));
-        water_waits(700);
-        CHECK(!bridge_hot_water_get()->on && water_at(W, 4500, 6500));
+        CHECK(water_at(W, 4500, 6500));
+        CHECK(i < 2u || home_do("water gets nothing"));
+        CHECK(i < 4u || boost(W, 300) == 0u);
+        water_waits(400);
+        CHECK(i < 2u || boost_there());
+        if (i >= 6u) { /* and it is silent for hours */
+            water_waits(9000);
+        }
+        CHECK(i < 2u || (home_do("water gets all") && home_do("water says")));
+        water_waits(240); /* one that was under way is given up */
+        CHECK(i < 2u || home_do("water says"));
+        water_waits(900);
+        CHECK(!bridge_hot_water_get()->on && water_follows() && !boost_there());
+        CHECK(water_at(W, 4500, 4500));
         CHECK_EQ(turn(W, true), 0);
         CHECK(water_at(W, 4500, 4500));
     }
-    /* The boost ends while the block still waits for its turn. */
-    uint8_t  day;
-    uint16_t minute;
-    water_too();
-    CHECK(home_do("water wired 71") && home_time_get(&day, &minute));
-    unsigned    next = (minute + 10u) % 1440u, last = (minute + 1430u) % 1440u;
-    struct plan p = {2, {{0x7F, last, 4500}, {0x7F, next, OFF}}};
-    CHECK_EQ(set_week(W, 0, &p), 0);
-    CHECK_EQ(mode(W, WATER_PLAN), 0);
-    water_waits(5);
-    CHECK_EQ(boost_at(W, 610, 6500), 0);
-    water_waits(400);
-    home_refuse = true;
-    water_waits(225);
-    CHECK(mt_boost == 0u && bridge_hot_water_get()->on && water_at(W, 6500, 6500));
-    home_refuse = false;
-    water_waits(60);
-    CHECK(!bridge_hot_water_get()->on && water_at(W, 4500, 6500));
 }
 
 /* A week for OpenTherm runs, and then a relay switches it. */
@@ -1573,14 +1551,14 @@ static void water_and_the_page(void) {
     CHECK_EQ(rollback(A), 0);
 }
 
-/* A room that goes at any time of its commit never takes the hot water's week with it. */
-static void water_and_a_room_that_goes(void) {
+/* A zone that goes at any time of its commit never takes the hot water's week with it. */
+static void water_and_a_zone_that_goes(void) {
     water_too();
     struct plan week = {2, {{0x7F, 360, 5500}, {0x7F, 450, OFF}}}, off = {1, {{0x7F, 0, OFF}}};
     CHECK_EQ(set_week(W, 0, &week), 0);
     for (unsigned i = 0; i < 40u; i++) {
-        rooms_find();
-        uint16_t at = rooms[1];
+        zones_find();
+        uint16_t at = zones[1];
         now += 600001u;
         bool clears = i % 2u != 0u;
         if (clears) {
@@ -1591,18 +1569,18 @@ static void water_and_a_room_that_goes(void) {
         CHECK_EQ(clears ? write_part(at, WHOLE, true, false, 0, NULL, 0) : write_week(at, 0, &off),
                  0);
         home_flash_slow = 5;
-        owner_does      = room_is_gone;
+        owner_does      = zone_is_gone;
         owner_after     = i / 2u;
         (void)commit(at);
         owner_does      = NULL;
         home_flash_slow = 0;
         settle();
         if (bridge_zone_get(1) != NULL) {
-            room_is_gone();
+            zone_is_gone();
         }
         settle();
         is_the_week(W, 0, &week);
-        CHECK(home_do("room 1 Room 1"));
+        CHECK(home_do("zone 1 Zone 1"));
         now += 2000;
         settle();
     }
@@ -1627,7 +1605,8 @@ static const struct {
     const char *name;
     void (*run)(void);
 } tests[] = {
-#define T(f) {#f, f}
+#define T(f) \
+    { #f, f }
     T(what_there_is),
     T(active),
     T(random_weeks),
@@ -1637,7 +1616,7 @@ static const struct {
     T(no_time_zone),
     T(two_at_once),
     T(left_open),
-    T(room_goes),
+    T(zone_goes),
     T(flash_fails),
     T(rights),
     T(apps_are_told),
@@ -1655,7 +1634,7 @@ static const struct {
     T(water_block_after_hot),
     T(water_was_opentherm),
     T(water_and_the_page),
-    T(water_and_a_room_that_goes),
+    T(water_and_a_zone_that_goes),
 };
 
 /* They run beside each other, four at a time. */

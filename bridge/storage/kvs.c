@@ -23,6 +23,7 @@ struct store {
     uint32_t gen, written_gen, changed_at;
     /* After a failed write: when, and how long until the next try (0: none failed). */
     uint32_t failed_at, retry_ms;
+    bool     hurry; /* the next write does not wait for more changes */
     /* The newest valid slot (0: A, 1: B) and its seq, if any. */
     bool     have_newest;
     unsigned newest;
@@ -193,6 +194,7 @@ void kvs_boot(bool flash, struct kvs_boot_info info[KVS_STORES]) {
         }
         stores[i].gen = stores[i].written_gen = 0;
         stores[i].retry_ms                    = 0;
+        stores[i].hurry                       = false;
     }
     __atomic_store_n(&ready, true, __ATOMIC_RELEASE);
 }
@@ -209,7 +211,8 @@ bool kvs_is_due(enum kvs_store s, uint32_t now_ms) {
         return false;
     }
     board_lock();
-    bool due = k->gen != k->written_gen && passed(now_ms, k->changed_at, KVS_SETTLE_MS);
+    bool due =
+        k->gen != k->written_gen && passed(now_ms, k->changed_at, k->hurry ? 0u : KVS_SETTLE_MS);
     board_unlock();
     return due;
 }
@@ -283,6 +286,7 @@ static enum kvs_run_rc run(struct store *k, uint32_t now_ms, uint32_t *seq) {
         *seq = k->newest_seq;
         board_lock();
         k->written_gen = g;
+        k->hurry       = k->hurry && k->gen != g; /* one for a newer change stays */
         board_unlock();
         k->retry_ms = 0;
         return KVS_SAME;
@@ -336,6 +340,7 @@ static enum kvs_run_rc run(struct store *k, uint32_t now_ms, uint32_t *seq) {
                 k->newest_seq  = s;
                 board_lock();
                 k->written_gen = g;
+                k->hurry       = k->hurry && k->gen != g; /* one for a newer change stays */
                 board_unlock();
                 rc = KVS_WROTE;
             }
@@ -404,6 +409,22 @@ bool kvs_reset_finish(uint32_t now_ms) {
 
 bool bridge_kvs_is_ready(void) {
     return __atomic_load_n(&ready, __ATOMIC_ACQUIRE);
+}
+
+uint32_t kvs_hurry(enum kvs_store s) {
+    struct store *k = &stores[s];
+    board_lock();
+    k->hurry         = k->gen != k->written_gen;
+    const uint32_t g = k->gen;
+    board_unlock();
+    return g;
+}
+
+bool kvs_is_written(enum kvs_store s, uint32_t state) {
+    board_lock();
+    const bool written = !flash_ok || (int32_t)(stores[s].written_gen - state) >= 0;
+    board_unlock();
+    return written;
 }
 
 bool kvs_is_saved(void) {

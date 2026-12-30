@@ -115,7 +115,7 @@ struct bridge_zone *zone_ensure(uint8_t zone) {
     struct bridge_zone *r = zone_find(zone);
     if (r == NULL && zone != 0 && zone <= BRIDGE_ZONE_NUMBER_MAX) {
         char name[BRIDGE_ZONE_NAME_MAX];
-        snprintf(name, sizeof name, "Room %u", (unsigned)zone);
+        snprintf(name, sizeof name, "Zone %u", (unsigned)zone);
         r = zone_add(zone, name);
     }
     return r;
@@ -409,7 +409,9 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
                 }
                 break;
             }
-            ok = zone_target_set(zone, (int16_t)value) && zone_follows_set(zone, false);
+            /* It turns the zone on, as in the tado app (messaging/exchange.c). */
+            ok = zone_target_set(zone, (int16_t)value) && zone_mode_set(zone, true)
+                 && zone_follows_set(zone, false);
             break;
         case BRIDGE_COMMAND_MODE:
             ok = zone_mode_set(zone, value != 0) && zone_follows_set(zone, false);
@@ -439,6 +441,7 @@ bool bridge_command_send(uint8_t zone, enum bridge_command what, int32_t value) 
     switch (what) {
         case BRIDGE_COMMAND_TARGET:
             zone_target_set(zone, old_c);
+            zone_mode_set(zone, old_h);
             zone_follows_set(zone, old_f);
             break;
         case BRIDGE_COMMAND_MODE:
@@ -511,7 +514,7 @@ bool zone_layout_load(const uint8_t *in, size_t len) {
         uint8_t z = in[2u + 2u * i], f = in[3u + 2u * i];
         if (f & 2u) {
             char name[BRIDGE_ZONE_NAME_MAX];
-            snprintf(name, sizeof name, "Room %u", (unsigned)z);
+            snprintf(name, sizeof name, "Zone %u", (unsigned)z);
             zone_slot_init(&zone_list[i], z, f & 1u);
             zone_name_set(&zone_list[i], name);
         } else {

@@ -50,6 +50,7 @@
 #define OPT_CONTENT_FORMAT 12u
 #define CF_OCTET_STREAM    42u
 #define OVERLAY_MANUAL     2u
+#define OVERLAY_TIMED      3u
 #define CODE_EMPTY         0x00u
 #define TYPE_ACK           2u
 #define TOKEN_LEN          4u
@@ -77,9 +78,10 @@ static struct block {
     /* The command that waits for the owner's answer: how often it went, 0
      * for none, when it is due again, and the message it is. */
     uint8_t sends;
-    bool    by_id : 1;   /* it is a scheduled target (exchange_program_set()) */
-    bool    ignored : 1; /* a report was taken for a repeat while it waited */
-    uint8_t changes;     /* manual changes so far */
+    bool    by_id : 1;     /* it is a scheduled target (exchange_program_set()) */
+    bool    ignored : 1;   /* a report was taken for a repeat while it waited */
+    bool    kept_back : 1; /* it did not go yet (exchange_command_go()) */
+    uint8_t changes;       /* manual changes so far */
     uint8_t token[TOKEN_LEN];
     /* The manual change its owner last had, as far as is known, and the one of a command that
      * this one replaced with no answer, so that its owner may have it: HELD_*. */
@@ -103,7 +105,8 @@ static struct block {
 #define ASK_SLOW_S  3600u
 static uint32_t               ask_next_s;
 static struct exchange_counts counts;
-static uint64_t               placed; /* exchange_zones_read() */
+static unsigned               reports; /* exchange_reports_get() */
+static uint64_t               placed;  /* exchange_zones_read() */
 
 /* Pushes in flight, by the slot they went to: their answer is the
  * bridge's. A device answers within seconds; a CON separate response could
@@ -175,6 +178,10 @@ void exchange_reset(void) {
     placed = 0;
 }
 
+unsigned exchange_reports_get(void) {
+    return reports;
+}
+
 const struct exchange_counts *exchange_counts(void) {
     return &counts;
 }
@@ -215,7 +222,7 @@ static struct manual manual_of(const struct block *k) {
     const bool     manual = k->b[B_OVERLAY] != 0;
     const bool     on     = manual && ((k->has & (1u << B_ENABLE)) == 0u || k->b[B_ENABLE] != 0);
     const unsigned held   = HELD_KNOWN | (manual ? HELD_MANUAL : 0u) | (on ? HELD_ON : 0u)
-                            | (on && (k->has & HAS_SETPOINT) ? HELD_SETPOINT : 0u);
+                          | (on && (k->has & HAS_SETPOINT) ? HELD_SETPOINT : 0u);
     return (struct manual){(uint8_t)held, k->setpoint};
 }
 
@@ -623,6 +630,12 @@ static struct manual manual_read(const struct coap_msg *m) {
     return r;
 }
 
+/* The last command has a duration and this is on something without one, so it is not from it. */
+static bool lacks_duration(const struct block *k, const struct coap_msg *m) {
+    uint32_t v;
+    return k->b[B_OVERLAY] == OVERLAY_TIMED && tag_uint(m, TAG_OVERLAY, &v) && v != OVERLAY_TIMED;
+}
+
 /* This block of the zone, from a device or read for one, has what the last command asked for. */
 static bool shows_command(const struct block *k, const struct coap_msg *m) {
     uint32_t v = 0;
@@ -632,7 +645,7 @@ static bool shows_command(const struct block *k, const struct coap_msg *m) {
             || (v != 0 && (!tag_c100(m, TAG_PROGRAM, &c100) || c100 != k->program)))) {
         return false;
     }
-    return manual_is_same(manual_read(m), manual_of(k));
+    return manual_is_same(manual_read(m), manual_of(k)) && !lacks_duration(k, m);
 }
 
 /* A command waits for its answer and this block does not show it: it is older. */
@@ -646,6 +659,7 @@ static bool older_than_command(uint8_t z, const struct coap_msg *m) {
  * once it is back in reach. So what it had before the command says nothing of the command, and what
  * the command asked for is an answer to it. The rest is newer. */
 static void owner_reports(uint8_t z, const struct coap_msg *m) {
+    reports++;
     struct block *k = block_of(z, false);
     if (k == NULL) {
         zone_state(z, m, false);
@@ -657,7 +671,7 @@ static void owner_reports(uint8_t z, const struct coap_msg *m) {
     /* Not what it had before, even if the command asks for the same: a command between the two may
      * still arrive. A scheduled target is not in the report. */
     const bool shown = (k->sends != 0 || k->state == BRIDGE_COMMAND_GIVEN_UP) && !held && !k->by_id
-                       && manual_is_same(said, manual_of(k));
+                       && manual_is_same(said, manual_of(k)) && !lacks_duration(k, m);
     if (old && !shown && k->sends != 0) {
         if (!held) {
             held_is(k, said);
@@ -676,7 +690,7 @@ static void owner_reports(uint8_t z, const struct coap_msg *m) {
         /* Back to the schedule: the overlay ends, the rest stays. */
         k->b[B_OVERLAY] = 0;
         k->has |= (uint16_t)(1u << B_OVERLAY);
-        k->has &= (uint16_t)~(HAS_SETPOINT | (1u << B_ENABLE));
+        k->has &= (uint16_t) ~(HAS_SETPOINT | (1u << B_ENABLE));
     }
     held_is(k, said.held != 0u ? said : manual_of(k));
 }
@@ -1146,7 +1160,7 @@ static void push_note(const struct block *k,
     }
     push_next = ((unsigned)(p - pushes) + 1u) % PUSHES_MAX;
     *p        = (struct push){
-        .used = true, .ask = ask, .slot = slot, .zone = k->zone, .mid = mid, .sent_s = now_s};
+               .used = true, .ask = ask, .slot = slot, .zone = k->zone, .mid = mid, .sent_s = now_s};
     memcpy(p->token, token, TOKEN_LEN);
 }
 
@@ -1226,10 +1240,12 @@ static void water_setpoint_check(struct block *nb) {
 
 /* A new message with the block nb, which then is the zone's: a second one
  * before the owner's report builds on this one. */
-static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
+static bool send_new(struct block *k, struct block *nb, bool keep_back, uint32_t now_s) {
     water_setpoint_check(nb);
+    uint8_t iid[8];
     nb->mid = mid_new(nb->token);
-    if (!send_block(nb, false, nb->mid, nb->token, now_s)) {
+    if (keep_back ? !device_slot_iid_get(owner_of(nb), iid)
+                  : !send_block(nb, false, nb->mid, nb->token, now_s)) {
         return false;
     }
     if (k->state == BRIDGE_COMMAND_SENDING || k->state == BRIDGE_COMMAND_GIVEN_UP) {
@@ -1237,15 +1253,17 @@ static bool send_new(struct block *k, struct block *nb, uint32_t now_s) {
         nb->tried               = was.held & 0xFu;
         nb->tried_c100          = was.c100;
     }
-    nb->ignored = false;
-    nb->sends   = 1;
-    nb->due_s   = now_s + SEND_GAP_S;
-    *k          = *nb;
+    nb->ignored   = false;
+    nb->kept_back = keep_back;
+    nb->sends     = 1;
+    nb->due_s     = now_s + SEND_GAP_S;
+    *k            = *nb;
     state_is(k, BRIDGE_COMMAND_SENDING);
     return true;
 }
 
-bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value, uint32_t now_s) {
+bool exchange_command_send(
+    uint8_t zone, enum bridge_command what, int32_t value, unsigned how, uint32_t now_s) {
     uint8_t z = zone == 0 && what != BRIDGE_COMMAND_MODE ? hot_water_zone : zone;
     if (z == 0) {
         return false;
@@ -1254,9 +1272,9 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
     if (k == NULL || (k->has & HAS_HEAD) != HAS_HEAD) {
         return false;
     }
-    /* The new block: an overlay of the manual kind, as the wheel makes. */
+    /* The new block: an overlay of the manual kind, as the wheel makes, or of the timed one. */
     struct block nb = *k;
-    nb.b[B_OVERLAY] = OVERLAY_MANUAL;
+    nb.b[B_OVERLAY] = (how & EXCHANGE_TIMED) != 0u ? OVERLAY_TIMED : OVERLAY_MANUAL;
     nb.has |= (uint16_t)((1u << B_OVERLAY) | (1u << B_ENABLE));
     const struct bridge_zone      *r     = bridge_zone_get(z);
     const struct bridge_hot_water *h     = bridge_hot_water_get();
@@ -1296,7 +1314,7 @@ bool exchange_command_send(uint8_t zone, enum bridge_command what, int32_t value
 
     nb.by_id = false;
     nb.changes++;
-    return send_new(k, &nb, now_s);
+    return send_new(k, &nb, (how & EXCHANGE_KEEP_BACK) != 0u, now_s);
 }
 
 /* The block of a zone as the commands number it, 0 the hot water's. */
@@ -1311,17 +1329,33 @@ enum bridge_command_state exchange_command_state_get(uint8_t zone) {
     return k ? (enum bridge_command_state)k->state : BRIDGE_COMMAND_NOT_KNOWN;
 }
 
+void exchange_command_go(uint8_t zone, uint32_t now_s) {
+    struct block *k = known_block(zone);
+    if (k != NULL && k->sends != 0 && k->kept_back) {
+        k->kept_back = false;
+        k->due_s     = now_s + (send_block(k, false, k->mid, k->token, now_s) ? SEND_GAP_S : 1u);
+    }
+}
+
 bool exchange_program_get(uint8_t zone, struct exchange_program *p) {
     const struct block *k = known_block(zone);
     if (k == NULL) {
         return false;
     }
-    *p = (struct exchange_program){.on         = k->b[B_POWER] != 0,
-                                   .c100_known = (k->has & HAS_PROGRAM) != 0,
-                                   .c100       = k->program,
-                                   .manual     = k->b[B_OVERLAY] != 0,
-                                   .changes    = k->changes,
-                                   .settled    = k->sends == 0 && !k->unsure};
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    const struct manual            m = manual_of(k);
+    /* A relay's hot water has none, whatever its device names. */
+    const bool has =
+        (m.held & HELD_SETPOINT) != 0u && (zone != 0 || (h != NULL && h->max_c100 != 0));
+    *p = (struct exchange_program){.on          = k->b[B_POWER] != 0,
+                                   .c100_known  = (k->has & HAS_PROGRAM) != 0,
+                                   .c100        = k->program,
+                                   .manual      = (m.held & HELD_MANUAL) != 0u,
+                                   .manual_on   = (m.held & HELD_ON) != 0u,
+                                   .manual_c100 = has ? m.c100 : 0,
+                                   .timed       = k->b[B_OVERLAY] == OVERLAY_TIMED,
+                                   .changes     = k->changes,
+                                   .settled     = k->sends == 0 && !k->unsure};
     return true;
 }
 
@@ -1340,10 +1374,10 @@ bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint
     if (resume) {
         nb.b[B_OVERLAY] = 0;
         nb.has |= (uint16_t)(1u << B_OVERLAY);
-        nb.has &= (uint16_t)~(HAS_SETPOINT | (1u << B_ENABLE));
+        nb.has &= (uint16_t) ~(HAS_SETPOINT | (1u << B_ENABLE));
     }
     nb.by_id = true;
-    if (!send_new(k, &nb, now_s)) {
+    if (!send_new(k, &nb, false, now_s)) {
         return false;
     }
     /* What the zone is on now, unless a manual change stands. */
@@ -1443,7 +1477,8 @@ void exchange_poll(uint32_t now_s, bool ask) {
             given_up(k, now_s);
         } else if (send_block(k, false, k->mid, k->token, now_s)) {
             counts.resent++;
-            k->due_s = now_s + (SEND_GAP_S << (k->sends < 3u ? k->sends : 3u));
+            k->kept_back = false;
+            k->due_s     = now_s + (SEND_GAP_S << (k->sends < 3u ? k->sends : 3u));
             k->sends++;
         } else {
             k->due_s = now_s + SEND_GAP_S; /* the radio queue is full */

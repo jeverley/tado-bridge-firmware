@@ -3,11 +3,9 @@
 #include "bridge.h"
 #include "bridge_apps.h"
 #include "bridge_listener.h"
+#include "config/config_access.h"
 
 #include <string.h>
-
-/* The longest is a week, two digits for each byte: "schedule_set", a room and the week. */
-_Static_assert(CHANGE_TEXT_MAX > 13u + 3u + 2u * BRIDGE_SCHEDULE_MAX, "it fits");
 
 const char *config_change_word(enum bridge_rc rc) {
     static const char *const WORDS[] = {
@@ -15,182 +13,26 @@ const char *config_change_word(enum bridge_rc rc) {
         [BRIDGE_NOT_HERE]             = "not_here",
         [BRIDGE_NOT_KNOWN]            = "not_known",
         [BRIDGE_BUSY]                 = "busy",
-        [BRIDGE_NO_ZONE]              = "no_room",
+        [BRIDGE_NO_ZONE]              = "no_zone",
         [BRIDGE_NO_SCHEDULE]          = "no_schedule",
         [BRIDGE_NO_DEVICE]            = "no_device",
         [BRIDGE_NO_TIME_ZONE]         = "no_time_zone",
         [BRIDGE_INVALID]              = "invalid",
         [BRIDGE_NOT_KEPT]             = "not_kept",
-        [BRIDGE_NOT_IN_ZONE]          = "not_in_room",
+        [BRIDGE_NOT_IN_ZONE]          = "not_in_zone",
         [BRIDGE_FULL]                 = "full",
         [BRIDGE_HAS_DEVICES]          = "has_devices",
         [BRIDGE_HAS_THERMOSTAT]       = "has_thermostat",
-        [BRIDGE_NEEDS_ZONE]           = "needs_room",
+        [BRIDGE_CONTROLLERS_FULL]     = "controllers_full",
+        [BRIDGE_NEEDS_ZONE]           = "needs_zone",
         [BRIDGE_UNKNOWN_KIND]         = "unknown_kind",
         [BRIDGE_NO_NETWORK]           = "no_network",
-        [BRIDGE_NOT_FOR_ZONE]         = "not_for_room",
+        [BRIDGE_NOT_FOR_ZONE]         = "not_for_zone",
         [BRIDGE_CONTROLLER_NOT_KNOWN] = "controller_not_known",
         [BRIDGE_CONTROLLER_NOT_READY] = "controller_not_ready",
         [BRIDGE_NO_APP]               = "no_app",
     };
     return WORDS[rc];
-}
-
-/* A whole number and nothing else. */
-static bool number_read(const char *s, int32_t min, int32_t max, int32_t *out) {
-    const bool minus = *s == '-';
-    int32_t    v     = 0;
-    s += minus;
-    if (*s == '\0') {
-        return false;
-    }
-    for (; *s; s++) {
-        if (*s < '0' || *s > '9' || v > 99999) {
-            return false;
-        }
-        v = v * 10 + (*s - '0');
-    }
-    *out = minus ? -v : v;
-    return *out >= min && *out <= max;
-}
-
-/* A device is its number and its serial, "5 VA0123456789", or the number alone while its serial is
- * not known. The number may be another device's by now: BRIDGE_DEVICE_NONE then, as if it were
- * gone. False if it is neither. */
-static bool device_read(char *s, uint8_t *dev) {
-    char    known[BRIDGE_SERIAL_MAX];
-    char   *serial = strchr(s, ' ');
-    int32_t v;
-    if (serial != NULL) {
-        *serial++ = '\0';
-    }
-    if (!number_read(s, 0, (int32_t)BRIDGE_DEVICES_MAX - 1, &v)) {
-        return false;
-    }
-    const bool is_known = bridge_device_serial_get((uint8_t)v, known, sizeof known);
-    const bool same     = is_known ? serial != NULL && strcmp(serial, known) == 0 : serial == NULL;
-    *dev                = same ? (uint8_t)v : BRIDGE_DEVICE_NONE;
-    return true;
-}
-
-enum what {
-    ROOM_NAME,
-    ROOM_MEASURING,
-    ROOM_CONTROLLER,
-    ROOM_NEW,
-    DEVICE_ROOM,
-    DEVICE_OFFSET,
-    DEVICE_REMOVE,
-    DEVICE_CONTROLS,
-    BOILER_INTERFACE,
-    BOILER_WATER_MAX,
-    HOT_WATER_DEVICE,
-    HOT_WATER_CONTROL,
-    APP_WINDOW,
-    APP_REMOVE,
-    SCHEDULE_SET,
-    SCHEDULE_CLEAR,
-    SCHEDULE_UNTIL_CHANGED,
-    SCHEDULE_FOLLOW,
-    TIME_ZONE,
-    LISTEN,
-    LISTEN_FORGET,
-};
-
-/* What each is made with: r a room's number, d a device, D a device or "none", s a name, y "yes" or
- * "no", o an offset, i an interface, w a temperature, O "open" or "close",
- * a an app's number, h a week in hexadecimal digits. */
-static const struct {
-    const char *name, *with;
-} CHANGES[] = {
-    [ROOM_NAME]              = {"room_name", "rs"},
-    [ROOM_MEASURING]         = {"room_measuring", "rd"},
-    [ROOM_CONTROLLER]        = {"room_controller", "rD"},
-    [ROOM_NEW]               = {"room_new", "ds"},
-    [DEVICE_ROOM]            = {"device_room", "dr"},
-    [DEVICE_OFFSET]          = {"device_offset", "do"},
-    [DEVICE_REMOVE]          = {"device_remove", "d"},
-    [DEVICE_CONTROLS]        = {"device_controls", "dy"},
-    [BOILER_INTERFACE]       = {"boiler_interface", "di"},
-    [BOILER_WATER_MAX]       = {"boiler_water_max", "dw"},
-    [HOT_WATER_DEVICE]       = {"hot_water_device", "D"},
-    [HOT_WATER_CONTROL]      = {"hot_water_control", "D"},
-    [APP_WINDOW]             = {"app_window", "O"},
-    [APP_REMOVE]             = {"app_remove", "a"},
-    [SCHEDULE_SET]           = {"schedule_set", "rh"},
-    [SCHEDULE_CLEAR]         = {"schedule_clear", "r"},
-    [SCHEDULE_UNTIL_CHANGED] = {"schedule_until_changed", "ry"},
-    [SCHEDULE_FOLLOW]        = {"schedule_follow", "r"},
-    [TIME_ZONE]              = {"time_zone", "s"},
-    [LISTEN]                 = {"listen", "y"},
-    [LISTEN_FORGET]          = {"listen_forget", ""},
-};
-#define CHANGES_N (sizeof CHANGES / sizeof CHANGES[0])
-
-struct with {
-    uint8_t        dev;
-    bool           gone; /* the device is another one by now */
-    bool           yes;
-    int32_t        v; /* the room, or the number */
-    const char    *name;
-    const uint8_t *week;
-    size_t         week_n;
-};
-
-static int digit(char c) {
-    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
-}
-
-/* The bytes take the place of their digits. */
-static bool week_read(char *s, struct with *w) {
-    uint8_t *to = (uint8_t *)s;
-    w->week     = to;
-    for (; *s; s += 2) {
-        const int a = digit(s[0]);
-        const int b = a < 0 ? -1 : digit(s[1]);
-        if (b < 0 || w->week_n == BRIDGE_SCHEDULE_MAX) {
-            return false;
-        }
-        to[w->week_n++] = (uint8_t)(a << 4 | b);
-    }
-    return w->week_n != 0;
-}
-
-static bool with_read(char as, char *s, struct with *w) {
-    switch (as) {
-        case 'D':
-            if (strcmp(s, "none") == 0) {
-                w->dev = BRIDGE_DEVICE_NONE;
-                return true;
-            }
-            /* fall through */
-        case 'd':
-            if (!device_read(s, &w->dev)) {
-                return false;
-            }
-            w->gone = w->dev == BRIDGE_DEVICE_NONE;
-            return true;
-        case 's':
-            w->name = s;
-            return true;
-        case 'y':
-            w->yes = strcmp(s, "yes") == 0;
-            return w->yes || strcmp(s, "no") == 0;
-        case 'h':
-            return week_read(s, w);
-        case 'r':
-            return number_read(s, 0, (int32_t)BRIDGE_ZONE_NUMBER_MAX, &w->v);
-        case 'o':
-            return number_read(s, INT16_MIN, INT16_MAX, &w->v);
-        case 'O':
-            w->v = strcmp(s, "open") == 0;
-            return w->v || strcmp(s, "close") == 0;
-        case 'i':
-        case 'a':
-            return number_read(s, 0, UINT16_MAX, &w->v);
-        default:
-            return number_read(s, 0, UINT8_MAX, &w->v);
-    }
 }
 
 static enum bridge_rc app_window(bool open) {
@@ -216,35 +58,72 @@ static enum bridge_rc listen(bool on) {
     return l == NULL ? BRIDGE_NOT_HERE : on && !bridge_is_saved() ? BRIDGE_BUSY : l->is_on_set(on);
 }
 
-/* While it listens it runs no home, so nothing of one can be changed. */
-static bool is_only_listening(enum what what) {
+bool config_change_is_off(enum change_what what) {
     const struct bridge_listener *l = bridge_listener_get();
-    return what != LISTEN && what != LISTEN_FORGET && l != NULL && l->is_on();
+    return what != LISTENER_SWITCH && what != LISTENER_FORGET && l != NULL && l->is_on();
 }
 
-/* The framework says only that it was not sent. */
-static enum bridge_rc follow(uint8_t zone) {
-    bool                 until;
-    const enum bridge_rc rc = bridge_schedule_until_changed_get(zone, &until);
+/* The framework says only that it was not sent. A build that sends none is not worth asking again.
+ */
+static enum bridge_rc sent(bool is) {
+    return is ? BRIDGE_OK : BRIDGE_SEND ? BRIDGE_BUSY : BRIDGE_NOT_HERE;
+}
+
+/* With no schedule only a change with a duration can be ended: the zone is then as before it. */
+static enum bridge_rc manual_end(uint8_t zone) {
+    uint32_t             ends;
+    const enum bridge_rc rc = bridge_schedule_ends_get(zone, &ends);
     if (rc == BRIDGE_NO_ZONE || rc == BRIDGE_NO_SCHEDULE) {
+        return rc == BRIDGE_NO_SCHEDULE && bridge_manual_end(zone) ? BRIDGE_OK : rc;
+    }
+    return sent(bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0));
+}
+
+static enum bridge_rc manual_set(uint8_t zone, const struct change_with *w) {
+    const struct bridge_hot_water *h = bridge_hot_water_get();
+    const int32_t min   = zone != 0 ? BRIDGE_TARGET_C100_MIN : BRIDGE_HOT_WATER_C100_MIN;
+    const int32_t max   = zone != 0 ? BRIDGE_TARGET_C100_MAX : h != NULL ? h->max_c100 : 0;
+    const bool    takes = w->yes && max != 0; /* a relay's hot water is only on or off */
+    struct bridge_schedule_now now;
+    uint32_t                   ends;
+    if (w->has_target != takes || (takes && (w->target < min || w->target > max))) {
+        return BRIDGE_INVALID;
+    }
+    const enum bridge_rc rc = bridge_schedule_ends_get(zone, &ends);
+    if (rc == BRIDGE_NO_ZONE || (rc == BRIDGE_NO_SCHEDULE && w->ends == BRIDGE_ENDS_NEXT)) {
         return rc;
     }
-    return bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0) ? BRIDGE_OK : BRIDGE_BUSY;
+    if (BRIDGE_SEND && bridge_schedule_now_get(zone, &now) != BRIDGE_OK) {
+        return BRIDGE_NOT_KNOWN;
+    }
+    return sent(bridge_command_ends_send(zone,
+                                         takes       ? BRIDGE_COMMAND_TARGET
+                                         : zone == 0 ? BRIDGE_COMMAND_HOT_WATER
+                                                     : BRIDGE_COMMAND_MODE,
+                                         takes ? w->target : w->yes,
+                                         w->ends));
 }
 
-static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms, uint8_t *room) {
+enum bridge_rc config_change_do(enum change_what          what,
+                                const struct change_with *w,
+                                uint32_t                  now_ms,
+                                uint8_t                  *made) {
     const uint8_t zone = (uint8_t)w->v;
     switch (what) {
-        case ROOM_NAME: /* room 0 is the hot water */
+        case ZONE_NAME: /* zone 0 is the hot water */
             return zone == 0 ? bridge_hot_water_name_set(w->name)
                              : bridge_zone_name_set(zone, w->name);
-        case ROOM_MEASURING:
+        case ZONE_MEASURING:
             return bridge_zone_measuring_set(zone, w->dev);
-        case ROOM_CONTROLLER:
+        case ZONE_CONTROLLER:
             return bridge_zone_controller_set(zone, w->dev);
-        case ROOM_NEW:
-            return bridge_zone_create(w->name, w->dev, room);
-        case DEVICE_ROOM:
+        case ZONE_NEW:
+            return bridge_zone_create(w->name, w->dev, made);
+        case ZONE_DONE:
+            return bridge_zone_new_clear((uint8_t)w->v);
+        case CONTROLLER_QUESTION:
+            return bridge_controller_question_answer(w->dev, w->yes);
+        case DEVICE_ZONE:
             return bridge_device_zone_set(w->dev, zone);
         case DEVICE_OFFSET:
             return bridge_device_offset_set(w->dev, (int16_t)w->v);
@@ -261,64 +140,29 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
         case HOT_WATER_CONTROL:
             return bridge_hot_water_control_set(w->dev);
         case APP_WINDOW:
-            return app_window(w->v != 0);
+            return app_window(w->yes);
         case SCHEDULE_SET:
             return bridge_schedule_set(zone, w->week, w->week_n);
         case SCHEDULE_CLEAR:
             return bridge_schedule_clear(zone);
-        case SCHEDULE_UNTIL_CHANGED:
-            return bridge_schedule_until_changed_set(zone, w->yes);
-        case SCHEDULE_FOLLOW:
-            return follow(zone);
-        case LISTEN:
+        case SCHEDULE_ENDS:
+            return bridge_schedule_ends_set(zone, w->ends);
+        case MANUAL_SET:
+            return manual_set(zone, w);
+        case MANUAL_END:
+            return manual_end(zone);
+        case LISTENER_SWITCH:
             return listen(w->yes);
-        case LISTEN_FORGET:
+        case LISTENER_FORGET:
             return bridge_listener_get() != NULL ? bridge_listener_get()->key_forget()
                                                  : BRIDGE_NOT_HERE;
+        case ACCESS_NEW:
+            return config_access_make(now_ms) ? BRIDGE_OK : BRIDGE_NOT_KEPT;
+        case ACCESS_REMOVE:
+            return config_access_remove(now_ms) ? BRIDGE_OK : BRIDGE_NOT_KEPT;
         case TIME_ZONE:
             return bridge_time_zone_set(w->name, now_ms);
         default:
             return app_remove((uint16_t)w->v);
     }
-}
-
-/* The next line of the rest, or NULL. */
-static char *line_next(char **rest) {
-    char *line = *rest;
-    if (line != NULL && (*rest = strchr(line, '\n')) != NULL) {
-        *(*rest)++ = '\0';
-    }
-    return line;
-}
-
-bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
-    char       *rest = text;
-    const char *name = line_next(&rest);
-    struct with w    = {.dev = BRIDGE_DEVICE_NONE};
-    unsigned    i    = 0;
-    while (i < CHANGES_N && strcmp(CHANGES[i].name, name) != 0) {
-        i++;
-    }
-    if (i == CHANGES_N) {
-        return false;
-    }
-    for (const char *as = CHANGES[i].with; *as; as++) {
-        char *line = line_next(&rest);
-        if (line == NULL || !with_read(*as, line, &w)) {
-            return false;
-        }
-    }
-    if (rest != NULL) {
-        return false; /* more than it takes */
-    }
-    out->room = 0;
-    if (is_only_listening((enum what)i)) {
-        out->word = "listening";
-        return true;
-    }
-    const enum bridge_rc rc =
-        w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->room);
-    out->word = config_change_word(rc);
-    out->room = rc == BRIDGE_OK ? out->room : 0;
-    return true;
 }

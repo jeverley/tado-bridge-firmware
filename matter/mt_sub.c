@@ -160,7 +160,7 @@ uint32_t mt_sub_next(void) {
         }
         for (unsigned k = 0; k < (may_have_news(s) ? 2u : 1u); k++) {
             uint32_t at   = k == 0u ? due_at(s) : s->told_at + 1000u * s->least;
-            uint32_t left = mt_due(at) ? 20u : at - mt_now; /* it waits for room */
+            uint32_t left = mt_due(at) ? 20u : at - mt_now; /* it waits for zone */
             next          = left < next ? left : next;
         }
     }

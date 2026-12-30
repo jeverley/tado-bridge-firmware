@@ -6,6 +6,7 @@
 
 #include "board_interface.h"
 
+#include "coordinator/manual.h"
 #include "coordinator/schedule.h"
 #include "coordinator/time_zone.h"
 #include "coordinator/utc_clock.h"
@@ -49,6 +50,8 @@ static enum bridge_rc zones_rc(enum zone_config_rc rc) {
             return BRIDGE_FULL;
         case ZONE_CONFIG_HAS_DEVICES:
             return BRIDGE_HAS_DEVICES;
+        case ZONE_CONFIG_CONTROLLERS_FULL:
+            return BRIDGE_CONTROLLERS_FULL;
         case ZONE_CONFIG_HAS_THERMOSTAT:
             return BRIDGE_HAS_THERMOSTAT;
         case ZONE_CONFIG_NEEDS_ZONE:
@@ -81,11 +84,14 @@ enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX
 enum bridge_rc bridge_schedule_clear(uint8_t zone) {
     return schedule_rc(schedule_clear(zone));
 }
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
-    return schedule_rc(schedule_until_changed_set(zone, on));
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends) {
+    return schedule_rc(schedule_ends_set(zone, ends));
 }
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
-    return schedule_rc(schedule_until_changed_get(zone, on));
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
+    return schedule_rc(schedule_ends_get(zone, ends));
+}
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m) {
+    return manual_get(zone, m);
 }
 bool bridge_schedule_changes_take(uint8_t zone) {
     return schedule_changes_take(zone);
@@ -134,6 +140,24 @@ enum bridge_rc bridge_zone_controller_set(uint8_t zone, uint8_t dev) {
 }
 enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
     return zones_rc(zone_config_controller_get(zone, dev));
+}
+uint16_t bridge_controller_question_get(uint8_t *dev) {
+    return zone_config_question_get(dev);
+}
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
+    return zones_rc(zone_config_question_answer(dev, yes));
+}
+enum bridge_wait bridge_device_wait_get(uint8_t dev) {
+    return zone_config_device_wait_get(dev);
+}
+bool bridge_device_is_unplaced(uint8_t dev) {
+    return zone_config_is_unplaced(dev);
+}
+bool bridge_zone_is_new(uint8_t zone) {
+    return zone_config_is_new(zone);
+}
+enum bridge_rc bridge_zone_new_clear(uint8_t zone) {
+    return zones_rc(zone_config_new_clear(zone));
 }
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     return zones_rc(zone_config_offset_set(dev, c100));
@@ -217,15 +241,20 @@ enum bridge_rc bridge_schedule_clear(uint8_t zone) {
     (void)zone;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_schedule_until_changed_set(uint8_t zone, bool on) {
+enum bridge_rc bridge_schedule_ends_set(uint8_t zone, uint32_t ends) {
     (void)zone;
-    (void)on;
+    (void)ends;
     return BRIDGE_NOT_HERE;
 }
-enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
+enum bridge_rc bridge_schedule_ends_get(uint8_t zone, uint32_t *ends) {
     (void)zone;
-    *on = false;
+    *ends = BRIDGE_ENDS_NEXT;
     return BRIDGE_NOT_KNOWN;
+}
+bool bridge_manual_get(uint8_t zone, struct bridge_manual *m) {
+    (void)zone;
+    *m = (struct bridge_manual){0};
+    return false;
 }
 bool bridge_schedule_changes_take(uint8_t zone) {
     (void)zone;
@@ -294,6 +323,31 @@ enum bridge_rc bridge_zone_controller_get(uint8_t zone, uint8_t *dev) {
     (void)zone;
     *dev = BRIDGE_DEVICE_NONE;
     return BRIDGE_NOT_KNOWN;
+}
+uint16_t bridge_controller_question_get(uint8_t *dev) {
+    *dev = BRIDGE_DEVICE_NONE;
+    return 0;
+}
+enum bridge_rc bridge_controller_question_answer(uint8_t dev, bool yes) {
+    (void)dev;
+    (void)yes;
+    return BRIDGE_NOT_HERE;
+}
+enum bridge_wait bridge_device_wait_get(uint8_t dev) {
+    (void)dev;
+    return BRIDGE_WAIT_NONE;
+}
+bool bridge_device_is_unplaced(uint8_t dev) {
+    (void)dev;
+    return false;
+}
+bool bridge_zone_is_new(uint8_t zone) {
+    (void)zone;
+    return false;
+}
+enum bridge_rc bridge_zone_new_clear(uint8_t zone) {
+    (void)zone;
+    return BRIDGE_NOT_HERE;
 }
 enum bridge_rc bridge_device_offset_set(uint8_t dev, int16_t c100) {
     (void)dev;

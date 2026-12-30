@@ -49,19 +49,31 @@ bool device_slot_is_gone(uint8_t dev) {
            && (d.removed || is_reused(dev, d.gen));
 }
 
-int device_slot_find(const uint8_t iid[8]) {
+/* The slot that the board's list has the device in, and what it says of it; -1 for none, or if the
+ * model still holds the slot's device before. */
+static int listed(const uint8_t iid[8], struct board_device *d) {
     for (unsigned i = 0; i < BRIDGE_DEVICES_MAX; i++) {
-        struct board_device d;
-        if (!board_device_get(i, &d) || memcmp(d.iid, iid, 8) != 0) {
-            continue;
+        if (board_device_get(i, d) && memcmp(d->iid, iid, 8) == 0) {
+            return is_reused((uint8_t)i, d->gen) ? -1 : (int)i;
         }
-        if (d.removed || is_reused((uint8_t)i, d.gen)) {
-            return -1;
-        }
-        watch((uint8_t)i, d.gen);
-        return (int)i;
     }
     return -1;
+}
+
+int device_slot_find(const uint8_t iid[8]) {
+    struct board_device d;
+    const int           slot = listed(iid, &d);
+    if (slot < 0 || d.removed) {
+        return -1;
+    }
+    watch((uint8_t)slot, d.gen);
+    return slot;
+}
+
+int device_slot_find_removed(const uint8_t iid[8]) {
+    struct board_device d;
+    const int           slot = listed(iid, &d);
+    return slot >= 0 && d.removed ? slot : -1;
 }
 
 bool device_slot_iid_get(uint8_t dev, uint8_t iid[8]) {

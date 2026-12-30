@@ -6,35 +6,36 @@ The bridge's Matter stack runs as a program on a computer, and real controllers 
 
 ```sh
 bash tests/host/matter/apps/setup.sh ~/matter-apps          # once for a machine
-bash tests/host/matter/apps/run.sh ~/matter-apps all        # all eight, side by side
+bash tests/host/matter/apps/run.sh ~/matter-apps all        # all nine, side by side
 bash tests/host/matter/apps/run.sh ~/matter-apps devices_ha # one, or several by name
 ```
 
-- **The set-up** is for Ubuntu 24.04 on x86-64 as root, with node 22 or later. It needs the submodules and gcc for the programs, and Playwright with Chromium for `page` and `schedules`. It takes about three minutes, most of it to get and build the kernel, and 3 GB of space until that is done. `APT=0` leaves out Ubuntu's packages.
+- **The set-up** is for Ubuntu 24.04 on x86-64 as root, with node 22 or later. It needs the submodules and gcc for the programs, and Playwright with Chromium for `page`, `pairing` and `schedules`. It takes about three minutes, most of it to get and build the kernel, and 3 GB of space until that is done. `APT=0` leaves out Ubuntu's packages.
 - **Nothing it downloads or builds belongs in the repository.** The folder has about 450 MB: the kernel, both controllers and the two test certificates.
 - **Each run has a Linux of its own,** as the cloud machine has no IPv6. It is user-mode Linux, a kernel that runs as a normal program, so nothing is emulated and it needs no `/dev/kvm`. It reads the disk of the host and writes to its own memory, and `apps/init` is its first program.
 - **As many run at once as there are processors,** the longest first. `JOBS=1` runs one after the other.
-- **What a run leaves** is in `<folder>/out/<run>`: `pair.txt` with each check and its second, `node.txt` from the bridge, `server.txt`, `net.pcap`, and `record`, which `replay.c` plays again step by step. That is how the cause of a failed run is found. `page` and `schedules` leave pictures and no record.
+- **What a run leaves** is in `<folder>/out/<run>`: `pair.txt` with each check and its second, `node.txt` from the bridge, `server.txt`, `net.pcap`, and `record`, which `replay.c` plays again step by step. That is how the cause of a failed run is found. `page`, `pairing` and `schedules` leave pictures and no record.
 - **A run is ok** if its script came to the end and nothing in it is `MISSING` or `WRONG`. Some lines, such as `WRITE`, only show what came back.
 
 ## The runs
 
 | Run | What it checks | Run it after a change of |
 | :--- | :--- | :--- |
-| `devices_sdk` | The official controller watches devices, batteries, quiet devices and events, sets the hot water in every way, writes its week, and connects again | `mt_home.c`, `mt_room.c`, `mt_device.c`, `mt_water.c`, `mt_week.c`, `mt_event.c`, `mt_sub.c` |
+| `devices_sdk` | The official controller watches devices, batteries, quiet devices and events, sets the hot water in every way, writes its week, and connects again | `mt_home.c`, `mt_zone.c`, `mt_device.c`, `mt_water.c`, `mt_week.c`, `mt_event.c`, `mt_sub.c` |
 | `devices_ha` | Nearly the same through Home Assistant's server, with the messages that its water heater sends | The same files |
-| `groups` | Keys, a group, and one message to two rooms and the hot water over real multicast | `mt_group.c`, `src/matter/matter_lwip.c` |
-| `full_home` | 16 rooms, 63 devices and hot water: Home Assistant's server reads all of it, and a change arrives | `mt_im.c`, `mt_home.c`, the limits in `mt.h` |
-| `five_apps` | Five apps at once, their rules, windows, a new room, removing, and the bridge ended twice in the middle of a write | `mt_keep.c`, `mt_app.c`, `mt_rules.c`, `mt_root.c`, `mt_sub.c`, `mt_msg.c` |
+| `groups` | Keys, a group, and one message to two zones and the hot water over real multicast | `mt_group.c`, `src/matter/matter_lwip.c` |
+| `full_home` | 16 zones, 63 devices and hot water: Home Assistant's server reads all of it, and a change arrives | `mt_im.c`, `mt_home.c`, the limits in `mt.h` |
+| `five_apps` | Five apps at once, their rules, windows, a new zone, removing, and the bridge ended twice in the middle of a write | `mt_keep.c`, `mt_app.c`, `mt_rules.c`, `mt_root.c`, `mt_sub.c`, `mt_msg.c` |
 | `five_weeks` | Five apps write and read 16 full weeks at the same time | `mt_msg.c`, `mt_im.c`, `mt_week.c`, `mt_sub.c` |
 | `page` | A browser on the config page adds, names, stops and removes apps | `mt_page.c`, the config page's part for apps |
+| `pairing` | A browser on the config page, with Home Assistant's server and the official controller, from an empty home on: zones that appear with their devices, renaming from both sides, two zones joined, a device that waits, and one removed | `mt_home.c`, `mt_zone.c`, `mt_device.c`, the coordinator's zones at pairing, the config page |
 | `schedules` | A browser with the page of Home Assistant's server and the config page, which change one week in turn | `mt_week.c`, the config page's schedules |
 
 A change of `mt_msg.c`, `mt_im.c`, `mt_pase.c`, `mt_case.c`, `mt_cert.c`, `mt_crypto.c`, `mt_tlv.c` or `mt_mdns.c` can touch every run. Which files belong to which run is my reading of them, not a measurement.
 
 ## Where the time goes
 
-All eight on 26 December 2026, on 4 cores, in seconds. The bridge's own time is the same in both columns: what went is the emulation of each instruction, by QEMU, in which the runs could only go one after the other.
+All but `pairing`, on 26 December 2026, on 4 cores, in seconds. The bridge's own time is the same in both columns: what went is the emulation of each instruction, by QEMU, in which the runs could only go one after the other.
 
 | Run | Before, in QEMU | Now, side by side | Delay added to each step |
 | :--- | ---: | ---: | ---: |
@@ -60,6 +61,7 @@ All eight on 26 December 2026, on 4 cores, in seconds. The bridge's own time is 
 ## Runs that failed for no real reason
 
 - **`devices_ha`, once:** `NO SERVER`. Home Assistant's server took more than 130 seconds to start while other checks ran beside it. Passed when it was run again.
+- **A fault in the pretend home, once:** `pairing` could not remove a device that had paired during the run, as the test program let go only of those it starts with. Corrected.
 - **A fault in a script, three times:** `groups` waited for a change of hot water that was off already, `devices_sdk` read the wrong one of two answers, and the first time limit of `schedules` was too short. All corrected.
 - **Be careful with `five_weeks`:** its failures looked like a slow machine at first, and were three real faults.
 
@@ -93,5 +95,7 @@ Faults in the bridge's code only. For those marked "tried", the fault was put ba
 | `test_matter_attacks` | None that I have a record of. It was written from the reviewer's findings and keeps them fixed | It is that test |
 
 Five faults were put back again when the runs moved from the emulator to user-mode Linux, the same day. `five_weeks` failed with lost acknowledgements, `full_home` with a root certificate of number 0 refused, `page` with a removal that did nothing, and `five_weeks` with the other two as said above. `test_matter`, `test_matter_group` or `test_matter_attacks` failed with each of the five, so finding them does not depend on the real apps.
+
+`pairing` was tried with two faults on 29 December 2026. It failed when a new name was not passed on to the apps. It passed when a new zone could get the number of one that had gone, probably as the next zone took another place in the bridge's list. `test_matter` stops on that one.
 
 The targets that were done out of order came from the reviewer, and are tried too. The fuzzer and `test_matter_random` also stopped several times for faults of the test itself, the last time on 26 December 2026: it took bytes that an app had sent for a leaked key.

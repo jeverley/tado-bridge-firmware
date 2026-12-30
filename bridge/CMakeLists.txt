@@ -27,11 +27,12 @@ set(srcs
     storage/flash_wipe.c storage/kvs.c storage/snapshot.c)
 if(coordinator)
     list(APPEND srcs
-        coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
+        coordinator/manual.c coordinator/request.c coordinator/schedule.c coordinator/time_zone.c
         coordinator/utc_clock.c coordinator/zone_config.c
         storage/flash_pair.c storage/schedule_store.c
-        config/config_change.c config/config_home.c config/config_html.S config/config_lock.c
-        config/config_page.c config/config_schedule.c config/config_status.c)
+        config/config_access.c config/config_change.c config/config_edit.c
+        config/config_html.S config/config_json.c config/config_lock.c config/config_page.c
+        config/config_schedule.c config/config_state.c config/config_status.c)
     if(records)
         list(APPEND srcs storage/records.c)
     endif()
@@ -44,7 +45,6 @@ target_compile_definitions(${COMPONENT_LIB} PUBLIC
     BRIDGE_COORDINATOR=${coordinator} BRIDGE_SEND=${send}
     BRIDGE_RECORDS=${records} BRIDGE_PROTOCOL_KVS=${protocol_kvs})
 if(coordinator) # after the registration: a component's file is first read as a script
-    set_source_files_properties(config/config_html.S PROPERTIES
-        OBJECT_DEPENDS ${CMAKE_CURRENT_LIST_DIR}/config/config.html
-        COMPILE_OPTIONS "-Wa,-I${CMAKE_CURRENT_LIST_DIR}") # Xtensa's gcc does not pass -I on
+    include(config/config_html.cmake)
+    config_html_add(${COMPONENT_LIB})
 endif()

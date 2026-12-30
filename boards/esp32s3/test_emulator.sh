@@ -186,7 +186,8 @@ want status.txt '"schedules":"running"'
 want after.txt '"schedules":"running"'
 want other.txt "HTTP/1.1 404"
 want page.txt "frame-ancestors 'none'"
-sed '1,/^\r$/d' "$out/page.txt" | cmp - "$here/../../bridge/config/config.html" || fail=1
+want page.txt "Content-Encoding: gzip"
+sed '1,/^\r$/d' "$out/page.txt" | gzip -dc | cmp - "$here/../../bridge/config/config.html" || fail=1
 want unlock.txt '{"state":"waiting","key":"'
 # Three frames of ours, of them one twice, one spoilt, one for another bridge, one
 # with another key. Nothing may be sent.

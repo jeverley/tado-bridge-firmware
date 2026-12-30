@@ -945,8 +945,8 @@ static void j2_budget_of_the_next(void) {
     CHECK_EQ(label("New"), 0);
     CHECK_EQ(write_rules(2, MT_VIEW, 5, 0), 0);
 }
-/* J3. Nor with the names of rooms, which the framework keeps. */
-static void j3_room_names(void) {
+/* J3. Nor with the names of zones, which the framework keeps. */
+static void j3_zone_names(void) {
     one_app();
     char     name[4] = "A0";
     unsigned n       = 0;
@@ -1215,7 +1215,7 @@ static const struct {
     T(w_window_shuts_in_time),
     T(h2_many_known_devices),
     T(j2_budget_of_the_next),
-    T(j3_room_names),
+    T(j3_zone_names),
     T(x_two_goodbyes),
     T(x_four_goodbyes),
     T(p1_pairing_itself_again),

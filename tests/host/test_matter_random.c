@@ -270,7 +270,7 @@ static bool     one_input(const uint8_t *d, size_t n) {
     for (unsigned i = 1; i <= 2u; i++) {
         CHECK(zone(i)->target_c100 >= 500 && zone(i)->target_c100 <= 2500);
     }
-    /* Whatever was written, a room has a week that the bridge takes, and an app can read it. */
+    /* Whatever was written, a zone has a week that the bridge takes, and an app can read it. */
     for (uint8_t i = 1; i <= 2u; i++) {
         uint8_t        week[BRIDGE_SCHEDULE_MAX];
         size_t         week_n = 0;
@@ -335,10 +335,10 @@ static void begin_all(void) {
     remove_app();
     window_open();
     pair_and_connect();
-    test_rooms();
+    test_zones();
     test_setting();
     test_told();
-    test_rooms_change();
+    test_zones_change();
     test_subscriptions();
     news.n = 0;
     test_devices();
@@ -360,7 +360,7 @@ static void begin_all(void) {
     sets();
     maps_and_members();
     group_from = corpus_n;
-    to_all_rooms();
+    to_all_zones();
     nothing_else();
     group_to = corpus_n;
     /* Then the home that they come to: an app, one of the same that may only look, one pairing. */
@@ -482,10 +482,10 @@ static size_t damage(uint8_t *p, size_t n, size_t max) {
 }
 
 /* A real message about schedules: a step of an edit, or 3 for the week itself. Most are for
- * room 1, so that often all of them are for the same. */
+ * zone 1, so that often all of them are for the same. */
 static const struct message *of_an_edit(unsigned step) {
     static const uint8_t atomic[] = {0x24, 0x02, 0xFE, 0x18, 0x35, 0x01, 0x24, 0x00},
-                         week[] = {0x24, 0x04, 0x51}, room_1[] = {0x24, 0x02, 0x02},
+                         week[] = {0x24, 0x04, 0x51}, zone_1[] = {0x24, 0x02, 0x02},
                          begins[] = {0x24, 0x00, 0x02, 0x25, 0x01, 0x01, 0x02, 0x24, 0x02,
                                      0xFE, 0x18, 0x35, 0x01, 0x24, 0x00, 0x00, 0x36, 0x01,
                                      0x04, 0x51, 0x18, 0x25, 0x02, 0x30, 0x75};
@@ -495,7 +495,7 @@ static const struct message *of_an_edit(unsigned step) {
         const uint8_t        *at = m->op == 8u ? memmem(m->p, m->n, atomic, sizeof atomic) : NULL;
         if (step == 3u) {
             if (m->op == 6u && memmem(m->p, m->n, week, sizeof week) != NULL
-                && (any || memmem(m->p, m->n, room_1, sizeof room_1) != NULL)) {
+                && (any || memmem(m->p, m->n, zone_1, sizeof zone_1) != NULL)) {
                 return m;
             }
         } else if (at != NULL && at[sizeof atomic] == step

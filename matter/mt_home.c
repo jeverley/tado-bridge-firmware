@@ -1,14 +1,14 @@
-/* The home as an app sees it: a thermostat for each room, sensors and a battery
+/* The home as an app sees it: a thermostat for each zone, sensors and a battery
  * for each device, and a water heater for the hot water, each on an endpoint of its
  * own. Here is what there is and what they have in common. */
 #include "mt_home.h"
 
 #include <string.h>
 
-_Static_assert(MT_ROOMS == BRIDGE_ZONES_MAX && MT_DEVICES == BRIDGE_DEVICES_MAX, "as bridge.h");
+_Static_assert(MT_ZONES == BRIDGE_ZONES_MAX && MT_DEVICES == BRIDGE_DEVICES_MAX, "as bridge.h");
 
 struct mt_place mt_places[MT_PLACES];
-int16_t         mt_plans[MT_ROOMS];
+int16_t         mt_plans[MT_ZONES];
 
 /* What the framework has no change bit for: a sum over each name, and for a
  * device whether its battery is known. */
@@ -20,7 +20,7 @@ uint16_t mt_endpoint_at(unsigned spot) {
     if (spot < 2u) {
         return (uint16_t)spot;
     }
-    const struct mt_place *p = &mt_places[spot - MT_ROOMS_AT];
+    const struct mt_place *p = &mt_places[spot - MT_ZONES_AT];
     return p->endpoint != 0u && (p->who & MT_SHOWN) != 0u ? p->endpoint : MT_ANY_EP;
 }
 
@@ -54,18 +54,18 @@ static size_t cut(const char *s, size_t most) {
     return n;
 }
 
-/* The owner's own name of a room or the hot water. */
+/* The owner's own name of a zone or the hot water. */
 static const char *own_name(unsigned spot) {
     return spot == MT_WATER_AT ? bridge_hot_water_name_get()
-                               : bridge_zone_slot_get(spot - MT_ROOMS_AT)->name;
+                               : bridge_zone_slot_get(spot - MT_ZONES_AT)->name;
 }
 
-/* A device by its room and what it is, with a number from the second of a kind,
+/* A device by its zone and what it is, with a number from the second of a kind,
  * "Lounge TRV 2". The framework's own name for it has its model and serial,
  * which is more than an app has room for. */
 static size_t device_name(uint8_t dev, char out[MT_NAME_MAX]) {
     const struct bridge_device *d    = bridge_device_get(dev);
-    const char                 *room = bridge_zone_get(d->zone)->name;
+    const char                 *zone = bridge_zone_get(d->zone)->name;
     const char                 *kind = d->kind == BRIDGE_KIND_VALVE  ? " TRV"
                                        : d->kind == BRIDGE_KIND_WALL ? " wall thermostat"
                                                                      : " sensor";
@@ -75,11 +75,11 @@ static size_t device_name(uint8_t dev, char out[MT_NAME_MAX]) {
         same += o->zone == d->zone && o->kind == d->kind;
     }
     size_t k = strlen(kind), digits = same < 2u ? 0u : same < 10u ? 2u : 3u;
-    size_t n = cut(room, MT_NAME_MAX - k - digits);
-    while (n > 0u && room[n - 1u] == ' ') {
+    size_t n = cut(zone, MT_NAME_MAX - k - digits);
+    while (n > 0u && zone[n - 1u] == ' ') {
         n--;
     }
-    memcpy(out, room, n);
+    memcpy(out, zone, n);
     memcpy(out + n, kind, k);
     n += k;
     if (digits != 0u) {
@@ -94,14 +94,14 @@ static size_t device_name(uint8_t dev, char out[MT_NAME_MAX]) {
 
 /* --- What changed ------------------------------------------------------------- */
 static void renamed(unsigned spot, uint16_t is) {
-    if (names[spot - MT_ROOMS_AT] != is) {
-        names[spot - MT_ROOMS_AT] = is;
+    if (names[spot - MT_ZONES_AT] != is) {
+        names[spot - MT_ZONES_AT] = is;
         mt_touch(spot, MT_C_ABOUT);
     }
 }
 
 static bool is_reached(unsigned spot) {
-    uint8_t reach = spot < MT_DEVICES_AT ? bridge_zone_slot_get(spot - MT_ROOMS_AT)->reach
+    uint8_t reach = spot < MT_DEVICES_AT ? bridge_zone_slot_get(spot - MT_ZONES_AT)->reach
                     : spot == MT_WATER_AT
                         ? bridge_hot_water_get()->reach
                         : bridge_device_get((uint8_t)(spot - MT_DEVICES_AT))->reach;
@@ -138,7 +138,7 @@ static bool is_known(void) {
 /* A place is for `who` now. True if a part came or went. One that is not shown
  * keeps its endpoint, until it is seen again or its slot is another's. */
 static bool place_update(unsigned spot, bool used, bool shown, uint16_t who) {
-    struct mt_place *p   = &mt_places[spot - MT_ROOMS_AT];
+    struct mt_place *p   = &mt_places[spot - MT_ZONES_AT];
     bool             was = (p->who & MT_SHOWN) != 0u;
     if (p->endpoint != 0u && (!used || (p->who & ~MT_SHOWN) != who) && (shown || is_known())) {
         *p = (struct mt_place){0, 0};
@@ -169,12 +169,12 @@ static uint16_t who_of(const struct bridge_zone *z) {
     return (uint16_t)(z->zone | (z->gen & 1u) << 8);
 }
 
-bool mt_room_is_there(unsigned spot) {
-    const struct bridge_zone *z = mt_room_at(spot);
-    return z->used && (mt_places[spot - MT_ROOMS_AT].who & ~MT_SHOWN) == who_of(z);
+bool mt_zone_is_there(unsigned spot) {
+    const struct bridge_zone *z = mt_zone_at(spot);
+    return z->used && (mt_places[spot - MT_ZONES_AT].who & ~MT_SHOWN) == who_of(z);
 }
 
-static bool room_poll(unsigned i, bool slow) {
+static bool zone_poll(unsigned i, bool slow) {
     static const uint8_t      bits[][2] = {{BRIDGE_CHANGE_TEMP, MT_C_TEMP},
                                            {BRIDGE_CHANGE_HUMIDITY, MT_C_HUMIDITY},
                                            {BRIDGE_CHANGE_TARGET, MT_C_TARGET},
@@ -182,7 +182,7 @@ static bool room_poll(unsigned i, bool slow) {
                                            {BRIDGE_CHANGE_HEATING, MT_C_HEATING},
                                            {BRIDGE_CHANGE_REACH, MT_C_ABOUT}};
     const struct bridge_zone *z         = bridge_zone_slot_get(i);
-    unsigned                  spot      = MT_ROOMS_AT + i;
+    unsigned                  spot      = MT_ZONES_AT + i;
     bool                      shown     = z->used && bridge_zone_is_shown(i);
     uint8_t                   changed   = bridge_zone_changes_take(i);
     bool                      parts     = place_update(spot, z->used, shown, who_of(z));
@@ -208,7 +208,7 @@ static bool device_poll(uint8_t dev, bool slow) {
                                              {BRIDGE_CHANGE_REACH, MT_C_ABOUT}};
     const struct bridge_device *d         = bridge_device_get(dev);
     unsigned                    spot      = MT_DEVICES_AT + dev;
-    struct mt_place            *p         = &mt_places[spot - MT_ROOMS_AT];
+    struct mt_place            *p         = &mt_places[spot - MT_ZONES_AT];
     bool                        used      = bridge_device_is_present(dev);
     bool     shown = used && d->kind != BRIDGE_KIND_RECEIVER && bridge_device_is_shown(dev);
     bool     was   = (p->who & MT_SHOWN) != 0u;
@@ -231,10 +231,10 @@ static bool device_poll(uint8_t dev, bool slow) {
         if (slow || parts) {
             char     name[MT_NAME_MAX + 1u];
             uint16_t battery             = mt_battery_is_known(d) ? HAS_BATTERY : 0u;
-            uint16_t had                 = names[spot - MT_ROOMS_AT] & HAS_BATTERY;
+            uint16_t had                 = names[spot - MT_ZONES_AT] & HAS_BATTERY;
             name[device_name(dev, name)] = '\0';
             if (battery != had) {
-                names[spot - MT_ROOMS_AT] ^= HAS_BATTERY;
+                names[spot - MT_ZONES_AT] ^= HAS_BATTERY;
                 mt_touch(spot, MT_C_BATTERY);
             }
             renamed(spot, (uint16_t)(sum(name) | battery));
@@ -284,8 +284,8 @@ void mt_home_poll(void) {
     if (slow) {
         slow_at = mt_now + 1000u;
     }
-    for (unsigned i = 0; i < MT_ROOMS; i++) {
-        parts |= room_poll(i, slow);
+    for (unsigned i = 0; i < MT_ZONES; i++) {
+        parts |= zone_poll(i, slow);
     }
     for (uint8_t i = 0; i < MT_DEVICES; i++) {
         parts |= device_poll(i, slow);
@@ -321,7 +321,7 @@ enum mt_status mt_identify_do(struct mt_command *c, uint8_t command) {
 
 /* --- What it is ---------------------------------------------------------------- */
 enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    bool    room = a->spot < MT_DEVICES_AT, water = a->spot == MT_WATER_AT;
+    bool    zone = a->spot < MT_DEVICES_AT, water = a->spot == MT_WATER_AT;
     uint8_t dev = (uint8_t)(a->spot - MT_DEVICES_AT);
     char    text[MT_NAME_MAX];
     _Static_assert(MT_NAME_MAX > 17u && MT_NAME_MAX > BRIDGE_SERIAL_MAX, "each fits");
@@ -330,12 +330,12 @@ enum mt_status mt_about(const struct mt_ask *a, uint16_t id, int tag, unsigned i
         case 3:
             mt_put_string(a->w,
                           tag,
-                          room    ? "Room"
+                          zone    ? "Zone"
                           : water ? "Hot water"
                                   : bridge_device_model_get(dev));
             break;
         case 5:
-            if (room || water) {
+            if (zone || water) {
                 const char *name = own_name(a->spot);
                 mt_put_text(a->w, tag, name, cut(name, MT_NAME_MAX));
             } else {
@@ -380,7 +380,7 @@ enum mt_status mt_about_write(const struct mt_ask *a, uint16_t id, const struct 
     name[v->len] = '\0';
     switch (a->spot == MT_WATER_AT
                 ? bridge_hot_water_name_set(name)
-                : bridge_zone_name_set(bridge_zone_slot_get(a->spot - MT_ROOMS_AT)->zone, name)) {
+                : bridge_zone_name_set(bridge_zone_slot_get(a->spot - MT_ZONES_AT)->zone, name)) {
         case BRIDGE_OK:
             return MT_S_OK;
         case BRIDGE_INVALID:
@@ -390,14 +390,14 @@ enum mt_status mt_about_write(const struct mt_ask *a, uint16_t id, const struct 
     }
 }
 
-/* --- Humidity, of a room or a device -------------------------------------------- */
+/* --- Humidity, of a zone or a device -------------------------------------------- */
 const uint16_t mt_humidity_a[3] = {0 | MT_TELLS(MT_C_HUMIDITY), 1, 2};
 enum mt_status mt_humidity(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
     bool     has;
     uint16_t p100;
     (void)i;
     if (a->spot < MT_DEVICES_AT) {
-        const struct bridge_zone *z = bridge_zone_slot_get(a->spot - MT_ROOMS_AT);
+        const struct bridge_zone *z = bridge_zone_slot_get(a->spot - MT_ZONES_AT);
         has                         = (z->flags & BRIDGE_ZONE_HAS_HUMIDITY) != 0u;
         p100                        = z->humidity_p100;
     } else {
@@ -422,10 +422,10 @@ const struct mt_cluster *mt_clusters_at(unsigned spot, unsigned *n) {
         *n = 0;
         return NULL;
     }
-    if (spot < MT_ROOMS_AT) {
+    if (spot < MT_ZONES_AT) {
         *n = spot == 0u ? mt_root_n : mt_aggregator_n;
         return spot == 0u ? mt_root : mt_aggregator;
     }
-    *n = spot < MT_DEVICES_AT ? mt_room_n : spot < MT_WATER_AT ? mt_device_n : mt_water_n;
-    return spot < MT_DEVICES_AT ? mt_room : spot < MT_WATER_AT ? mt_device : mt_water;
+    *n = spot < MT_DEVICES_AT ? mt_zone_n : spot < MT_WATER_AT ? mt_device_n : mt_water_n;
+    return spot < MT_DEVICES_AT ? mt_zone : spot < MT_WATER_AT ? mt_device : mt_water;
 }

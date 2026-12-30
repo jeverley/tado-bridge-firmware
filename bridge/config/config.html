@@ -31,8 +31,11 @@ section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;
 .row{display:grid;grid-template-columns:11rem minmax(0,1fr);gap:.3rem 1rem;align-items:center;margin-top:.7rem}
 .row>span:last-child{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center}
 .soft{color:var(--soft);font-size:.9rem;overflow-wrap:anywhere}
-.code{font-size:1.5rem;letter-spacing:.05em}
+.links{display:flex;flex-direction:column;align-items:flex-start}
+.links button{border:0;background:none;padding:.2rem 0;min-height:2rem;text-align:left;text-decoration:underline;overflow-wrap:anywhere}
+.code{overflow-wrap:anywhere;font-size:1.5rem;letter-spacing:.05em}
 .needs{color:var(--bad)}
+.new{border:2px solid var(--main)}
 .keys{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
 section.top{flex-wrap:wrap}
 .line{display:grid;grid-template-columns:minmax(0,9rem) minmax(0,7.5rem) 2.75rem;gap:.4rem;align-items:center;margin-top:.5rem}
@@ -47,7 +50,9 @@ fieldset{border:0;margin:0;padding:0;min-width:0}
 dialog{border:1px solid var(--line);border-radius:.6rem;background:var(--card);color:var(--text);max-width:26rem;width:calc(100% - 2rem)}
 dialog::backdrop{background:#0008}
 dialog input{width:100%}
-dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
+dialog #more{display:block;margin:0}
+dialog #more:empty{display:none}
+dialog #keys{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 #log pre{overflow:auto;max-height:70vh;font-size:.8rem;margin:1rem 0 0}
 #said{pointer-events:none;position:fixed;left:1rem;right:1rem;bottom:1rem;max-width:42rem;margin:auto;padding:.7rem 1rem;border-radius:.4rem;background:var(--text);color:var(--bg)}
 #said:empty{display:none}
@@ -59,51 +64,53 @@ dialog div{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:1rem}
 <section id="door"><p id="how"></p><button id="ask" class="main">Unlock</button></section>
 <section id="brief" hidden></section>
 <div id="home" hidden>
-<nav><button data-tab="rooms">Rooms</button><button data-tab="devices">Devices</button><button data-tab="schedules">Schedules</button><button data-tab="heating">Heating</button><button data-tab="log" hidden>Log</button><button data-tab="bridge">Bridge</button></nav>
+<nav><button data-tab="zones">Zones</button><button data-tab="devices">Devices</button><button data-tab="heating">Heating</button><button data-tab="log" hidden>Log</button><button data-tab="bridge">Bridge</button></nav>
 <div id="list"></div>
 </div>
 <section id="log" hidden><h2>Radio log</h2><div id="heard"></div><p><button id="save">Save log</button></p><p class="soft">Contains device serial numbers and your home ID, and can reveal when the home is occupied. Review it before sharing. Keys and credentials are never recorded.</p><pre id="lines" tabindex="0"></pre></section>
 </main>
-<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="keys"></div></form></dialog>
+<dialog id="box"><form method="dialog"><h2 id="title"></h2><p id="text"></p><input id="name" maxlength="47" aria-labelledby="title"><div id="more"></div><div id="keys"></div></form></dialog>
 <div id="said" role="status"></div>
 <script>
 "use strict";
 const $ = id => document.getElementById(id);
-const KINDS = {valve: "TRV", thermostat: "Wall thermostat", sensor: "Temperature sensor", receiver: "Wireless receiver", unknown: "Device"};
+const KINDS = {valve: "TRV", thermostat: "Wall Thermostat", sensor: "Temperature Sensor", receiver: "Wireless Receiver", unknown: "Device"};
 const NEEDS = {
   interface: "Boiler connection not set",
   water_max: "Maximum water temperature not yet reported.",
   hot_water: "Hot water control not set",
-  reports: "Waiting for the device to report its settings. This can take up to an hour. Under Rooms, check that each room has a measuring device.",
-  controller: "Select a Zone Controller for its room.",
-  place: "The maximum number of wall thermostats and receivers has been reached."
+  reports: "Waiting for the device to report its settings. This can take up to an hour. Under Zones, check that each zone has a measuring device.",
+  controller: "Select a Zone Controller for its zone.",
+  place: "The bridge supports 25 wall thermostats and wireless receivers, and this home has more. Remove one that is not needed."
 };
 const WHY = {
+  controllers_full: "This home already has 10 devices that control heating, the most that the bridge supports.",
   not_here: "This setting is managed by the server.",
   busy: "The bridge is busy. Try again shortly.",
-  no_room: "The room no longer exists.",
+  not_found: "It no longer exists.",
+  no_zone: "The zone no longer exists.",
   no_device: "The device no longer exists.",
   invalid: "The value is not valid.",
   not_kept: "The bridge could not store the change.",
-  not_in_room: "The device must be assigned to that room.",
-  full: "A room can have up to 7 devices.",
-  has_devices: "The room still contains devices.",
-  has_thermostat: "A room can have only one wall thermostat or temperature sensor.",
-  needs_room: "Assign the device to a room first.",
+  not_in_zone: "The device must be assigned to that zone.",
+  full: "A zone can have up to 7 devices.",
+  has_devices: "The zone still contains devices.",
+  has_thermostat: "A zone can have only one wall thermostat or temperature sensor.",
+  needs_zone: "Assign the device to a zone first.",
   unknown_kind: "The device type is not yet known. Try again later.",
   no_network: "No device has been paired.",
-  not_for_room: "This device cannot be assigned to a room.",
-  controller_not_known: "Select a Zone Controller for the room first.",
-  controller_not_ready: "The Zone Controller for the room is not available. Select another.",
-  no_app: "The app is no longer paired.",
+  not_for_zone: "This device cannot be assigned to a zone.",
+  controller_not_known: "Select a Zone Controller for the zone first.",
+  controller_not_ready: "The Zone Controller for the zone is not available. Select another.",
   no_schedule: "The schedule no longer exists.",
   listening: "Not available while monitoring. Stop monitoring on the Log tab first.",
   no_time_zone: "Set the time zone first.",
-  not_a_change: "The bridge rejected the request.",
-  "schedule no_room": "No data received from its devices yet.",
-  "schedule_follow busy": "The command could not be sent. Try again shortly.",
+  "schedule no_zone": "No data received from its devices yet.",
+  "manual not_here": "This firmware does not send commands to devices.",
+  "manual busy": "The command could not be sent. Try again shortly.",
+  "manual not_known": "No data received from its devices yet.",
   "time_zone invalid": "The time zone rule is not valid.",
-  "app_window full": "The maximum number of apps is paired. Remove one first."
+  "window full": "The maximum number of apps is paired. Remove one first."
 };
 const DOOR = {
   checking: "Connecting...",
@@ -115,9 +122,10 @@ const DOOR = {
   lost: "The bridge is not responding. Reconnecting...",
   name: "Open this page using the bridge's IP address, such as http://192.168.1.20, instead of its name."
 };
-let key = sessionStorage.getItem("key") || "", state = "locked", tab = "rooms", home = null, shown = "", busy = false, status = null, statusAt = 0;
+let key = sessionStorage.getItem("key") || "", state = "locked", tab = "zones", home = null, shown = "", busy = false, status = null, statusAt = 0;
 
-/* One at a time, as the bridge answers one at a time, mostly over one connection. What only reads is asked for again. */
+/* One at a time, as the bridge answers one at a time, mostly over one connection. What only reads is asked for again.
+ * Programs make the same requests under v1/ (docs/integration-api.md). A refusal is {error: a word}, or {state} if the page is locked. */
 let last = Promise.resolve();
 function call(method, path, body, as) {
   const once = async () => {
@@ -148,7 +156,7 @@ function door(now) {
   const open = now === "unlocked";
   if (!open) {
     home = null;
-    shown = "";
+    shown = newKey = "";
     $("list").replaceChildren();
     if ($("box").open) $("box").close("");
   }
@@ -164,13 +172,14 @@ function forget() {
   sessionStorage.removeItem("key");
 }
 
-/* A question with its answers, each [value, text]. Gives the value, or "" for none. */
-function ask(title, text, answers, name) {
+/* A question with its answers, each [value, text], and menus above them. Gives the value, or "" for none. */
+function ask(title, text, answers, name, ...menus) {
   const box = $("box");
   $("title").textContent = title;
   $("text").textContent = text;
   $("name").hidden = name === undefined;
   $("name").value = name || "";
+  $("more").replaceChildren(...menus);
   $("keys").replaceChildren(...answers.map(([value, words], i) => el("button", {value, textContent: words, className: i ? "" : "main"})), el("button", {value: "", textContent: "Cancel"}));
   box.returnValue = "";
   box.showModal();
@@ -186,51 +195,80 @@ async function askName(title, was) {
   return yes && name;
 }
 
-const who = d => d.id + (d.serial ? " " + d.serial : "");
 const device = id => home.devices.find(d => d.id === id);
-const room = id => home.rooms.find(r => r.id === id);
-const within = id => home.devices.filter(d => d.room === id && d.kind !== "receiver");
-const label = d => d ? KINDS[d.kind] + (d.serial ? " " + d.serial : "") : "Removed device";
-const controllers = () => home.devices.filter(d => d.controls);
-const inRoom = d => d.kind === "receiver" || !!room(d.room);
+const zone = id => home.zones.find(r => r.id === id);
+const within = id => home.devices.filter(d => d.zone === id && d.kind !== "receiver");
+/* The id is the serial, or "slot5" until the device has said it. */
+const label = d => d ? KINDS[d.kind] + (d.id.startsWith("slot") ? "" : " " + d.id) : "Removed device";
+const controllers = () => home.devices.filter(d => d.controls && !tooMany(d)); /* no zone can call one too many */
+const inZone = d => d.kind === "receiver" || !!zone(d.zone);
 
-async function change(...lines) {
+/* what: one setting, {name: value}, or all of something new. Gives the answer, with no error in it if it was done. */
+async function change(method, path, what) {
   if (busy) {
     say("Not saved. The previous change is still in progress.");
     return draw();
   }
   busy = true;
+  let r = {};
   try {
-    const r = await call("POST", "change", lines.join("\n"));
+    r = await call(method, "v1/" + path, what && JSON.stringify(what));
     if (r.state) return door(r.state);
-    say(r.result === "ok" ? "Saved" : "Not saved. " + (WHY[lines[0] + " " + r.result] || WHY[r.result] || "Try again."));
+    const sends = path.endsWith("/manual"), of = what && !sends ? Object.keys(what)[0] : path.split("/").pop();
+    say(r.error ? (sends ? "Not sent. " : "Not saved. ") + (WHY[of + " " + r.error] || WHY[r.error] || "Try again.") : sends ? "Sent" : "Saved");
   } catch (e) {
+    r = {error: "gone"};
     say("The bridge did not respond. Check below whether the change was saved.");
   } finally {
     busy = false;
   }
   shown = "";
-  await look();
+  await look().catch(() => 0); /* pass() says if the bridge is gone */
   again();
+  return r;
 }
 
-/* The last device of a room takes the room with it. */
+const set = (path, what) => change("PATCH", path, what);
+const setZone = (id, what) => set("zones/" + id, what);
+const setDevice = (d, what) => set("devices/" + d.id, what);
+const newZone = (d, name) => change("POST", "zones", {name, device: d.id});
+
+/* The last device of a zone takes the zone with it. */
 async function mayLeave(d) {
-  const r = room(d.room);
-  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the room. The room and its schedule will be deleted.", [["yes", "Continue"]]);
+  const r = zone(d.zone);
+  return !r || within(r.id).length > 1 || await ask("Delete " + r.name + "?", "This is the last device in the zone. The zone and its schedule will be deleted" + (home.apps ? ", and its thermostat will disappear from your apps." : "."), [["yes", "Continue"]]);
+}
+/* As the bridge names those that it makes. */
+function nextName() {
+  let n = home.zones.length + 1;
+  while (home.zones.some(r => r.name === "Zone " + n)) n++;
+  return "Zone " + n;
+}
+/* A zone for a device that waits. to: the controller it is to have, or "none". */
+async function makeZone(d, to) {
+  if (!await mayCall(device(to))) return draw();
+  const name = await askName("New zone name", nextName());
+  if (!name) return draw();
+  /* With no controller in the home, not even a lost one, there is nothing to say no to: it gets the first that comes. */
+  const second = !d.controls && (controllers().length || d.wait === "controller_full" || d.wait === "controllers" || home.zones.some(r => r.controller_lost));
+  const made = await newZone(d, name);
+  if (!made || !made.id || !second) return;
+  const done = await setZone(made.id, {controller: idOf(to)});
+  if (!done || done.error) say(name + " was created, but its controller may not be set. Check it on the zone's card.");
 }
 async function move(d, to) {
   if (!await mayLeave(d)) return draw();
-  if (to !== "new") return change("device_room", who(d), to);
-  const name = await askName("New room name", "");
-  return name ? change("room_new", who(d), name) : draw();
+  if (to !== "new") return setDevice(d, {zone: +to});
+  if (!d.controls && controllers().length === 1 && !await mayCall(controllers()[0])) return draw(); /* it gets the only one */
+  const name = await askName("New zone name", nextName());
+  return name ? newZone(d, name) : draw();
 }
 async function remove(d) {
-  const r = room(d.room);
+  const r = zone(d.zone);
   let text = "To use the device again, you will need to pair it.";
   if (d.controls) text += " This device is a Zone Controller. Reset it or switch it off as well, otherwise the boiler may stay on.";
-  if (r && within(r.id).length === 1) text += " It is the last device in " + r.name + ", so the room and its schedule will also be deleted.";
-  if (await ask("Remove " + label(d) + "?", text, [["yes", "Remove"]])) change("device_remove", who(d));
+  if (r && within(r.id).length === 1) text += " It is the last device in " + r.name + ", so the zone and its schedule will also be deleted.";
+  if (await ask("Remove " + label(d) + "?", text, [["yes", "Remove"]])) change("DELETE", "devices/" + d.id);
 }
 const isRelay = n => [1, 5, 6, 7, 9].includes(n);
 /* Several numbers are a relay. One that the device has already is left alone. */
@@ -244,7 +282,7 @@ async function connect(d) {
     ? await ask("Set the boiler connection to relay?", "A receiver that also controls the hot water supports relay connections only.", answers)
     : await ask("Is it connected to the boiler by OpenTherm?", "Select the wiring in use, not what the boiler supports. For another digital connection, such as eBUS or EMS, or if you are unsure, select Cancel to keep the setting reported by the device.", answers);
   const words = {71: "OpenTherm", 1: "relay", 200: "not connected"}[how];
-  if (how && await ask("Confirm the boiler connection", "An incorrect setting can stop the heating from working or leave the boiler on until it is corrected.", [["yes", "Set " + words]])) change("boiler_interface", who(d), how);
+  if (how && await ask("Confirm the boiler connection", "An incorrect setting can stop the heating from working or leave the boiler on until it is corrected.", [["yes", "Set " + words]])) setDevice(d, {interface: +how});
 }
 
 function row(words, ...kids) {
@@ -267,64 +305,172 @@ function number(words, now, unit, min, max, step, then) {
 }
 const button = (words, then) => el("button", {textContent: words, onclick: then});
 const soft = (text, more) => el("p", {className: "soft " + (more || ""), textContent: text});
+/* When something that runs for so long is over, by this browser's clock. */
+function clock(s) {
+  const d = new Date(Math.round(Date.now() / 60000 + s / 60) * 60000);
+  return two(d.getHours()) + ":" + two(d.getMinutes()) + (d.getDate() === new Date().getDate() ? "" : " tomorrow");
+}
 const long = s => s < 7200 ? Math.floor(s / 60) + " minutes" : Math.floor(s / 3600) + " hours";
 const ago = s => s < 120 ? "just now" : long(s) + " ago";
 function silence(d) {
   return "No contact " + (d.heard_s === undefined ? "since the bridge started" : "for " + long(d.heard_s)) + ". Check its "
     + ({receiver: "power", thermostat: "batteries or power"}[d.kind] || "batteries") + ".";
 }
-/* A Zone Controller also waits for the thermostat that measures one of its rooms. It is that one
+/* A Zone Controller also waits for the thermostat that measures one of its zones. It is that one
  * that has to be told how it is connected then. */
 const lacksConnection = d => d.needs.includes("interface") && (d.interface === undefined || d.controls && d.kind === "thermostat" && d.interface === 200);
 function need(d, n) {
-  if (n === "interface" && !lacksConnection(d)) return "Waiting for the thermostat that measures one of its rooms. Set the boiler connection of that thermostat.";
+  if (n === "interface" && !lacksConnection(d)) return "Waiting for the thermostat that measures one of its zones. Set the boiler connection of that thermostat.";
+  if (n === "circuit") return !d.controls ? "The controller of its zone is not in use, as this home has more than 10. Select another one for the zone."
+    : "This home has more than 10 devices that control heating, the most that the bridge supports. " + (d.kind === "thermostat" ? "Under Heating, set its function to temperature measurement only, or remove another controller." : "Remove one that is not needed.");
   return (NEEDS[n] || n) + (n !== "interface" && n !== "hot_water" ? "" : tab === "heating" ? "." : ". Set it under Heating.");
 }
 function states(d) {
-  const all = inRoom(d) ? d.needs.map(n => soft(need(d, n), "needs"))
-    : [soft(tab === "heating" ? "Not assigned to a room. Assign it under Devices." : "Not assigned to a room.", "needs")];
-  if (d.quiet) all.unshift(soft(silence(d), "needs"));
+  const all = inZone(d) || d.needs.includes("place") ? d.needs.map(n => soft(need(d, n), "needs"))
+    : d.kind === "unknown" ? [soft("The bridge does not know what kind of device this is yet. It can be assigned to a zone once it reports, which can take up to an hour.", "needs")]
+    : [soft(tab === "heating" ? "Not assigned to a zone. Assign it under Devices." : "Not assigned to a zone.", "needs")];
+  if (isQuiet(d)) all.unshift(soft(silence(d), "needs"));
   if (d.due) all.push(soft("Update pending. The device has not yet received the latest change."));
   if (d.low) all.push(soft("Battery low.", "needs"));
   return all;
 }
-const pick = d => [who(d), label(d)];
+const isQuiet = d => d.reach === "quiet";
+const pick = d => [d.id, label(d)];
 const pickOrNone = (list, none) => [["none", none], ...list.map(pick)];
-const chosen = id => id === null ? "none" : device(id) ? who(device(id)) : "?";
+const chosen = id => id === null ? "none" : id;
+const idOf = choice => choice === "none" ? null : choice;
 
-function drawRooms() {
-  const cards = home.rooms.map(r => {
-    const gone = {lost: "Not available", unknown: "Unknown"}[r.controller];
-    return el("section", {},
+/* A card that a button of another one leads to: "d3" of a device, "z3" of a zone. */
+const card = (id, ...kids) => el("section", {id, tabIndex: -1}, ...kids);
+const marked = (id, ...kids) => Object.assign(card(id, ...kids), {className: "new"});
+function show(id, on) {
+  tab = on;
+  draw();
+  const it = $(id);
+  if (!it) return;
+  it.scrollIntoView({block: "center"});
+  it.focus({preventScroll: true});
+}
+/* tado's limit for one Zone Controller. More are possible, but may not be heard. */
+async function mayCall(d) {
+  return !d || home.zones.filter(r => r.controller === d.id).length < 10
+    || await ask("Add another zone to " + label(d) + "?", "It already controls 10 zones, the most that tado allows. This zone may not be able to turn on the boiler.", [["yes", "Continue"]]);
+}
+/* What the bridge takes: 7 devices in a zone, and one thermostat or sensor. */
+const measures = d => d.kind === "thermostat" || d.kind === "sensor";
+const isStuck = d => d.kind === "unknown" || d.kind === "thermostat" && d.controls === undefined && d.needs.includes("place"); /* the bridge takes these into no zone */
+const tooMany = d => d.controls && d.needs.includes("circuit"); /* it takes no zone from another controller */
+const fits = (d, r) => d.zone === r.id || within(r.id).length < 7 && !(tooMany(d) && r.controller !== null) && !(measures(d) && within(r.id).some(measures));
+
+/* A Zone Controller came while zones call none, often in place of one that was removed. */
+const asks = () => home.devices.find(d => d.zones_to_take);
+function drawQuestion(d) {
+  const names = d.zones_to_take.map(zone).filter(Boolean).map(r => r.name);
+  if (!names.length) return []; /* the zones were sent just before that changed */
+  const full = names.length + home.zones.filter(r => r.controller === d.id).length >= 10, left = full ? home.zones.filter(r => r.controller === null).length - names.length : 0;
+  const answer = yes => setDevice(d, {take_zones: yes});
+  return [el("section", {className: "new"}, el("h2", {textContent: "Use " + label(d) + (names.length > 1 ? " for these zones?" : " for this zone?")}),
+    soft(new Intl.ListFormat("en-GB").format(names) + " currently cannot turn on the boiler." + (left ? " " + count(left, "more zone") + " cannot be included, as tado allows up to 10 for one Zone Controller." : "")),
+    keysOf(el("button", {className: "main", textContent: "Yes", onclick: () => answer(true)}), button("No", () => answer(false))))];
+}
+/* Why a device that has paired has no zone yet. The bridge gives it one once that is over. */
+const WAITS = {
+  kind: () => "The bridge does not know what kind of device this is yet. The device gets a zone as soon as it reports, which can take up to an hour.",
+  controller_full: () => controllers().length ? label(controllers()[0]) + " already controls 10 zones, the most that tado allows. A further zone may not be able to turn on the boiler. Add the device to a zone, or create one anyway." : WAITS.lost,
+  controllers: () => controllers().filter(inZone).length > 1 ? "This home has more than one Zone Controller. Select the one for its new zone, or add the device to a zone."
+    : home.devices.some(o => o.needs.includes("place")) ? "This home has more wall thermostats and receivers than the bridge supports, so the bridge does not choose a controller by itself. Select one for the new zone, or add the device to a zone." : WAITS.lost,
+  lost: "The bridge cannot choose a controller for a new zone, as one of this home's Zone Controllers is not available. Add the device to a zone, or create one and select its controller.",
+  no_zone: d => d.needs.includes("place") ? NEEDS.place : tooMany(d) ? "All 16 zones are in use, and this home already has 10 devices that control heating. To free a zone, move its devices to another one." : "All 16 zones are in use. Add the device to one. To free a zone, move its devices to another one.",
+  home: () => "The bridge first needs to know which zone each device below belongs to. " + (home.devices.some(o => o.unplaced && !isStuck(o))
+    ? "Select one to assign it to a zone, or to remove it if it is no longer in use." : "They can take up to an hour to report. If one is no longer in use, select it to remove it.") + " You can also choose a zone for the new device here."
+};
+const needsLook = d => d.wait && d.wait !== "kind";
+function drawWaiting(d) {
+  const parts = [el("h2", {textContent: label(d) + " has no zone yet"}), soft((WAITS[d.wait] || WAITS.kind)(d), needsLook(d) ? "needs" : "")];
+  if (d.wait === "home") parts.push(row("Waiting for", el("span", {className: "links"}, ...home.devices.filter(o => o.unplaced).map(o => button(label(o), () => show("d" + o.id, "devices"))))));
+  if (isStuck(d)) return marked("w" + d.id, ...parts);
+  const zones = home.zones.filter(r => fits(d, r)).map(r => [r.id, r.name]);
+  if (zones.length) parts.push(choose("Add to zone", "?", zones, v => move(d, v), "Select a zone"));
+  if (home.zones.length < 16) parts.push(choose("New zone with controller", "?", d.controls ? [pick(d)] : pickOrNone(controllers().filter(inZone), "None"), v => makeZone(d, v), "Select a controller"));
+  return marked("w" + d.id, ...parts);
+}
+/* Beside what every zone's card has: the bridge made this one when its device was paired. */
+function drawNew(r) {
+  const inside = within(r.id), d = inside[0], others = home.zones.filter(o => o !== r && d && fits(d, o)), c = device(r.controller);
+  const parts = [soft("New. The bridge created this zone for the device you paired.")];
+  if (c && c.needs.length) parts.push(soft("This zone cannot turn on the boiler until its controller is set up. See Controller settings.", "needs"));
+  if (inside.length === 1 && others.length) parts.push(choose("Same room as another device?", "", [["", "No, keep its own zone"], ...others.map(o => {
+    const [first, ...rest] = within(o.id);
+    return [o.id, "Yes, add it to " + o.name + (first ? " (" + label(first) + (rest.length ? " and " + rest.length + " more" : "") + ")" : "")];
+  })], v => move(d, v)));
+  return parts;
+}
+function drawController(r) {
+  const gone = r.controller === undefined && (r.controller_lost ? "Not available" : "Unknown"), own = within(r.id).find(d => d.controls);
+  const all = own ? [pick(own)] : pickOrNone(controllers(), "None");
+  const menu = choose("Controller", gone ? "?" : chosen(r.controller), all, async v => {
+    if (await mayCall(device(v))) setZone(r.id, {controller: idOf(v)});
+    else draw();
+  }, gone);
+  /* Nothing to choose: its own thermostat controls it, or the home has no other. */
+  menu.querySelector("select").disabled = own ? r.controller === own.id : all.length === 1 && r.controller === null;
+  return menu;
+}
+function drawZones() {
+  if (edit) {
+    if (edit.id === 0 ? device(home.hot_water.device) : zone(edit.id)) return drawWeek();
+    stopEdit();
+  }
+  const cards = [...home.zones.filter(r => r.new), ...home.zones.filter(r => !r.new)].map(r => {
+    const inside = within(r.id), [text, keys, ...sent] = drawSchedule(r.id, r.name), c = device(r.controller);
+    if (c) keys.push(button("Controller settings", () => show("d" + c.id, "heating")));
+    if (r.new) keys.unshift(el("button", {className: "main", textContent: "Done", onclick: () => setZone(r.id, {new: false})}));
+    return (r.new ? marked : card)("z" + r.id,
       el("div", {className: "top"}, el("h2", {textContent: r.name}), button("Rename", async () => {
         const name = await askName("Rename " + r.name, r.name);
-        if (name) change("room_name", r.id, name);
+        if (name) setZone(r.id, {name});
       })),
-      choose("Measured by", chosen(r.measuring), within(r.id).map(pick), v => change("room_measuring", r.id, v), "Nothing"),
-      choose("Zone Controller", gone ? "?" : chosen(r.controller), pickOrNone(controllers(), "None"), v => change("room_controller", r.id, v), gone),
-      row("Devices", el("span", {className: "soft", textContent: within(r.id).map(label).join(", ")})));
+      ...(r.new ? drawNew(r) : []),
+      soft(text), ...sent,
+      row("Devices", el("span", {className: "links"}, ...inside.map(d => button(label(d), () => show("d" + d.id, "devices"))))),
+      ...(inside.length > 1 || !device(r.measuring) ? [choose("Measured by", chosen(r.measuring), inside.map(pick), v => setZone(r.id, {measuring: v}), "Nothing")] : []),
+      drawController(r),
+      ...(r.controller === null ? [soft("This zone cannot turn on the boiler." + (!controllers().length ? " To change this, pair the device that is wired to the boiler." : inside.some(d => d.kind === "valve") ? " Its radiators only heat up while the boiler is already running." : ""), "needs")] : []),
+      ...(keys.length ? [keysOf(...keys)] : []));
   });
-  return cards.length ? cards : [soft("No rooms. Pair a device, then assign it to a room under Devices.")];
+  if (device(home.hot_water.device)) {
+    const [text, keys, ...sent] = drawSchedule(0, home.hot_water.name);
+    cards.push(card("z0", el("h2", {textContent: home.hot_water.name}), soft(text), ...sent, keysOf(...keys, button("Hot water settings", () => show("water", "heating")))));
+  }
+  if (home.time_zone && !home.time && [home.hot_water, ...home.zones].some(s => s.schedule)) cards.unshift(soft("The current time is not available. Schedules are paused.", "needs"));
+  if (home.apps && !home.apps.list.length) cards.push(drawApps());
+  cards.unshift(...home.devices.filter(d => d.wait).map(drawWaiting));
+  if (asks()) cards.unshift(...drawQuestion(asks()));
+  if (!home.zones.length) cards.unshift(soft(home.devices.length ? "No zones." : "No zones. To pair a device, hold the button on the bridge. Each device gets a zone when it is paired."));
+  return [soft("A zone is one or more devices that share a temperature. Each zone shows as one thermostat in your apps."), ...cards];
 }
 function drawDevices() {
   const cards = home.devices.map(d => {
     const parts = [el("div", {className: "top"}, el("h2", {textContent: label(d)}), button("Remove", () => remove(d)))];
-    if (d.heard_s !== undefined && !d.quiet) parts.push(soft("Last contact: " + ago(d.heard_s)));
+    if (d.heard_s !== undefined && !isQuiet(d)) parts.push(soft("Last contact: " + ago(d.heard_s)));
     parts.push(...states(d));
-    if (d.kind !== "receiver") {
-      const rooms = home.rooms.map(r => [r.id, r.name]);
-      parts.push(choose("Room", inRoom(d) ? d.room : "?", [...rooms, ["new", "New room..."]], v => move(d, v), "Not assigned"));
-      if (inRoom(d) && d.offset !== undefined) parts.push(number("Temperature offset", d.offset / 100, "°C", -10, 10, 0.1, v => change("device_offset", who(d), Math.round(v * 100))));
+    if (d.kind !== "receiver" && (inZone(d) || !isStuck(d))) {
+      const zones = home.zones.filter(r => fits(d, r)).map(r => [r.id, r.name]);
+      if (home.zones.length < 16) zones.push(["new", "New zone..."]);
+      const menu = choose("Zone", inZone(d) ? d.zone : "?", zones, v => move(d, v), "Not assigned");
+      menu.querySelector("select").disabled = isStuck(d);
+      parts.push(menu);
+      if (inZone(d) && d.offset !== undefined) parts.push(number("Temperature offset", d.offset / 100, "°C", -10, 10, 0.1, v => setDevice(d, {offset: Math.round(v * 100)})));
     }
-    return el("section", {}, ...parts);
+    return card("d" + d.id, ...parts);
   });
   return cards.length ? cards : [soft("No devices. To pair one, hold the button on the bridge.")];
 }
 function drawHeating() {
   const cards = home.devices.filter(d => d.kind === "thermostat" || d.kind === "receiver").map(d => {
     const parts = [el("h2", {textContent: label(d)}), ...states(d)];
-    if (!inRoom(d)) return el("section", {}, ...parts);
-    if (d.kind === "thermostat") parts.push(choose("Function", d.controls === undefined ? "?" : d.controls ? "yes" : "no", [["yes", "Heating control"], ["no", "Temperature measurement only"]], v => change("device_controls", who(d), v)));
+    if (!inZone(d)) return card("d" + d.id, ...parts);
+    if (d.kind === "thermostat") parts.push(choose("Function", d.controls === undefined ? "?" : d.controls ? "yes" : "no", [["yes", "Heating control"], ["no", "Temperature measurement only"]], v => setDevice(d, {controls: v === "yes"})));
     if (d.controls || lacksConnection(d)) {
       const n = d.interface, words = n === undefined ? "Unknown" : n === 71 ? "OpenTherm" : isRelay(n) ? "Relay" : n === 200 ? "Not connected" : "Other (" + n + ")";
       const fixed = d.kind === "receiver" && home.hot_water.device === d.id && isRelay(n); /* it has nothing else */
@@ -332,26 +478,26 @@ function drawHeating() {
     }
     if (d.controls && (d.interface === 71 || d.needs.includes("water_max"))) {
       const max = d.water_max;
-      parts.push(number("Maximum water temperature", max || "", "°C", 30, 75, 1, v => change("boiler_water_max", who(d), v)));
-      if (max !== 0) parts[parts.length - 1].lastChild.append(button("No limit", () => change("boiler_water_max", who(d), 0)));
+      parts.push(number("Maximum water temperature", max || "", "°C", 30, 75, 1, v => setDevice(d, {water_max: v})));
+      if (max !== 0) parts[parts.length - 1].lastChild.append(button("No limit", () => setDevice(d, {water_max: 0})));
       parts.push(soft((max === 0 ? "No limit set. " : "") + "Typical values are 50 to 60 °C for radiators and 35 to 45 °C for underfloor heating. For underfloor heating, set a limit unless the system has another one."));
     }
-    return el("section", {}, ...parts);
+    return card("d" + d.id, ...parts);
   });
   const h = home.hot_water, water = [el("div", {className: "top"}, el("h2", {textContent: h.name}), button("Rename", async () => {
     const name = await askName("Rename " + h.name, h.name);
-    if (name) change("room_name", 0, name);
+    if (name) set("hot_water", {name});
   }))];
   /* Over OpenTherm a combi boiler, which has no tank, can have its hot water controlled as well. */
   const digital = controllers().some(d => d.interface === 71), none = digital ? "No hot water control" : "No hot water tank";
   water.push(choose(digital ? "Hot water controller" : "Tank controller", h.device === undefined ? "?" : chosen(h.device), pickOrNone(controllers(), none), async v => {
     if (v === "none" && device(h.device) && !await ask(none + "?", "Any hot water schedule will be deleted.", [["yes", "Continue"]])) return draw();
-    change("hot_water_device", v);
+    set("hot_water", {device: idOf(v)});
   }));
   if (h.device !== undefined && h.device !== null) water.push(choose("Controlled from", h.control === undefined ? "?" : chosen(h.control),
-    pickOrNone(home.devices.filter(d => room(d.room) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "Bridge only"), v => change("hot_water_control", v)));
-  if ((device(h.device) || {}).quiet) water.push(soft("No contact with the hot water controller. Changes may not take effect.", "needs"));
-  return [...cards, el("section", {}, ...water)];
+    pickOrNone(home.devices.filter(d => zone(d.zone) && (d.kind === "sensor" || d.kind === "thermostat" && !d.controls)), "Bridge only"), v => set("hot_water", {control: idOf(v)})));
+  if (isQuiet(device(h.device) || {})) water.push(soft("No contact with the hot water controller. Changes may not take effect.", "needs"));
+  return [...cards, card("water", ...water)];
 }
 function runs(s) {
   const count = (n, word) => n + " " + word + (n === 1 ? "" : "s");
@@ -376,13 +522,38 @@ function drawApps() {
   a.list.forEach(app => {
     const name = app.name.trim() || "App " + app.id;
     parts.push(el("div", {className: "row"}, el("span", {textContent: name}), el("span", {}, button("Remove", async () => {
-      if (await ask("Remove " + name + "?", "To use the app again, you will need to pair it.", [["yes", "Remove"]])) change("app_remove", app.id);
+      if (await ask("Remove " + name + "?", "To use the app again, you will need to pair it.", [["yes", "Remove"]])) change("DELETE", "apps/" + app.id);
     }))));
   });
-  if (a.open_s) parts.push(row("Code", el("span", {className: "code", textContent: a.code || "Generating..."}), button("Stop", () => change("app_window", "close"))),
+  if (a.open_s) parts.push(row("Code", el("span", {className: "code", textContent: a.code || "Generating..."}), button("Stop", () => change("DELETE", "apps/window"))),
     soft("In the app, add a new device and enter this code. " + left(a.open_s)));
-  else parts.push(row("New app", button("Add an app", () => change("app_window", "open"))));
+  else parts.push(row("New app", button("Add an app", () => change("POST", "apps/window"))));
   return el("section", {}, ...parts);
+}
+/* The key of other programs. It is shown once, when it is made: the bridge never sends it again. */
+let newKey = "";
+async function makeKey() {
+  if (home.key && !await ask("Replace the key?", "Every program that uses the current key loses access until you enter the new one there.", [["yes", "Replace"]])) return;
+  const r = await change("POST", "key");
+  if (!r || !r.key || !home) return; /* locked meanwhile */
+  newKey = r.key;
+  draw();
+}
+async function removeKey() {
+  if (!await ask("Remove the key?", "Programs that use it lose access immediately.", [["yes", "Remove"]])) return;
+  newKey = "";
+  change("DELETE", "key");
+}
+function drawAccess() {
+  const a = home.key, parts = [el("h2", {textContent: "Integrations"}),
+    soft("Lets other programs on your network, such as a home automation system, read your heating and change its settings and schedules.")];
+  if (!a) return el("section", {}, ...parts, keysOf(button("Create key", makeKey)));
+  if (newKey) return el("section", {}, ...parts, row("User name", el("span", {className: "code", textContent: "api"})), row("Key", el("span", {className: "code", textContent: newKey})),
+    soft("Copy the key now. It is not shown again.", "needs"), keysOf(button("Done", () => {
+      newKey = "";
+      draw();
+    })));
+  return el("section", {}, ...parts, row("Last used", a.used_s === undefined ? "Not since the bridge started" : ago(a.used_s)), keysOf(button("Replace key", makeKey), button("Remove key", removeKey)));
 }
 /* --- The listener --- */
 const HEARD = {
@@ -449,22 +620,22 @@ async function setListen(on) {
     ? "The bridge will restart and record the radio messages of the other bridge and its devices. While monitoring is on, it does not control its own heating, and anyone on this network can read the log."
     : "The bridge will restart and resume normal operation. The log will be deleted, so save it first. The network key is kept.", [["yes", on ? "Start monitoring" : "Stop monitoring"]])) {
     statusAt = 0;
-    change("listen", on ? "yes" : "no");
+    set("bridge", {listening: on});
   }
 }
 function drawLog() {
   return [el("section", {}, keysOf(button("Stop monitoring", () => setListen(false)), button("Delete network key", async () => {
-    if (await ask("Delete the network key?", "Another pairing will be needed to obtain it again. Traces of the key can remain in flash memory. Before passing the bridge on, erase its flash over USB.", [["yes", "Delete"]])) change("listen_forget");
+    if (await ask("Delete the network key?", "Another pairing will be needed to obtain it again. Traces of the key can remain in flash memory. Before passing the bridge on, erase its flash over USB.", [["yes", "Delete"]])) change("DELETE", "listener/key");
   })))];
 }
 function drawBridge() {
   if (listening()) return [el("section", {}, ...rows(brief()))];
-  const apps = home.apps ? [drawApps()] : [];
+  const apps = home.apps ? [drawApps(), drawAccess()] : [drawAccess()];
   if (status && status.listening === false) apps.push(el("section", {}, el("h2", {textContent: "Radio monitoring"}), soft("Record the messages between another tado bridge and its devices."), keysOf(button("Start monitoring", () => setListen(true)))));
   if (!status) return [soft("Waiting for the bridge status."), ...apps];
   return [el("section", {}, ...rows([...brief(),
     ["Schedules", {none: "None", no_time_zone: "Time zone not set", no_time: "Waiting for the current time", running: "Active"}[status.schedules]],
-    ["Changes", status.saved ? "All saved" : "Saving..."]])), ...apps];
+    ["Changes", status.saved ? "All saved" : "Saving..."]])), drawTime(), ...apps];
 }
 /* --- Schedules --- */
 const DAYS = {every: ["Every day"], week: ["Monday to Friday", "Saturday", "Sunday"], each: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]};
@@ -473,29 +644,14 @@ const firstOf = days => MASKS[days].map(m => Math.log2(m & -m)); /* the day that
 const two = n => String(n).padStart(2, "0");
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-/* A week as the bridge has it (bridge.h "Configure: schedules"). Here a part of it is a list of
- * {t: "06:30", v: 21}, with null for off. */
-function pack(days, weeks) {
-  const out = [];
-  weeks.forEach((part, i) => {
-    out.push(MASKS[days][i], part.length);
-    part.forEach(x => {
-      const v = x.t.slice(0, 2) * 60 + +x.t.slice(3) | Math.round((x.v || 0) * 10) << 11;
-      out.push(v & 255, v >> 8 & 255, v >> 16);
-    });
-  });
-  return out.map(b => b.toString(16).padStart(2, "0")).join("");
-}
-function unpack(hex) {
-  const b = hex.match(/../g).map(x => parseInt(x, 16)), all = [];
-  for (let at = 0; at < b.length; at += 2 + 3 * b[at + 1]) {
-    const part = [];
-    for (let i = at + 2; i < at + 2 + 3 * b[at + 1]; i += 3) {
-      const v = b[i] | b[i + 1] << 8 | b[i + 2] << 16, minute = v & 2047;
-      part.push({t: two(Math.floor(minute / 60)) + ":" + two(minute % 60), v: (v >> 11) / 10 || null});
-    }
-    for (let d = 0; d < 7; d++) if (b[at] >> d & 1) all[d] = part;
-  }
+/* A week as the bridge has it, in JSON. Here a part of it is a list of {t: "06:30", v: 21}, with null for off. */
+const NAMES = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"];
+const pack = (days, weeks) => weeks.map((part, i) => ({days: NAMES.filter((n, d) => MASKS[days][i] >> d & 1),
+  blocks: part.map(x => x.v === null ? {from: x.t, on: false} : {from: x.t, on: true, target: Math.round(x.v * 100)})}));
+/* Each day by itself. Hot water that is only on or off has no temperature: it gets 55. */
+const daysOf = week => NAMES.map(n => week.find(p => p.days.includes(n)).blocks.map(b => ({t: b.from, v: b.on ? (b.target || 5500) / 100 : null})));
+function unpack(week) {
+  const all = daysOf(week);
   const days = all.every(x => same(x, all[0])) ? "every" : all.slice(0, 5).every(x => same(x, all[0])) ? "week" : "each";
   return {days, weeks: firstOf(days).map(d => all[d].map(x => ({...x})))};
 }
@@ -541,20 +697,19 @@ function browserRule() {
   const start = dates.find(d => d && d.to > d.from), end = dates.find(d => d && d.to < d.from);
   return start && end ? "STD" + hm(-end.to) + "DST" + hm(-start.to) + "," + start.rule + "," + end.rule : "";
 }
-async function setZone() {
+async function setTimeZone() {
   const rule = browserRule(), place = (Intl.DateTimeFormat().resolvedOptions().timeZone || "").replace(/_/g, " ");
   const how = rule ? await ask("Use the time zone " + place + "?", "This is the time zone of the device you are using. The bridge needs its own time zone to run schedules and adjust for daylight saving time.", [["use", "Use this time zone"], ["type", "Enter another"]]) : "type";
-  if (how === "use") return change("time_zone", rule);
+  if (how === "use") return set("bridge", {time_zone: rule});
   if (how !== "type") return;
-  const yes = await ask("Bridge time zone", (rule ? "" : "The time zone of this device could not be determined. ") + "Enter a POSIX time zone rule, such as GMT0BST,M3.5.0/1,M10.5.0 for the United Kingdom.", [["yes", "Save"]], plan.time_zone || "");
-  if (yes) change("time_zone", $("name").value.trim());
+  const yes = await ask("Bridge time zone", (rule ? "" : "The time zone of this device could not be determined. ") + "Enter a POSIX time zone rule, such as GMT0BST,M3.5.0/1,M10.5.0 for the United Kingdom.", [["yes", "Save"]], home.time_zone || "");
+  if (yes) set("bridge", {time_zone: $("name").value.trim()});
 }
 
 /* The week that is being edited is kept in this browser tab, as the page may lock in between. */
-let plan = null, edit = null, saving = false;
+let edit = null, saving = false;
 try {
   edit = JSON.parse(sessionStorage.getItem("edit"));
-  if (edit) tab = "schedules";
 } catch (e) { /* none */ }
 function keep() {
   if (edit) sessionStorage.setItem("edit", JSON.stringify(edit));
@@ -568,62 +723,107 @@ const wait = ms => new Promise(done => setTimeout(done, ms));
 /* The bridge says "busy" while it reads or writes its flash. */
 async function settled(...what) {
   let r = await call(...what);
-  for (let i = 0; i < 20 && r.result === "busy"; i++) {
+  for (let i = 0; i < 20 && r.error === "busy"; i++) {
     await wait(300);
     r = await call(...what);
   }
   return r;
 }
 const byWater = () => (device(home.hot_water.device) || {}).interface === 71;
-const says = (id, x) => !x.on ? "off" : id === 0 && !byWater() || x.target === undefined ? "on" : x.target / 100 + " °C";
+const inWords = (id, x) => !x.on ? "off" : id === 0 && !byWater() || x.target === undefined ? "on" : x.target / 100 + " °C";
 /* The highest the hot water can be set to: the boiler may take less than 65 °C. */
 const hottest = () => Math.floor((home.hot_water.max || 6500) / 100);
-const ofRoom = id => plan.schedules.find(s => s.room === id);
+const ofZone = id => id === 0 ? home.hot_water : zone(id);
+const weekOf = id => "v1/" + (id === 0 ? "hot_water" : "zones/" + id) + "/schedule";
 
 async function openWeek(id, name) {
-  const s = ofRoom(id), hot = id === 0;
+  const isNew = !ofZone(id).schedule, hot = id === 0;
+  let ends = "next";
   let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: Math.min(55, hottest())}, {t: "07:30", v: null}] : [{t: "00:00", v: 17}, {t: "06:30", v: 20}, {t: "22:30", v: 17}]]};
-  if (s.schedule === "yes") {
+  if (!isNew) {
     try {
-      const r = await settled("GET", "schedule/" + id);
+      const r = await settled("GET", weekOf(id));
       if (r.state) return door(r.state);
-      if (r.result) return say(WHY["schedule " + r.result] || WHY[r.result]);
-      week = unpack(r.schedule);
+      if (r.error) return say(WHY["schedule " + r.error] || WHY[r.error] || "Try again.");
+      week = unpack(r.week);
+      ends = r.ends;
       if (hot) for (const x of week.weeks.flat()) if (x.v !== null) x.v = Math.min(x.v, hottest()); /* as the bridge runs it */
     } catch (e) {
       return say("The bridge did not respond. Try again.");
     }
   }
-  edit = {id, name, isNew: s.schedule === "no", until: !!s.until_changed, copying: false, to: [], ...week};
+  edit = {id, name, isNew, ends, copying: false, to: [], ...week};
   draw();
   scrollTo(0, 0);
 }
-function drawSchedules() {
-  if (!plan) return [soft("Loading...")];
-  if (!plan.time_zone) return [el("section", {}, el("h2", {textContent: "Time zone"}), soft("Set the time zone of the bridge to use schedules."), keysOf(el("button", {className: "main", textContent: "Set time zone", onclick: setZone})))];
-  if (edit && (edit.id === 0 ? device(home.hot_water.device) : room(edit.id))) return drawWeek();
-  stopEdit();
-  const zones = home.rooms.map(r => [r.id, r.name]);
-  if (device(home.hot_water.device)) zones.push([0, home.hot_water.name]);
-  const top = el("section", {className: "top"}, el("span", {textContent: plan.time ? "Bridge time: " + DAYS.each[plan.day] + " " + plan.time : "The current time is not available. Schedules are paused."}), button("Change time zone", setZone));
-  if (!zones.length) return [top, soft("No rooms. Assign a device to a room under Devices first.")];
-  return [top, ...zones.map(([id, name]) => {
-    const s = ofRoom(id) || {}, keys = [];
-    let text = "Waiting for data from its devices.";
-    if (s.schedule === "busy") text = "Loading...";
-    if (s.schedule === "no") {
-      text = "No schedule. The current setting is kept.";
-      keys.push(button("Add a schedule", () => openWeek(id, name)));
+/* The bridge's clock. Without a time zone it takes no schedule. */
+function drawTime() {
+  const text = !home.time_zone ? "Set the time zone of the bridge to use schedules."
+    : home.time ? DAYS.each[home.day] + " " + home.time : "The current time is not available. Schedules are paused.";
+  return el("section", {}, el("h2", {textContent: "Time"}), soft(text), keysOf(button(home.time_zone ? "Change time zone" : "Set time zone", setTimeZone)));
+}
+async function addSchedule(id, name) {
+  if (!home.time_zone) await setTimeZone();
+  if (home && home.time_zone && ofZone(id)) openWeek(id, name);
+}
+/* How a manual change ends. A duration is in seconds. */
+const LENGTHS = [15, 30, 60, 90, 120, 180, 240, 360, 480, 720, 1440];
+const lasts = s => s < 3600 || s % 1800 ? s / 60 + " minutes" : s === 3600 ? "1 hour" : s / 3600 + " hours";
+function endings(now, hasSchedule) {
+  const list = LENGTHS.map(m => m * 60);
+  if (+now && !list.includes(+now)) list.push(+now);
+  return [...(hasSchedule ? [["next", "Until the next scheduled change"]] : []), ["indefinite", "Indefinitely"], ...list.sort((a, b) => a - b).map(s => [s, "For " + lasts(s)])];
+}
+const endOf = v => +v || v;
+const manualOf = id => (id === 0 ? "hot_water" : "zones/" + id) + "/manual";
+/* A change by hand. It has an end of its own only if that is not the zone's default. */
+async function setManual(id, name) {
+  const s = ofZone(id);
+  let usual = "indefinite";
+  if (s.schedule) {
+    try {
+      const r = await settled("GET", weekOf(id));
+      if (r.state) return door(r.state);
+      if (r.error) return say(WHY["schedule " + r.error] || WHY[r.error] || "Try again.");
+      usual = r.ends;
+    } catch (e) {
+      return say("The bridge did not respond. Try again.");
     }
-    if (s.schedule === "yes") {
-      if (s.manual) {
-        text = "Manual: " + says(id, s.is) + ". Scheduled: " + says(id, s.says) + ".";
-        keys.push(button("Resume schedule", () => change("schedule_follow", id)));
-      } else if (s.says) text = plan.time ? "On schedule: " + says(id, s.says) + "." : "Schedule set.";
-      keys.push(button("Edit", () => openWeek(id, name)));
-    }
-    return el("section", {}, el("h2", {textContent: name}), soft(text), ...(keys.length ? [keysOf(...keys)] : []));
-  })];
+  }
+  let to = !s.on ? "off" : s.target === undefined ? "on" : s.target / 100, ends = usual;
+  const list = choices(id, s.on && s.target !== undefined ? to : null);
+  const yes = await ask("Set " + name, "", [["yes", "Set"]], undefined,
+    choose(list.length === 2 ? "Hot water" : "Temperature", to, list, v => to = v),
+    choose("Duration", ends, endings(ends, s.schedule), v => ends = v));
+  if (!yes) return;
+  const what = +to ? {on: true, target: Math.round(to * 100)} : {on: to === "on"};
+  if (String(ends) !== String(usual)) what.ends = endOf(ends);
+  change("PUT", manualOf(id), what);
+}
+/* A change by hand, how it ends and whether its device has it. */
+function manualText(id, s) {
+  return "Manual: " + inWords(id, s) + (s.left_s === 0 ? ", ending now" : s.left_s ? " until " + clock(s.left_s) : s.ends === "next" ? " until the next scheduled change" : s.ends ? " indefinitely" : "") + ".";
+}
+const arrival = s => s.command === "sending" ? [soft("Sending. The device has not yet confirmed the latest change.")]
+  : s.command === "given_up" ? [soft("The device did not confirm the latest change.", "needs")] : [];
+/* What the card of a zone or the hot water says of its schedule, and its buttons. */
+function drawSchedule(id, name) {
+  const s = ofZone(id), keys = [];
+  let text = "Waiting for data from its devices.";
+  if (s.schedule === undefined) text = "Loading..."; /* it is in the flash */
+  else if (s.schedule) {
+    if (s.follows === false) {
+      text = manualText(id, s) + " Scheduled: " + inWords(id, s.scheduled) + ".";
+      keys.push(button("Resume schedule", () => change("DELETE", manualOf(id))));
+    } else if (s.follows) text = home.time ? "On schedule: " + inWords(id, s.scheduled) + "." : "Schedule set.";
+    keys.push(button("Edit schedule", () => openWeek(id, name)));
+  } else if (s.on !== undefined) {
+    text = "No schedule. " + (s.left_s === undefined ? "Set to " + inWords(id, s) + "." : manualText(id, s));
+    if (s.left_s) keys.push(button("End now", () => change("DELETE", manualOf(id))));
+    keys.push(button("Add a schedule", () => addSchedule(id, name)));
+  }
+  if (s.on !== undefined) keys.unshift(button(id === 0 && !byWater() ? "Turn on or off" : "Set temperature", () => setManual(id, name)));
+  return [text, keys, ...arrival(s)];
 }
 const keysOf = (...keys) => el("div", {className: "keys"}, ...keys);
 
@@ -635,15 +835,15 @@ async function regroup(to) {
   draw();
 }
 /* What can be chosen from a time on: "off", "on" for a tank that a relay switches, or a temperature. */
-function choices(now) {
+function choices(id, now) {
   const list = [];
-  if (edit.id === 0 && !byWater()) return [["off", "Off"], ["on", "On"]];
-  for (let v = edit.id === 0 ? 30 : 5; v <= (edit.id === 0 ? hottest() : 25); v += edit.id === 0 ? 1 : .5) list.push(v);
+  if (id === 0 && !byWater()) return [["off", "Off"], ["on", "On"]];
+  for (let v = id === 0 ? 30 : 5; v <= (id === 0 ? hottest() : 25); v += id === 0 ? 1 : .5) list.push(v);
   if (now !== null && !list.includes(now)) list.push(now);
   return [["off", "Off"], ...list.sort((a, b) => a - b).map(v => [v, v + " °C"])];
 }
 function drawLine(part, x, i, words) {
-  const list = choices(x.v), isOn = list.length === 2;
+  const list = choices(edit.id, x.v), isOn = list.length === 2;
   const time = i ? el("input", {type: "time", value: x.t, ariaLabel: words + ", time", onchange: e => x.t = e.target.value}) : el("span", {textContent: x.t});
   const to = el("select", {ariaLabel: words + ", set to"}, ...list.map(([value, textContent]) => el("option", {value, textContent})));
   to.value = x.v === null ? "off" : isOn ? "on" : x.v;
@@ -654,8 +854,8 @@ function drawLine(part, x, i, words) {
 function drawWeek() {
   const cool = soft("The boiler has a hot water tank. Legionella bacteria can survive below 55 °C.", "needs");
   (edit.warn = () => cool.hidden = !(edit.id === 0 && byWater() && home.hot_water.tank && edit.weeks.flat().some(x => x.v !== null && x.v < 55)))();
-  const name = edit.id === 0 ? home.hot_water.name : room(edit.id).name;
-  const others = home.rooms.filter(r => r.id !== edit.id);
+  const name = edit.id === 0 ? home.hot_water.name : zone(edit.id).name;
+  const others = home.zones.filter(r => r.id !== edit.id);
   const parts = edit.weeks.map((part, k) => {
     const day = DAYS[edit.days][k];
     const more = button("Add time", () => {
@@ -666,27 +866,30 @@ function drawWeek() {
     more.disabled = part.length >= 12;
     return el("section", {}, el("h2", {textContent: day}), ...part.map((x, i) => drawLine(part, x, i, day + ", entry " + (i + 1))), keysOf(more));
   });
-  const keys = [el("button", {className: "main", textContent: "Save", onclick: saveWeek}), button("Cancel", () => { stopEdit(); draw(); })];
+  const keys = [el("button", {className: "main", textContent: "Save", onclick: saveWeek}), button("Cancel", () => { const id = edit.id; stopEdit(); show("z" + id, "zones"); })];
   const copy = [];
-  if (edit.id !== 0 && edit.copying) copy.push(el("p", {textContent: "Also save to these rooms. Their existing schedules will be replaced."}),
+  if (edit.id !== 0 && edit.copying) copy.push(el("p", {textContent: "Also save to these zones. Their existing schedules will be replaced."}),
     ...others.map(r => el("label", {}, el("input", {type: "checkbox", checked: edit.to.includes(r.id), onchange: e => edit.to = e.target.checked ? [...edit.to, r.id] : edit.to.filter(id => id !== r.id)}), r.name)));
-  else if (edit.id !== 0 && others.length) keys.push(button("Copy to other rooms", () => { edit.copying = true; draw(); }));
+  else if (edit.id !== 0 && others.length) keys.push(button("Copy to other zones", () => { edit.copying = true; draw(); }));
   if (!edit.isNew) keys.push(button("Delete schedule", async () => {
     const id = edit.id;
     if (!await ask("Delete the schedule of " + name + "?", "The current setting is kept until it is changed.", [["yes", "Delete"]])) return;
     stopEdit();
-    change("schedule_clear", id);
+    change("DELETE", weekOf(id).slice(3));
   }));
   return [el("fieldset", {disabled: saving}, el("section", {}, el("h2", {textContent: name}),
     choose("Days", edit.days, [["every", "Every day the same"], ["week", "Monday to Friday, Saturday, Sunday"], ["each", "Each day individually"]], regroup),
-    choose("Manual changes last", edit.until ? "yes" : "no", [["no", "Until the next scheduled change"], ["yes", "Until changed again"]], v => edit.until = v === "yes"), cool),
+    choose("Manual changes last", edit.ends, endings(edit.ends, true), v => {
+      edit.ends = endOf(v);
+      draw();
+    }), ...(+edit.ends ? [soft((edit.id === 0 ? "Hot water" : "A zone") + " that is turned off by hand also returns to its schedule after this time.")] : []), cool),
   ...parts, el("section", {}, ...copy, keysOf(...keys)))];
 }
-/* One room at a time. A week counts as saved once the bridge reads the same from its flash. Nothing
+/* One zone at a time. A week counts as saved once the bridge reads the same from its flash. Nothing
  * can be edited until then. */
 async function saveWeek() {
   if (busy) return say("Not saved. The previous change is still in progress.");
-  const e = edit, {id, until} = e, wrong = [];
+  const e = edit, {id, ends} = e, wrong = [];
   e.weeks.forEach((part, k) => {
     const at = x => x.t || "99"; /* a line without a time goes last */
     part.sort((a, b) => at(a) < at(b) ? -1 : at(a) > at(b) ? 1 : 0);
@@ -696,23 +899,22 @@ async function saveWeek() {
   busy = saving = $("done").disabled = !wrong.length;
   draw();
   if (wrong.length) return say(wrong[0]);
-  const hex = pack(e.days, e.weeks);
+  const week = pack(e.days, e.weeks);
   say("Saving...");
   try {
-    for (const to of [id, ...e.to.filter(room)]) {
-      const name = to === 0 ? home.hot_water.name : room(to).name;
-      let r = await settled("POST", "change", ["schedule_set", to, hex].join("\n"));
-      if (r.result === "ok") {
-        r = await settled("GET", "schedule/" + to);
-        if (r.result === "busy") return say("The change for " + name + " was accepted, but storage is not yet confirmed. Try again in a minute.");
+    for (const to of [id, ...e.to.filter(zone)]) {
+      const name = to === 0 ? home.hot_water.name : zone(to).name;
+      let r = await settled("PUT", weekOf(to), JSON.stringify(to === id ? {week, ends} : {week}));
+      if (!r.error && !r.state) {
+        r = await settled("GET", weekOf(to));
+        if (r.error === "busy") return say("The change for " + name + " was accepted, but storage is not yet confirmed. Try again in a minute.");
       }
-      if (r.schedule === hex && to === id) r = {schedule: hex, ...await settled("POST", "change", ["schedule_until_changed", id, until ? "yes" : "no"].join("\n"))};
       if (r.state) {
         say("Configuration was locked. Your changes are kept in this browser. Unlock and select Save again.");
         return door(r.state);
       }
-      if (r.schedule !== hex || to === id && r.result !== "ok")
-        return say("Not saved for " + name + ". " + (WHY["schedule " + r.result] || WHY[r.result] || "Try again."));
+      if (r.error || !same(daysOf(r.week), daysOf(week)) || to === id && r.ends !== ends)
+        return say("Not saved for " + name + ". " + (WHY["schedule " + r.error] || WHY[r.error] || "Try again."));
       e.to = e.to.filter(x => x !== to);
     }
     if (edit === e) stopEdit();
@@ -724,7 +926,8 @@ async function saveWeek() {
     draw();
   }
   shown = "";
-  await look();
+  await look().catch(() => 0);
+  if (!edit && tab === "zones") show("z" + id, tab);
   again();
 }
 function draw() {
@@ -732,7 +935,9 @@ function draw() {
   showLog();
   if (!home) return;
   document.querySelectorAll("nav button").forEach(b => b.ariaPressed = b.dataset.tab === tab);
-  const parts = {rooms: drawRooms, devices: drawDevices, schedules: drawSchedules, heating: drawHeating, log: drawLog, bridge: drawBridge}[tab]();
+  const n = home.zones.filter(r => r.new).length + home.devices.filter(needsLook).length + (asks() ? 1 : 0);
+  document.querySelector("nav button").textContent = "Zones" + (n ? " (" + n + ")" : "");
+  const parts = {zones: drawZones, devices: drawDevices, heating: drawHeating, log: drawLog, bridge: drawBridge}[tab]();
   if (!home.ready && home.devices.length && !listening()) parts.unshift(soft("The bridge is starting. Settings cannot be changed yet.", "needs"));
   $("list").replaceChildren(...parts);
 }
@@ -740,20 +945,24 @@ function draw() {
 /* What is being typed or chosen is not drawn over. */
 const inUse = () => $("box").open || $("list").contains(document.activeElement) && document.activeElement.matches("input,select");
 async function look() {
-  const now = await call("GET", "home");
+  const now = {zones: [], devices: [], hot_water: {}, apps: null}, parts = ["bridge", "zones", "devices", "hot_water", "apps"];
+  for (const part of parts.slice(0, listening() ? 1 : parts.length)) { /* while it listens it has no home */
+    const r = await call("GET", "v1/" + part);
+    if (r.state) {
+      if (state === "unlocked") say("Configuration has been locked.");
+      forget();
+      return door(r.state);
+    }
+    if (part === "bridge") Object.assign(now, r);
+    else if (!r.error) now[part] = r[part] || r;
+    else if (part !== "apps") throw Error(r.error); /* an image with no apps says that there is no such path */
+  }
   lookedAt = Date.now();
-  if (!now.rooms) {
-    if (state === "unlocked") say("Configuration has been locked.");
-    forget();
-    return door(now.state || "locked");
-  }
-  if (tab === "schedules") {
-    const p = await call("GET", "schedules");
-    plan = p.schedules ? p : null;
-  }
   if (state !== "unlocked") door("unlocked");
   home = now;
-  const all = JSON.stringify([now, tab, listening(), tab === "bridge" && status, tab === "schedules" && !edit && plan], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
+  /* Readings that the page does not show draw nothing. */
+  const all = JSON.stringify([now, tab, listening(), tab === "bridge" && status], (k, v) => ["temp", "humidity", "demand", "battery"].includes(k) ? undefined
+    : k === "day" || k === "time" ? tab === "bridge" ? v : k === "time" : k === "heard_s" || k === "used_s" ? ago(v) : k === "up_s" ? runs(v) : k === "left_s" ? v && clock(v) : k === "open_s" ? left(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();
@@ -791,7 +1000,7 @@ async function pass() {
 let next;
 function again() {
   clearTimeout(next);
-  const soon = home && home.apps && home.apps.open_s || tab === "schedules" && plan && plan.schedules.some(s => s.schedule === "busy");
+  const soon = home && home.apps && home.apps.open_s || tab === "zones" && home && [home.hot_water, ...home.zones].some(s => s.reach && s.schedule === undefined || s.command === "sending" || s.left_s === 0 && s.command && s.command !== "given_up");
   next = setTimeout(pass, listening() ? more ? 50 : 1000 : state !== "unlocked" ? 1000 : soon ? 2000 : 10000);
 }
 

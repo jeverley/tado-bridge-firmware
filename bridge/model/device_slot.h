@@ -13,6 +13,9 @@
  * none, was removed, or the model still holds the slot's device before
  * (device_slot_is_gone()). */
 int device_slot_find(const uint8_t iid[8]);
+/* The slot of one that the board's list still has as removed, or -1. It can be out of date for a
+ * moment: a device that pairs again during a write of the list is put back after it. */
+int device_slot_find_removed(const uint8_t iid[8]);
 /* The device that the model holds in this slot was removed, or the slot went
  * to another: what is held of it has to go (bridge/bridge_network.c). */
 bool device_slot_is_gone(uint8_t dev);

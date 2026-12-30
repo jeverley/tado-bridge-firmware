@@ -1,4 +1,4 @@
-// Run full_home: 16 rooms, 63 devices and hot water, through Home Assistant's Matter server.
+// Run full_home: 16 zones, 63 devices and hot water, through Home Assistant's Matter server.
 import fs from 'fs';
 const code=process.argv[2]; let ws; const t0=Date.now(); const T=()=>'## '+((Date.now()-t0)/1000).toFixed(1); const say=(...x)=>console.log(T(),...x);
 const home=l=>{say('HOME',l); fs.writeFileSync('/dev/shm/home',l+'\n');}; const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -15,7 +15,7 @@ if(r.error_code===undefined){ const n=r.result.node_id; await sleep(3000);
  const w=async(p,v)=>{const r=await cmd('write_attribute',{node_id:n,attribute_path:p,value:v}); say('WRITE',p,v,JSON.stringify(r.result??r).slice(0,200));};
  const c=async(ep,cl,name,payload)=>{const r=await cmd('device_command',{node_id:n,endpoint_id:ep,cluster_id:cl,command_name:name,payload}); say('COMMAND',ep,name,JSON.stringify(r).slice(0,200));};
  await sleep(20000); r=await cmd('get_node',{node_id:n}); fs.writeFileSync('/out/full.json',JSON.stringify(r.result)); say('attributes',Object.keys(r.result.attributes).length,'parts',(r.result.attributes['1/29/3']??[]).length);
- const e63=Object.entries(r.result.attributes).find(([k,v])=>/^[0-9]+.57.5$/.test(k)&&v==='Room number 15 TRV 3'); say('last',JSON.stringify(e63));
+ const e63=Object.entries(r.result.attributes).find(([k,v])=>/^[0-9]+.57.5$/.test(k)&&v==='Zone number 15 TRV 3'); say('last',JSON.stringify(e63));
  home('temp 63 2222'); await until('change in a full home',()=>got[e63[0].split('/')[0]+'/1026/0']===2222,20);
  r=await cmd('remove_node',{node_id:n}); say('REMOVE',JSON.stringify(r).slice(0,200)); await sleep(3000); say('ALL DONE');}
 process.exit(0);

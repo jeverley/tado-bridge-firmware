@@ -57,17 +57,13 @@ static const HAPUUID demand_type = {{0x52,
  * HAPIPAccessoryServer.c). */
 #define PROPS(r, w, ev)                                                                       \
     {                                                                                         \
-        .readable                  = (r),                                                     \
-        .writable                  = (w),                                                     \
-        .supportsEventNotification = (ev),                                                    \
-        .hidden                    = false,                                                   \
-        .requiresTimedWrite        = false,                                                   \
-        .supportsAuthorizationData = false,                                                   \
-        .ip                        = {.controlPoint = false, .supportsWriteResponse = false}, \
-        .ble                       = {.supportsBroadcastNotification    = false,              \
-                                      .supportsDisconnectedNotification = false,              \
-                                      .readableWithoutSecurity          = false,              \
-                                      .writableWithoutSecurity          = false},             \
+        .readable = (r), .writable = (w), .supportsEventNotification = (ev), .hidden = false, \
+        .requiresTimedWrite = false, .supportsAuthorizationData = false,                      \
+        .ip  = {.controlPoint = false, .supportsWriteResponse = false},                       \
+        .ble = {.supportsBroadcastNotification    = false,                                    \
+                .supportsDisconnectedNotification = false,                                    \
+                .readableWithoutSecurity          = false,                                    \
+                .writableWithoutSecurity          = false},                                            \
     }
 
 int hk_device_db_dev(const HAPAccessory *a) {
@@ -89,10 +85,10 @@ static const struct bridge_device *device_of(const HAPAccessory *a) {
                                                             : NULL;
 }
 
-/* The room of a zone accessory, if the model shows it under the
+/* The zone of a zone accessory, if the model shows it under the
  * accessory's generation: an accessory left over from the slot's other
  * zone finds nothing. */
-static const struct bridge_zone *room_of(const HAPAccessory *a) {
+static const struct bridge_zone *zone_entry_of(const HAPAccessory *a) {
     int i = hk_device_db_zone(a);
     if (i < 0 || !bridge_zone_is_shown((size_t)i)) {
         return NULL;
@@ -102,7 +98,7 @@ static const struct bridge_zone *room_of(const HAPAccessory *a) {
 }
 
 static uint8_t zone_of(const HAPAccessory *a) {
-    const struct bridge_zone *r = room_of(a);
+    const struct bridge_zone *r = zone_entry_of(a);
     return r ? r->zone : 0; /* 0: no such zone, the command fails */
 }
 
@@ -123,7 +119,7 @@ HAPError hk_db_device_name_read(HAPAccessoryServerRef                    *s,
                                 void                                     *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r != NULL) {
         return copy(r->name, value, max);
     }
@@ -161,7 +157,7 @@ HAPError hk_db_device_serial_read(HAPAccessoryServerRef                    *s,
     (void)s;
     (void)ctx;
     char                      sn[32];
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r != NULL) {
         return hk_device_db_port_zone_serial(r->zone, sn, sizeof sn) ? copy(sn, value, max)
                                                                      : kHAPError_InvalidState;
@@ -184,7 +180,7 @@ static HAPError read_current_state(HAPAccessoryServerRef                   *s,
                                    void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -199,7 +195,7 @@ static HAPError read_target_state(HAPAccessoryServerRef                   *s,
                                   void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -215,12 +211,12 @@ static HAPError write_target_state(HAPAccessoryServerRef                    *s,
                                    void                                     *ctx) {
     (void)s;
     (void)ctx;
-    /* The hot water is zone 0 and can follow its schedule too, so a room that is
+    /* The hot water is zone 0 and can follow its schedule too, so a zone that is
      * gone must not be sent as 0. */
-    if (room_of(rq->accessory) == NULL) {
+    if (zone_entry_of(rq->accessory) == NULL) {
         return kHAPError_InvalidState;
     }
-    /* Auto is to follow the schedule (docs/schedules.md): refused for a room with
+    /* Auto is to follow the schedule (docs/schedules.md): refused for a zone with
      * none. */
     if (v == kHAPCharacteristicValue_TargetHeatingCoolingState_Auto) {
         return bridge_command_send(zone_of(rq->accessory), BRIDGE_COMMAND_RESUME, 0)
@@ -247,7 +243,7 @@ static float within(int32_t v100, float min, float max) {
     return v < min ? min : v > max ? max : v;
 }
 
-/* The room's temperature is its measuring device's, or the zone's own or
+/* The zone's temperature is its measuring device's, or the zone's own or
  * a member's until the owner is known (bridge_zone_temp_source_get()). */
 static HAPError read_current_temp(HAPAccessoryServerRef                   *s,
                                   const HAPFloatCharacteristicReadRequest *rq,
@@ -255,7 +251,7 @@ static HAPError read_current_temp(HAPAccessoryServerRef                   *s,
                                   void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -269,7 +265,7 @@ static HAPError read_target_temp(HAPAccessoryServerRef                   *s,
                                  void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -317,7 +313,7 @@ static HAPError read_humidity(HAPAccessoryServerRef                   *s,
                               void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -332,7 +328,7 @@ static HAPError read_demand(HAPAccessoryServerRef                   *s,
                             void                                    *ctx) {
     (void)s;
     (void)ctx;
-    const struct bridge_zone *r = room_of(rq->accessory);
+    const struct bridge_zone *r = zone_entry_of(rq->accessory);
     if (r == NULL) {
         return kHAPError_InvalidState;
     }
@@ -447,7 +443,7 @@ static const HAPService thermostat = {.iid              = IID_THERMOSTAT,
                                                                              NULL}};
 
 /* --- Device sensors --------------------------------------------------------------- */
-/* A device's own readings, so a room with several shows each. HomeKit
+/* A device's own readings, so a zone with several shows each. HomeKit
  * reads 0 until the first report. */
 static HAPError read_dev_temp(HAPAccessoryServerRef                   *s,
                               const HAPFloatCharacteristicReadRequest *rq,
@@ -613,18 +609,12 @@ identify(HAPAccessoryServerRef *s, const HAPAccessoryIdentifyRequest *r, void *c
  * HomeKit reads them through deviceInformationService. The firmware of a
  * device is not known to the bridge, so it reads 0 until stage H3 learns
  * it. tado made the device, so it is named as the manufacturer. */
-#define DEVICE(i)                                                  \
-    {                                                              \
-        .aid             = HK_AID_DEVICE(i),                       \
-        .category        = kHAPAccessoryCategory_BridgedAccessory, \
-        .name            = "Device",                               \
-        .manufacturer    = "tado",                                 \
-        .model           = "Device",                               \
-        .serialNumber    = "00",                                   \
-        .firmwareVersion = "0",                                    \
-        .hardwareVersion = NULL,                                   \
-        .services        = device_services,                        \
-        .callbacks       = {.identify = identify},                 \
+#define DEVICE(i)                                                                          \
+    {                                                                                      \
+        .aid = HK_AID_DEVICE(i), .category = kHAPAccessoryCategory_BridgedAccessory,       \
+        .name = "Device", .manufacturer = "tado", .model = "Device", .serialNumber = "00", \
+        .firmwareVersion = "0", .hardwareVersion = NULL, .services = device_services,      \
+        .callbacks = {.identify = identify},                                               \
     }
 #define DEVICE4(i)  DEVICE(i), DEVICE(i + 1u), DEVICE(i + 2u), DEVICE(i + 3u)
 #define DEVICE16(i) DEVICE4(i), DEVICE4(i + 4u), DEVICE4(i + 8u), DEVICE4(i + 12u)
@@ -640,18 +630,11 @@ const HAPAccessory hk_device_accessories[2u * BRIDGE_DEVICES_MAX] = {DEVICE16(0u
 _Static_assert(BRIDGE_DEVICES_MAX == 64u, "hk_device_accessories lists 64 under each generation");
 
 /* A zone accessory is tado's zone, so tado is named as for a device. */
-#define ZONE_ACC(i)                                                \
-    {                                                              \
-        .aid             = HK_AID_ZONE(i),                         \
-        .category        = kHAPAccessoryCategory_BridgedAccessory, \
-        .name            = "Zone",                                 \
-        .manufacturer    = "tado",                                 \
-        .model           = "Zone",                                 \
-        .serialNumber    = "00",                                   \
-        .firmwareVersion = "0",                                    \
-        .hardwareVersion = NULL,                                   \
-        .services        = zone_services,                          \
-        .callbacks       = {.identify = identify},                 \
+#define ZONE_ACC(i)                                                                                \
+    {                                                                                              \
+        .aid = HK_AID_ZONE(i), .category = kHAPAccessoryCategory_BridgedAccessory, .name = "Zone", \
+        .manufacturer = "tado", .model = "Zone", .serialNumber = "00", .firmwareVersion = "0",     \
+        .hardwareVersion = NULL, .services = zone_services, .callbacks = {.identify = identify},   \
     }
 #define ZONE_ACC4(i)  ZONE_ACC(i), ZONE_ACC(i + 1u), ZONE_ACC(i + 2u), ZONE_ACC(i + 3u)
 #define ZONE_ACC16(i) ZONE_ACC4(i), ZONE_ACC4(i + 4u), ZONE_ACC4(i + 8u), ZONE_ACC4(i + 12u)
@@ -725,7 +708,7 @@ void hk_device_db_raise(HAPAccessoryServerRef *server,
         {BRIDGE_CHANGE_BATTERY, &low_battery, &battery},
         {BRIDGE_CHANGE_ON, &switch_on, &hot_water_switch},
     };
-    /* The same bit means a room's reading on a zone accessory and a
+    /* The same bit means a zone's reading on a zone accessory and a
      * device's on a device accessory; each takes only its own services. */
     const HAPService *const *own = hk_device_db_zone(accessory) >= 0  ? zone_services
                                    : hk_device_db_dev(accessory) >= 0 ? device_services

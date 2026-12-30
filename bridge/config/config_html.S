@@ -1,8 +1,8 @@
-/* The page as it is (config.html), between two marks. */
+/* The page (config.html), compressed by the build with "gzip -9n", between two marks. */
     .section .rodata.config_html, "a"
     .global config_html, config_html_end
 config_html:
-    .incbin "config/config.html"
+    .incbin "config.html.gz"
 config_html_end:
     .byte 0
 #if defined(__linux__) && defined(__ELF__)

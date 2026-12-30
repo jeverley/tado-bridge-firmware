@@ -1,5 +1,5 @@
 /* What stays over a restart: the apps with their rules, and which endpoint each
- * room and device has. Storage answers later, so there is one request at a time,
+ * zone and device has. Storage answers later, so there is one request at a time,
  * and while it is open nothing else of the stack runs. */
 #include "mt.h"
 
@@ -268,8 +268,7 @@ uint16_t mt_endpoint_new(void) {
 static size_t table_put(void) {
     uint8_t *p = put(put(buf, VERSION, 1), mt_last_index, 1);
     p          = put(p, after(next_endpoint, more ? AHEAD : left), 2);
-    p          = put(p, mt_boost, 1);
-    p          = put(p, (uint16_t)mt_water_before, 2);
+    p          = put(p, 0, 3); /* was a boost, which the framework keeps now */
     p          = put(p, mt_event_ahead(), 4);
     for (unsigned i = 0; i < MT_PLACES; i++) {
         p = put(p, mt_places[i].endpoint, 2);
@@ -285,11 +284,7 @@ static void table_get(const uint8_t *rec, size_t n) {
     }
     mt_last_index   = (uint8_t)get(&p, 1);
     next_endpoint   = (uint16_t)get(&p, 2);
-    mt_boost        = (uint8_t)get(&p, 1);
-    mt_water_before = (int16_t)get(&p, 2);
-    if (mt_boost == 0u) {
-        mt_water_before = 0; /* of one that is over */
-    }
+    (void)get(&p, 3);
     mt_event_start((uint32_t)get(&p, 4));
     for (unsigned i = 0; i < MT_PLACES; i++) {
         mt_places[i].endpoint = (uint16_t)get(&p, 2);
@@ -366,12 +361,12 @@ bool mt_keep_is_stuck(uint8_t app) {
  * run, or in ten minutes for schedules, which the flash stands for years. */
 #define IN_A_ROW       20u
 #define WEEKS_IN_A_ROW 60u
-/* Setting up is one change for each room in each group: 17 in all four are 68. */
+/* Setting up is one change for each zone in each group: 17 in all four are 68. */
 #define GROUPS_IN_A_ROW 120u
 static struct {
     uint32_t at;
     uint8_t  n;
-} often[MT_APPS + 6u];
+} often[MT_APPS + 5u];
 
 static bool has_turn(unsigned who, unsigned most, uint32_t every_ms) {
     uint32_t past = (mt_now - often[who].at) / every_ms;
@@ -396,7 +391,7 @@ bool mt_keep_pairing_has_turn(void) {
     return has_turn(MT_APPS + 1u, IN_A_ROW, 3600000u);
 }
 
-/* Each room's schedule has a place of its own in the flash, and an evening in which the
+/* Each zone's schedule has a place of its own in the flash, and an evening in which the
  * owner makes them all takes many. */
 bool mt_keep_weeks_have_turn(void) {
     return has_turn(MT_APPS + 2u, WEEKS_IN_A_ROW, 600000u);
@@ -407,16 +402,10 @@ bool mt_keep_groups_have_turn(void) {
     return has_turn(MT_APPS + 3u, GROUPS_IN_A_ROW, 600000u);
 }
 
-/* Each boost of the hot water writes the table when it begins and when it is over. The end has
- * no limit, as it has to come. */
-bool mt_keep_boosts_have_turn(void) {
-    return has_turn(MT_APPS + 4u, IN_A_ROW, 600000u);
-}
-
 /* Numbers of events, 64 for each writing. An app that sends one command after another makes many.
  */
 bool mt_keep_events_have_turn(void) {
-    return has_turn(MT_APPS + 5u, IN_A_ROW, 600000u);
+    return has_turn(MT_APPS + 4u, IN_A_ROW, 600000u);
 }
 
 /* One that has just paired has a few, whatever the one before it used up. */

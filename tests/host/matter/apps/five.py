@@ -43,7 +43,7 @@ async def all_told(v,s=20):
 async def rules(i): return (await ctl[i].ReadAttribute(N[i],[(0,ACL.Attributes.Acl)],fabricFiltered=True))[0][ACL][ACL.Attributes.Acl]
 E=ACL.Structs.AccessControlEntryStruct
 def acl(n): return [E(privilege=5,authMode=2,subjects=[112233],targets=Null)]+[E(privilege=3,authMode=2,subjects=[1000+k],targets=[ACL.Structs.AccessControlTargetStruct(cluster=0x201,endpoint=2,deviceType=Null)]) for k in range(n-1)]
-HOME='room 1 Lounge\ntemp 1 1950\nhumidity 1 4510\nplan 1 1800\nroom 2 Kitchen\ntemp 2 2040\nhumidity 2 5230\n'
+HOME='zone 1 Lounge\ntemp 1 1950\nhumidity 1 4510\nplan 1 1800\nzone 2 Kitchen\ntemp 2 2040\nhumidity 2 5230\n'
 async def restart(n,tasks=()):
     ts=[asyncio.create_task(t) for t in tasks]
     await asyncio.sleep(random.random()*0.6 if ts else 0)
@@ -80,7 +80,7 @@ async def main():
         t=time.time(); r=await rules(3); say('OK  ' if len(r) in (before,new) else 'WRONG','rules',before,'->',len(r),'wanted',new,'after',round(time.time()-t,1),'s')
         await all_told(1900+n,150)
         r=await asyncio.gather(*[ctl[i].ReadAttribute(N[i],[(0,O.Attributes.CurrentFabricIndex),(1,C.Descriptor.Attributes.PartsList)]) for i in range(4)]); say('INDEX',[list(x[0][O].values())[-1] for x in r],[list(x[1][C.Descriptor].values())[-1] for x in r])
-    home('room 3 Study'); home('temp 3 1810'); await until('new room for all',lambda: all((g.get((1,'PartsList')) or [0])[-1]>3 for g in got)); say('PARTS',got[0].get((1,'PartsList')))
+    home('zone 3 Study'); home('temp 3 1810'); await until('new zone for all',lambda: all((g.get((1,'PartsList')) or [0])[-1]>3 for g in got)); say('PARTS',got[0].get((1,'PartsList')))
     say('HA REMOVES',str(await ha('remove_node',{}))[:100]); await asyncio.sleep(3)
     r=await ctl[1].SendCommand(N[1],0,O.Commands.RemoveFabric(fabricIndex=2)); say('REMOVE',r.statusCode); await asyncio.sleep(3)
     c=(await ctl[0].ReadAttribute(N[0],[(0,O.Attributes.CommissionedFabrics)]))[0][O][O.Attributes.CommissionedFabrics]; say('APPS LEFT',c)

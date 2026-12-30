@@ -611,6 +611,7 @@ if(SERVER_MODE_NONE_DEF)
         ../bridge/coordinator/zone_config.c
         ../bridge/coordinator/time_zone.c
         ../bridge/coordinator/schedule.c
+        ../bridge/coordinator/manual.c
         ../bridge/storage/flash_pair.c
         ../bridge/storage/schedule_store.c
         ../bridge/coordinator/utc_clock.c
@@ -683,16 +684,19 @@ endif()
 if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
         ../src/web/web_tcp.c
+        ../bridge/config/config_access.c
         ../bridge/config/config_change.c
-        ../bridge/config/config_home.c
+        ../bridge/config/config_edit.c
         ../bridge/config/config_html.S
+        ../bridge/config/config_json.c
         ../bridge/config/config_lock.c
         ../bridge/config/config_page.c
         ../bridge/config/config_schedule.c
+        ../bridge/config/config_state.c
         ../bridge/config/config_status.c
     )
-    set_source_files_properties(../bridge/config/config_html.S PROPERTIES OBJECT_DEPENDS
-        ${CMAKE_CURRENT_LIST_DIR}/../bridge/config/config.html)
+    include(../bridge/config/config_html.cmake)
+    config_html_add(${BINARY})
 endif()
 
 # HomeKit (HOMEKIT=1): the ADK's core and IP transport (not its BLE
@@ -792,7 +796,7 @@ if(MATTER)
         ../matter/mt_mdns.c
         ../matter/mt_msg.c
         ../matter/mt_pase.c
-        ../matter/mt_room.c
+        ../matter/mt_zone.c
         ../matter/mt_root.c
         ../matter/mt_rules.c
         ../matter/mt_sub.c

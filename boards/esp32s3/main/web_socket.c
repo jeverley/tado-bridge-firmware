@@ -14,7 +14,7 @@
 #define PORT        80u
 #define PAGE_MS     20000u  /* for the request, and for the client to take some more */
 #define PAGE_MAX_MS 300000u /* for all of it: the listener's log can be 4 MB */
-#define PAGE_CHUNK  400u
+#define PAGE_CHUNK  1024u
 #define CHUNKS      16u    /* in one pass */
 #define AGAIN_MS    10000u /* until the port is tried again */
 _Static_assert(PAGE_CHUNK >= PAGE_OUT_MAX, "a piece always fits");

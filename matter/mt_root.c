@@ -1,5 +1,5 @@
 /* What an app finds on the bridge itself: the clusters of endpoint 0, and
- * endpoint 1, which lists the rooms. */
+ * endpoint 1, which lists the zones. */
 #include "mt.h"
 
 #include <string.h>
@@ -27,7 +27,7 @@ static const struct mt_app *nth_app(const struct mt_ask *a, unsigned n, bool own
 static const uint16_t descriptor_a[] = {
     0 | LIST, 1 | LIST, 2 | LIST, 3 | LIST | MT_TELLS(MT_C_PARTS)};
 enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsigned i) {
-    /* The bridge itself; the aggregator; a room, at once something behind a
+    /* The bridge itself; the aggregator; a zone, at once something behind a
      * bridge, a thermostat and a sensor of humidity; a device, with sensors of
      * temperature and humidity and a battery; the hot water, a water heater. */
     static const uint16_t    types[][2] = {{0x0016, 3},
@@ -41,7 +41,7 @@ enum mt_status mt_descriptor(const struct mt_ask *a, uint16_t id, int tag, unsig
                                            {0x0011, 1},
                                            {0x0013, 3},
                                            {0x050F, 1}};
-    unsigned                 first      = a->spot < MT_ROOMS_AT     ? a->spot
+    unsigned                 first      = a->spot < MT_ZONES_AT     ? a->spot
                                           : a->spot < MT_DEVICES_AT ? 2u
                                           : a->spot < MT_WATER_AT   ? 5u
                                                                     : 9u;

@@ -162,7 +162,7 @@ static void open_port(void) {
     /* As HomeKit's connections (src/homekit/hk_tcp.c), which half-open ones
      * here would end otherwise, and above the status page's. */
     tcp_setprio(pcb, LOCAL_TCP_PRIO); /* src/lwipopts.h */
-    struct tcp_pcb *l = tcp_listen_with_backlog(pcb, 1);
+    struct tcp_pcb *l = tcp_listen(pcb);
     if (l == NULL) {
         LOG("update: port %u not opened: no update possible", (unsigned)COORD_UPDATE_TCP_PORT);
         return;
