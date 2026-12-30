@@ -796,7 +796,7 @@ const weekOf = id => "v1/" + (id === 0 ? "hot_water" : "zones/" + id) + "/schedu
 async function openWeek(id, name) {
   const isNew = !ofZone(id).schedule, hot = id === 0;
   let ends = "next";
-  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: Math.min(55, hottest())}, {t: "07:30", v: null}] : [{t: "00:00", v: 18}, {t: "07:00", v: 20}, {t: "22:00", v: 18}]]};
+  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "07:00", v: Math.min(55, hottest())}, {t: "22:00", v: null}] : [{t: "00:00", v: 18}, {t: "07:00", v: 20}, {t: "22:00", v: 18}]]};
   if (!isNew) {
     try {
       const r = await settled("GET", weekOf(id));

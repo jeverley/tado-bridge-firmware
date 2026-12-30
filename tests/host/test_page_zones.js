@@ -386,6 +386,13 @@ const TESTS = {
     await press("Edit schedule");
     await press("Delete schedule", "yes");
     is(sent, ["DELETE hot_water/schedule"]);
+    /* A new one opens with a proposal too. */
+    home.hot_water = {name: "Tank", device: "BP1", control: null, reach: "heard", schedule: false, on: true};
+    t.draw("zones");
+    await press("Add a schedule");
+    is(ids.list.all().filter(n => /, (time|set to)$/.test(n.ariaLabel || "")).map(n => n.value), ["off", "07:00", "on", "22:00", "off"]);
+    await press("Cancel");
+    home.hot_water.schedule = true;
     /* A week that never turns it on says what that means for a tank, until a time does. */
     const NEVER = "never turns the hot water on";
     const note = () => ids.list.all().find(n => (n.textContent || "").includes(NEVER));
