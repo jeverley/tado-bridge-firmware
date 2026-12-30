@@ -537,8 +537,27 @@ Decided by the fork owner on 2026-12-30. Built, and run in the emulator, not on 
 - **Never two coordinators on one network.** Going to no server means the other server is off for this bridge. A stock bridge on the same network key must be off.
 - **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a zone.
 - **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.
-- **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be known before this bridge runs a real home's hot water. The control itself is built and has met no real boiler.
+- **Hot water.** The bridge runs no cycle against legionella, see the next section. The control itself is built and has met no real boiler.
 - **The live network's channel.** It is on 26, where our firmware sends near it only with the owner's approval. H6 runs with the spare valve on 16. A network adopted there keeps its channel, as the record decides it. Moving the live home is a separate decision.
+
+### Hot water and legionella
+
+**The bridge does not disinfect a tank, and the config page says so** when the hot water is off with nothing that turns it on again (fork owner, 2026-12-30). There is no default schedule and no weekly cycle of its own.
+
+- **What tado says [D]** (help 3403613, read 2026-12-30): keep the tank above 55 °C, or raise it above that once a week. Most boilers have a protection of their own, which tado leaves alone. "In rare cases, tado° replaces the controller that activates Legionella disinfection. If so, the same feature is activated on tado°." The thermostat has a symbol for it (help 3387237).
+- **In the devices [D]:** they take a `POST` on `z/legionella` with tag `63c0`, of 3 bytes at most, and have no way to read it (`freedo/tado/emu.go:1540-1564`, `build_extui.go:9-28`, version `41de06e`). No capture has one. freedo never sends it, and tanoclo does not know it: it has `63c0` as a "circuit association" (`tanoclo/docs/coap_tlv.md:467`), which conflicts with freedo.
+- **So tado's cloud probably starts it,** in the homes that need it **[I]**. What the byte does is not known, so the bridge sends none.
+
+A receiver replaces the programmer or the controller on the wall, not the boiler's own electronics. What looks after the tank then depends on the home **[I]**:
+
+| Home | What looks after the tank | With this bridge |
+| :--- | :--- | :--- |
+| A relay, and a tank with its own thermostat | That thermostat, often at 60 °C, whenever the hot water is on | Fine if it is on often enough. Off, the boiler is never asked to heat the tank |
+| OpenTherm or another digital connection, in place of the maker's controller | Maybe the controller that was removed | **The gap:** nothing does it, unless the owner sets a time above 55 °C each week |
+| A boiler that runs its tank by itself | The boiler | No change |
+| A combi boiler with no tank | Not needed | No change |
+
+**Left for later:** heating the tank by itself after a week off. Over a relay the bridge cannot know how hot the tank got. First the hot water has to run on a real boiler (H8).
 
 ## Stages
 

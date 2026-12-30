@@ -8,7 +8,8 @@ Nothing since v0.1.0 has run on hardware, so what the framework takes for grante
 
 1. Does a zone's device take the bridge's own command? ([`bridge.md`](bridge.md), "Commands"). Schedules, Matter, HomeKit and the API need it.
 2. Does it keep `6240`=3? (row 53)
-3. Does a wireless receiver take the bridge's documents, and who runs the hot water's legionella cycle? ([`coordinator.md`](coordinator.md), "The wireless receiver" and "Safety")
+3. Does a wireless receiver take the bridge's documents? ([`coordinator.md`](coordinator.md), "The wireless receiver")
+4. What starts a device's legionella cycle, in the homes where tado runs it? The bridge runs none and the page says so ([`coordinator.md`](coordinator.md), "Hot water and legionella")
 
 The way there is in [`hardware-plan.md`](hardware-plan.md).
 

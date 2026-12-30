@@ -335,10 +335,16 @@ const TESTS = {
     /* A new one. */
     sent.length = 0;
     takes("zones/1/schedule");
+    /* It opens with a proposal, and nothing is sent before Save. */
+    await press("Add a schedule");
+    is(ids.list.all().filter(n => n.tag === "select" && /set to/.test(n.ariaLabel || "")).map(n => +n.value), [18, 20, 18]);
+    await press("Cancel");
+    is(sent, []);
+    has(card("z1"), "No schedule.");
     await press("Add a schedule");
     await t.choose(ids.list, "Manual changes last", "indefinite");
     await press("Save");
-    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00", 1700), at("06:30", 2000), at("22:30", 1700)]}], ends: "indefinite"})]);
+    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00", 1800), at("07:00", 2000), at("22:00", 1800)]}], ends: "indefinite"})]);
     is(t.said(), "Saved");
     /* One that is there, with its days grouped as the page has no choice for, and copied to another zone. */
     sent.length = 0;
@@ -380,6 +386,38 @@ const TESTS = {
     await press("Edit schedule");
     await press("Delete schedule", "yes");
     is(sent, ["DELETE hot_water/schedule"]);
+    /* A week that never turns it on says what that means for a tank, until a time does. */
+    const NEVER = "never turns the hot water on";
+    const note = () => ids.list.all().find(n => (n.textContent || "").includes(NEVER));
+    t.draw("zones");
+    bridge["GET hot_water/schedule"] = {ends: "next", week: [{days: EVERY, blocks: [at("00:00")]}]};
+    await press("Edit schedule");
+    is(note().hidden, false);
+    has(note(), "legionella");
+    const menu = ids.list.all().find(n => n.tag === "select" && /set to/.test(n.ariaLabel || ""));
+    menu.value = "on";
+    menu.onchange();
+    is(note().hidden, true);
+    await press("Cancel");
+  },
+  /* Hot water that stays off is a risk for a tank, and off for a while is not. */
+  async water_off() {
+    const t = open([zone(1, "BP1", {schedule: false, on: false})], [receiver(1)]);
+    const says = more => {
+      home.hot_water = {name: "Tank", device: "BP1", control: null, reach: "heard", on: false, ...more};
+      t.draw("zones");
+      return t.card("Tank").text.includes("legionella");
+    };
+    is(says({schedule: false}), true);
+    is(says({schedule: false, ends: "indefinite"}), true);
+    is(says({schedule: true, follows: false, ends: "indefinite", scheduled: {on: true}}), true);
+    is(says({schedule: false, on: true}), false);
+    is(says({schedule: false, ends: 1800, left_s: 60}), false);
+    is(says({schedule: true, follows: true, scheduled: {on: false}}), false);
+    is(says({schedule: true, follows: false, ends: "next", scheduled: {on: true}}), false);
+    is(says({}), false); /* not known yet */
+    is(says({schedule: false, on: undefined}), false);
+    assert(!t.card("Room 1").text.includes("legionella"));
   },
   /* A change by hand, with an end of its own only where that is not the zone's default. */
   async manual() {

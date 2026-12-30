@@ -796,7 +796,7 @@ const weekOf = id => "v1/" + (id === 0 ? "hot_water" : "zones/" + id) + "/schedu
 async function openWeek(id, name) {
   const isNew = !ofZone(id).schedule, hot = id === 0;
   let ends = "next";
-  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: Math.min(55, hottest())}, {t: "07:30", v: null}] : [{t: "00:00", v: 17}, {t: "06:30", v: 20}, {t: "22:30", v: 17}]]};
+  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "06:00", v: Math.min(55, hottest())}, {t: "07:30", v: null}] : [{t: "00:00", v: 18}, {t: "07:00", v: 20}, {t: "22:00", v: 18}]]};
   if (!isNew) {
     try {
       const r = await settled("GET", weekOf(id));
@@ -863,6 +863,10 @@ function manualText(id, s) {
 }
 const arrival = s => s.command === "sending" ? [soft("Sending. The device has not yet confirmed the latest change.")]
   : s.command === "given_up" ? [soft("The device did not confirm the latest change.", "needs")] : [];
+/* The bridge runs no cycle against legionella, and most tanks give it no temperature to go by. */
+const LEGIONELLA = "To prevent legionella, a hot water tank should be heated above 55 °C at least once a week. This bridge does not do so by itself.";
+/* Off, with nothing that turns it on again. */
+const staysOff = s => s.on === false && s.left_s === undefined && (!s.schedule || s.follows === false && s.ends !== "next");
 /* What the card of a zone or the hot water says of its schedule, and its buttons. */
 function drawSchedule(id, name) {
   const s = ofZone(id), keys = [];
@@ -880,7 +884,7 @@ function drawSchedule(id, name) {
     keys.push(button("Add a schedule", () => addSchedule(id, name)));
   }
   if (s.on !== undefined) keys.unshift(button(id === 0 && !byWater() ? "Turn on or off" : "Set temperature", () => setManual(id, name)));
-  return [text, keys, ...arrival(s)];
+  return [text, keys, ...arrival(s), ...(id === 0 && s.schedule !== undefined && staysOff(s) ? [soft("Hot water stays off. " + LEGIONELLA, "needs")] : [])];
 }
 const keysOf = (...keys) => el("div", {className: "keys"}, ...keys);
 
@@ -910,7 +914,12 @@ function drawLine(part, x, i, words) {
 }
 function drawWeek() {
   const cool = soft("The boiler has a hot water tank. Legionella bacteria can survive below 55 °C.", "needs");
-  (edit.warn = () => cool.hidden = !(edit.id === 0 && byWater() && home.hot_water.tank && edit.weeks.flat().some(x => x.v !== null && x.v < 55)))();
+  const never = soft("This schedule never turns the hot water on. " + LEGIONELLA, "needs");
+  (edit.warn = () => {
+    const all = edit.weeks.flat();
+    cool.hidden = !(edit.id === 0 && byWater() && home.hot_water.tank && all.some(x => x.v !== null && x.v < 55));
+    never.hidden = !(edit.id === 0 && all.every(x => x.v === null));
+  })();
   const name = edit.id === 0 ? home.hot_water.name : zone(edit.id).name;
   const others = home.zones.filter(r => r.id !== edit.id);
   const parts = edit.weeks.map((part, k) => {
@@ -939,7 +948,7 @@ function drawWeek() {
     choose("Manual changes last", edit.ends, endings(edit.ends, true), v => {
       edit.ends = endOf(v);
       draw();
-    }), ...(+edit.ends ? [soft((edit.id === 0 ? "Hot water" : "A zone") + " that is turned off by hand also returns to its schedule after this time.")] : []), cool),
+    }), ...(+edit.ends ? [soft((edit.id === 0 ? "Hot water" : "A zone") + " that is turned off by hand also returns to its schedule after this time.")] : []), cool, never),
   ...parts, el("section", {}, ...copy, keysOf(...keys)))];
 }
 /* One zone at a time. A week counts as saved once the bridge reads the same from its flash. Nothing

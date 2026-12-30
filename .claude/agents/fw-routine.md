@@ -8,7 +8,7 @@ color: green
 
 You handle routine firmware work in this repo. Follow CLAUDE.md, especially the hard rules.
 
-- Read the issue you were given and the docs it points to before changing anything.
+- Read the task you were given and the docs for that part (`docs/README.md`) before changing anything.
 - Pins and polarity come from `docs/hardware.md` only. Do not guess a pin.
 - Build after every change and report the build result, including `arm-none-eabi-size` output.
 - Hardware: you may flash and test the bench bridge with OpenOCD within the gates in `docs/test-bench.md` (verify every write, never touch option bytes, nothing that sends on a live tado network's channel without the owner's approval and a `fw-reviewer` verdict). Ask the owner for cabling or button presses.

@@ -17,7 +17,7 @@ flowchart LR
     A1["A1 Review"] --> A2["A2 Listen"] --> A3["A3 Send"] --> A4["A4 One device"] --> A5["A5 Matter"]
   end
   subgraph B["IB01"]
-    B1["B1 Updates, guide"] --> B2["B2 Bench run"] --> B3["B3 A few testers"] --> B4["B4 Release"]
+    B1["B1 Guide, image"] --> B2["B2 Bench run"] --> B3["B3 A few testers"] --> B4["B4 Release"]
   end
   A5 --> B2
 ```
@@ -50,7 +50,7 @@ A2 to A5 follow the steps of [`sx1262.md`](sx1262.md), which has the details and
 
 | | What | Needs | Done when |
 | :--- | :--- | :--- | :--- |
-| **B1** | **Updates and the guide.** Settle question 1 below, and build it. An install guide for no server, as today's sets up tanoclo (`install.md`, step 3). The release job builds the server's image only (`.github/workflows/build.yml`) | Nothing | The host tests pass, and the guide is read by someone who did not write it |
+| **B1** | **The guide and the image.** Updates from the config page are built (question 1 below). Left: an install guide for no server, as today's sets up tanoclo (`install.md`, step 3). The release job builds the server's image only (`.github/workflows/build.yml`) | Nothing | The host tests pass, and the guide is read by someone who did not write it |
 | **B2** | **The first run on a bridge,** by the lists in `bridge-interfaces.md`, `memory-savings.md`, section 6, and `matter.md`, M8 | A5. A person with a bridge, debug probe and backup, best with an SDR, and a safety review | Every item passes, and `tools/restore.sh` puts tado's firmware back |
 | **B3** | **A few testers,** on spare devices first | B2 | Two bridges for a month: no lost device, an update and a return to tado's firmware on each |
 | **B4** | **A release,** marked experimental | B3 | |
