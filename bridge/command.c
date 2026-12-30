@@ -48,13 +48,14 @@ bool command_send(uint8_t zone, enum bridge_command what, int32_t value) {
 #if BRIDGE_COORDINATOR
     manual_command_before(zone);
     /* One with a duration or an end of its own is written to the flash first. */
-    const bool first = manual_is_kept(zone, ends_own);
-    const bool sent  = exchange_command_send(zone, what, value, first, bridge_seconds_get());
+    const unsigned how = (manual_is_kept(zone, ends_own) ? EXCHANGE_KEEP_BACK : 0u)
+                         | (manual_is_timed(ends_own) ? EXCHANGE_TIMED : 0u);
+    const bool sent = exchange_command_send(zone, what, value, how, bridge_seconds_get());
     if (sent && !manual_command_sent(zone, ends_own, bridge_ms_get())) {
         exchange_command_go(zone, bridge_seconds_get());
     }
 #else
-    const bool sent = exchange_command_send(zone, what, value, false, bridge_seconds_get());
+    const bool sent = exchange_command_send(zone, what, value, 0, bridge_seconds_get());
 #endif
     bridge_log("bridge: zone %u: command %u value %ld: %s",
                (unsigned)zone,

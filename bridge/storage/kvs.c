@@ -286,7 +286,7 @@ static enum kvs_run_rc run(struct store *k, uint32_t now_ms, uint32_t *seq) {
         *seq = k->newest_seq;
         board_lock();
         k->written_gen = g;
-        k->hurry       = false;
+        k->hurry       = k->hurry && k->gen != g; /* one for a newer change stays */
         board_unlock();
         k->retry_ms = 0;
         return KVS_SAME;
@@ -340,7 +340,7 @@ static enum kvs_run_rc run(struct store *k, uint32_t now_ms, uint32_t *seq) {
                 k->newest_seq  = s;
                 board_lock();
                 k->written_gen = g;
-                k->hurry       = false;
+                k->hurry       = k->hurry && k->gen != g; /* one for a newer change stays */
                 board_unlock();
                 rc = KVS_WROTE;
             }

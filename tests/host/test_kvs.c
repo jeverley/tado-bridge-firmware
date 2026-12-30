@@ -37,6 +37,9 @@ static struct {
     /* The net task's turn during a program cycle: the next program first
      * runs this. */
     void (*during_program)(void);
+    /* The same, once the record is complete and is read back. */
+    void (*late)(void);
+    unsigned late_from; /* programs until then */
     /* A passing read error: the read of this slot's header (its first
      * bytes) on the given visit fails, once. 0: none. */
     uint32_t fail_base;
@@ -82,6 +85,11 @@ bool store_port_read(uint32_t addr, uint8_t *dst, size_t n) {
     if (fm.fail_visit && addr == fm.fail_base && ++fm.visits == fm.fail_visit) {
         fm.fail_visit = 0;
         return false;
+    }
+    if (fm.late && fm.programs != fm.late_from) {
+        void (*f)(void) = fm.late;
+        fm.late         = NULL;
+        f();
     }
     memcpy(dst, mem + addr, n);
     return true;
@@ -344,6 +352,12 @@ static void net_turn(void) {
     CHECK(bridge_kvs_set(0x90, 0x30, during_val, sizeof during_val, now));
 }
 
+static void late_turn(void) {
+    during_val[0]++;
+    net_turn();
+    (void)kvs_hurry(KVS_PROTOCOL);
+}
+
 static void test_change_during_write(void) {
     blank_flash();
     reboot(true, NULL);
@@ -408,6 +422,16 @@ static void test_hurry(void) {
     CHECK(!kvs_is_written(KVS_PROTOCOL, is) && kvs_is_due(KVS_PROTOCOL, now));
     CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     CHECK(kvs_is_written(KVS_PROTOCOL, is) && kvs_is_saved());
+    /* Another one waits for its write, and this one is already past the look for changes. */
+    v[1] = 1;
+    CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));
+    is           = kvs_hurry(KVS_PROTOCOL);
+    fm.late      = late_turn;
+    fm.late_from = fm.programs;
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
+    CHECK(kvs_is_written(KVS_PROTOCOL, is) && !kvs_is_saved() && fm.late == NULL);
+    CHECK(kvs_is_due(KVS_PROTOCOL, now));
+    CHECK_EQ(kvs_run(KVS_PROTOCOL, now, &seq), KVS_WROTE);
     /* A failed one is tried again no sooner than any other. */
     v[0] = 1;
     CHECK(bridge_kvs_set(0x90, 0x21, v, sizeof v, now));

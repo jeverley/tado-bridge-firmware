@@ -4261,7 +4261,7 @@ static void hot_water_two_walls(bool goes) {
     CHECK_EQ(bridge_system_hot_water_control_get(), 6);
     uint8_t iid[8];
     sent.n = 0;
-    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, 300));
+    CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 0, 300));
     CHECK(sent.n == 1 && device_slot_iid_get(4, iid) && memcmp(sent.iid, iid, 8) == 0);
     relayed = false;
     if (goes) {

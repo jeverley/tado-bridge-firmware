@@ -128,7 +128,7 @@ bool kvs_is_written(enum kvs_store s, uint32_t state) {
 /* What became of the last command to the hot water, as bridge_command_state_get() has it, and what
  * its device is on, which a command that got lost does not change. */
 static enum bridge_command_state sent_is;
-static bool                      loses, tank_on, tank_manual;
+static bool                      loses, tank_on, tank_manual, tank_timed;
 static int16_t                   tank_c100;
 static bool                      unsure; /* one was given up, and its device not heard since */
 static uint32_t                  sent_ms;
@@ -172,6 +172,7 @@ static void water_sent(void) {
     if (!loses) {
         tank_on     = bridge_hot_water_get()->on;
         tank_manual = held[0].manual;
+        tank_timed  = held[0].timed;
         tank_c100   = tank_on ? bridge_hot_water_get()->target_c100 : tank_c100;
         unsure      = false;
     }
@@ -188,6 +189,7 @@ static void water_says(void) {
             sent_is = BRIDGE_COMMAND_ARRIVED;
         }
         held[0].manual      = tank_manual;
+        held[0].timed       = tank_timed;
         held[0].manual_on   = tank_on;
         held[0].manual_c100 = tank_on && h->max_c100 != 0 ? tank_c100 : 0;
         unsure              = false;
@@ -219,6 +221,9 @@ bool exchange_program_set(uint8_t zone, bool on, int16_t c100, bool resume, uint
     return true;
 }
 
+unsigned exchange_reports_get(void) {
+    return 0;
+}
 static bool kept_back;
 void        exchange_command_go(uint8_t zone, uint32_t now_s) {
     (void)now_s;
@@ -228,7 +233,8 @@ void        exchange_command_go(uint8_t zone, uint32_t now_s) {
     kept_back = kept_back && zone != 0u;
 }
 bool exchange_command_send(
-    uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s) {
+    uint8_t zone, enum bridge_command what, int32_t value, unsigned how, uint32_t now_s) {
+    const bool keep_back = (how & EXCHANGE_KEEP_BACK) != 0u;
     const struct bridge_hot_water *h = bridge_hot_water_get();
     const struct bridge_zone      *z = bridge_zone_get(zone);
     struct exchange_program       *p = &held[zone];
@@ -238,6 +244,7 @@ bool exchange_command_send(
     }
     home_sent++;
     p->manual      = true;
+    p->timed       = (how & EXCHANGE_TIMED) != 0u;
     p->manual_on   = what == BRIDGE_COMMAND_TARGET || value != 0;
     p->manual_c100 = !p->manual_on || (zone == 0u && h->max_c100 == 0) ? 0
                      : what == BRIDGE_COMMAND_TARGET                   ? (int16_t)value
@@ -349,7 +356,7 @@ static bool plan(uint8_t zone, int16_t c100) {
         return zone == 0u || zone_follows_set(zone, false);
     }
     bridge_schedule_block_put(week + 2, 0, c100 == OFF ? 0u : (unsigned)c100 / 10u);
-    held[zone].manual = false;
+    held[zone].manual = held[zone].timed = false;
     bool ok           = schedule_set(zone, week, sizeof week) == SCHEDULE_OK;
     home_wait();
     return ok && program_set(zone, c100 != OFF, c100 == OFF ? 0 : c100, true);
@@ -396,7 +403,7 @@ void home_reset(void) {
     home_refuse = home_unknown = false;
     home_sent                  = 0;
     sent_is                    = BRIDGE_COMMAND_NOT_KNOWN;
-    loses = tank_on = tank_manual = unsure = false;
+    loses = tank_on = tank_manual = tank_timed = unsure = false;
     memset(held, 0, sizeof held);
     changes_n = 0;
     memset(flash, 0xFF, sizeof flash);
@@ -516,6 +523,7 @@ static bool do_line(const char *line) {
             return true;
         }
         held[0].manual      = true;
+        held[0].timed       = false;
         held[0].manual_on   = on;
         held[0].manual_c100 = on && water_max != 0 ? bridge_hot_water_get()->target_c100 : 0;
         held[0].changes++;
@@ -523,6 +531,7 @@ static bool do_line(const char *line) {
         sent_is     = BRIDGE_COMMAND_NOT_KNOWN;
         tank_on     = on;
         tank_manual = true;
+        tank_timed  = false;
         return (on || strcmp(line, "off") == 0) && zone_hot_water_set(on);
     }
     if (is(&line, "clock")) { /* without a time zone no schedule can be set */

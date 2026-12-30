@@ -37,6 +37,9 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s);
 void manual_command_before(uint8_t zone);
 /* Whether a change with this end is one that the flash keeps. */
 bool manual_is_kept(uint8_t zone, uint32_t ends);
+/* Whether it is a duration of its own. Its device is told so, which tells it from a dial's after a
+ * restart. One that has the zone's default is sent as a dial's. */
+bool manual_is_timed(uint32_t ends);
 /* A manual change was made. ends as for bridge_command_ends_send(). True if its message waits: it
  * goes once the flash has the change (exchange_command_go()), or after MANUAL_WAIT_MS. */
 bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms);
@@ -65,8 +68,11 @@ bool manual_end(uint8_t zone, uint32_t now_ms);
 #define MANUAL_ENTRY    14u
 #define MANUAL_SAVE_MAX (1u + (BRIDGE_ZONES_MAX + 1u) * MANUAL_ENTRY)
 /* A change is written before its message goes out. If the power fails between the two, the device
- * is not on it after the restart, and the entry goes. One at a dial is written as soon as it is
- * known. Those that come within MANUAL_GATHER_MS, or during a write, share one. */
+ * is not on it after the restart, and the entry goes. If it is on another one with a duration, that
+ * one ends when the one in the flash would have, and at once if the flash has none. A duration that
+ * is over writes nothing: its entry says when that was. It goes with the next change of its zone,
+ * or the next write. One at a dial is written as soon as it is known. Those that come within
+ * MANUAL_GATHER_MS, or during a write, share one. */
 #define MANUAL_GATHER_MS 250u
 #define MANUAL_WAIT_MS   1000u
 /* So many of these writes can come in a row, and then one each MANUAL_TURN_MS. The changes after

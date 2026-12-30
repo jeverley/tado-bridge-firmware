@@ -454,7 +454,7 @@ Matter's are `TemperatureSetpointHold` and `TemperatureSetpointHoldDuration`, bo
 
 ### The timer
 
-One for each zone and one for the hot water, in the framework (`bridge/coordinator/manual.h`), beside the schedules. The devices know nothing of it: they do not know when a manual change ends (`docs/schedules.md`, "Manual changes") **[D]**.
+One for each zone and one for the hot water, in the framework (`bridge/coordinator/manual.h`), beside the schedules. The devices do not know when a manual change ends (`docs/schedules.md`, "Manual changes") **[D]**.
 
 ```mermaid
 flowchart TD
@@ -484,7 +484,7 @@ flowchart TD
   | No schedule | On or off, and the target, as it was |
 
   So heating or hot water that is off for the summer does not start its schedule again after one hour of use. With a schedule that was deleted meanwhile, a heating zone goes back to the target from before, and hot water goes off.
-- **A restart does not end it** (fork owner, 2026-12-30). The flash has the moment of its end. If that has passed when the bridge is back, the end is sent once the device has spoken. Until the bridge knows the time, the duration counts anew. Then it is over at the right moment. It goes on only if the device is still on what the change set.
+- **A restart does not end it** (fork owner, 2026-12-30). The flash has the moment of its end. If that has passed when the bridge is back, the end is sent once the device has spoken. Until the bridge knows the time, the duration counts anew. Then it is over at the right moment. It goes on only if the device is still on it, or on one with a duration that it was to replace ("In the flash").
 - **A change that the bridge finds after a restart and knows nothing of** gets the zone's default. If that is a duration, all of it from then on.
 - **A default build sends nothing,** so there no end reaches a device, neither a block's nor one after a duration. The reading then stays at `left_s` 0.
 - **The end arrives also if it is late.** With a schedule it is the message that a block sends to end a manual change, and the framework repeats that until the device has it (`bridge/coordinator/schedule.c`, `owed`) **[D]**. The other two ends, off and a target, get the same repeats, every 10 minutes at most. A device out of reach is asked every hour, so the end can be that late.
@@ -496,9 +496,22 @@ flowchart TD
 - **Every change with a duration, and one with another end of its own:** what it set, how it ends, the moment of that end, and what was there before. 14 bytes each (`bridge/coordinator/manual.c`, `save()`).
 - **It is written first, and then sent** (fork owner, 2026-12-30), whether from the page, a program or a Matter app. So a device is never on a change whose end the bridge would not know after a power cut. The first message waits for the write: about a quarter of a second in which more changes can join it (`bridge/coordinator/manual.h`, `MANUAL_GATHER_MS`), and the write itself, of which the erase takes 58 to 240 ms. If the flash is slow or fails, the change is sent after one second all the same (`MANUAL_WAIT_MS`). Changes with neither a duration nor an end of their own are sent at once, as before.
 - **If the power fails between the two,** the device never got the change. The bridge finds it on what was there before. A change by hand that was there is kept with the end that it had, so "off for the summer" stays off.
-- **At a dial the order is the other way round,** as the device has changed before the bridge hears of it. With a duration as the zone's default, that is written as soon as it is heard. After a power cut before that the change is one that the bridge knows nothing of, and gets the zone's default anew.
-- **Not covered:** a second change with a duration, on top of a first one, with the power cut before the second is sent. The device is still on the first, whose record is overwritten by then. It then counts as one that the bridge knows nothing of, and gets the zone's default. With no schedule that can mean that it stays.
-- **Wear:** changes that come together share one write, also those of different zones, and so do all that come during a write. Setting all zones at once is one write. After 60 such writes in a row there is one every 10 minutes (`MANUAL_IN_A_ROW`). The changes between work too and are sent at once, but count as unknown after a restart. The end of each is written as well, together with others within 2 seconds.
+- **The device knows that it is on one with a duration,** not how long. tado's cloud sends `6240`=3 for a timer and 2 for a manual change, and a turn of the dial makes 2 (`freedo/docs/PROTOCOL.md:277-292`) **[D]**. The bridge does the same for a duration of a change's own (`bridge/messaging/exchange.h`, `EXCHANGE_TIMED`). **Sources conflict:** a table of tanoclo's has 1 for manual and 2 for a timer (`tanoclo/tanoclo/docs/coap_tlv.md:457`), but its code sends 2 and 3 as here (`tanoclo/tanoclo/ws-server/lib/overlay-codes.js:21`). One that has the zone's default is sent as 2, as from a dial, as the zone gives both the same end. So after a restart:
+
+  | The device is on | The bridge |
+  | :--- | :--- |
+  | 3, and what the flash has | Goes on with it, to the end that is in the flash |
+  | 3, and something else | A first one, whose second never arrived. It ends when the second would have |
+  | 3, and the flash has none for the zone, or a change with no duration | Ends it at once, as nobody knows its end |
+  | 2, and what the flash has as one with a duration of its own | Somebody chose the same by hand. It gets the zone's default end |
+
+  What stands after a duration is sent as 2, also if it is the same target, so that the device keeps no 3. A device that is out of reach at the end of one hears it once it is back.
+
+  That a device keeps the 3 over the bridge's restart and says it when asked is from freedo's captures and not tried with this bridge **[I]**.
+- **At a dial the order is the other way round,** as the device has changed before the bridge hears of it. With a duration as the zone's default, that is written about half a second after the device's report, which the bridge looks at as it comes (`exchange_reports_get()`). After a power cut before that the change is one that the bridge knows nothing of, and gets the zone's default anew.
+- **Wear:** changes that come together share one write, also those of different zones, and so do all that come during a write. Setting all zones at once is one write. After 60 such writes in a row there is one every 10 minutes (`MANUAL_IN_A_ROW`). The changes between work too and are sent at once, but the flash does not know them, so a restart ends those with a duration of their own.
+- **That one is over is not written,** as the flash has the moment of its end. The old entry goes with the next change of its zone, or with any other write. It is written if one with a duration of its own is stopped early, if its device does not hear the end within a minute, or if the bridge never knew the time. A duration that is the zone's default is written at its end too, as after a restart its device could not tell it from a dial's.
+- **How long the flash lasts [I]:** it is good for 100,000 erases (`design.md:25`), and two sectors take turns, so for 200,000 writes. 50 changes with a duration each day, each alone, are 50 writes a day and reach that after about 11 years. A program at the limit of one every 10 minutes that also stops each one early writes up to three times for each, and gets there after about 1.3 years. Other settings share these sectors.
 - **Room:** at most 243 bytes for 16 zones and the hot water, so the store grew by 208 bytes of memory, to 2,768 (`bridge/storage/kvs.h`, `KVS_ARENA_MAX`). An older image refuses a store that is larger than its own, which only a home with nearly everything in use would have.
 
 ### Matter and HomeKit

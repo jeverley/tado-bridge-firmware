@@ -12,6 +12,7 @@
 
 #define SLOTS        (BRIDGE_ZONES_MAX + 1u) /* the hot water, and the model's */
 #define SEND_AGAIN_S 60u                     /* after one that could not be sent */
+#define WRITE_S      60u
 
 enum phase {
     NONE,   /* no manual change, as far as is known */
@@ -29,6 +30,7 @@ static struct manual {
     int16_t  c100;        /* 0 while off, or if there is none */
     bool     own;         /* its end is its own */
     bool     kept;        /* it is to be in the flash */
+    bool     stale;       /* the flash still has one that is over */
     uint8_t  waits;       /* enum waits: its message, for the flash */
     uint32_t waits_ms;    /* since when */
     bool     read;        /* from the flash, and its device has not spoken yet */
@@ -42,6 +44,7 @@ static struct manual {
     uint32_t left_s;
     uint32_t until;   /* as it is kept, UTC. 0: not known. OVER: it is over */
     uint32_t again_s; /* ENDING: not before */
+    uint8_t  write_s; /* ENDING: a device that is out of reach for so long is worth a write */
     /* What it goes back to. */
     bool     was_off;  /* by hand ... */
     bool     was_on;   /* else, and this and the rest count with no schedule */
@@ -56,6 +59,7 @@ static struct manual {
 static uint32_t time_now; /* UTC, 0 while it is not known */
 static bool     unsaved, looked, sending, by_command;
 static uint32_t looked_ms, turn_ms;
+static unsigned reports;
 static int16_t  water_c100; /* the hot water's target, but for a duration's */
 static unsigned turns;
 /* The write that a change waits for: it takes more of them in, and then is under way. */
@@ -64,6 +68,16 @@ static uint32_t gather_ms, write_ms, write_is;
 
 static bool is_timed(uint32_t ends) {
     return ends != BRIDGE_ENDS_NEXT && ends != BRIDGE_ENDS_NEVER;
+}
+
+/* One that its device has as one with a duration too (exchange.h, EXCHANGE_TIMED). */
+static bool is_boost(const struct manual *s) {
+    return s->own && is_timed(s->ends);
+}
+
+/* It is over, and what the flash has of it says so. */
+static bool has_past(const struct manual *s) {
+    return s->phase == ENDING && is_boost(s);
 }
 
 static bool is_over_or_timed(const struct manual *s) {
@@ -88,7 +102,7 @@ static struct manual *of(uint8_t zone) {
         }
     }
     if (list[i].zone != zone) {
-        unsaved = unsaved || list[i].kept;
+        unsaved = unsaved || list[i].kept || list[i].stale;
         list[i] = (struct manual){.zone = zone};
     }
     return &list[i];
@@ -123,7 +137,8 @@ static void save(uint32_t now_ms) {
     uint8_t b[MANUAL_SAVE_MAX], *p = b;
     *p++ = MANUAL_VERSION;
     for (unsigned i = 0; i < SLOTS; i++) {
-        const struct manual *s = &list[i];
+        struct manual *s = &list[i];
+        s->stale         = false;
         if (!s->kept || s->phase == NONE) {
             continue;
         }
@@ -297,17 +312,21 @@ static void water_look(void) {
 
 static void none(struct manual *s) {
     water_target_back(s);
-    unsaved = unsaved || s->kept;
-    *s      = (struct manual){.zone = s->zone};
+    const bool stale = s->stale || (s->kept && has_past(s));
+    unsaved          = unsaved || (s->kept && !stale);
+    *s               = (struct manual){.zone = s->zone, .stale = stale};
 }
 
-static void end_begins(struct manual *s) {
-    unsaved        = unsaved || (s->kept && s->until != OVER);
-    s->until       = OVER;
-    s->counts_anew = false;
-    s->phase       = ENDING;
-    s->left_s      = 0;
-    s->again_s     = 0;
+/* With by_time the entry in the flash says so already, if it has the time. */
+static void end_begins(struct manual *s, bool by_time) {
+    const bool known = by_time && is_boost(s) && s->until > OVER;
+    unsaved          = unsaved || (s->kept && s->until != OVER && !known);
+    s->write_s       = known ? WRITE_S : 0u;
+    s->until         = OVER;
+    s->counts_anew   = false;
+    s->phase         = ENDING;
+    s->left_s        = 0;
+    s->again_s       = 0;
     s->sent = s->off_sent = false;
 }
 
@@ -353,13 +372,14 @@ static void begin(
     s->kept         = keep && (same || turn);
     s->until = !turn && same ? was.until : is_timed(ends) && time_now != 0 ? time_now + ends : 0;
     s->counts_anew = false;
-    unsaved        = unsaved || was.kept || s->kept;
+    unsaved        = unsaved || was.kept || was.stale || s->kept;
     water_target_back(&was);
 }
 
 /* It is what it was by hand before, which is off after a duration. */
 static void as_before(struct manual *s, const struct exchange_program *p) {
     uint32_t   ends;
+    const bool past  = has_past(s);
     const bool known = ends_default(s->zone, &ends);
     s->phase         = HELD;
     s->changes       = p->changes;
@@ -369,8 +389,11 @@ static void as_before(struct manual *s, const struct exchange_program *p) {
     s->own           = known && ends != s->was_ends;
     s->read          = false;
     /* It took a turn when the change began that is over now. */
-    s->kept = s->kept && s->own;
-    unsaved = true;
+    const bool stale = s->kept && !s->own && past;
+    unsaved          = unsaved || (s->kept && !stale);
+    s->stale         = s->stale || stale;
+    s->kept          = s->kept && s->own;
+    s->until         = 0;
 }
 
 /* What a change with a duration leaves. */
@@ -388,28 +411,55 @@ static int16_t after_c100(const struct manual *s) {
     return s->zone == 0 && s->was_c100 > h->max_c100 ? h->max_c100 : s->was_c100;
 }
 
-static bool after_send(const struct manual *s, enum after to) {
-    const int16_t c100 = after_c100(s);
-    if (to == AFTER_ON && c100 != 0) {
-        return bridge_command_send(s->zone, BRIDGE_COMMAND_TARGET, c100);
+/* With no duration, and not as another change. False if it could not be sent. */
+static bool resend(struct manual *s, bool on, int16_t c100) {
+    struct exchange_program p;
+    bool                    ok;
+    sending = true;
+    if (on && c100 != 0) {
+        ok = bridge_command_send(s->zone, BRIDGE_COMMAND_TARGET, c100);
+    } else {
+        ok = bridge_command_send(
+            s->zone, s->zone == 0 ? BRIDGE_COMMAND_HOT_WATER : BRIDGE_COMMAND_MODE, on);
     }
-    return bridge_command_send(
-        s->zone, s->zone == 0 ? BRIDGE_COMMAND_HOT_WATER : BRIDGE_COMMAND_MODE, to == AFTER_ON);
+    sending    = false;
+    s->again_s = ok ? SCHEDULE_AGAIN_S : SEND_AGAIN_S;
+    if (ok && exchange_program_get(s->zone, &p)) {
+        s->changes = p.changes;
+    }
+    return ok;
 }
 
-/* What the zone's state says now, sent or told by its device, is what the change leaves. */
+/* What the zone's state says now, sent or told by its device, is what the change leaves. The same
+ * with a duration is not: its device would keep that. */
 static bool is_after(const struct manual *s, enum after to, const struct exchange_program *p) {
     const int16_t c100 = after_c100(s);
     return to == AFTER_SCHEDULE ? !p->manual
+           : p->timed           ? false
            : to == AFTER_OFF    ? p->manual && !p->manual_on
                              : p->manual && p->manual_on && (c100 == 0 || c100 == p->manual_c100);
+}
+
+/* The device is on one with a duration, and when that ends is not known: now. */
+static void ends_now(struct manual *s, const struct exchange_program *p) {
+    s->on   = p->manual_on;
+    s->c100 = p->manual_on ? p->manual_c100 : 0;
+    end_begins(s, false);
+}
+
+/* A change that nothing is known of. */
+static void found(struct manual *s, const struct exchange_program *p, uint32_t now_ms) {
+    begin(s, p, false, 0, now_ms);
+    if (p->timed) {
+        ends_now(s, p);
+    }
 }
 
 /* Its duration is over. The schedule ends it as a block does, and sends that until the device has
  * it. The other two are commands, and those are given up after some minutes. The device is then
  * asked what it is on (bridge/messaging/exchange.c), and if that is still the change, the command
  * goes again. */
-static void ending(struct manual *s, struct exchange_program *p, uint32_t now_ms) {
+static void ending(struct manual *s, const struct exchange_program *p, uint32_t now_ms) {
     const enum after to = after(s);
     if (p->changes == s->changes && is_after(s, to, p)) {
         if (!p->settled) {
@@ -420,13 +470,18 @@ static void ending(struct manual *s, struct exchange_program *p, uint32_t now_ms
         } else if (to == AFTER_OFF) {
             as_before(s, p);
         } else {
+            const bool was = unsaved, known = s->kept && has_past(s);
             begin(s, p, false, 0, now_ms);
+            if (known && !s->kept) { /* that is known without a write */
+                unsaved  = was;
+                s->stale = true;
+            }
         }
         return;
     }
     if (p->changes != s->changes || (p->settled && !is_same(s, p))) { /* somebody was there */
         if (p->manual) {
-            begin(s, p, false, 0, now_ms);
+            found(s, p, now_ms);
         } else {
             none(s);
         }
@@ -439,14 +494,7 @@ static void ending(struct manual *s, struct exchange_program *p, uint32_t now_ms
         schedule_manual_end(s->zone, !s->sent);
         s->sent = true;
     } else if (s->again_s == 0 && (!s->sent || p->settled)) {
-        sending       = true;
-        const bool ok = after_send(s, to);
-        sending       = false;
-        s->again_s    = ok ? SCHEDULE_AGAIN_S : SEND_AGAIN_S;
-        if (ok && exchange_program_get(s->zone, p)) {
-            s->changes = p->changes;
-            s->sent    = true;
-        }
+        s->sent = resend(s, to == AFTER_ON, after_c100(s)) || s->sent;
     }
 }
 
@@ -461,12 +509,23 @@ static bool compare(struct manual *s, const struct exchange_program *p) {
         s->read    = false;
         s->changes = p->changes;
         /* Its end can have arrived just before the restart. */
-        const bool arrived = is_same(s, p) || (s->phase == ENDING && is_after(s, after(s), p));
-        if (!arrived && s->was_hand && p->manual && p->manual_on == s->was_on
-            && (!s->was_on || is_target(s, s->was_c100, p))) {
+        const bool ended   = s->phase == ENDING && is_after(s, after(s), p);
+        const bool arrived = ended || (is_on_it(s, p) && !is_boost(s));
+        if (p->manual && p->timed) {
+            if (!is_boost(s)) {
+                ends_now(s, p); /* the power failed before what is in the flash took its place */
+            } else if (!is_on_it(s, p)) {
+                s->on   = p->manual_on; /* the same, and it ends as that one would have */
+                s->c100 = p->manual_on ? p->manual_c100 : 0;
+            }
+        } else if (!arrived && s->was_hand && p->manual && p->manual_on == s->was_on
+                   && (!s->was_on || is_target(s, s->was_c100, p))) {
             as_before(s, p); /* the power failed before its message went */
         } else if (!arrived) {
+            s->was_c100 = 0;
             none(s); /* the same, or somebody was there since */
+        } else if (ended) {
+            s->was_c100 = 0; /* it can be long ago, and the water's target is another by now */
         }
     }
     return true;
@@ -479,8 +538,15 @@ static void look(struct manual *s, uint32_t now_ms) {
     if (!exchange_program_get(s->zone, &p) || !compare(s, &p)) {
         return;
     }
+    if (s->phase == NONE && p.timed && schedule_ends_get(s->zone, &ends) == SCHEDULE_BUSY) {
+        return; /* it ends at once, and where to is not known yet */
+    }
     if (s->phase == HELD && p.settled && p.changes == s->changes && is_on_it(s, &p)) {
         s->had_one = false; /* it has arrived */
+        if (p.timed && !is_boost(s) && s->again_s == 0 && !by_command) {
+            (void)resend(s, s->on, s->c100); /* or its device has the same from one before it */
+            return;
+        }
     }
     if (s->phase == ENDING) {
         water_target_back(s);
@@ -495,13 +561,13 @@ static void look(struct manual *s, uint32_t now_ms) {
             none(s);
         }
     } else if (s->phase == NONE || p.changes != s->changes) {
-        begin(s, &p, false, 0, now_ms);
+        found(s, &p, now_ms);
     } else if (!is_same(s, &p)) {
         /* A command got lost, and the device still has what was before it. */
         if (is_timed(s->ends) && s->was_off && !p.manual_on) {
             as_before(s, &p);
         } else {
-            begin(s, &p, false, 0, now_ms);
+            found(s, &p, now_ms);
         }
     } else if (!s->own && ends_default(s->zone, &ends) && ends != s->ends) {
         const struct manual was = *s;
@@ -533,6 +599,10 @@ bool manual_is_kept(uint8_t zone, uint32_t ends) {
     return true;
 }
 
+bool manual_is_timed(uint32_t ends) {
+    return ends != BRIDGE_ENDS_DEFAULT && is_timed(ends);
+}
+
 bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
     struct exchange_program p;
     struct manual          *s = of(zone);
@@ -548,13 +618,17 @@ bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
         /* Off in the middle of a duration is its end, so it is sent until the device has it. */
         s->was_off  = true;
         s->was_ends = ends;
-        end_begins(s);
+        end_begins(s, false);
         s->sent    = true;
         s->read    = false;
         s->changes = p.changes;
         s->again_s = SCHEDULE_AGAIN_S;
         unsaved    = true;
-        return false;
+        if (own && s->kept && has_turn(now_ms)) {
+            s->waits    = WAITS;
+            s->waits_ms = now_ms;
+        }
+        return s->waits != WAITS_NOT;
     }
     begin(s, &p, own, ends, now_ms);
     water_look();
@@ -570,7 +644,7 @@ void manual_resumed(uint8_t zone, uint32_t now_ms) {
     (void)now_ms;
     if (s != NULL && is_over_or_timed(s)) { /* the same goes for the schedule */
         s->was_off = false;
-        end_begins(s);
+        end_begins(s, false);
         s->sent = true;
         s->read = false;
         unsaved = true;
@@ -608,9 +682,10 @@ bool manual_is_own(uint8_t zone) {
 void manual_poll(uint32_t now_ms, const uint32_t *unix_s) {
     water_look();
     write_first(now_ms);
-    if (looked && now_ms - looked_ms < MANUAL_LOOK_MS) {
+    if (looked && now_ms - looked_ms < MANUAL_LOOK_MS && reports == exchange_reports_get()) {
         return;
     }
+    reports             = exchange_reports_get();
     const uint32_t gone = looked ? (now_ms - looked_ms) / 1000u : 0;
     looked_ms           = looked ? looked_ms + gone * 1000u : now_ms;
     looked              = true;
@@ -618,7 +693,7 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s) {
     for (unsigned i = 0; i < SLOTS; i++) {
         const struct bridge_zone *z = i != 0 ? bridge_zone_slot_get(i - 1u) : NULL;
         if (i != 0 && (z == NULL || !z->used)) {
-            if (list[i].kept) {
+            if (list[i].kept || list[i].stale) {
                 unsaved = true; /* the zone is gone */
             }
             list[i] = (struct manual){.zone = 0xFFu};
@@ -629,6 +704,10 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s) {
             continue;
         }
         s->again_s -= s->again_s < gone ? s->again_s : gone;
+        if (s->phase == ENDING && s->write_s != 0) {
+            s->write_s = (uint8_t)(s->write_s > gone ? s->write_s - gone : 0u);
+            unsaved    = unsaved || s->write_s == 0;
+        }
         if (s->phase == HELD && is_timed(s->ends) && time_now != 0) {
             if (s->counts_anew) {
                 const uint32_t left = s->until > time_now ? s->until - time_now : 0;
@@ -642,7 +721,7 @@ void manual_poll(uint32_t now_ms, const uint32_t *unix_s) {
         if (s->phase == HELD && is_timed(s->ends)) {
             s->left_s -= s->left_s < gone ? s->left_s : gone;
             if (s->left_s == 0 && !s->read) { /* else others hear first that it still stood */
-                end_begins(s);
+                end_begins(s, true);
             }
         }
         look(s, now_ms);
@@ -681,7 +760,7 @@ bool manual_end(uint8_t zone, uint32_t now_ms) {
     if (s == NULL || s->phase != HELD || !is_timed(s->ends)) {
         return s != NULL && s->phase == ENDING;
     }
-    end_begins(s);
+    end_begins(s, false);
     look(s, now_ms);
     return true;
 }

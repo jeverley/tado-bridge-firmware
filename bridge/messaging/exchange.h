@@ -105,7 +105,8 @@ bool exchange_load(const uint8_t *in, size_t len);
  * builds its writes (PROTOCOL.md:197-201): Uri-Port ffff, Content-Format
  * 42, a random token, the tags in the order 6160 6180 6020 61e0 [6200]
  * 6240 [6260] [6280] 62e0, with no 6440. It changes 6240 to 2 (manual),
- * as a turn of the wheel does, 6260 to on or off and 6280 to the setpoint
+ * as a turn of the wheel does, or to 3 for one with a duration, which it
+ * does not name (PROTOCOL.md:277-292), 6260 to on or off and 6280 to the setpoint
  * (none when off, PROTOCOL.md:352-357).
  *
  * The owner's answer (an ACK, by Message ID, or a response by token) is
@@ -125,8 +126,10 @@ bool exchange_load(const uint8_t *in, size_t len);
 /* Sends the command (bridge/command.c). False, sending nothing, if
  * the zone has no known block or owner, or the port refused the push. */
 bool exchange_command_send(
-    uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s);
-/* With keep_back all of that is done, but the message waits for this, or goes by itself after 10
+    uint8_t zone, enum bridge_command what, int32_t value, unsigned how, uint32_t now_s);
+#define EXCHANGE_TIMED     1u /* it has a duration, and its device keeps that it has one */
+#define EXCHANGE_KEEP_BACK 2u
+/* With the second all of that is done, but the message waits for this, or goes by itself after 10
  * seconds. Nothing if something newer took its place, or it was not kept back. */
 void exchange_command_go(uint8_t zone, uint32_t now_s);
 
@@ -142,11 +145,14 @@ struct exchange_program {
     bool    manual; /* a manual change stands over it, on or off at a target (0 for none) */
     bool    manual_on;
     int16_t manual_c100;
+    bool    timed;   /* it was sent with EXCHANGE_TIMED, which no dial does */
     uint8_t changes; /* counts the manual changes, wherever they were made */
     bool    settled; /* it is what the owner holds: no command waits, none was lost */
 };
 /* Zone 0 is the hot water. False if the zone's state is not known. */
 bool exchange_program_get(uint8_t zone, struct exchange_program *p);
+/* Counts what the owners report of manual changes, so also a turn of a dial. */
+unsigned exchange_reports_get(void);
 /* Writes it to the zone's owner as the cloud writes a block change, PUT
  * z/s?id=<N> with 6160 = 1 (home) and no 6440 (PROTOCOL.md:267-271): the
  * whole block, so a manual change is restated as it stands, or with resume

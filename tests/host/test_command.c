@@ -25,11 +25,12 @@ uint32_t bridge_seconds_get(void) {
 void bridge_log(const char *fmt, ...) {
     (void)fmt;
 }
-static bool     waits; /* the last one, for the flash */
+static bool     waits, timed; /* the last one: for the flash, and as one with a duration */
 static unsigned went;
 bool            exchange_command_send(
-               uint8_t zone, enum bridge_command what, int32_t value, bool keep_back, uint32_t now_s) {
-    waits = keep_back;
+               uint8_t zone, enum bridge_command what, int32_t value, unsigned how, uint32_t now_s) {
+    waits = (how & EXCHANGE_KEEP_BACK) != 0u;
+    timed = (how & EXCHANGE_TIMED) != 0u;
     (void)zone;
     (void)what;
     (void)value;
@@ -69,6 +70,9 @@ void manual_command_before(uint8_t zone) {
 }
 bool manual_is_kept(uint8_t zone, uint32_t ends) {
     (void)zone;
+    return ends == 600u;
+}
+bool manual_is_timed(uint32_t ends) {
     return ends == 600u;
 }
 bool manual_command_sent(uint8_t zone, uint32_t ends, uint32_t now_ms) {
@@ -125,7 +129,7 @@ int main(void) {
     const bool     can = sends && BRIDGE_COORDINATOR;
     const unsigned m   = went;
     CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_TARGET, 2200, 600) == can);
-    CHECK(waits == can && went == m); /* for the flash */
+    CHECK(waits == can && timed == can && went == m); /* for the flash */
     CHECK(own == (can ? 600u : 0u)
           && bridge_zone_get(3)->target_c100
                  == (can     ? 2200
@@ -134,7 +138,7 @@ int main(void) {
     CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_NEXT) == can && own == 0);
     CHECK(bridge_command_send(3, BRIDGE_COMMAND_MODE, 0) == sends);
     CHECK_EQ(own, can ? BRIDGE_ENDS_DEFAULT : 0);
-    CHECK(!waits && went == (can ? pushed - 1u : 0u));
+    CHECK(!waits && !timed && went == (can ? pushed - 1u : 0u));
     CHECK(bridge_command_ends_send(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_DEFAULT) == sends);
 #if BRIDGE_COORDINATOR
     const unsigned n = pushed;

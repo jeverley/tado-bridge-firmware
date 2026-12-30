@@ -2104,7 +2104,7 @@ static void water_by_hand(uint16_t water) {
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
-    CHECK(home_sent == n && water_shows(water, true, false, WATER_MANUAL));
+    CHECK(home_sent == n + 1u && water_shows(water, true, false, WATER_MANUAL));
 }
 
 static void restart(void);
@@ -2380,12 +2380,12 @@ static void water_boost_at(uint16_t water) {
     water_waits(3);
     CHECK(water_shows(water, false, false, WATER_OFF) && water_at(water, 5000, 5000));
     CHECK_EQ(turn(water, true), 0);
-    /* A boost at the target that it is on at already needs nothing afterwards. */
+    /* A boost at the target that it is on at already: its device is told that it is over. */
     CHECK_EQ(boost(water, 60), 0);
     n = home_sent;
     CHECK_EQ(boost_stop(water), 0);
     water_waits(2);
-    CHECK(home_sent == n && !boost_there() && water_at(water, 5000, 5000));
+    CHECK(home_sent == n + 1u && !boost_there() && water_at(water, 5000, 5000));
     /* In it the boiler takes less, and then its device is a relay. */
     CHECK_EQ(write_int(water, THERMOSTAT, TARGET, 6000), 0);
     CHECK_EQ(boost_at(water, 60, 6500), 0);

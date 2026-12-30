@@ -589,7 +589,7 @@ static void test_command_waits(void) {
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
     const unsigned w = writes;
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, false, now_ms / 1000u));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, 0, now_ms / 1000u));
     skip_to(AT(0, 9, 0));
     seconds(3);
     CHECK(writes == w && prog(3).manual);
@@ -795,11 +795,11 @@ static void test_due(void) {
         CHECK_EQ(set(0, W, 1), SCHEDULE_OK);
         seconds(3);
         for (int on = 0; on < 2; on++) {
-            CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, on, false, now_ms / 1000u));
+            CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, on, 0, now_ms / 1000u));
             confirm(2);
         }
         skip_to(AT(0, 5, 59));
-        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, false, now_ms / 1000u));
+        CHECK(exchange_command_send(0, BRIDGE_COMMAND_HOT_WATER, 0, 0, now_ms / 1000u));
         CHECK(!schedule_is_due(0));
         /* The block begins while "off" is being sent, and waits for that. */
         const unsigned w = writes;
@@ -839,14 +839,14 @@ static void test_due(void) {
         start(AT(0, 8, 59));
         CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
         seconds(3);
-        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, false, now_ms / 1000u));
+        CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, 0, now_ms / 1000u));
         skip_to(AT(0, 9, 0));
         second();
         CHECK(schedule_is_due(3));
         if (device != 0) {
             wheel(1900);
         } else {
-            CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2400, false, now_ms / 1000u));
+            CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2400, 0, now_ms / 1000u));
             confirm(5);
         }
         CHECK(!schedule_is_due(3));
@@ -858,7 +858,7 @@ static void test_due(void) {
     start(AT(0, 8, 59));
     CHECK_EQ(set(3, USUAL, 2), SCHEDULE_OK);
     seconds(3);
-    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, false, now_ms / 1000u));
+    CHECK(exchange_command_send(3, BRIDGE_COMMAND_TARGET, 2300, 0, now_ms / 1000u));
     skip_to(AT(0, 9, 0));
     second();
     CHECK(schedule_is_due(3));

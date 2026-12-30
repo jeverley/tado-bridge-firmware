@@ -17,7 +17,7 @@ static struct {
     uint8_t  slot, number, kind;
     bool     away; /* out of reach */
     bool     mute; /* it hears, and what it says gets lost */
-    bool     power, manual, on;
+    bool     power, manual, on, timed;
     int16_t  program, c100, max;
     unsigned took, seen; /* messages */
 } dev;
@@ -61,7 +61,7 @@ static void device_reads(void) {
         if (dev.power) {
             tlv(&m, 0x6200, (uint32_t)dev.program, 2);
         }
-        tlv(&m, 0x6240, dev.manual ? 2 : 0, 1);
+        tlv(&m, 0x6240, !dev.manual ? 0 : dev.timed ? 3 : 2, 1);
         if (dev.manual) {
             tlv(&m, 0x6260, dev.on, 1);
         }
@@ -76,6 +76,7 @@ static void device_reads(void) {
     dev.took++;
     dev.power   = tag(&p, 0x61E0, dev.power) != 0;
     dev.program = (int16_t)tag(&p, 0x6200, (uint32_t)dev.program);
+    dev.timed   = tag(&p, 0x6240, 0) == 3u;
     dev.manual  = tag(&p, 0x6240, dev.manual) != 0;
     if (dev.manual) {
         dev.on   = tag(&p, 0x6260, 1) != 0;
@@ -93,7 +94,7 @@ static void device_tells(void) {
     char       path[24];
     snprintf(path, sizeof path, "h/1/z/%u/overlay", (unsigned)dev.number);
     if (dev.manual) {
-        tlv(&m, 0x6240, 2, 1);
+        tlv(&m, 0x6240, dev.timed ? 3 : 2, 1);
         tlv(&m, 0x6260, dev.on, 1);
         if (dev.on && dev.c100 != 0) {
             tlv(&m, 0x6280, (uint32_t)dev.c100, 2);
@@ -106,6 +107,7 @@ static void device_tells(void) {
 /* At its dial: 0 for off. */
 static void dial(int16_t c100) {
     dev.manual = true;
+    dev.timed  = false;
     dev.on     = c100 != 0;
     dev.c100   = c100;
     if (!dev.away) {
@@ -229,9 +231,22 @@ static void water(bool schedule, int16_t max) {
 }
 #define WATER(on, ends) cmd(0, BRIDGE_COMMAND_HOT_WATER, on, ends)
 
-static size_t kept(void) {
+/* In the flash, also what is over. */
+static size_t noted(void) {
     const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY);
     return i < KVS_MAX ? kvs.e[i].len / MANUAL_ENTRY : 0;
+}
+/* In the flash, but for those that are over by what it says itself: with their time or a mark. */
+static size_t kept(void) {
+    const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY);
+    size_t         n = 0;
+    for (size_t at = 1; i < KVS_MAX && at < kvs.e[i].len; at += MANUAL_ENTRY) {
+        const uint8_t *b = kvs.e[i].b + at + 10u;
+        const uint32_t until =
+            b[0] | (uint32_t)b[1] << 8 | (uint32_t)b[2] << 16 | (uint32_t)b[3] << 24;
+        n += until == 0 || until > utc;
+    }
+    return n;
 }
 
 /* --- Tests ------------------------------------------------------------------------------ */
@@ -463,12 +478,13 @@ static void test_water(void) {
     CHECK(by_hand(0));
     until(AT(0, 17, 30));
     CHECK(by_hand(0));
-    /* With no schedule: on before, nothing is sent. */
+    /* With no schedule: on before, and its device is told that this has no duration now. */
     water(false, 0);
     CHECK(WATER(1, BRIDGE_ENDS_NEVER) && WATER(1, 60));
     unsigned took = dev.took;
     run(65);
-    CHECK(dev.on && dev.manual && dev.took == took && man(0).ends == BRIDGE_ENDS_NEVER);
+    CHECK(dev.on && dev.manual && !dev.timed && dev.took == took + 1u
+          && man(0).ends == BRIDGE_ENDS_NEVER);
     CHECK(WATER(0, BRIDGE_ENDS_NEVER) && WATER(1, 60));
     run(65);
     CHECK(by_hand(0));
@@ -532,7 +548,7 @@ static void test_away_device(void) {
         run(300);
         dev.away = true;
         run(3 * 3600);
-        CHECK(by_hand(2300) && man(3).is_over && kept() == 1);
+        CHECK(by_hand(2300) && man(3).is_over && noted() == 1 && kept() == 0);
         dev.away = false;
         run(3600 + 1200);
         CHECK(off ? by_hand(0) : !dev.manual);
@@ -774,7 +790,8 @@ static void test_restarts(void) {
     /* Somebody was there while the power was off. */
     CHECK(HEAT(2300, 3600));
     run(5);
-    dev.c100 = 1900;
+    dev.c100  = 1900;
+    dev.timed = false;
     restart();
     run(3700);
     CHECK(by_hand(1900) && kept() == 0);
@@ -1182,8 +1199,10 @@ static void test_written_first(void) {
     run(5);
     n = kvs_hurries;
     dial(2200);
-    run(2);
-    CHECK(kvs_hurries == n + 1u && kept() == 1);
+    for (unsigned i = 0; i < 4u; i++) {
+        moment();
+    }
+    CHECK(kvs_hurries == n + 1u && kept() == 1); /* not a second later */
 }
 
 /* Several at the same moment share a write, and those that come during it share the next. */
@@ -1232,6 +1251,226 @@ static void test_shared_writes(void) {
     kvs_slow = 0;
 }
 
+/* A device keeps that it is on one with a duration, and no dial does that to it. */
+static void test_device_knows(void) {
+    /* Which is sent as that: a duration of its own alone. */
+    static const uint32_t ENDS[] = {3600, BRIDGE_ENDS_DEFAULT, BRIDGE_ENDS_NEXT, BRIDGE_ENDS_NEVER};
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, 7200), SCHEDULE_OK);
+    for (unsigned i = 0; i < 8u; i++) {
+        CHECK(i < 4u ? HEAT(2300, ENDS[i]) : OFF(ENDS[i % 4u]));
+        run(2);
+        CHECK(by_hand(i < 4u ? 2300 : 0) && dev.timed == (i % 4u == 0u));
+    }
+    for (unsigned plan = 0; plan < 2u; plan++) {
+        /* A second one over a first, and the power fails before its message goes: the first ends
+         * when the second would have. */
+        home(plan != 0);
+        CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER),
+                 plan ? SCHEDULE_OK : SCHEDULE_NO_SCHEDULE);
+        CHECK(HEAT(2300, 36000));
+        run(5);
+        kvs_slow = 4;
+        CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2400, 1800));
+        for (unsigned i = 0; i < 6u; i++) {
+            moment();
+        }
+        CHECK(by_hand(2300));
+        power_cut();
+        kvs_slow = 0;
+        run(60);
+        CHECK(by_hand(2300) && man(3).own && is_left(1740) && !man(3).is_over);
+        CHECK(man(3).then == (plan ? BRIDGE_THEN_SCHEDULE : BRIDGE_THEN_ON));
+        run(1750);
+        CHECK(plan ? !dev.manual : by_hand(2000) && !dev.timed);
+        /* The second has no duration: the first ends at once, as its end is gone. */
+        CHECK(HEAT(2300, 36000));
+        run(5);
+        kvs_slow = 4;
+        CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2400, BRIDGE_ENDS_NEVER));
+        for (unsigned i = 0; i < 6u; i++) {
+            moment();
+        }
+        CHECK(by_hand(2300));
+        power_cut();
+        kvs_slow = 0;
+        run(60);
+        CHECK(plan ? !dev.manual : by_hand(2000) && !dev.timed);
+        /* And one that the flash has nothing of. */
+        CHECK(HEAT(2300, 36000));
+        run(5);
+        memset(&kvs.e[kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY)], 0, sizeof kvs.e[0]);
+        restart();
+        run(60);
+        CHECK(plan ? !dev.manual : !dev.timed && !man(3).own);
+    }
+    /* Somebody was at the dial while the power was off, and chose the same. */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    CHECK(HEAT(2300, 3600));
+    run(5);
+    dev.timed = false;
+    restart();
+    run(7200);
+    CHECK(by_hand(2300) && !man(3).own);
+    /* Or long after it was over. */
+    CHECK(HEAT(2400, 600));
+    run(700);
+    CHECK(!dev.manual && noted() == 1);
+    dev.manual = dev.on = true;
+    dev.c100            = 2400;
+    restart();
+    run(7200);
+    CHECK(by_hand(2400) && !man(3).own && man(3).ends == BRIDGE_ENDS_NEVER);
+}
+
+static unsigned writes_n(void) {
+    return kvs.sets + kvs_removes;
+}
+/* The entry goes from the flash, as with any write once it is over. */
+static void entry_goes(void) {
+    const unsigned i = kvs_find(BRIDGE_KVS_DOMAIN_FRAMEWORK, MANUAL_KEY);
+    if (i < KVS_MAX) {
+        kvs.e[i].used = false;
+    }
+    restart();
+    if (dev.kind == 2u) {
+        cloud_hot_water_write(2, 7);
+        device_tells();
+    }
+    run(60);
+}
+
+/* What stands after a duration has none for its device either, and stays after a restart. */
+static void test_none_left(void) {
+    /* Off, for two hours, and still off. */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    dial(0);
+    run(5);
+    CHECK(OFF(7200));
+    run(7300);
+    CHECK(by_hand(0) && !dev.timed);
+    entry_goes();
+    CHECK(by_hand(0));
+    /* The same target, no schedule. */
+    home(false);
+    dial(2100);
+    CHECK(HEAT(2100, 3600));
+    run(3700);
+    CHECK(by_hand(2100) && !dev.timed);
+    entry_goes();
+    CHECK(by_hand(2100));
+    /* The hot water, turned on and then boosted. */
+    water(false, 0);
+    CHECK(WATER(0, BRIDGE_ENDS_NEVER) && WATER(1, BRIDGE_ENDS_NEVER) && WATER(1, 3600));
+    run(3700);
+    CHECK(dev.on && dev.manual && !dev.timed);
+    entry_goes();
+    CHECK(dev.on && dev.manual);
+    /* One without a duration at the same target got lost. */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    CHECK(HEAT(2300, 3600));
+    run(5);
+    dev.away = true;
+    CHECK(HEAT(2300, BRIDGE_ENDS_DEFAULT));
+    run(300);
+    CHECK(dev.timed);
+    dev.away = false;
+    run(7300);
+    CHECK(by_hand(2300) && !dev.timed && !man(3).own);
+    const unsigned took = dev.took;
+    run(7200);
+    CHECK(dev.took == took);
+    entry_goes();
+    CHECK(by_hand(2300));
+}
+
+/* "On", and then a duration before its device has answered that. */
+static void test_on_then_boost(void) {
+    home(false);
+    dev.mute = true; /* it takes it, and what it says comes late */
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, BRIDGE_ENDS_DEFAULT) && by_hand(2300));
+    CHECK(cmd_at_once(3, BRIDGE_COMMAND_TARGET, 2300, 1800));
+    dev.mute = false;
+    device_tells();
+    run(5);
+    CHECK(by_hand(2300) && dev.timed);
+    restart();
+    run(60);
+    CHECK(man(3).own && !man(3).is_over && is_left(1735));
+    run(1800);
+    CHECK(by_hand(2300) && !dev.timed && !man(3).own);
+}
+
+/* Off with an end of its own in the middle of a duration is written first too. */
+static void test_off_kept(void) {
+    for (unsigned at = 0; at < 9u; at++) {
+        home(true);
+        CHECK(HEAT(2300, 3600));
+        run(5);
+        kvs_slow = 3;
+        CHECK(cmd_at_once(3, BRIDGE_COMMAND_MODE, 0, BRIDGE_ENDS_NEVER) && by_hand(2300));
+        for (unsigned i = 0; i < at; i++) {
+            moment();
+        }
+        CHECK(by_hand(0) == (at > 6u));
+        const bool off = by_hand(0);
+        power_cut();
+        kvs_slow = 0;
+        run(3 * 3600);
+        CHECK(!off || (by_hand(0) && man(3).ends == BRIDGE_ENDS_NEVER));
+        CHECK(off || by_hand(0) || !dev.manual);
+    }
+}
+
+/* One write for each with a duration, and none when that is over. */
+static void test_one_write(void) {
+    home(true);
+    unsigned n = writes_n();
+    for (unsigned i = 0; i < 10u; i++) {
+        CHECK(HEAT(2300, 600));
+        run(700);
+        CHECK(!dev.manual && writes_n() == n + i + 1u && kept() == 0);
+    }
+    /* What is left there goes with the next change of the zone. */
+    CHECK(noted() == 1);
+    dial(2000);
+    run(3);
+    CHECK(noted() == 0 && no_time == false);
+    /* Off by hand before, and off again: the same. */
+    home(true);
+    dial(0);
+    run(5);
+    n = writes_n();
+    CHECK(HEAT(2300, 600));
+    run(700);
+    CHECK(by_hand(0) && writes_n() == n + 1u);
+    /* No schedule: on again as before. */
+    home(false);
+    n = writes_n();
+    CHECK(HEAT(2300, 600));
+    run(700);
+    CHECK(by_hand(2000) && writes_n() == n + 1u);
+    /* Stopped early that is written, and also once a device does not hear the end. */
+    home(true);
+    n = writes_n();
+    CHECK(HEAT(2300, 600));
+    run(5);
+    CHECK(bridge_manual_end(3));
+    run(5);
+    CHECK(!dev.manual && writes_n() <= n + 2u);
+    n = writes_n();
+    CHECK(HEAT(2300, 600));
+    run(5);
+    dev.away = true;
+    run(640);
+    CHECK(writes_n() == n + 1u);
+    run(30);
+    CHECK(writes_n() == n + 2u && noted() == 1);
+}
+
 /* The zone goes, and another one comes in its place. */
 static void test_zone_gone(void) {
     home(true);
@@ -1264,8 +1503,7 @@ static void test_random(void) {
             switch (any(9)) {
                 case 0:
                 case 1:
-                    (void)cmd_at_once(
-                        3, BRIDGE_COMMAND_TARGET, 1800 + (int)any(5) * 100, ends);
+                    (void)cmd_at_once(3, BRIDGE_COMMAND_TARGET, 1800 + (int)any(5) * 100, ends);
                     break;
                 case 2:
                     (void)cmd_at_once(3, BRIDGE_COMMAND_MODE, 0, ends);
@@ -1329,6 +1567,8 @@ static void test_random(void) {
         if (by && m.ends != BRIDGE_ENDS_NEVER && m.ends != BRIDGE_ENDS_NEXT) {
             CHECK(!m.own && schedule_ends_get(3, &left) == SCHEDULE_OK && left == m.ends);
         }
+        /* A device is on one with a duration only if the bridge knows that. */
+        CHECK(!dev.manual || !dev.timed || (by && m.own && m.left_s != 0));
         if (t_failed != 0) {
             printf("round %u\n", round);
             return;
@@ -1357,6 +1597,11 @@ int main(void) {
     test_power_cuts();
     test_written_first();
     test_shared_writes();
+    test_device_knows();
+    test_one_write();
+    test_none_left();
+    test_on_then_boost();
+    test_off_kept();
     test_zone_gone();
     test_random();
     return TEST_REPORT("test_manual");
