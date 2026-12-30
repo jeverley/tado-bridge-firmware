@@ -162,6 +162,42 @@ const TESTS = {
       is(sent, ["zone_new|20 VA20|Zone 2", "zone_controller|2|none"]);
     }
   },
+  async integrations() {
+    const t = open([], [], {access: null}), KEY = "0123456789abcdef0123456789abcdef";
+    const press = async (words, ...says) => {
+      answers = says;
+      t.card("Integrations").all().find(n => n.tag === "button" && n.textContent === words).onclick();
+      await new Promise(r => setTimeout(r, 30));
+    };
+    const buttons = () => t.card("Integrations").all().filter(n => n.tag === "button").map(b => b.textContent);
+    t.draw("bridge");
+    is(buttons(), ["Create key"]);
+    has(t.card("Integrations"), "cannot change anything yet");
+    bridge.access_new = () => { home.access = {}; return {result: "ok", key: KEY}; };
+    await press("Create key");
+    has(t.card("Integrations"), KEY);
+    is(buttons(), ["Done"]);
+    await press("Done");
+    assert(!t.card("Integrations").text.includes(KEY)); /* once */
+    has(t.card("Integrations"), "Not since the bridge started");
+    is(buttons(), ["Replace key", "Remove key"]);
+    home.access = {used_s: 7300};
+    t.draw("bridge");
+    has(t.card("Integrations"), "2 hours ago");
+    await press("Replace key", ""); /* said no */
+    await press("Remove key", "");
+    is(sent, ["access_new"]);
+    await press("Replace key", "yes");
+    has(t.card("Integrations"), KEY);
+    await press("Done");
+    bridge.access_new = {result: "not_kept"};
+    await press("Replace key", "yes");
+    assert(!t.card("Integrations").text.includes(KEY));
+    bridge.access_remove = () => { home.access = null; return {result: "ok"}; };
+    await press("Remove key", "yes");
+    is(sent, ["access_new", "access_new", "access_new", "access_remove"]);
+    is(buttons(), ["Create key"]);
+  },
   async no_controller() {
     const t = open([zone(1, null)], [valve(11, 1), {id: 12, kind: "unknown", unplaced: true}, valve(20, undefined, {wait: "home"})]);
     t.draw("zones");

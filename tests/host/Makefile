@@ -349,7 +349,7 @@ FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c flash_pair.c flash_wipe.c records.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
-    status/status_page.c $(addprefix config/,config_change.c config_home.c config_lock.c config_page.c config_schedule.c config_status.c)
+    status/status_page.c $(addprefix config/,config_access.c config_change.c config_home.c config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
 $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh check_parts.sh | $(OUT)
 	./check_layers.sh $(ROOT)
@@ -369,7 +369,7 @@ PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_
 # such as run-test_store. All of them run even if one fails. The slow ones come first,
 # so that none is left alone at the end.
 SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
-    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page test_page_zones
+    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page test_page_zones test_config_api
 # These run as four programs each, which share the test that takes them longest.
 PARTS   := 0 1 2 3
 IN_PARTS := test_boot test_matter_attacks
@@ -405,6 +405,9 @@ run-test_direct_tool: $(OUT)/test_coord_update
 	@./test_direct_tool.sh $< $(OUT)/direct-tool
 run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_page_zones run-test_server_mode: run-test_%: | $(OUT)
 	@./test_$*.sh $(OUT)/$(subst _,-,$*)
+
+run-test_config_api: $(OUT)/config_serve
+	@./test_config_api.sh $<
 
 .PHONY: identity-tool server-tool
 identity-tool:
@@ -493,42 +496,49 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) $< $(MODEL_SRCS) -o $@
 
+# SHA-256, as a board gives it.
+BOARD_SHA := $(OUT)/board_sha256.o $(OUT)/sha256.o $(OUT)/platform_util.o
+
 # The framework as a whole, on a board of plain RAM: its files, the CoAP codec
 # and nothing else. Built as test_command is.
 BRIDGE_TESTS := $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_bridge_$(m)_$(s)))
 # Managing the bridge (core/manage.c) has test_manage.
 FRAMEWORK_SRCS := $(addprefix $(FW)/,$(filter-out core/manage.c,$(FRAMEWORK_NEUTRAL)) config/config_html.S)
-$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) | $(OUT)
+$(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(BOARD_SHA) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -Wconversion -Wno-sign-conversion -DBRIDGE_SEND=$(lastword $(subst _, ,$*)) \
 	    -DBRIDGE_COORDINATOR=$(if $(findstring none,$*),1,0) -DBRIDGE_RECORDS=$(if $(filter none_1,$*),1,0) \
 	    -DBRIDGE_PROTOCOL_KVS=$(if $(filter server_1 none_0,$*),1,0) $< \
-	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) -o $@
+	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) $(BOARD_SHA) -o $@
 
 # The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
-CONFIG_SRCS := $(addprefix $(FW)/config/,config_change.c config_home.c config_html.S config_lock.c config_page.c config_schedule.c config_status.c)
-$(OUT)/test_config_page: test_config_page.c test.h $(CONFIG_SRCS) $(FW)/config/config.html | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) -o $@
+CONFIG_SRCS := $(addprefix $(FW)/config/,config_access.c config_change.c config_home.c config_html.S config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
+HOME_SRCS   := $(addprefix $(FW)/config/,config_access.c config_home.c)
+# board_sha256_get(), as the boards have it.
+$(OUT)/board_sha256.o: board_sha256.c mbedtls_host_config.h | $(OUT)
+	$(CC) $(MBEDTLS_CFLAGS) $(FW_INC) -c $< -o $@
+$(OUT)/test_config_page: test_config_page.c test_config_api.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(BOARD_SHA) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) $(BOARD_SHA) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.
 SCHEDULE_SRCS := $(FW)/coordinator/schedule.c $(FW)/coordinator/time_zone.c $(FW)/storage/flash_pair.c $(FW)/storage/flash_wipe.c $(FW)/storage/schedule_store.c
 # What changes the home, beside the schedules themselves.
 CONFIGURE_SRCS := $(FW)/bridge_configure.c $(FW)/coordinator/zone_config.c $(FW)/coordinator/utc_clock.c
-$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
-	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+$(OUT)/test_zone_config: test_zone_config.c test_exchange.c test.h $(HOME_SRCS) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(HOME_SRCS) $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) -o $@
 
 # The page itself, in a browser over the real framework and a made-up home. Not a test:
 #   make config-serve && ../../build/host-tests-psa/config_serve
 .PHONY: config-serve
 config-serve: $(OUT)/config_serve
-$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
+$(OUT)/config_serve: config_serve.c test_zone_random.c test_zone_config.c test_exchange.c test.h $(CONFIG_SRCS) $(FW)/config/config.html $(BOARD_SHA) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wno-unused-function $< $(CONFIG_SRCS) $(EXCHANGE_SRCS) \
-	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) -o $@
 
 # The same with changes at random. More of them: test_zone_random <first seed> <seeds>.
-$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(FW)/config/config_home.c $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)
-	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(FW)/config/config_home.c $(EXCHANGE_SRCS) \
-	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) -o $@
+$(OUT)/test_zone_random: test_zone_random.c test_zone_config.c test_exchange.c test.h $(HOME_SRCS) $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) | $(OUT)
+	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(HOME_SRCS) $(EXCHANGE_SRCS) \
+	    $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) $(BOARD_SHA) -o $@
 
 # The zones' schedules, over the real exchange and a flash that can lose power.
 $(OUT)/test_schedule: test_schedule.c test_exchange.c test.h $(EXCHANGE_SRCS) $(SCHEDULE_SRCS) $(CONFIGURE_SRCS) | $(OUT)

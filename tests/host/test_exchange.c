@@ -143,6 +143,15 @@ bool kvs_is_saved(void) {
     return true;
 }
 
+bool bridge_kvs_remove(uint8_t domain, uint8_t key, uint32_t now_ms) {
+    (void)now_ms;
+    const unsigned i = kvs_find(domain, key);
+    if (i < KVS_MAX) {
+        kvs.e[i].used = false;
+    }
+    return true;
+}
+
 uint32_t bridge_kvs_writes_get(void) {
     return kvs.sets;
 }

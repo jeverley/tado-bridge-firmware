@@ -33,7 +33,7 @@ section{background:var(--card);border:1px solid var(--line);border-radius:.6rem;
 .soft{color:var(--soft);font-size:.9rem;overflow-wrap:anywhere}
 .links{display:flex;flex-direction:column;align-items:flex-start}
 .links button{border:0;background:none;padding:.2rem 0;min-height:2rem;text-align:left;text-decoration:underline;overflow-wrap:anywhere}
-.code{font-size:1.5rem;letter-spacing:.05em}
+.code{overflow-wrap:anywhere;font-size:1.5rem;letter-spacing:.05em}
 .needs{color:var(--bad)}
 .new{border:2px solid var(--main)}
 .keys{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.7rem}
@@ -152,7 +152,7 @@ function door(now) {
   const open = now === "unlocked";
   if (!open) {
     home = null;
-    shown = "";
+    shown = newKey = "";
     $("list").replaceChildren();
     if ($("box").open) $("box").close("");
   }
@@ -509,6 +509,31 @@ function drawApps() {
   else parts.push(row("New app", button("Add an app", () => change("app_window", "open"))));
   return el("section", {}, ...parts);
 }
+/* The key of other programs. It is shown once, when it is made: the bridge never sends it again. */
+let newKey = "";
+async function makeKey() {
+  if (home.access && !await ask("Replace the key?", "Every program that uses the current key loses access until you enter the new one there.", [["yes", "Replace"]])) return;
+  const r = await change("access_new");
+  if (!r || !r.key || !home) return; /* locked meanwhile */
+  newKey = r.key;
+  draw();
+}
+async function removeKey() {
+  if (!await ask("Remove the key?", "Programs that use it lose access immediately.", [["yes", "Remove"]])) return;
+  newKey = "";
+  change("access_remove");
+}
+function drawAccess() {
+  const a = home.access, parts = [el("h2", {textContent: "Integrations"}),
+    soft("Lets other programs on your network read your heating, such as a home automation system. They cannot change anything yet. After a later update, the same key will also allow changes.")];
+  if (!a) return el("section", {}, ...parts, keysOf(button("Create key", makeKey)));
+  if (newKey) return el("section", {}, ...parts, row("User name", el("span", {className: "code", textContent: "api"})), row("Key", el("span", {className: "code", textContent: newKey})),
+    soft("Copy the key now. It is not shown again.", "needs"), keysOf(button("Done", () => {
+      newKey = "";
+      draw();
+    })));
+  return el("section", {}, ...parts, row("Last used", a.used_s === undefined ? "Not since the bridge started" : ago(a.used_s)), keysOf(button("Replace key", makeKey), button("Remove key", removeKey)));
+}
 /* --- The listener --- */
 const HEARD = {
   none: "Not available. To obtain it, disconnect the tado bridge's Ethernet cable, leave its power connected, and pair one radiator valve with it again.",
@@ -584,7 +609,7 @@ function drawLog() {
 }
 function drawBridge() {
   if (listening()) return [el("section", {}, ...rows(brief()))];
-  const apps = home.apps ? [drawApps()] : [];
+  const apps = home.apps ? [drawApps(), drawAccess()] : [drawAccess()];
   if (status && status.listening === false) apps.push(el("section", {}, el("h2", {textContent: "Radio monitoring"}), soft("Record the messages between another tado bridge and its devices."), keysOf(button("Start monitoring", () => setListen(true)))));
   if (!status) return [soft("Waiting for the bridge status."), ...apps];
   return [el("section", {}, ...rows([...brief(),
@@ -881,7 +906,7 @@ async function look() {
   }
   if (state !== "unlocked") door("unlocked");
   home = now;
-  const all = JSON.stringify([now, tab, listening(), tab === "bridge" && status, tab === "zones" && !edit && plan && {...plan, day: 0, time: !!plan.time}, tab === "bridge" && plan], (k, v) => k === "heard_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
+  const all = JSON.stringify([now, tab, listening(), tab === "bridge" && status, tab === "zones" && !edit && plan && {...plan, day: 0, time: !!plan.time}, tab === "bridge" && plan], (k, v) => k === "heard_s" || k === "used_s" ? ago(v) : k === "up_s" ? runs(v) : k === "open_s" ? left(v) : v);
   if (all !== shown && (!shown || !inUse())) {
     shown = all;
     draw();

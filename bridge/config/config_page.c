@@ -2,10 +2,13 @@
 
 #include "bridge_listener.h"
 
+#include "board_interface.h"
+#include "config/config_access.h"
 #include "config/config_change.h"
 #include "config/config_home.h"
 #include "config/config_lock.h"
 #include "config/config_schedule.h"
+#include "config/config_state.h"
 #include "config/config_status.h"
 
 #include <limits.h>
@@ -32,7 +35,8 @@ enum asks {
     ASKS_CHANGE,
     ASKS_SCHEDULES,
     ASKS_SCHEDULE, /* one zone's */
-    ASKS_PAGE
+    ASKS_PAGE,
+    ASKS_API /* an integration */
 };
 enum answer {
     NOT_FOUND,
@@ -45,7 +49,13 @@ enum answer {
     RESULT,
     SCHEDULES,
     SCHEDULE,
-    PAGE
+    PAGE,
+    API,
+    API_SAME, /* it has that already */
+    API_NOT_SHOWN,
+    API_NOT_THERE,
+    API_ONLY_READS,
+    API_LISTENING
 };
 enum header { NOT_SEEN, GOOD, BAD };
 
@@ -67,6 +77,22 @@ static bool place_read(const char *s, uint64_t *place) {
         *place = *place * 10u + (unsigned)(*s - '0');
     }
     return digits != 0 && *s == ' ';
+}
+
+/* An integration's request, "PUT /api/v1/zones/3 HTTP/1.1", kept as "PUT:/api/v1/zones/3". */
+static const char API_ROOT[] = "/api/v1/";
+static bool       api_read(const char *line, char out[PAGE_API_MAX]) {
+    const size_t method = strcspn(line, " ");
+    if (line[method] == '\0' || strncmp(line + method + 1u, API_ROOT, sizeof API_ROOT - 1u) != 0) {
+        return false;
+    }
+    const size_t n = method + 1u + strcspn(line + method + 1u, " ");
+    if (n < PAGE_API_MAX) { /* else it stays empty, and is not there */
+        memcpy(out, line, n);
+        out[n]      = '\0';
+        out[method] = ':';
+    }
+    return true;
 }
 
 static uint8_t asks_for(const char *line, uint8_t *zone, uint64_t *place) {
@@ -154,6 +180,20 @@ static bool key_read(uint8_t key[LOCK_KEY_LEN], const char *s) {
     return *s == '\0';
 }
 
+/* The first of "W/"5f3a91c2", "..."", as an answer has it. */
+static bool tag_read(const char *s, uint32_t *tag) {
+    unsigned i = 0;
+    s += strcspn(s, "\"");
+    for (*tag = 0; *s != '\0' && i < 8u; i++) {
+        const int v = hex(*++s);
+        if (v < 0) {
+            return false;
+        }
+        *tag = *tag << 4 | (uint32_t)v;
+    }
+    return i == 8u && s[1] == '"';
+}
+
 /* PAGE_BODY_MAX for one that is too long or no number. */
 static unsigned length_read(const char *s) {
     unsigned v = 0;
@@ -167,37 +207,47 @@ static unsigned length_read(const char *s) {
 }
 
 static void line_take(struct config_page_request *r) {
+    char *const line = r->body;
     const char *v;
     if (!r->started) {
         r->started = true;
-        r->asks    = asks_for(r->line, &r->zone, &r->log_from);
-        r->is_1_1  = !r->is_cut && r->n > 9u && strcmp(r->line + r->n - 9u, " HTTP/1.1") == 0;
-    } else if ((v = value_of(r->line, "host")) != NULL) {
+        r->asks    = api_read(line, r->api) ? ASKS_API : asks_for(line, &r->zone, &r->log_from);
+        r->is_1_1  = !r->is_cut && r->n > 9u && strcmp(line + r->n - 9u, " HTTP/1.1") == 0;
+    } else if ((v = value_of(line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
-    } else if ((v = value_of(r->line, "x-config-key")) != NULL) {
+    } else if ((v = value_of(line, "x-config-key")) != NULL) {
         r->has_key = !r->is_cut && key_read(r->key, v);
         r->header  = r->header == NOT_SEEN && (r->has_key || strcmp(v, "none") == 0) ? GOOD : BAD;
-    } else if ((v = value_of(r->line, "content-length")) != NULL) {
+    } else if ((v = value_of(line, "content-length")) != NULL) {
         const unsigned n = length_read(v);
         r->length        = r->length == NOT_SEEN && n < sizeof r->body ? GOOD : BAD;
         r->body_n        = r->length == GOOD ? (uint16_t)n : 0u;
-    } else if (value_of(r->line, "transfer-encoding") != NULL
-               || ((v = value_of(r->line, "connection")) != NULL
+    } else if (r->asks == ASKS_API && (v = value_of(line, "x-bridge-api")) != NULL) {
+        r->has_api = *v != '\0';
+    } else if (r->asks == ASKS_API && (v = value_of(line, "if-none-match")) != NULL) {
+        r->has_tag = tag_read(v, &r->tag);
+    } else if (r->asks == ASKS_API && (v = value_of(line, "authorization")) != NULL) {
+        r->auth = r->auth != 0 || r->is_cut
+                      ? 1u + ACCESS_NO
+                      : 1u + (uint8_t)config_access_check(line + (v - line), r->api);
+    } else if (value_of(line, "transfer-encoding") != NULL
+               || ((v = value_of(line, "connection")) != NULL
                    && strstr(v, "eep-") == NULL)) { /* "keep-alive", or it is closed */
         r->is_alone = true;
     }
 }
 
 static void change(struct config_page_request *r) {
-    struct config_result out = {"not_a_change", 0};
+    struct config_result out = {"not_a_change", 0, false};
     /* A NUL would hide what follows it. */
     if (r->length == GOOD && memchr(r->body, '\0', r->body_n) == NULL
         && config_change_make(r->body, clock_ms, &out) && strcmp(out.word, "ok") == 0) {
         config_lock_changed(clock_ms);
     }
-    r->answer = RESULT;
-    r->word   = out.word;
-    r->zone   = out.zone;
+    r->answer   = RESULT;
+    r->word     = out.word;
+    r->zone     = out.zone;
+    r->made_key = out.made_key;
 }
 
 /* Read once, so that a piece sent again is the same. */
@@ -229,6 +279,50 @@ static void act_listener(struct config_page_request *r) {
     }
 }
 
+/* Its text may change while it is sent, and change back. The next checksum of the same text is then
+ * another one, so that what was sent in between is not taken for it. It starts anywhere, or one
+ * from before a restart would fit again. */
+static uint32_t moves;
+static uint32_t sum_of(const struct config_page_request *r) {
+    const struct state_of of = {r->of[0], r->of[1]};
+    return config_state_sum(&of) ^ moves;
+}
+
+/* An integration has the key, and never the button, the page's requests or its lock. The header is
+ * for browsers: one that knows the key would add that by itself to what another website asks for,
+ * but not the header. So without it the answer does not ask for the key either. */
+static void act_api(struct config_page_request *r) {
+    struct state_of of;
+    uint8_t         key[ACCESS_KEY_LEN];
+    const char     *path = strchr(r->api, ':');
+    r->answer            = REFUSED;
+    if (r->host != GOOD || !r->has_api || !config_access_get(key)) {
+        return;
+    }
+    if (path == NULL) { /* longer than any there is */
+        r->answer = API_NOT_THERE;
+    } else if (r->auth != 1u + ACCESS_OK) {
+        r->answer = API_NOT_SHOWN;
+        r->nonce  = config_access_nonce_next();
+    } else if (bridge_listener_get() != NULL && bridge_listener_get()->is_on()) {
+        r->answer = API_LISTENING;
+    } else if (!config_state_find(path + sizeof API_ROOT, &of)) {
+        r->answer = API_NOT_THERE;
+    } else if (strncmp(r->api, "GET:", 4) != 0) {
+        r->answer = API_ONLY_READS;
+    } else {
+        r->of[0] = of.kind;
+        r->of[1] = of.one;
+        r->piece = 0;
+        r->sent  = STATE_SUM_START;
+        if (moves == 0) {
+            board_random_get((uint8_t *)&moves, sizeof moves);
+        }
+        r->sum    = sum_of(r);
+        r->answer = r->has_tag && r->tag == r->sum ? API_SAME : API;
+    }
+}
+
 /* A browser sends a header of ours for another website only if the bridge agrees to it, when asked
  * with OPTIONS. It never does: that is answered with 404. */
 static void act(struct config_page_request *r) {
@@ -238,6 +332,10 @@ static void act(struct config_page_request *r) {
     }
     if (r->asks == ASKS_LISTENER || r->asks == ASKS_LOG || r->asks == ASKS_LOG_FROM) {
         act_listener(r);
+        return;
+    }
+    if (r->asks == ASKS_API) {
+        act_api(r);
         return;
     }
     if (r->asks == ASKS_PAGE) {
@@ -282,20 +380,21 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
             r->body[r->in_n++] = (char)p[i];
             r->is_in           = r->in_n == r->body_n;
         } else if (p[i] == '\n') {
-            if (r->n != 0 && r->line[r->n - 1u] == '\r') {
+            if (r->n != 0 && r->body[r->n - 1u] == '\r') {
                 r->n--;
             }
             if (r->n == 0 && r->started) {
                 r->in_body = r->body_n != 0;
                 r->is_in   = !r->in_body;
+                memset(r->body, 0, sizeof r->body);
                 continue;
             }
-            r->line[r->n] = '\0';
+            r->body[r->n] = '\0';
             line_take(r);
             r->n      = 0;
             r->is_cut = false;
-        } else if (r->n < sizeof r->line - 1u) {
-            r->line[r->n++] = (char)p[i];
+        } else if (r->n < sizeof r->body - 1u) {
+            r->body[r->n++] = (char)p[i];
         } else {
             r->is_cut = true;
         }
@@ -339,6 +438,44 @@ static size_t text(char *out, const char *s) {
     "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n" \
     "X-Content-Type-Options: nosniff\r\n"
 
+#define API_ERROR(code, more, word)                                                      \
+    "HTTP/1.1 " code "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" \
+    "X-Content-Type-Options: nosniff\r\n" more CLOSES "\r\n{\"error\":\"" word "\"}\n"
+
+/* Not taken from a cache, but what changed is asked for with the tag. */
+static size_t head_api(const struct config_page_request *r, char *out) {
+    char nonce[ACCESS_NONCE_MAX];
+    switch (r->answer) {
+        case API:
+            return (size_t)snprintf(out,
+                                    PAGE_PIECE_MAX,
+                                    JSON_OPEN "ETag: W/\"%08lx\"\r\n%s" CLOSES "\r\n",
+                                    (unsigned long)r->sum,
+                                    r->is_chunked ? "Transfer-Encoding: chunked\r\n" : "");
+        case API_SAME:
+            return (size_t)snprintf(out,
+                                    PAGE_PIECE_MAX,
+                                    "HTTP/1.1 304 Not Modified\r\nETag: W/\"%08lx\"\r\n" CLOSES
+                                    "\r\n",
+                                    (unsigned long)r->sum);
+        case API_NOT_THERE:
+            return text(out, API_ERROR("404 Not Found", "", "not_found"));
+        case API_ONLY_READS:
+            return text(out, API_ERROR("405 Method Not Allowed", "Allow: GET\r\n", "only_reads"));
+        case API_LISTENING:
+            return text(out, API_ERROR("409 Conflict", "", "listening"));
+        default:
+            config_access_nonce_text(r->nonce, nonce);
+            return (size_t)snprintf(out,
+                                    PAGE_PIECE_MAX,
+                                    "HTTP/1.1 401 Unauthorized\r\nWWW-Authenticate: Digest "
+                                    "realm=\"" ACCESS_REALM "\", qop=\"auth\", algorithm=SHA-256, "
+                                    "nonce=\"%s\"%s\r\nContent-Length: 0\r\n" CLOSES "\r\n",
+                                    nonce,
+                                    r->auth == 1u + ACCESS_STALE ? ", stale=true" : "");
+    }
+}
+
 static size_t head(const struct config_page_request *r, char *out) {
     const bool ok = r->asks == ASKS_UNLOCK ? r->state == LOCK_WAITING
                                            : r->asks == ASKS_LOCK_STATE || r->asks == ASKS_LOCK;
@@ -375,6 +512,13 @@ static size_t head(const struct config_page_request *r, char *out) {
         case REFUSED:
             return text(out,
                         "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        case API:
+        case API_SAME:
+        case API_NOT_SHOWN:
+        case API_NOT_THERE:
+        case API_ONLY_READS:
+        case API_LISTENING:
+            return head_api(r, out);
         default:
             return text(out,
                         "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -383,6 +527,15 @@ static size_t head(const struct config_page_request *r, char *out) {
 
 extern const char config_html[], config_html_end[]; /* config_html.S */
 #define PAGE_PIECE 300u
+
+/* The page's key, or the integrations'. */
+_Static_assert(LOCK_KEY_LEN == ACCESS_KEY_LEN, "one function writes both");
+static int key_text(char *out, const uint8_t key[LOCK_KEY_LEN]) {
+    for (unsigned i = 0; i < LOCK_KEY_LEN; i++) {
+        snprintf(out + 2u * i, 3, "%02x", key[i]);
+    }
+    return 2 * (int)LOCK_KEY_LEN;
+}
 
 static size_t state(const struct config_page_request *r, char *out) {
     static const char *const NAMES[] = {
@@ -396,9 +549,7 @@ static size_t state(const struct config_page_request *r, char *out) {
     int n = snprintf(out, PAGE_PIECE_MAX, "{\"state\":\"%s\"", NAMES[r->state]);
     if (r->asks == ASKS_UNLOCK && r->state == LOCK_WAITING) {
         n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"key\":\"");
-        for (unsigned i = 0; i < LOCK_KEY_LEN; i++) {
-            n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "%02x", r->key[i]);
-        }
+        n += key_text(out + n, r->key);
         n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "\"");
     }
     n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "}\n");
@@ -406,10 +557,17 @@ static size_t state(const struct config_page_request *r, char *out) {
 }
 
 static size_t result(const struct config_page_request *r, char *out) {
-    const int n = snprintf(out, PAGE_PIECE_MAX, "{\"result\":\"%s\"", r->word);
-    const int m =
-        r->zone != 0 ? snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"zone\":%u", r->zone) : 0;
-    return (size_t)(n + m) + text(out + n + m, "}\n");
+    uint8_t key[ACCESS_KEY_LEN];
+    int     n = snprintf(out, PAGE_PIECE_MAX, "{\"result\":\"%s\"", r->word);
+    if (r->zone != 0) {
+        n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"zone\":%u", r->zone);
+    }
+    if (r->made_key && config_access_get(key)) {
+        n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"key\":\"");
+        n += key_text(out + n, key);
+        n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "\"");
+    }
+    return (size_t)n + text(out + n, "}\n");
 }
 
 /* The part ends where the log did when it was asked for, or it would never end. It ends sooner if
@@ -430,6 +588,22 @@ static size_t log_next(struct config_page_request *r, unsigned *in, char *out) {
     return n;
 }
 
+/* A piece that could not be sent is asked for again, and counts as it is then. If more than one is,
+ * the tag is no good, and the program only gets a full answer once more than it had to. */
+static size_t api_next(struct config_page_request *r, unsigned *in, char *out) {
+    const struct state_of of = {r->of[0], r->of[1]};
+    if (*in != r->piece) {
+        r->sent  = r->now;
+        r->piece = *in;
+    }
+    r->now         = r->sent;
+    const size_t n = config_state_next(&of, in, out, &r->now);
+    if (n == 0 && (r->now ^ moves) != r->sum) {
+        moves++;
+    }
+    return n;
+}
+
 /* What the answer has at *at, after its header. */
 static size_t part_next(struct config_page_request *r, unsigned *at, char *out) {
     unsigned in = *at - 1u; /* of the part's own */
@@ -444,6 +618,8 @@ static size_t part_next(struct config_page_request *r, unsigned *at, char *out) 
         }
     } else if (r->answer == LISTENER_LOG) {
         n = log_next(r, &in, out);
+    } else if (r->answer == API) {
+        n = api_next(r, &in, out);
     } else if (r->answer == HOME) {
         n = config_home_next(&in, out);
     } else if (r->answer == SCHEDULES) {
@@ -468,13 +644,14 @@ size_t config_page_next(struct config_page_request *r, unsigned *at, char *out) 
     if (!r->is_done) {
         r->is_done = true;
         act(r);
-        r->keeps = may_keep(r);
+        r->keeps      = may_keep(r);
+        r->is_chunked = r->keeps || (r->answer == API && r->is_1_1); /* a cut answer shows */
     }
     if (*at == 0) {
         *at = 1;
         return head(r, out);
     }
-    if (!r->keeps) {
+    if (!r->is_chunked) {
         return part_next(r, at, out);
     }
     if (*at == UINT_MAX) {

@@ -185,7 +185,7 @@ void HAPPlatformTCPStreamManagerOpenListener(HAPPlatformTCPStreamManagerRef     
      * reconnecting. It is the one idle for longest that ends, which may be a
      * controller's own; the controller then connects again. */
     tcp_setprio(pcb, LOCAL_TCP_PRIO); /* src/lwipopts.h */
-    struct tcp_pcb *l = tcp_listen_with_backlog(pcb, HK_TCP_STREAMS);
+    struct tcp_pcb *l = tcp_listen(pcb);
     if (l == NULL) {
         HAPFatalError();
     }

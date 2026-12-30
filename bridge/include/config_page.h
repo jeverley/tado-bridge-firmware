@@ -3,7 +3,8 @@
 
 /* The config page (docs/config-page.md): zones, devices and heating in a browser, with no server.
  * The board has the connection on port 80, the button and the light; what is asked and answered
- * is here. With a server the status page is in its place (status_page.h).
+ * is here. So are the integrations' requests (docs/integration-api.md). With a server the status
+ * page is in its place (status_page.h).
  *
  * Net task only, but for config_page_press() and config_page_light_is_on(). Host test
  * tests/host/test_config_page.c. */
@@ -14,13 +15,12 @@
 
 #define PAGE_PIECE_MAX 320u                  /* the longest piece of an answer, with its NUL */
 #define PAGE_OUT_MAX   (PAGE_PIECE_MAX + 8u) /* with its length before it, if it is sent so */
-#define PAGE_LINE_MAX  64u  /* of a request; the rest of a longer line is not kept */
-#define PAGE_BODY_MAX  560u /* a change, with its NUL; a longer one is refused */
+#define PAGE_BODY_MAX  560u                  /* a change, with its NUL; a longer one is refused */
+#define PAGE_API_MAX   48u                   /* an integration's method and path, with its NUL */
 
 /* A request, taken in as it arrives; all zero at first. */
 struct config_page_request {
-    char        line[PAGE_LINE_MAX];
-    uint8_t     n;
+    uint16_t    n;       /* of the line that comes in, which is in body until the headers end */
     bool        is_cut;  /* the line is longer than that */
     bool        started; /* its first line is in */
     uint8_t     asks;    /* what for */
@@ -37,11 +37,23 @@ struct config_page_request {
     bool        is_in;               /* all of it */
     bool        has_more;            /* something came after it */
     bool        keeps;               /* the answer leaves the connection open */
+    bool        is_chunked;          /* each piece of the answer has its length before it */
     char        body[PAGE_BODY_MAX]; /* or a zone's week, to be answered */
-    bool        is_done;             /* what it asks for, once */
+    char        api[PAGE_API_MAX];   /* an integration's: "GET:/api/v1/home" */
+    bool        has_api;             /* its header */
+    uint8_t     auth;                /* 0 not said, else 1 + enum access */
+    uint8_t     of[2];               /* struct state_of */
+    bool        has_tag;             /* what it has already: the answer's checksum was this */
+    uint32_t    tag;
+    uint32_t    sum;       /* of the text when it was asked for, */
+    uint32_t    sent, now; /* of the pieces sent, and with the one from piece on */
+    unsigned    piece;
+    uint32_t    nonce;   /* or for its next try */
+    bool        is_done; /* what it asks for, once */
     uint8_t     answer;
     uint8_t     state;            /* of the lock, for the answer */
     uint8_t     zone;             /* asked for, or a new one's */
+    bool        made_key;         /* the integrations' */
     uint64_t    log_from, log_to; /* the listener's log, its part that is asked for */
     const char *word;
 };

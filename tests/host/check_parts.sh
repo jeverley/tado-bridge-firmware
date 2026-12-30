@@ -44,8 +44,9 @@ part model 0 $core core/uplink_hold.c $model
 part page 0 $core core/uplink_hold.c $model status/status_page.c
 part none 1 $core $model $coordinator
 part records 1 $core $model $coordinator storage/records.c
-part config 1 $core $model $coordinator config/config_change.c config/config_home.c \
-    config/config_html.S config/config_lock.c config/config_page.c config/config_schedule.c config/config_status.c
+part config 1 $core $model $coordinator config/config_access.c config/config_change.c \
+    config/config_home.c config/config_html.S config/config_lock.c config/config_page.c \
+    config/config_schedule.c config/config_state.c config/config_status.c
 for p in core model page none records config; do
     x=$(others $p)
     [ -z "$x" ] || bad "$p needs more than the board:" $x
@@ -55,6 +56,6 @@ board model 35
 board page 35
 board none 30
 board records 31
-board config 30
+board config 31
 [ "$fail" = 0 ] && echo "check_parts: each choice of parts needs the board alone"
 exit "$fail"

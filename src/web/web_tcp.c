@@ -65,6 +65,15 @@ static struct {
     bool            shut;   /* the client closed its side */
     bool            wanted; /* by another client, so it is not kept after this answer */
 } page;
+static struct tcp_pcb_listen *port;
+
+/* While one asks or is answered, the next is not heard. It tries again by itself after about 1 s,
+ * then 3 and 7, and need not know. */
+static void port_open(bool is_open) {
+    if (port) {
+        port->backlog = is_open ? TCP_DEFAULT_LISTEN_BACKLOG : 0;
+    }
+}
 
 static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) {
     (void)arg;
@@ -74,6 +83,7 @@ static err_t on_recv(void *arg, struct tcp_pcb *pcb, struct pbuf *p, err_t err) 
         return ERR_OK;
     }
     page.heard = true;
+    port_open(false);
     for (const struct pbuf *q = p; q && err == ERR_OK && (!page.asked || SERVER_MODE_NONE);
          q                    = q->next) {
         page.asked = request_input(&page.req, q->payload, q->len);
@@ -96,6 +106,7 @@ static void keep_page(void) {
     memset(&page, 0, sizeof page);
     page.pcb  = pcb;
     page.used = page.kept = true;
+    port_open(true);
 }
 
 static void close_page(bool abort) {
@@ -107,6 +118,7 @@ static void close_page(bool abort) {
         }
     }
     memset(&page, 0, sizeof page);
+    port_open(true);
 }
 
 static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
@@ -115,7 +127,8 @@ static err_t on_accept(void *arg, struct tcp_pcb *pcb, err_t err) {
         return ERR_VAL;
     }
     /* One at a time. One that said nothing yet gives way, as a browser may open one to spare. So
-     * does one that is kept open and has nothing on its way. */
+     * does one that is kept open and has nothing on its way. This one was on its way in when the
+     * other began to ask, else it was not heard (port_open()). */
     if (page.used && (page.heard || page.gone)) {
         page.wanted = true;
         tcp_abort(pcb);
@@ -135,7 +148,7 @@ static void open_port(void) {
     struct tcp_pcb *l   = NULL;
     if (pcb && tcp_bind(pcb, IP_ANY_TYPE, WEB_TCP_PORT) == ERR_OK) {
         tcp_setprio(pcb, TCP_PRIO_MIN);
-        l = tcp_listen_with_backlog(pcb, 1);
+        l = tcp_listen(pcb);
     }
     if (l == NULL) {
         if (pcb) {
@@ -144,6 +157,7 @@ static void open_port(void) {
         LOG("status: port %u not opened: no page", (unsigned)WEB_TCP_PORT);
         return;
     }
+    port = (struct tcp_pcb_listen *)l;
     tcp_accept(l, on_accept);
 }
 

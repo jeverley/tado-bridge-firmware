@@ -409,6 +409,7 @@ Devices ask for the time when they sign in, so the clock is needed in H6 and not
 | Each zone's kind | The framework's store, `exchange` | |
 | Each zone's week (H7a, `schedules.md`) | Two flash sectors for each zone | 284 B a zone at most |
 | The time zone rule | The framework's store, `schedule` | 47 B at most |
+| The integrations' key | The framework's store, `config_access` ([`integration-api.md`](integration-api.md)) | 16 B |
 
 **Older images:** a home that never had more than 8 thermostats and receivers has the same records as before, so an image that knows 8 reads them after a rollback. It takes those of a larger home, or of one that was larger, for damaged, and the owner has to set that home up again there **[V host]** for the records, **[I]** for the older image.
 

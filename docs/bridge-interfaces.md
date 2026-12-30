@@ -17,6 +17,7 @@ flowchart TB
   MA["Matter<br/>zones, devices, hot water, schedules"]
   SV["tado or tanoclo<br/>sign-in, TLS; or none"]
   PG["Config page<br/>only with no server"]
+  IN["Integrations<br/>any program with the key,<br/>read only for now"]
   subgraph FW["Bridge framework"]
     PI["Protocol interface<br/>bridge.h"]
     MI["Manage interface<br/>bridge_manage.h"]
@@ -33,6 +34,7 @@ flowchart TB
   LI["Listener<br/>in place of the firmware's radio part,<br/>only on an ESP32-S3"]
   DE["tado devices<br/>valves, sensors, thermostat"]
   PG --> PI
+  IN -->|api/v1, beside the page| PG
   HK --> PI
   HK --> MI
   MA --> PI
@@ -206,7 +208,8 @@ An image with no server has none of these.
 | Core | 24 | Sending to a device, its messages, the device list, new devices, pairing window, network key, updates, identity, what the bridge is, restart, light, log, borrowing memory |
 | Model | 11 | Storage, locks, whether the network and the device list are there, a device's serial, random numbers |
 | Coordinator | 1 | Removing a device |
-| **Total** | **36** | |
+| Config page | 1 | SHA-256, for the integrations' key |
+| **Total** | **37** | |
 
 The status page needs none of its own. The page's build, server and uptime come from `bridge_info_get()`, with the serial and the images.
 

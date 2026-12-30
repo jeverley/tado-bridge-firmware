@@ -3,6 +3,7 @@
 #include "bridge.h"
 #include "bridge_apps.h"
 #include "bridge_listener.h"
+#include "config/config_access.h"
 
 #include <string.h>
 
@@ -98,6 +99,8 @@ enum what {
     TIME_ZONE,
     LISTEN,
     LISTEN_FORGET,
+    ACCESS_NEW,
+    ACCESS_REMOVE,
 };
 
 /* What each is made with: z a zone's number, d a device, D a device or "none", s a name, y "yes" or
@@ -129,6 +132,8 @@ static const struct {
     [TIME_ZONE]              = {"time_zone", "s"},
     [LISTEN]                 = {"listen", "y"},
     [LISTEN_FORGET]          = {"listen_forget", ""},
+    [ACCESS_NEW]             = {"access_new", ""},
+    [ACCESS_REMOVE]          = {"access_remove", ""},
 };
 #define CHANGES_N (sizeof CHANGES / sizeof CHANGES[0])
 
@@ -284,6 +289,10 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
         case LISTEN_FORGET:
             return bridge_listener_get() != NULL ? bridge_listener_get()->key_forget()
                                                  : BRIDGE_NOT_HERE;
+        case ACCESS_NEW:
+            return config_access_make(now_ms) ? BRIDGE_OK : BRIDGE_NOT_KEPT;
+        case ACCESS_REMOVE:
+            return config_access_remove(now_ms) ? BRIDGE_OK : BRIDGE_NOT_KEPT;
         case TIME_ZONE:
             return bridge_time_zone_set(w->name, now_ms);
         default:
@@ -320,14 +329,16 @@ bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) 
     if (rest != NULL) {
         return false; /* more than it takes */
     }
-    out->zone = 0;
+    out->zone     = 0;
+    out->made_key = false;
     if (is_only_listening((enum what)i)) {
         out->word = "listening";
         return true;
     }
     const enum bridge_rc rc =
         w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->zone);
-    out->word = config_change_word(rc);
-    out->zone = rc == BRIDGE_OK ? out->zone : 0;
+    out->word     = config_change_word(rc);
+    out->zone     = rc == BRIDGE_OK ? out->zone : 0;
+    out->made_key = rc == BRIDGE_OK && i == ACCESS_NEW;
     return true;
 }

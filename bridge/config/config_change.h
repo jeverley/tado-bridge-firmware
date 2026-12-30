@@ -13,8 +13,9 @@
 #define CHANGE_TEXT_MAX 560u /* the longest, with its NUL */
 
 struct config_result {
-    const char *word; /* "ok", or why not */
-    uint8_t     zone; /* a new one's number, else 0 */
+    const char *word;     /* "ok", or why not */
+    uint8_t     zone;     /* a new one's number, else 0 */
+    bool        made_key; /* the integrations' (config_access.h) */
 };
 /* text is taken apart. False if it is no change of ours: then nothing was done. */
 bool config_change_make(char *text, uint32_t now_ms, struct config_result *out);

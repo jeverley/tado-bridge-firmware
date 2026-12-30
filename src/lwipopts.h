@@ -132,11 +132,12 @@ uint32_t rng_u32(void);
 
 /* TCP. Kept as set before TLS, checked on the bench (#17; docs/design.md
  * "RAM measured"): at most 3 of 8 segments in use, no allocation errors. */
-#define TCP_MSS          1460
-#define TCP_WND          (2 * TCP_MSS)
-#define TCP_SND_BUF      (2 * TCP_MSS)
-#define TCP_SND_QUEUELEN 8
-#define TCP_QUEUE_OOSEQ  0
+#define TCP_MSS            1460
+#define TCP_WND            (2 * TCP_MSS)
+#define TCP_SND_BUF        (2 * TCP_MSS)
+#define TCP_SND_QUEUELEN   8
+#define TCP_QUEUE_OOSEQ    0
+#define TCP_LISTEN_BACKLOG 1 /* the page keeps the next client waiting (src/web/web_tcp.c) */
 
 /* DNS: servers from DHCP option 6. */
 #define DNS_TABLE_SIZE      2

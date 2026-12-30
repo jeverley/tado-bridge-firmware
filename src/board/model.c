@@ -10,6 +10,7 @@
 #include "server_mode.h"
 
 #include "FreeRTOS.h"
+#include "mbedtls/sha256.h"
 #include "task.h"
 
 #if !BRIDGE_MODEL
@@ -42,6 +43,12 @@ bool board_device_remove(const uint8_t iid[8]) {
 void board_random_get(uint8_t *out, size_t n) {
     rng_bytes(out, n);
 }
+
+#if BRIDGE_COORDINATOR
+void board_sha256_get(const uint8_t *p, size_t n, uint8_t out[32]) {
+    (void)mbedtls_sha256(p, n, out, 0);
+}
+#endif
 
 #if HOMEKIT || BRIDGE_RECORDS
 bool board_image_is_confirmed(void) {

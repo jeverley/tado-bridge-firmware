@@ -20,6 +20,7 @@ static bool                 present[BRIDGE_DEVICES_MAX];
 static enum bridge_rc       controller_rc, wall_rc, hot_rc;
 static uint8_t              controller, needs;
 static bool                 told = true; /* the devices reported all */
+static uint32_t             heard_ago = UINT32_MAX;
 
 void board_random_get(uint8_t *out, size_t n) {
     static uint8_t x;
@@ -30,9 +31,12 @@ void board_random_get(uint8_t *out, size_t n) {
 }
 static unsigned schedules;
 static bool     has_rule, has_time, saved;
+static uint32_t up_s = 90061;
+static const char *bridge_serial = "";
 static const char *rule = "";
 void bridge_info_get(struct bridge_info *out) {
-    *out = (struct bridge_info){.up_s = 90061, .server = "with no server"};
+    *out = (struct bridge_info){.up_s = up_s, .server = "with no server"};
+    snprintf(out->serial, sizeof out->serial, "%s", bridge_serial);
     memcpy(out->build, "abc1234", sizeof out->build);
 }
 unsigned bridge_schedule_count_get(void) {
@@ -114,7 +118,7 @@ bool bridge_device_offset_get(uint8_t dev, int16_t *c100) {
     return told;
 }
 bool bridge_device_heard_get(uint8_t dev, uint32_t *ago_s) {
-    *ago_s = UINT32_MAX;
+    *ago_s = heard_ago;
     return told;
 }
 bool bridge_device_is_due(uint8_t dev) {
@@ -627,7 +631,7 @@ static void test_home(void) {
     CHECK(
         strcmp(
             home(),
-            "{\"ready\":true,\"zones\":[],\"devices\":[],\"hot_water\":{\"name\":\"Hot water\"}}\n")
+            "{\"ready\":true,\"access\":null,\"zones\":[],\"devices\":[],\"hot_water\":{\"name\":\"Hot water\"}}\n")
         == 0);
     hot_rc   = BRIDGE_OK;
     zones[2] = (struct bridge_zone){.used = true, .zone = 3, .measuring = 5, .name = "Lou\"n\\ge\n\x7F"};
@@ -1233,6 +1237,8 @@ static void test_listener(void) {
     ask("POST /api/lock", HOST, change_key);
 }
 
+#include "test_config_api.c"
+
 int main(void) {
     test_lock();
     test_lock_ends();
@@ -1248,5 +1254,6 @@ int main(void) {
     test_changes();
     test_keeps();
     test_listener();
+    test_api();
     return TEST_REPORT("test_config_page");
 }

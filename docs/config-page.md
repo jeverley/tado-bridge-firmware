@@ -106,6 +106,7 @@ The page is one user of these. A script or Home Assistant could be another.
 | `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
 | `hot_water_control` | Sensor or wall thermostat that controls no heating, in its zone, or none | `bridge_hot_water_control_set()` |
 | `app_window` | `open`, for a new code, or `close` | The protocol's (`bridge_apps.h`) |
+| `access_new`, `access_remove` | Nothing | The integrations' key (`config_access.h`). A new one ends the one before |
 | `app_remove` | The app's `id` | The protocol's |
 | `listen` | `yes` or `no`: listens to another tado bridge in place of running a home, after a restart. Only on a board that can | The board's (`bridge_listener.h`) |
 | `listen_forget` | Nothing. Forgets the key of the network it listens to | The board's |
@@ -151,6 +152,7 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `zone`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller`, `place` and `circuit` (more than 10 control the heating). `wait`: why one that paired has no zone yet, `kind`, `controller_full`, `controllers`, `no_zone` or `home`. `unplaced`: true for one that `home` waits for |
 | A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
 | The hot water | `name`, `device` that switches it and `control`, each a device or null |
+| `access` | The key for integrations: null if there is none, else `used_s`: seconds since it was last used, left out if it was not since the bridge started |
 | The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |
 
 A device's `id` is its place in the bridge's list. Another device can get it once the first is removed, so a change names the device by its serial too **[I]**.
@@ -171,7 +173,7 @@ boiler_interface
 
 | Answer | Code | When |
 | :--- | :--- | :--- |
-| `{"result":"ok"}`, for a new zone also `"zone":12` | 200 | It is saved |
+| `{"result":"ok"}`, for a new zone also `"zone":12`, for a new key also `"key":"..."` | 200 | It is saved |
 | `{"result":"not_a_change"}` | 409 | It could not be read. Nothing was done |
 | `{"result":"no_device"}` | 409 | The device is gone, or another one has its place |
 | `{"result":"full"}` and so on | 409 | The framework refused it, a word for each reason, such as `no_zone`, `not_in_zone`, `needs_zone` or `not_for_zone` (`config_change.c`) |
@@ -207,6 +209,8 @@ stateDiagram-v2
 | A zone name with code in it | Names are shown as text, never as part of the page |
 | Being kept busy | One connection at a time with a time limit, at the lowest priority. On the ESP32 that is 20 s without progress and 300 s in all, for the listener's log |
 
+**Other programs** have a key and requests of their own, which open none of the page's ([`integration-api.md`](integration-api.md)).
+
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
 
 **What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
@@ -217,7 +221,7 @@ stateDiagram-v2
 
 | Part | Where |
 | :--- | :--- |
-| The page, its requests and the lock | The framework, `bridge/config/`. It uses `bridge.h` alone and knows no board |
+| The page, its requests and the lock | The framework, `bridge/config/`. It knows no board. It needs `bridge.h`, and random numbers and SHA-256 from the board |
 | The connection on port 80 | Each board: `src/web/web_tcp.c` on the IB01, which images with a server use for the status page, and `web_socket.c` on the ESP32 |
 | The button and the light | Each board |
 
@@ -227,12 +231,12 @@ stateDiagram-v2
 - **The words are plain and formal:** short statements such as "Battery low." and "Update pending.", with what to do next. No chat, and one name for each thing (fork owner, 2026-12-27).
 - **To try it on a computer:** `make -C tests/host config-serve`, then `build/host-tests-psa/config_serve` from `tests/host`. It runs the real framework with a made-up home, and Enter is the button. Its Matter apps are made up. `tests/host/matter/build.sh` builds it with the real ones, for which it needs a tap interface (`build.md`).
 - **The page's own script** is tested for zones and devices with no browser (`tests/host/test_page_zones.js`): what it offers, and what it says when the second of two requests fails.
-- **One connection at a time.** One that has said nothing yet gives way to the next, as browsers open some to spare.
+- **One connection at a time, and the next one waits** while it asks or is answered ([`integration-api.md`](integration-api.md), "One connection"). One that has said nothing yet gives way to the next, as browsers open some to spare.
 - **What the page reads again and again goes over one connection** (fork owner, 2026-12-27): the state, the home, and the listener's state and log. It gives way to the next browser whenever nothing is on its way, is not kept after an answer if another browser waits, and is closed after 6 seconds without a request. The browser is told 4, so that it stops using it first.
 - **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
 - **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
-- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 57 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
+- **Cost:** about 46 KB of flash when it was made, 38 KB of it the page, which is 60 KB now, and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
 

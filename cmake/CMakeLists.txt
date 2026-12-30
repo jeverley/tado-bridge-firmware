@@ -683,12 +683,14 @@ endif()
 if(SERVER_MODE_NONE_DEF)
     target_sources(${BINARY} PRIVATE
         ../src/web/web_tcp.c
+        ../bridge/config/config_access.c
         ../bridge/config/config_change.c
         ../bridge/config/config_home.c
         ../bridge/config/config_html.S
         ../bridge/config/config_lock.c
         ../bridge/config/config_page.c
         ../bridge/config/config_schedule.c
+        ../bridge/config/config_state.c
         ../bridge/config/config_status.c
     )
     set_source_files_properties(../bridge/config/config_html.S PROPERTIES OBJECT_DEPENDS

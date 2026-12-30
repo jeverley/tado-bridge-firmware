@@ -61,7 +61,8 @@ enum kvs_store {
 /* An arena: entries of domain u8 | key u8 | length u16 (LE) | value. What
  * the framework learned is 1058 bytes with a server (bridge/storage/snapshot.h) and
  * with none at most 1269, the home set up with no server 1173 (bridge/coordinator/zone_config.h),
- * with the time zone rule 51 more (bridge/coordinator/schedule.h). HomeKit's 16
+ * with the time zone rule 51 more (bridge/coordinator/schedule.h) and the integrations' key 20
+ * (bridge/config/config_access.h). HomeKit's 16
  * pairings of 70 bytes are 1184 with their headers, its setup information 428, the
  * hash of what it shows 8 and its configuration at most 75 (tests/host/test_hk_setup.c). HomeKit
  * beside a server has no RAM to spare, so the framework's arena is smaller there. It refuses a

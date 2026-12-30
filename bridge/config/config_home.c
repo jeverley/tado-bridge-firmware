@@ -2,6 +2,7 @@
 
 #include "bridge.h"
 #include "bridge_apps.h"
+#include "config/config_access.h"
 #include "config_page.h"
 
 #include <stdarg.h>
@@ -190,6 +191,19 @@ static void question(struct text *t) {
     add(t, "]}");
 }
 
+/* Whether there is a key for them, and when it was last used. */
+static void integrations(struct text *t) {
+    uint8_t  key[ACCESS_KEY_LEN];
+    uint32_t ago_s;
+    if (!config_access_get(key)) {
+        add(t, ",\"access\":null");
+    } else if (config_access_used_get(&ago_s)) {
+        add(t, ",\"access\":{\"used_s\":%lu}", (unsigned long)ago_s);
+    } else {
+        add(t, ",\"access\":{}");
+    }
+}
+
 static void apps_start(struct text *t, const struct bridge_apps *apps) {
     char           code[BRIDGE_APP_CODE_MAX] = "";
     const uint32_t open_s                    = apps->window_get(code);
@@ -219,7 +233,9 @@ size_t config_home_next(unsigned *at, char *out) {
         struct text    t    = {out, 0};
         bool           more = *at & MORE;
         if (i == 0) {
-            add(&t, "{\"ready\":%s,\"zones\":[", yes_no(bridge_zones_check() == BRIDGE_OK));
+            add(&t, "{\"ready\":%s", yes_no(bridge_zones_check() == BRIDGE_OK));
+            integrations(&t);
+            add(&t, ",\"zones\":[");
             more = false;
         } else if (i < JOIN) {
             const struct bridge_zone *z = bridge_zone_slot_get(i - ZONES);

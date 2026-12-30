@@ -6,7 +6,9 @@
 #if SERVER_MODE_NONE
 #include "bridge.h"
 #include "bridge_listener.h"
+#include "config/config_access.h"
 #include "config/config_change.h"
+#include "config/config_state.h"
 #include "config/config_home.h"
 #include "config/config_status.h"
 #include "config_page.h"
@@ -65,7 +67,7 @@ static unsigned changes;
 bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
     CHECK(strcmp(text, "a change") == 0);
     changes++;
-    *out = (struct config_result){"ok", 7};
+    *out = (struct config_result){"ok", 7, false};
     return true;
 }
 #define PIECES 80u
@@ -79,6 +81,28 @@ const char *config_schedule_read(uint8_t zone, uint8_t *week, size_t *n) {
     return "busy";
 }
 size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
+    return 0;
+}
+/* The integrations' requests have a test of their own (test_config_api.c). */
+bool config_access_get(uint8_t key[16]) {
+    return false;
+}
+enum access config_access_check(char *said, const char *target) {
+    return ACCESS_NO;
+}
+uint32_t config_access_nonce_next(void) {
+    return 0;
+}
+void config_access_nonce_text(uint32_t nonce, char out[ACCESS_NONCE_MAX]) {
+    *out = 0;
+}
+bool config_state_find(const char *path, struct state_of *of) {
+    return false;
+}
+uint32_t config_state_sum(const struct state_of *of) {
+    return 0;
+}
+size_t config_state_next(const struct state_of *of, unsigned *at, char *out, uint32_t *sum) {
     return 0;
 }
 size_t config_listener_text(char *out) {
@@ -235,7 +259,7 @@ static void test_page(void) {
         CHECK(a.up);
         c_ask(&a, "GET / HTTP/1.1\r\n");
         c_ask(&a, "\r\n");
-        turn(10000); /* much less than the 20 s that an answer may take */
+        turn(12000); /* much less than the 20 s that an answer may take */
         CHECK(a.end && !a.lost);
         page_check(a.text, a.n);
         c_close(&a);
@@ -251,6 +275,25 @@ static void test_refused(void) {
     c_close(&a);
 }
 
+/* The next client waits while one asks, and is served after it with no new try of its own. */
+static void test_waits(void) {
+    c_open(&a);
+    c_ask(&a, "GET / HT");
+    turn(100);
+    c_open(&b);
+    CHECK(!b.up && !b.lost && !a.lost);
+    c_ask(&a, "TP/1.1\r\n\r\n");
+    turn(12000);
+    CHECK(a.end && !a.lost && b.up && !b.lost);
+    page_check(a.text, a.n);
+    c_ask(&b, "GET / HTTP/1.1\r\n\r\n");
+    turn(12000);
+    CHECK(b.end && !b.lost);
+    page_check(b.text, b.n);
+    c_close(&a);
+    c_close(&b);
+}
+
 /* One at a time; a client that says nothing gives way to the next. One that takes
  * nothing, or asks for nothing, is dropped after a while and the next one is served. */
 static void test_slow(void) {
@@ -259,10 +302,12 @@ static void test_slow(void) {
     CHECK(b.lost && !a.lost);
     c_ask(&a, "GET / HT");
     turn(100);
+    turn(12000); /* lwIP as a client tries six times, each 3 s */
     c_open(&b);
-    CHECK(b.lost && !a.lost);
-    turn(21000);
-    CHECK(a.lost);
+    CHECK(!b.up && !b.lost && !a.lost);
+    turn(12000);
+    CHECK(a.lost && b.up);
+    c_close(&b);
     c_open(&a);
     a.deaf = true;
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
@@ -271,7 +316,7 @@ static void test_slow(void) {
     c_close(&a);
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(10000);
+    turn(12000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -300,7 +345,7 @@ static void test_gives_way(u8_t prio) {
     /* And with zone again it answers. */
     c_open(&a);
     c_ask(&a, "GET / HTTP/1.1\r\n\r\n");
-    turn(10000);
+    turn(12000);
     CHECK(a.end && a.n > 1000u);
     c_close(&a);
 }
@@ -370,7 +415,7 @@ static void test_kept(void) {
     c_open(&b);
     CHECK(a.end && !a.lost && b.up && !b.lost);
     c_ask(&b, "GET / HTTP/1.1\r\n\r\n");
-    turn(10000);
+    turn(12000);
     CHECK(b.end && !b.lost);
     page_check(b.text, b.n);
     c_close(&a);
@@ -381,23 +426,26 @@ static void test_kept(void) {
     turn(1000);
     c_ask(&a, "GET /api/st");
     turn(100);
+    turn(12000);
     c_open(&b);
-    CHECK(b.lost && !a.lost && !a.end);
-    turn(21000);
-    CHECK(a.lost); /* and has no longer than any other */
+    CHECK(!b.up && !b.lost && !a.lost && !a.end);
+    turn(12000);
+    CHECK(a.lost && b.up); /* and has no longer than any other */
     c_close(&a);
-    /* Another was sent away in between: it is not kept after this answer. */
+    c_close(&b);
+    /* The other waits for this answer, and then goes first. */
     c_open(&a);
     c_ask(&a, GET);
     turn(1000);
     c_ask(&a, "GET /api/st");
     turn(100);
     c_open(&b);
-    CHECK(b.lost && !a.end);
+    CHECK(!b.up && !b.lost && !a.end);
     c_ask(&a, GET + 11);
-    turn(1000);
-    CHECK(a.end && !a.lost);
+    turn(4000);
+    CHECK(a.end && !a.lost && b.up && !b.lost);
     c_close(&a);
+    c_close(&b);
     /* Left alone it is closed. */
     c_open(&a);
     c_ask(&a, GET);
@@ -431,6 +479,7 @@ int main(void) {
     turn(100);
     test_page();
     test_refused();
+    test_waits();
     test_slow();
 #if SERVER_MODE_NONE
     test_config();
