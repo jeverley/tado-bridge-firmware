@@ -317,7 +317,7 @@ test_listen_radio_TX := 0
 SX126X := $(ROOT)/vendor/sx126x_driver/src
 test_listen_sx1262_SRCS := sx1262.c
 test_listen_sx1262_DEPS := sx1262_chip.h $(OUT)/sx126x.o
-test_listen_sx1262_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/boards -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
+test_listen_sx1262_CFLAGS := -Iidf -I$(ROOT)/boards/esp32s3/variants -I$(ROOT)/boards/esp32s3/listener -I$(ROOT)/boards/esp32s3/listener/core \
     -I$(SX126X) -Wno-unused-parameter $(OUT)/sx126x.o
 test_listen_sx1262_TX := 0
 test_wifi_form_SRCS := ../boards/esp32s3/main/wifi_form.c

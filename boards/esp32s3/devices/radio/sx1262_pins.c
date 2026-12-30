@@ -1,6 +1,7 @@
 /* The SX1262's pins beside its bus and its interrupt, on an ESP32-S3: the functions of
- * src/sx1262.h. Which pins, says the board (../../boards/). In internal RAM (linker.lf). Nothing
+ * src/sx1262.h. Which pins, says the board (../../variants/). In internal RAM (linker.lf). Nothing
  * here has run on a real board. */
+#include "log.h"
 #include "radio_pins.h"
 #include "sx1262.h"
 #include "sx1262_board.h"
@@ -18,6 +19,7 @@ static TaskHandle_t      task;
 static volatile uint32_t edge_us;
 
 static void pins_start(void) {
+    LOG("board: this image is for %s", BOARD_NAME);
     /* In reset, then the pin is switched on. */
     gpio_ll_set_level(&GPIO, PIN_RESET, 0);
     const gpio_config_t out = {.pin_bit_mask = BIT64(PIN_RESET), .mode = GPIO_MODE_OUTPUT};

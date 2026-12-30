@@ -3,6 +3,13 @@
 
 /* Heltec's WiFi LoRa 32 V4, version 4.2 or 4.3. */
 
+/* Settings of another board, left in the build's folder. */
+#ifdef CONFIG_SPIRAM_MODE_OCT
+#error "Heltec's V4 has quad PSRAM: build in a new folder, without sdkconfig.octal_psram"
+#endif
+
+#define BOARD_NAME "Heltec's V4"
+
 #define BOARD_CS    8
 #define BOARD_MOSI  10
 #define BOARD_SCK   9

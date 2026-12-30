@@ -3,7 +3,7 @@
 
 /* The board that the SX1262 is on (docs/sx1262.md, "Hardware"): its pins, and what is between the
  * chip and the antenna. One header and one file for each, picked by the project's configuration.
- * What they share is in devices/radio/sx1262_esp32s3.c. */
+ * What they share is in devices/radio/sx1262_pins.c. */
 
 #include "sdkconfig.h"
 

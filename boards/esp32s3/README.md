@@ -65,17 +65,15 @@ It receives on its network's channel, or without one on 26, a new network's. As 
 For two boards ([`docs/sx1262.md`](../../docs/sx1262.md#hardware)): Heltec's WiFi LoRa 32 V4, version 4.2 or 4.3, and Seeed's XIAO ESP32S3 & Wio-SX1262 kit, which nobody here has. **Attach the antenna before power.** **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
 
 ```sh
-idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
+# Heltec's V4
+idf.py -B build/heltec_v4 -DSDKCONFIG=build/heltec_v4.sdkconfig \
     "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.heltec_v4;sdkconfig.psram" build
-```
-
-For the XIAO the last line is:
-
-```sh
+# Seeed's XIAO kit
+idf.py -B build/xiao_sx1262 -DSDKCONFIG=build/xiao_sx1262.sdkconfig \
     "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.xiao_sx1262;sdkconfig.psram;sdkconfig.octal_psram" build
 ```
 
-Delete `build/sx1262` and `build/sx1262.sdkconfig` first if they are from another board or an older version, as the old settings would win.
+Delete that folder and its `.sdkconfig` first if they are from an older version, as the old settings would win. The log names the board that the image is for (`board: this image is for ...`).
 
 It listens from the first start. Turned off on the page, the radio is held in reset.
 
