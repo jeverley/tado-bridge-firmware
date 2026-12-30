@@ -1487,6 +1487,22 @@ static void test_stands_again(void) {
             }
         }
     }
+    /* Off until the next change, and a duration over that. Around that change its device is out of
+     * reach, and somebody turns it off there, which nobody hears: that is not the off from before.
+     */
+    home(true);
+    CHECK_EQ(schedule_ends_set(3, BRIDGE_ENDS_NEVER), SCHEDULE_OK);
+    CHECK(OFF(BRIDGE_ENDS_NEXT));
+    until(AT(0, 8, 30));
+    CHECK(HEAT(2300, 7200));
+    until(AT(0, 8, 58));
+    CHECK(by_hand(2300));
+    dev.away = true;
+    until(AT(0, 9, 10));
+    dev.on = dev.timed = false; /* at the dial */
+    dev.away           = false;
+    until(AT(0, 14, 0));
+    CHECK(by_hand(0) && man(3).ends == BRIDGE_ENDS_NEVER);
     /* The hot water with no schedule, off before a boost: that is until it is cancelled. */
     water(true, 0);
     CHECK_EQ(schedule_clear(0), SCHEDULE_OK);

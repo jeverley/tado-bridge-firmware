@@ -1380,6 +1380,7 @@ static void water_lost_end(void) {
         CHECK(home_do("water plan off"));
         settle();
         CHECK_EQ(boost(W, 20), 0);
+        water_waits(2); /* it is written first */
         CHECK(home_do("water gets nothing"));
         water_waits(253);
         CHECK(connect(true));
@@ -1407,6 +1408,7 @@ static void water_lost_end_and_block(void) {
         CHECK_EQ(mode(W, WATER_PLAN), 0);
         water_waits(5);
         CHECK_EQ(boost(W, 20), 0);
+        water_waits(2); /* it is written first */
         CHECK(home_do("water gets nothing"));
         water_waits(i < 2u ? 850 : 4200);
         CHECK(boost_there());
@@ -1420,9 +1422,9 @@ static void water_lost_end_and_block(void) {
  * after the end of the boost, or in the boost. The block wins, also if the device is silent for
  * hours, and not where a manual change is indefinite: it is off again then. */
 static void water_lost_off_and_block(void) {
-    for (unsigned i = 0; i < 12u; i++) {
-        bool     holds = i % 2u != 0u, in_it = i / 2u % 2u != 0u;
-        unsigned silent = i / 4u;
+    for (unsigned i = 0; i < 24u; i++) {
+        bool     holds = i % 2u != 0u, in_it = i / 2u % 2u != 0u, lost = i >= 12u;
+        unsigned silent = i % 12u / 4u;
         uint8_t  day;
         uint16_t minute;
         water_too();
@@ -1435,6 +1437,7 @@ static void water_lost_off_and_block(void) {
         water_waits(5);
         CHECK_EQ(boost(W, in_it ? 1200 : 20), 0);
         CHECK(bridge_hot_water_get()->on && boost_there());
+        water_waits(lost ? 0 : 2); /* it is written first, or its device never gets it */
         CHECK(home_do("water gets nothing"));
         water_waits(silent == 0u ? 1250 : silent == 1u ? 4000 : 14000);
         CHECK(home_do("water gets all") && home_do("water says"));

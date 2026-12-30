@@ -37,8 +37,8 @@ static struct manual {
     bool     read;        /* from the flash, and its device has not spoken yet */
     bool     counts_anew; /* from the flash, until the time is known */
     bool     sent;        /* ENDING: at least once */
-    bool     off_sent;    /* ENDING: with off, before a block ended that too. It can still arrive */
-    bool     had_one; /* its device may still be on another one with a duration, that it follows */
+    bool     off_sent; /* off before a block ended that: its device can still have it, or get it */
+    bool     had_one;  /* its device may still be on another one with a duration, that it follows */
     bool     old_on;
     int16_t  old_c100;
     uint32_t ends;
@@ -334,7 +334,7 @@ static void end_begins(struct manual *s, bool by_time) {
     s->phase         = ENDING;
     s->left_s        = 0;
     s->again_s       = 0;
-    s->sent = s->off_sent = false;
+    s->sent          = false;
 }
 
 /* Another manual change than the one before. */
@@ -403,7 +403,7 @@ static void as_before(struct manual *s, const struct exchange_program *p) {
     s->ends          = s->was_ends;
     s->own           = known && ends != s->was_ends;
     s->marked        = p->timed;
-    s->read          = false;
+    s->read = s->off_sent = false;
     /* It took a turn when the change began that is over now. */
     const bool stale = s->kept && !s->own && past;
     unsaved          = unsaved || (s->kept && !stale);
@@ -694,7 +694,8 @@ void manual_resumed(uint8_t zone, uint32_t now_ms) {
 }
 
 bool manual_block_began(uint8_t zone) {
-    struct manual *s = of(zone);
+    struct exchange_program p;
+    struct manual          *s = of(zone);
     if (s == NULL) {
         return false;
     }
@@ -702,9 +703,11 @@ bool manual_block_began(uint8_t zone) {
     if (is_over_or_timed(s)) {
         if (s->was_off && s->was_ends == BRIDGE_ENDS_NEXT) {
             s->was_off = s->was_hand = false;
-            s->off_sent              = s->phase == ENDING && s->sent;
-            s->sent                  = false;
-            unsaved                  = true;
+            /* Its device can still have that if the duration never arrived, or its end is sent. */
+            s->off_sent = s->phase == ENDING || !exchange_program_get(zone, &p) || !p.settled
+                          || !is_on_it(s, &p);
+            s->sent = false;
+            unsaved = true;
         }
         return false;
     }
