@@ -1,4 +1,4 @@
-/* The page (config.html), compressed by the build with "gzip -9n", between two marks. */
+/* The page (config_html.sh), compressed by the build with "gzip -9n", between two marks. */
     .section .rodata.config_html, "a"
     .global config_html, config_html_end
 config_html:

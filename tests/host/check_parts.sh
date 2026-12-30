@@ -9,7 +9,7 @@ set -euo pipefail
 T="$1"
 FW="$(cd "${2:-$(dirname "$0")/../..}" && pwd)/bridge"
 mkdir -p "$T"
-gzip -9nc "$FW/config/config.html" > "$T/config.html.gz" # for config_html.S
+sh "$FW/config/config_html.sh" | gzip -9nc > "$T/config.html.gz" # for config_html.S
 fail=0
 bad() { echo "check_parts: $*"; fail=1; }
 # part <name> <coordinator> <files>: one object of them, and what it still needs

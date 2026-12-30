@@ -9,7 +9,7 @@ M=$R/vendor/mbedtls
 O=$1
 mkdir -p "$O"
 B=$R/bridge
-gzip -9nc $B/config/config.html > "$O/config.html.gz" # for config_html.S
+sh $B/config/config_html.sh | gzip -9nc > "$O/config.html.gz" # for config_html.S
 HOME_OF_ITS_OWN="node.c home.c $B/command.c $B/model/zone.c $B/model/device.c
     $B/coordinator/schedule.c $B/coordinator/manual.c $B/coordinator/time_zone.c
     $B/storage/schedule_store.c $B/storage/flash_pair.c $B/storage/flash_wipe.c"
