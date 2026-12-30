@@ -22,15 +22,15 @@ class Node {
   close(value) { this.open = false; this.returnValue = value; asked.push(ids.title.textContent); this.on.close(); }
 }
 let answers = [], asked = [], sent = [], bridge = {}, home, ids;
-/* bridge: what it says to a change, by its name, else ok. A function can change the home or fail. */
-async function fetch(url, {body}) {
-  let r;
-  if (url === "/api/change") {
-    sent.push(body.replace(/\n/g, "|"));
-    r = bridge[body.split("\n")[0]] ?? {result: "ok"};
-  } else r = bridge[url.slice(5)] ?? (url === "/api/home" ? home : url === "/api/schedules" ? {schedules: []} : {});
+/* bridge: what it says to a request, "POST zones", else that it was done. A function can change the home or fail.
+ * What is sent is kept with its body, 'POST zones {"name":"Zone 2"}'. */
+async function fetch(url, {method, body}) {
+  const what = url.slice(url.startsWith("/api/v1/") ? 8 : 5), {zones, devices, hot_water, apps, ...rest} = home;
+  if (method !== "GET") sent.push([method, what, body].filter(x => x !== undefined).join(" "));
+  let r = bridge[method + " " + what];
   if (typeof r === "function") r = r();
-  return {ok: true, text: async () => JSON.stringify(r)};
+  r ??= method !== "GET" ? "" : {bridge: rest, zones: {zones}, devices: {devices}, hot_water, apps: apps || {error: "not_found"}}[what] ?? {};
+  return {ok: true, headers: {get: () => 0}, text: async () => r && JSON.stringify(r)};
 }
 function open(zones, devices, more) {
   ids = {};
@@ -39,15 +39,15 @@ function open(zones, devices, more) {
     getElementById: id => ids[id] ??= new Node("div"), createElement: tag => new Node(tag),
     querySelectorAll: () => nav, querySelector: () => nav[0], activeElement: null
   };
-  home = {ready: true, zones, devices: devices.map(d => ({needs: [], ...d})), hot_water: {name: "Hot water", device: null, control: null}, ...more};
+  home = {ready: true, key: null, zones, devices: devices.map(d => ({needs: [], reach: "heard", ...d})), hot_water: {name: "Hot water", device: null, control: null}, ...more};
   answers = []; asked = []; sent = []; bridge = {};
   const timer = (f, ms) => setTimeout(f, ms > 1000 ? 1e6 : 0).unref?.();
   const p = new Function("document", "sessionStorage", "location", "fetch", "setTimeout", "scrollTo", script + `
-    return {draw: (h, t) => { home = h; tab = t; state = "unlocked"; key = "k"; draw(); }};`)(
+    return {pass, draw: (h, t) => { home = h; tab = t; state = "unlocked"; key = "k"; draw(); }};`)(
     document, {getItem: () => null, setItem() {}, removeItem() {}}, {hostname: "a name"}, fetch, timer, () => 0);
   const list = () => document.getElementById("list");
   return {
-    draw: tab => p.draw(home, tab), said: () => ids.said.textContent,
+    draw: tab => p.draw(home, tab), pass: p.pass, text: () => list().text, said: () => ids.said.textContent,
     card: words => list().kids.find(k => k.text.includes(words)),
     menu: (card, words) => card.all().find(n => n.tag === "select" && n.ariaLabel === words),
     async choose(card, words, value, ...says) {
@@ -63,15 +63,19 @@ function open(zones, devices, more) {
 const offers = s => s.kids.map(o => String(o.value));
 const is = (a, b) => assert.deepStrictEqual(a, b);
 const has = (card, words) => assert(card.text.includes(words), card.text);
-const receiver = (id, more) => ({id, kind: "receiver", serial: "BP" + id, controls: true, interface: 1, water_max: 0, ...more});
-const valve = (id, zone, more) => ({id, kind: "valve", serial: "VA" + id, zone, offset: 0, ...more});
-const wall = (id, zone, more) => ({id, kind: "thermostat", serial: "RU" + id, zone, offset: 0, controls: false, ...more});
-const zone = (id, controller, more) => ({id, name: "Room " + id, measuring: id + 10, controller, ...more});
+const receiver = (n, more) => ({id: "BP" + n, kind: "receiver", controls: true, interface: 1, water_max: 0, ...more});
+const valve = (n, zone, more) => ({id: "VA" + n, kind: "valve", zone, offset: 0, ...more});
+const wall = (n, zone, more) => ({id: "RU" + n, kind: "thermostat", zone, offset: 0, controls: false, ...more});
+const unknown = (n, more) => ({id: "slot" + n, kind: "unknown", ...more});
+const zone = (id, controller, more) => ({id, name: "Room " + id, measuring: "VA" + (id + 10), controller, schedule: false, on: true, target: 2000, follows: false, reach: "heard", ...more});
+const card = id => ids.list.kids.find(k => k.id === id);
+
+const MAKES = 'POST zones {"name":"Zone 2","device":"VA20"}';
 
 const TESTS = {
   /* The bridge keeps 25 thermostats and receivers: one more can be in no zone. */
   async no_place() {
-    const t = open([zone(1, 1)], [receiver(1), valve(11, 1), wall(20, undefined, {controls: undefined, needs: ["place"], wait: "no_zone"}), valve(21, undefined, {wait: "controllers"})]);
+    const t = open([zone(1, "BP1")], [receiver(1), valve(11, 1), wall(20, undefined, {controls: undefined, needs: ["place"], wait: "no_zone"}), valve(21, undefined, {wait: "controllers"})]);
     t.draw("zones");
     const c = t.card("RU20");
     has(c, "supports 25 wall thermostats");
@@ -84,29 +88,29 @@ const TESTS = {
   },
   /* The need is also that of a thermostat with a place that controls the zone of one with none. */
   async no_place_in_a_zone() {
-    const t = open([zone(1, 12), zone(2, 12)], [wall(11, 1, {controls: undefined, needs: ["place"]}), wall(12, 2, {controls: true, needs: ["place"]})]);
+    const t = open([zone(1, "RU12"), zone(2, "RU12")], [wall(11, 1, {controls: undefined, needs: ["place"]}), wall(12, 2, {controls: true, needs: ["place"]})]);
     t.draw("devices");
     is(["RU11", "RU12"].map(s => t.menu(t.card(s), "Zone").disabled), [true, false]);
   },
   /* What the text says can be done with the devices that hold it up. */
   async held_up() {
     const none = {unplaced: true}, ninth = wall(12, undefined, {...none, controls: undefined, needs: ["place"]});
-    for (const [old, can] of [[ninth, false], [{id: 12, kind: "unknown", ...none}, false], [valve(12, undefined, none), true]]) {
+    for (const [old, can] of [[ninth, false], [unknown(12, none), false], [valve(12, undefined, none), true]]) {
       const t = open([zone(1, null)], [valve(11, 1), old, valve(20, undefined, {wait: "home"})]);
       t.draw("zones");
       is(t.card("VA20").text.includes("Select one to assign it"), can);
       t.draw("devices");
-      is(!!t.menu(ids.list.kids.find(k => k.id === "d12"), "Zone"), can);
+      is(!!t.menu(card("d" + old.id), "Zone"), can);
     }
   },
   /* Ten control the heating: one more is said to, and is in no menu. */
   async eleventh_controller() {
     const lacks = {needs: ["circuit"]};
-    const t = open([zone(1, 1), zone(2, 12)], [receiver(1), receiver(3, lacks), valve(11, 1), wall(12, 2, {controls: true, ...lacks}), valve(13, 2, lacks)]);
+    const t = open([zone(1, "BP1"), zone(2, "RU12")], [receiver(1), receiver(3, lacks), valve(11, 1), wall(12, 2, {controls: true, ...lacks}), valve(13, 2, lacks)]);
     t.draw("zones");
-    is(offers(t.menu(ids.list.kids.find(k => k.id === "z1"), "Controller")), ["none", "1 BP1"]);
-    const own = t.menu(ids.list.kids.find(k => k.id === "z2"), "Controller");
-    is([own.disabled, offers(own)], [true, ["12 RU12"]]);
+    is(offers(t.menu(card("z1"), "Controller")), ["none", "BP1"]);
+    const own = t.menu(card("z2"), "Controller");
+    is([own.disabled, offers(own)], [true, ["RU12"]]);
     t.draw("devices");
     has(t.card("RU12"), "set its function to temperature measurement only");
     has(t.card("BP3"), "Remove one that is not needed");
@@ -114,7 +118,7 @@ const TESTS = {
     is(offers(t.menu(t.card("RU12"), "Zone")).filter(o => o.startsWith("1 ")), []);
     t.draw("heating");
     has(t.card("RU12"), "more than 10 devices that control heating");
-    bridge.device_controls = {result: "controllers_full"};
+    bridge["PATCH devices/RU12"] = {error: "controllers_full"};
     await t.choose(t.card("RU12"), "Function", "yes");
     has({text: t.said()}, "already has 10 devices that control heating");
   },
@@ -126,44 +130,44 @@ const TESTS = {
     assert(!t.card("VA40").text.includes("delete a zone"));
     is(offers(t.menu(t.card("VA40"), "Add to zone")).length, 17);
     is(t.menu(t.card("VA40"), "New zone with controller"), undefined);
-    const o = open(all.map(z => ({...z, controller: 1})), [receiver(1), wall(41, undefined, {controls: true, needs: ["circuit"], wait: "no_zone"})]);
+    const o = open(all.map(z => ({...z, controller: "BP1"})), [receiver(1), wall(41, undefined, {controls: true, needs: ["circuit"], wait: "no_zone"})]);
     o.draw("zones");
     has(o.card("RU41"), "To free a zone");
     assert(!o.card("RU41").text.includes("Add the device"));
     is(o.menu(o.card("RU41"), "Add to zone"), undefined);
   },
   async unknown_kind() {
-    const t = open([zone(1, null)], [valve(11, 1), {id: 12, kind: "unknown", zone: 1}, {id: 13, kind: "unknown", unplaced: true}]);
+    const t = open([zone(1, null)], [valve(11, 1), unknown(12, {zone: 1}), unknown(13, {unplaced: true})]);
     t.draw("devices");
     is(t.menu(t.card("VA11"), "Zone").disabled, false);
-    const [inside, outside] = ["12", "13"].map(id => t.card("Device") && ids.list.kids.find(k => k.id === "d" + id));
+    const [inside, outside] = ["dslot12", "dslot13"].map(card);
     is(t.menu(inside, "Zone").disabled, true);
     is(t.menu(outside, "Zone"), undefined);
   },
   /* A thermostat with no zone of its own cannot be a zone's controller yet. */
   async controllers_to_choose() {
     const two = [receiver(1), receiver(2), wall(3, undefined, {controls: true, wait: "home"}), valve(11, 1), valve(20, undefined, {wait: "controllers"})];
-    const t = open([zone(1, 1)], two);
+    const t = open([zone(1, "BP1")], two);
     t.draw("zones");
     has(t.card("VA20"), "more than one Zone Controller");
-    is(offers(t.menu(t.card("VA20"), "New zone with controller")), ["?", "none", "1 BP1", "2 BP2"]);
-    is(offers(t.menu(t.card("RU3"), "New zone with controller")), ["?", "3 RU3"]);
+    is(offers(t.menu(t.card("VA20"), "New zone with controller")), ["?", "none", "BP1", "BP2"]);
+    is(offers(t.menu(t.card("RU3"), "New zone with controller")), ["?", "RU3"]);
   },
   async lost_controller() {
     for (const [wait, devices] of [["controller_full", []], ["controllers", [receiver(1)]],
       ["controllers", [receiver(1), wall(3, undefined, {controls: true, wait: "home"})]], ["home", []]]) {
-      const t = open([zone(1, "lost")], [...devices, valve(11, 1), valve(20, undefined, {wait})]);
+      const t = open([zone(1, undefined, {controller_lost: true})], [...devices, valve(11, 1), valve(20, undefined, {wait})]);
       t.draw("zones");
       if (wait !== "home") has(t.card("VA20"), "is not available");
       assert(!t.card("VA20").text.includes("Removed device"));
       /* "None" is said to the bridge: the lost one still counts there. */
-      bridge.zone_new = {result: "ok", zone: 2};
+      bridge["POST zones"] = {id: 2};
       await t.choose(t.card("VA20"), "New zone with controller", "none", "yes");
-      is(sent, ["zone_new|20 VA20|Zone 2", "zone_controller|2|none"]);
+      is(sent, [MAKES, 'PATCH zones/2 {"controller":null}']);
     }
   },
   async integrations() {
-    const t = open([], [], {access: null}), KEY = "0123456789abcdef0123456789abcdef";
+    const t = open([], [], {}), KEY = "0123456789abcdef0123456789abcdef";
     const press = async (words, ...says) => {
       answers = says;
       t.card("Integrations").all().find(n => n.tag === "button" && n.textContent === words).onclick();
@@ -173,7 +177,7 @@ const TESTS = {
     t.draw("bridge");
     is(buttons(), ["Create key"]);
     has(t.card("Integrations"), "change its settings and schedules");
-    bridge.access_new = () => { home.access = {}; return {result: "ok", key: KEY}; };
+    bridge["POST key"] = () => { home.key = {}; return {key: KEY}; };
     await press("Create key");
     has(t.card("Integrations"), KEY);
     is(buttons(), ["Done"]);
@@ -181,70 +185,215 @@ const TESTS = {
     assert(!t.card("Integrations").text.includes(KEY)); /* once */
     has(t.card("Integrations"), "Not since the bridge started");
     is(buttons(), ["Replace key", "Remove key"]);
-    home.access = {used_s: 7300};
+    home.key = {used_s: 7300};
     t.draw("bridge");
     has(t.card("Integrations"), "2 hours ago");
     await press("Replace key", ""); /* said no */
     await press("Remove key", "");
-    is(sent, ["access_new"]);
+    is(sent, ["POST key"]);
     await press("Replace key", "yes");
     has(t.card("Integrations"), KEY);
     await press("Done");
-    bridge.access_new = {result: "not_kept"};
+    bridge["POST key"] = {error: "not_kept"};
     await press("Replace key", "yes");
     assert(!t.card("Integrations").text.includes(KEY));
-    bridge.access_remove = () => { home.access = null; return {result: "ok"}; };
+    bridge["DELETE key"] = () => { home.key = null; };
     await press("Remove key", "yes");
-    is(sent, ["access_new", "access_new", "access_new", "access_remove"]);
+    is(sent, ["POST key", "POST key", "POST key", "DELETE key"]);
     is(buttons(), ["Create key"]);
   },
   async no_controller() {
-    const t = open([zone(1, null)], [valve(11, 1), {id: 12, kind: "unknown", unplaced: true}, valve(20, undefined, {wait: "home"})]);
+    const t = open([zone(1, null)], [valve(11, 1), unknown(12, {unplaced: true}), valve(20, undefined, {wait: "home"})]);
     t.draw("zones");
-    bridge.zone_new = {result: "ok", zone: 2};
+    bridge["POST zones"] = {id: 2};
     await t.choose(t.card("VA20"), "New zone with controller", "none", "yes");
-    is(sent, ["zone_new|20 VA20|Zone 2"]); /* it gets the first that comes */
+    is(sent, [MAKES]); /* it gets the first that comes */
   },
   async made_in_two() {
     const start = () => {
-      const t = open([zone(1, 1)], [receiver(1), receiver(2), valve(11, 1), valve(20, undefined, {wait: "controllers"})]);
+      const t = open([zone(1, "BP1")], [receiver(1), receiver(2), valve(11, 1), valve(20, undefined, {wait: "controllers"})]);
       t.draw("zones");
-      bridge.zone_new = {result: "ok", zone: 2};
+      bridge["POST zones"] = {id: 2};
       return t;
     };
-    const make = t => t.choose(t.card("VA20"), "New zone with controller", "2 BP2", "yes");
-    const both = ["zone_new|20 VA20|Zone 2", "zone_controller|2|2 BP2"], half = "Zone 2 was created, but its controller may not be set. Check it on the zone's card.";
+    const make = t => t.choose(t.card("VA20"), "New zone with controller", "BP2", "yes");
+    const both = [MAKES, 'PATCH zones/2 {"controller":"BP2"}'], half = "Zone 2 was created, but its controller may not be set. Check it on the zone's card.";
     let t = start();
     await make(t);
     is([sent, t.said()], [both, "Saved"]);
     /* The look at the home between the two fails, as does the one that is tried after it. */
     t = start();
-    bridge.home = () => { throw Error("gone"); };
+    bridge["GET bridge"] = () => { throw Error("gone"); };
     await make(t);
     is([sent, t.said()], [both, "Saved"]);
     t = start();
-    bridge.zone_controller = {result: "busy"};
+    bridge["PATCH zones/2"] = {error: "busy"};
     await make(t);
     is([sent, t.said()], [both, half]);
     t = start();
-    bridge.zone_controller = () => { throw Error("gone"); };
+    bridge["PATCH zones/2"] = () => { throw Error("gone"); };
     await make(t);
     is([sent, t.said()], [both, half]);
     /* It locks in between. */
     t = start();
-    bridge.home = {state: "locked"};
-    bridge.zone_controller = {state: "locked"};
+    bridge["GET bridge"] = {state: "locked"};
+    bridge["PATCH zones/2"] = {state: "locked"};
     await make(t);
     is([sent, t.said()], [both, half]);
     /* The first is refused, or nobody answers the question. */
     t = start();
-    bridge.zone_new = {result: "full"};
+    bridge["POST zones"] = {error: "full"};
     await make(t);
     is(sent, both.slice(0, 1));
     assert(t.said().startsWith("Not saved."));
     t = start();
-    await t.choose(t.card("VA20"), "New zone with controller", "2 BP2", "");
+    await t.choose(t.card("VA20"), "New zone with controller", "BP2", "");
     is([sent, asked], [[], ["New zone name"]]);
+  },
+  /* Each setting as the bridge takes it. */
+  async settings() {
+    const press = async (card, words, ...says) => {
+      answers = says;
+      card.all().find(n => n.tag === "button" && n.textContent === words).onclick();
+      await new Promise(r => setTimeout(r, 40));
+    };
+    const two = [receiver(1, {zones_to_take: [2]}), wall(12, 2, {controls: true, interface: 71, water_max: 55}), valve(11, 1), valve(13, 1)];
+    const t = open([zone(1, "BP1", {new: true}), zone(2, null)], two, {hot_water: {name: "Tank", device: "RU12", control: null, min: 3000, max: 6000, tank: true, reach: "heard", schedule: false, on: false},
+      time_zone: "GMT0", day: 0, time: "12:00", apps: {name: "Matter", list: [{id: 7, name: "One"}]}});
+    t.draw("zones");
+    await press(t.card("Use Wireless"), "Yes");
+    await press(t.card("Use Wireless"), "No");
+    await press(card("z1"), "Done");
+    await t.choose(card("z1"), "Controller", "none");
+    await t.choose(card("z1"), "Measured by", "VA13");
+    await press(card("z1"), "Rename", "yes");
+    is(sent, ['PATCH devices/BP1 {"take_zones":true}', 'PATCH devices/BP1 {"take_zones":false}', 'PATCH zones/1 {"new":false}', 'PATCH zones/1 {"controller":null}',
+      'PATCH zones/1 {"measuring":"VA13"}', 'PATCH zones/1 {"name":"Room 1"}']);
+    sent.length = 0;
+    t.draw("devices");
+    await t.choose(t.card("VA11"), "Zone", "2");
+    const offset = t.card("VA11").all().find(n => n.tag === "input");
+    offset.valueAsNumber = -0.7;
+    offset.reportValidity = () => true;
+    await press(t.card("VA11"), "Save");
+    await press(t.card("VA11"), "Remove", "yes");
+    is(sent, ['PATCH devices/VA11 {"zone":2}', 'PATCH devices/VA11 {"offset":-70}', "DELETE devices/VA11"]);
+    sent.length = 0;
+    t.draw("heating");
+    await t.choose(t.card("RU12"), "Function", "no");
+    await press(t.card("RU12"), "No limit");
+    await press(t.card("BP1"), "Change", "200", "yes").catch(() => 0);
+    await press(t.card("BP1"), "Change", "71", "yes");
+    await t.choose(card("water"), "Hot water controller", "BP1");
+    await t.choose(card("water"), "Hot water controller", "none", "yes");
+    await t.choose(card("water"), "Controlled from", "none");
+    await press(card("water"), "Rename", "yes");
+    is(sent, ['PATCH devices/RU12 {"controls":false}', 'PATCH devices/RU12 {"water_max":0}', 'PATCH devices/BP1 {"interface":200}', 'PATCH devices/BP1 {"interface":71}',
+      'PATCH hot_water {"device":"BP1"}', 'PATCH hot_water {"device":null}', 'PATCH hot_water {"control":null}', 'PATCH hot_water {"name":"Tank"}']);
+    sent.length = 0;
+    t.draw("bridge");
+    await press(t.card("Matter apps"), "Remove", "yes");
+    await press(t.card("Matter apps"), "Add an app");
+    home.apps.open_s = 100;
+    t.draw("bridge");
+    await press(t.card("Matter apps"), "Stop");
+    is(sent, ["DELETE apps/7", "POST apps/window", "DELETE apps/window"]);
+  },
+  async weeks() {
+    const wait = () => new Promise(r => setTimeout(r, 60));
+    const press = async (words, ...says) => {
+      answers = says;
+      ids.list.all().find(n => n.tag === "button" && n.textContent === words).onclick();
+      await wait();
+    };
+    const EVERY = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], base = {time_zone: "GMT0", day: 2, time: "12:00"};
+    const at = (from, target) => target === undefined ? {from, on: false} : {from, on: true, target};
+    /* What is read back is what was sent, with a target on a block that is off. */
+    const takes = path => {
+      bridge["PUT " + path] = () => {
+        const now = JSON.parse(sent[sent.length - 1].split(" ").slice(2).join(" "));
+        bridge["GET " + path] = {ends: "next", ...now, week: now.week.map(p => ({...p, blocks: p.blocks.map(b => b.on ? b : {...b, target: 500})}))};
+      };
+    };
+    let t = open([zone(1, "BP1"), zone(2, "BP1", {schedule: true, on: false, target: 500, follows: false, scheduled: {on: true, target: 2050}, ends: "next"}),
+      zone(3, null, {schedule: undefined}), zone(4, null, {on: undefined}), zone(5, null, {schedule: true, follows: true, scheduled: {on: true, target: 1900}})], [receiver(1), valve(11, 1), valve(12, 2)], base);
+    t.draw("zones");
+    has(card("z1"), "No schedule. The current setting is kept.");
+    has(card("z2"), "Manual: off. Scheduled: 20.5 °C.");
+    has(card("z3"), "Loading...");
+    has(card("z4"), "Waiting for data from its devices.");
+    has(card("z5"), "On schedule: 19 °C.");
+    await press("Resume schedule");
+    is(sent, ["DELETE zones/2/manual"]);
+    bridge["DELETE zones/2/manual"] = {error: "busy"};
+    await press("Resume schedule");
+    has({text: t.said()}, "The command could not be sent");
+    bridge["DELETE zones/2/manual"] = {error: "not_here"};
+    await press("Resume schedule");
+    has({text: t.said()}, "does not send commands");
+    /* A new one. */
+    sent.length = 0;
+    takes("zones/1/schedule");
+    await press("Add a schedule");
+    await t.choose(ids.list, "Manual changes last", "yes");
+    await press("Save");
+    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00", 1700), at("06:30", 2000), at("22:30", 1700)]}], ends: "changed"})]);
+    is(t.said(), "Saved");
+    /* One that is there, with its days grouped as the page has no choice for, and copied to another zone. */
+    sent.length = 0;
+    t.draw("zones");
+    bridge["GET zones/2/schedule"] = {ends: "changed", week: [{days: ["mon", "sun"], blocks: [{...at("00:00"), target: 500}, at("07:00", 2150)]}, {days: EVERY.slice(1, 6), blocks: [at("00:00", 1500)]}]};
+    takes("zones/2/schedule");
+    takes("zones/1/schedule");
+    await press("Edit schedule");
+    is(ids.list.all().filter(n => n.tag === "h2").length, 8);
+    await press("Copy to other zones");
+    const other = ids.list.all().find(n => n.tag === "input" && n.type === "checkbox");
+    other.onchange({target: {checked: true}});
+    await press("Save");
+    const each = EVERY.map(d => ({days: [d], blocks: d === "mon" || d === "sun" ? [at("00:00"), at("07:00", 2150)] : [at("00:00", 1500)]}));
+    is(sent, ["PUT zones/2/schedule " + JSON.stringify({week: each, ends: "changed"}), "PUT zones/1/schedule " + JSON.stringify({week: each})]);
+    is(t.said(), "Saved");
+    /* The bridge has another one afterwards, or refuses it: it stays open. */
+    for (const [answer, words] of [[{error: "no_time_zone"}, "Set the time zone first."], [undefined, "Try again."], [{state: "locked"}, "Configuration was locked."]]) {
+      t.draw("zones");
+      bridge["GET zones/2/schedule"] = {ends: "next", week: [{days: EVERY, blocks: [at("00:00", 1500)]}]};
+      bridge["PUT zones/2/schedule"] = answer;
+      await press("Edit schedule");
+      bridge["GET zones/2/schedule"] = {ends: "next", week: [{days: EVERY, blocks: [at("00:00", 1600)]}]};
+      await press("Save");
+      has({text: t.said()}, words);
+      if (!answer?.state) await press("Cancel");
+    }
+    /* Hot water that a relay switches has no temperature. */
+    t = open([], [receiver(1)], {...base, hot_water: {name: "Tank", device: "BP1", control: null, reach: "heard", schedule: true, on: true, follows: true, scheduled: {on: true}}});
+    t.draw("zones");
+    has(card("z0"), "On schedule: on.");
+    bridge["GET hot_water/schedule"] = {ends: "next", week: [{days: EVERY, blocks: [at("00:00"), {from: "06:00", on: true}]}]};
+    await press("Edit schedule");
+    bridge["PUT hot_water/schedule"] = "";
+    await press("Save");
+    is([sent, t.said()], [["PUT hot_water/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00"), at("06:00", 5500)]}], ends: "next"})], "Saved"]);
+    t.draw("zones");
+    sent.length = 0;
+    await press("Edit schedule");
+    await press("Delete schedule", "yes");
+    is(sent, ["DELETE hot_water/schedule"]);
+  },
+  /* While it listens to another bridge there is no home to ask for. */
+  async listening() {
+    const t = open([], [], {listening: true});
+    bridge["GET status"] = {listening: true, firmware: "x", up_s: 5};
+    bridge["GET log"] = "";
+    for (const part of ["zones", "devices", "hot_water", "apps"]) bridge["GET " + part] = () => { throw Error("asked for " + part); };
+    t.draw("bridge");
+    await t.pass();
+    has({text: t.text()}, "Uptime");
+    t.draw("log");
+    answers = ["yes"];
+    ids.list.all().find(n => n.textContent === "Stop monitoring").onclick();
+    await new Promise(r => setTimeout(r, 40));
+    is([sent, t.said()], [['PATCH bridge {"listening":false}'], "Saved"]);
   }
 };
 process.on("unhandledRejection", e => { console.error(e); process.exit(1); });

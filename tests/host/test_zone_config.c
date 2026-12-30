@@ -8,7 +8,7 @@ int feed_main(void);
 #include "test_exchange.c"
 #undef main
 
-#include "config/config_home.h"
+#include "config/config_state.h"
 #include "config_page.h"
 #include "coordinator/schedule.h"
 #include "coordinator/zone_config.h"
@@ -1752,41 +1752,36 @@ static bool circuit_is(uint8_t n) {
     return tlv_find(doc, doc_len, 0x6060, &v, &len) && len == 1u && *v == n;
 }
 
-/* Whether what the config page is told of a zone or a device has this in it. */
-static bool page_has(const char *list, unsigned id, const char *what) {
-    static char text[32768];
-    char        start[24];
-    unsigned    at = 0;
-    size_t      n  = 0, k;
-    while ((k = config_home_next(&at, text + n)) != 0) {
+/* Whether what the API says of a zone or a device has this in it. */
+static bool api_has(uint8_t kind, uint16_t one, const char *what) {
+    static char           text[4096];
+    const struct state_of of  = {.kind = kind, .one = one};
+    uint32_t              sum = 0;
+    unsigned              at  = 0;
+    size_t                n   = 0, k;
+    while ((k = config_state_next(&of, &at, text + n, &sum)) != 0) {
         n += k;
         CHECK(n + PAGE_PIECE_MAX < sizeof text);
     }
-    snprintf(start, sizeof start, "{\"id\":%u,", id);
-    char *s = strstr(text, list);
-    s       = s ? strstr(s, start) : NULL;
-    if (s == NULL) {
-        return false;
-    }
-    *(strchr(s, '}') + 1) = '\0';
-    return strstr(s, what) != NULL;
+    return strstr(text, what) != NULL;
 }
-#define ZONE_HAS(id, what)   page_has("\"zones\":", id, what)
-#define DEVICE_HAS(id, what) page_has("\"devices\":", id, what)
+#define ZONE_HAS(id, what)   api_has(STATE_ZONE, id, what)
+#define DEVICE_HAS(id, what) api_has(STATE_DEVICE, id, what)
 
-/* The config page: the zones' controllers, and what holds one of those back. */
+/* The API: the zones' controllers, and what holds one of those back. */
 static void test_page(void) {
-    uint8_t     z = 0;
+    uint8_t z = 0;
     start_two();
-    CHECK(ZONE_HAS(2, "\"controller\":4}") && ZONE_HAS(3, "\"controller\":5}"));
+    CHECK(ZONE_HAS(2, "\"controller\":\"BP1234567894\"}")
+          && ZONE_HAS(3, "\"controller\":\"RU1234567895\"}"));
     CHECK(DEVICE_HAS(4, "\"controls\":true") && DEVICE_HAS(5, "\"controls\":true"));
     CHECK(DEVICE_HAS(4, "\"water_max\":48}"));
     LIVE(1, 2, 3, 4, 5, 6, 7);
     is_a(7, "BP1234567897");
     CHECK_EQ(zone_config_create("Study", 3, &z), ZONE_CONFIG_OK);
     leaves(4, false);
-    CHECK(z == 1 && ZONE_HAS(1, "\"controller\":\"unknown\"}"));
-    CHECK(ZONE_HAS(2, "\"controller\":\"lost\"}"));
+    CHECK(z == 1 && ZONE_HAS(1, "\"name\":\"Study\"") && !ZONE_HAS(1, "controller"));
+    CHECK(ZONE_HAS(2, "\"controller_lost\":true}"));
     CHECK(DEVICE_HAS(7, "\"needs\":[\"interface\",\"water_max\""));
 }
 
@@ -2039,7 +2034,7 @@ static void test_eleventh_zone(void) {
         }
     }
     CHECK_EQ(zone_config_check(), ZONE_CONFIG_OK);
-    CHECK(ZONE_HAS(11, "\"controller\":14}"));
+    CHECK(ZONE_HAS(11, "\"controller\":\"BP1234567814\"}"));
     /* Its document has all of them, and the last is no different. */
     CHECK_EQ(zone_config_interface_set(14, 71), ZONE_CONFIG_OK);
     CHECK_EQ(zone_config_water_max_set(14, 50), ZONE_CONFIG_OK);
@@ -2168,7 +2163,7 @@ static void test_kept_for_later(void) {
     CHECK(!DEVICE_HAS(4, "\"zone\"") && !DEVICE_HAS(4, "\"offset\"")
           && !DEVICE_HAS(4, "\"heard_s\""));
     CHECK(DEVICE_HAS(4, "\"needs\":[\"interface\",\"water_max\"]"));
-    CHECK(ZONE_HAS(3, "\"controller\":6}"));
+    CHECK(ZONE_HAS(3, "\"controller\":\"BP1234567896\"}"));
     restart();
     CHECK(controller_of(2) == BRIDGE_DEVICE_NONE && controller_of(3) == 6);
     CHECK(bridge_device_is_due(4));

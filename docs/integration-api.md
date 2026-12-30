@@ -1,6 +1,6 @@
 # An API for integrations
 
-**Built so far (2026-12-30): one key, reading the home with all its settings, and changing its set-up and schedules.** It is host-tested, also with `curl` and, for reading, three Python libraries, and has never run on hardware. Setting temperatures is decided ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. The bridge's own config page is to use the same requests. It is for images with no server, on the IB01 and the ESP32-S3.
+**Built so far (2026-12-30): one key, reading the home with all its settings, and changing its set-up and schedules.** It is host-tested, also with `curl` and, for reading, three Python libraries, and has never run on hardware. Setting temperatures is decided ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. The bridge's own config page uses the same requests. It is for images with no server, on the IB01 and the ESP32-S3.
 
 Marks as in the other notes: **[D]** read in a source, **[V build]** read from a linked image, **[V host]** run on a computer, **[I]** our own inference or choice. Nothing has run on hardware.
 
@@ -123,8 +123,8 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/zones
 | A device | `id` | Its serial, or its place until that is known (below) |
 | | `offset` | What is added to its reading, in 0.01 °C |
 | | `due` | It has not read the last change yet |
-| | `needs` | What is missing, in the page's words ([`config-page.md`](config-page.md), "The home") |
-| | `wait`, `unplaced` | Why it has no zone yet, and that others wait for it ([`pairing-journey.md`](pairing-journey.md)) |
+| | `needs` | What is missing, as a list of `interface`, `water_max`, `hot_water`, `reports`, `controller`, `place` and `circuit` (more than 10 control the heating) |
+| | `wait`, `unplaced` | Why it has no zone yet: `kind`, `controller_full`, `controllers`, `no_zone` or `home`. And that it is one that `home` waits for ([`pairing-journey.md`](pairing-journey.md)) |
 | | `controls`, `interface`, `water_max` | A thermostat or receiver: whether it switches the heating, how it is wired to the boiler, and the hottest heating water in °C, 0 for no limit |
 | | `zones_to_take` | It came while these zones have no controller, and somebody has to say whether they use it |
 | The hot water | `device`, `control` | What switches it, and which device it can also be set from, or null |
@@ -340,7 +340,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
   {"days":["sat","sun"],"blocks":[{"from":"00:00","on":true,"target":1900}]}]}
 ```
 
-- **Readable, not the page's hexadecimal form,** which is made for one page and says nothing to people. The rules are the framework's: every day once, the first block at 00:00, then in order, 12 at most (`bridge/include/bridge.h`, "Configure: schedules").
+- **Readable,** and not the hexadecimal form that the page had until 2026-12-30. The rules are the framework's: every day once, the first block at 00:00, then in order, 12 at most (`bridge/include/bridge.h`, "Configure: schedules").
 - **Any grouping of the days is taken.** The page shows one that it has no choice for as seven days, and loses nothing (`config.html`, `unpack()`) **[D]**. The API gives back what was set.
 - **What was read can be sent back as it is.** So a block that is off may have a `target`, which is not looked at.
 - **Hot water that is only on or off** has no `target`. The bridge puts in the 55 °C that the page put in before.
@@ -355,7 +355,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 | 400 `{"error":"invalid"}` | A field that there is not, a wrong value, or none. A wrong name is refused and not passed over, or a typing mistake would seem to have worked |
 | 403 `{"error":"needs_button"}` | Only the unlocked page may ("What needs the button") |
 | 404, 405 | As for reading. `Allow` names what the path takes |
-| 409 `{"error":"no_time_zone"}` and so on | The framework refused it. The words are those of [`config-page.md`](config-page.md), "A change" |
+| 409 `{"error":"no_time_zone"}` and so on | The framework refused it. There is a word for each reason, such as `no_zone`, `not_in_zone`, `needs_zone` or `full` (`config_change.c`) |
 | 411 `{"error":"no_length"}` | It comes in pieces of no known length (`Transfer-Encoding`), which the bridge does not read |
 | 413 `{"error":"too_long"}` | Over 8 KB. The longest week is about 4 KB |
 | 503 `{"error":"busy"}`, with `Retry-After: 1` | The flash is at work. The program asks again |
@@ -364,7 +364,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 
 - **A small JSON reader of our own,** in the framework (`bridge/config/config_json.c`), that takes the text letter by letter and keeps only where it is. The text never has to fit in memory: a week becomes its 266 bytes at most as it comes in. The IB01 has no JSON library outside HomeKit's, and that one wants the whole text at once.
 - **Names with `\u00fc`** and the like have to be read, as Python writes every letter beyond English like that by default.
-- **One table says what each path takes** (`bridge/config/config_edit.c`, `FIELDS`): the method, the field, the kind of value and the change. `Allow` comes from it too. The changes themselves are those of the page (`bridge/config/config_change.c`).
+- **One table says what each path takes** (`bridge/config/config_edit.c`, `FIELDS`): the method, the field, the kind of value and the change. `Allow` comes from it too. The changes themselves are in `bridge/config/config_change.c`.
 - **Nothing is changed before the whole body is there** and read without a mistake.
 - **Nothing is read before it is known who asks.** The headers come first, so the bridge knows by then. The rest of a refused request is taken and dropped, or the program might see a broken connection in place of the answer. That can still happen with one of 64 KB or more, or of no known length.
 - **Protection stays the same.** A website cannot send any of this: the browser asks first with `OPTIONS`, and the bridge does not agree. The known gap stays too: someone who can alter traffic on the home network could alter a change on its way ("Protection").
@@ -378,7 +378,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 | :--- | :--- | :--- |
 | 1 | The answers have all that the page shows, schedules can be read, and the unlocked page may ask too | Built 2026-12-30, host-tested |
 | 2 | The JSON reader and all changes, for both. A review, and a fuzzer over the reader | Built 2026-12-30, host-tested |
-| 3 | The page makes these requests, and its old ones go away: `/api/home`, `/api/change`, `/api/schedules`, `/api/schedule` | Next |
+| 3 | The page makes these requests, and its old ones go away: `/api/home`, `/api/change`, `/api/schedules`, `/api/schedule` | Built 2026-12-30, host-tested, and tried in a browser over the real framework |
 
 **What reaches devices:** an offset is sent in every build. Schedules are sent only in a build with `BRIDGE_SEND=1`, as when the page sets them. None of it has run on hardware.
 
@@ -395,7 +395,7 @@ That draft has schedules entered from Home Assistant over its HomeKit connection
 | Set-up | Nothing to type in | A key to copy |
 | Readings, set-up, diagnostics | Would each need more messages | The same way in |
 
-**This one replaces the draft** when step 3 is finished (fork owner, 2026-12-30), as one way in is enough. Its ideas for the integration itself, such as the Schedule helper as an editor, stay of use.
+**This one replaced the draft** (fork owner, 2026-12-30), as one way in is enough. Its ideas for the integration itself, such as the Schedule helper as an editor, stay of use.
 
 ## Memory
 
@@ -413,13 +413,15 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 
 **Part 2** takes 4.9 KB and 8 bytes of memory: 194,364, 38,576 and 102,164 bytes are left. The text of a change takes the place that the page's requests already had.
 
+**Part 3** gives 4.4 KB back, as the page's old requests are gone: 198,776, 43,056 and 106,812 bytes are left. So all of step 3 costs 2.3 to 2.4 KB.
+
 ## Steps
 
 | Step | Content | State |
 | :--- | :--- | :--- |
 | 1 | The key: made, replaced and removed on the page | Built 2026-12-30, host-tested |
 | 2 | Reading: the paths above, the `ETag`, and the next client waits on the IB01 | Built 2026-12-30, host-tested. Its time on the IB01 is not measured |
-| 3 | One API for the page and programs, with all changes of the set-up and schedules ("Step 3: changes") | Parts 1 and 2 of 3 built 2026-12-30, host-tested |
+| 3 | One API for the page and programs, with all changes of the set-up and schedules ("Step 3: changes") | Built 2026-12-30, host-tested |
 | 4 | Targets and modes, with a manual change that may end after a set time, and `DELETE /zones/3/manual` to follow the schedule again. The latest change wins, beside Matter and HomeKit | Decided, not designed. Sending targets is off in a default build and never ran on hardware |
 | Later | Home and away, as above | Host tests, a review as storage and what devices are sent change, and a run on a real bridge |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |
@@ -437,7 +439,7 @@ By the fork owner on 2026-12-30.
 | 3 | How is it protected? | One key that is never sent, with HTTP Digest. This replaced two kinds of key and a signature of our own, which were too complicated |
 | 4 | Is the key made on the page and copied by hand? | Yes |
 | 5 | Does the IB01 get it too? | Yes |
-| 6 | Does it replace the draft in `companion.md`? | Yes, once changes work |
+| 6 | Does it replace the draft in `companion.md`? | Yes, since changes work |
 | 7 | Do images with a server get the readings? | Not now |
 | 8 | Does it take the form of tado's own server API? | No |
 | 9 | How many keys? | One for the whole home, so the store need not grow |

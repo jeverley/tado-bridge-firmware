@@ -19,7 +19,7 @@ async function app(limit,...c){ try{fs.unlinkSync('/dev/shm/ans')}catch{} fs.wri
 
   /* on the page */
   const card=n=>p.locator('#list section').filter({has:p.getByRole('heading',{name:n,exact:true})}), fresh=p.locator('section.new'), tab=()=>p.innerText('nav button');
-  const zones=()=>p.evaluate(()=>call('GET','home').then(h=>h.zones));
+  const zones=()=>p.evaluate(()=>call('GET','v1/zones').then(h=>h.zones));
   const answer=n=>p.locator('#keys button').nth(n).click();
   const rename=async(from,to)=>{ await card(from).getByRole('button',{name:'Rename'}).click(); await p.fill('#name',to); await answer(0); };
   /* in the apps: {number: [name, its device types]}, without the bridge itself and the list of devices */
@@ -44,7 +44,7 @@ async function app(limit,...c){ try{fs.unlinkSync('/dev/shm/ans')}catch{} fs.wri
   r=await write(first,'57/5','Office'); await until('renamed in an app, the page has it',async()=>await card('Office').count()===1); ok('still new',await fresh.count()===1);
   await same('the other app too',['Office']); a=await node(); ok('its valve is called after it',label(a,'Office TRV')!==0);
 
-  line('receiver'); await until('the receiver controls it',async()=>typeof (await zones())[0].controller==='number'); await same('no thermostat of its own',['Office']);
+  line('receiver'); await until('the receiver controls it',async()=>/^BP/.test((await zones())[0].controller)); await same('no thermostat of its own',['Office']);
   await write(first,'513/18',2150); await until('its target from an app',async()=>(await node())[first+'/513/18']===2150);
   line('thermostat'); await until('a zone for the wall thermostat',async()=>await card('Zone 2').count()===1); await same('two zones',['Office','Zone 2']); const second=label(await node(),'Zone 2');
 
@@ -67,7 +67,7 @@ async function app(limit,...c){ try{fs.unlinkSync('/dev/shm/ans')}catch{} fs.wri
   /* a device that waits */
   line('receiver'); await sleep(4000); line('valve'); const waits=p.locator('section.new',{hasText:'has no zone yet'}); await until('with two controllers it waits',async()=>await waits.count()===1); await shot('4-waits');
   await same('no thermostat for it',['Office','Zone 2','Zone 3']); const c=waits.getByLabel('New zone with controller'); const chosen=await c.locator('option').last().getAttribute('value'); await c.selectOption(chosen); ok('its name is filled in',await p.inputValue('#name')==='Zone 4',await p.inputValue('#name')); await p.fill('#name','Attic'); await answer(0);
-  await same('until the owner chooses',['Attic','Office','Zone 2','Zone 3']); a=await zones(); ok('with that controller',a.find(z=>z.name==='Attic').controller===parseInt(chosen)&&parseInt(chosen)!==a.find(z=>z.name==='Office').controller,JSON.stringify(a)); await shot('5-attic');
+  await same('until the owner chooses',['Attic','Office','Zone 2','Zone 3']); a=await zones(); ok('with that controller',a.find(z=>z.name==='Attic').controller===chosen&&chosen!==a.find(z=>z.name==='Office').controller,JSON.stringify(a)); await shot('5-attic');
 
   /* the only device of a zone is removed */
   await card('Attic').locator('.links button').click(); await p.locator(':focus').getByRole('button',{name:'Remove'}).click(); ok('it says that the zone goes',(await p.innerText('#box')).includes('last device in Attic')); await answer(0); await same('removed',['Office','Zone 2','Zone 3']);

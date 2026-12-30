@@ -15,7 +15,7 @@
 
 #define PAGE_PIECE_MAX 440u                  /* the longest piece of an answer, with its NUL */
 #define PAGE_OUT_MAX   (PAGE_PIECE_MAX + 8u) /* with its length before it, if it is sent so */
-#define PAGE_BODY_MAX  560u                  /* a change, with its NUL; a longer one is refused */
+#define PAGE_BODY_MAX  560u                  /* a header line with its NUL, or a week */
 #define PAGE_API_MAX   48u                   /* an integration's method and path, with its NUL */
 
 /* A change that comes by the API, as its body arrives. Its parts are for config_json.c and
@@ -95,7 +95,7 @@ struct config_page_request {
     bool        is_done; /* what it asks for, once */
     uint8_t     answer;
     uint8_t     state;            /* of the lock, for the answer */
-    uint8_t     zone;             /* asked for, or a new one's */
+    uint8_t     zone;             /* a new one's */
     bool        made_key;         /* the integrations' */
     uint64_t    log_from, log_to; /* the listener's log, its part that is asked for */
     const char *word;

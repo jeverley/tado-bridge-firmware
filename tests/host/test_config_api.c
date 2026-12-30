@@ -114,15 +114,15 @@ static const char *api(const char *path) {
 
 /* --- The key ---------------------------------------------------------------------------- */
 static char page_key[33];
-static void page_ask(const char *text) {
-    char all[300];
-    snprintf(all, sizeof all, "POST /api/change HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\nContent-Length: %u\r\n\r\n%s",
-             page_key, (unsigned)strlen(text), text);
+static void page_ask(const char *method, const char *path) {
+    char all[200];
+    snprintf(all, sizeof all, "%s /api/v1/%s HTTP/1.1\r\nHost: " HOST "\r\nX-Config-Key: %s\r\nContent-Length: 0\r\n\r\n",
+             method, path, page_key);
     ask_in(all, 11);
 }
 static void key_make(struct client *c) {
-    page_ask("access_new");
-    CHECK(has("200 OK") && has("{\"result\":\"ok\",\"key\":\""));
+    page_ask("POST", "key");
+    CHECK(has("201 Created") && has("{\"key\":\""));
     memset(c, 0, sizeof *c);
     key_take(c->key);
 }
@@ -133,31 +133,29 @@ static void test_api_key(void) {
     CHECK(has("403 Forbidden") && !has("WWW-Authenticate"));
     ask("POST /api/unlock", HOST, "none");
     key_take(page_key);
-    page_ask("access_new"); /* not before the press */
+    page_ask("POST", "key"); /* not before the press */
     CHECK(has("403") && !has_stored);
     config_page_press();
     step(10);
-    page_ask("access_new\nx");
-    CHECK(has("not_a_change") && !has_stored);
-    ask("GET /api/home", HOST, page_key);
-    CHECK(has("\"access\":null"));
+    ask("GET /api/v1/bridge", HOST, page_key);
+    CHECK(has("\"key\":null"));
     store_full = true;
-    page_ask("access_new");
-    CHECK(has("409") && has("{\"result\":\"not_kept\"}") && !has("key"));
+    page_ask("POST", "key");
+    CHECK(has("409") && has("{\"error\":\"not_kept\"}") && !has("key"));
     store_full = false;
     key_make(&us);
     CHECK(strlen(us.key) == 32u && strcmp(us.key, page_key) != 0);
-    ask("GET /api/home", HOST, page_key);
-    CHECK(has("\"access\":{}") && !has(us.key));
+    ask("GET /api/v1/bridge", HOST, page_key);
+    CHECK(has("\"key\":{}") && !has(us.key));
     CHECK(strncmp(api("bridge"), "{\"api\":1,", 9) == 0 && tries == 2u);
     CHECK(api("bridge") != NULL && has("200 OK") && tries == 1u); /* the nonce is good again */
     up_s += 200;
-    ask("GET /api/home", HOST, page_key);
-    CHECK(has("\"access\":{\"used_s\":200}"));
+    ask("GET /api/v1/bridge", HOST, page_key);
+    CHECK(has("\"key\":{\"used_s\":200}"));
 
     /* It is no key of the page's, nor the page's one of its. */
-    ask("GET /api/home", HOST, us.key);
-    CHECK(has("403") && has("in_use") == false && !has("zones"));
+    ask("GET /api/v1/zones", HOST, us.key);
+    CHECK(has("403") && !has("in_use") && !has("zones"));
     struct client page = us;
     memcpy(page.key, page_key, sizeof page.key);
     api_as(&page, "GET", "/api/v1/zones");
@@ -170,16 +168,16 @@ static void test_api_key(void) {
     CHECK(strcmp(us.key, old.key) != 0);
     api_as(&old, "GET", "/api/v1/zones");
     CHECK(has("401") && !has("stale") && !has("zones"));
-    ask("GET /api/home", HOST, page_key);
-    CHECK(has("\"access\":{}"));
+    ask("GET /api/v1/bridge", HOST, page_key);
+    CHECK(has("\"key\":{}"));
     CHECK(api("zones") != NULL && has("200 OK"));
     store_full = true;
-    page_ask("access_remove");
+    page_ask("DELETE", "key");
     CHECK(has("not_kept"));
     store_full = false;
     CHECK(api("zones") != NULL && has("200 OK"));
-    page_ask("access_remove");
-    CHECK(has("{\"result\":\"ok\"}"));
+    page_ask("DELETE", "key");
+    CHECK(has("204 No Content"));
     api("zones");
     CHECK(has("403") && !has("WWW-Authenticate"));
     key_make(&us);
@@ -895,6 +893,7 @@ static void test_api_full(void) {
             ends += *p == '}';
         }
         CHECK_EQ(open, ends);
+        json_check(s);
         CHECK_EQ(ends, ENDS[i]);
     }
     printf("test_config_page: the longest piece: %u bytes\n", longest_piece);

@@ -243,8 +243,7 @@ On the Bridge tab of the config page, once it is unlocked: Start, Stop, Clear, a
 | Request | Does |
 | :--- | :--- |
 | `GET /api/log` | The log as text, in small pieces. The listener has this request already, without the key |
-| `POST /api/change` with `log_start` | Starts a new one, `known` or `all` for unknown values |
-| `log_stop`, `log_clear` | Stops it, empties it |
+| To start one with known values or all, to stop it and to empty it | Requests of the API, to be designed with it: `/api/change`, which was meant for them, is gone since 2026-12-30 ([`integration-api.md`](integration-api.md)) |
 
 All need the key ([`config-page.md`](config-page.md), "The requests"). The log stays on the bridge if the page locks. The first lines have the firmware version, the board, the build options and the running time.
 

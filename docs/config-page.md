@@ -75,7 +75,7 @@ The framework has no function for this. The page knows it from what it lists: th
 
 ## The requests
 
-The page is one user of these. A script or Home Assistant could be another.
+The page reads and changes the home with the same requests as any other program, those of [`integration-api.md`](integration-api.md) under `/api/v1/` (fork owner, 2026-12-30). Only its lock and what shows without it are the page's own:
 
 | Request | Does | Needs the key |
 | :--- | :--- | :--- |
@@ -84,37 +84,13 @@ The page is one user of these. A script or Home Assistant could be another.
 | `POST /api/unlock` | Asks for access. The answer is the key, which counts from the press | No |
 | `GET /api/unlock` | Waiting, unlocked, or locked | Yes |
 | `POST /api/lock` | Locks again | Yes |
-| `GET /api/home` | All zones and devices with their settings and states | Yes |
-| `GET /api/schedules`, `GET /api/schedule/3` | The schedules, and one zone's week ([`schedule-page.md`](schedule-page.md)) | Yes |
-| `POST /api/change` | One change from the list below | Yes |
+| `/api/v1/...` | All that the home has, and each change ([`integration-api.md`](integration-api.md), "The requests" and "Step 3: changes") | Yes |
 | `GET /api/listener`, `GET /api/log`, `GET /api/log/1234` | The state of the listener, the last lines of its log, and its lines from a place on. The header `X-Log-At` says where the text begins, which is another place if that one is gone. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
 
-| Change | With | Function |
-| :--- | :--- | :--- |
-| `zone_new` | Device, name. The answer has the zone's number | `bridge_zone_create()` |
-| `zone_done` | Zone: the owner is done with a new one | `bridge_zone_new_clear()` |
-| `zone_name` | Zone, name | `bridge_zone_name_set()`, or `bridge_hot_water_name_set()` for zone 0 |
-| `zone_measuring` | Zone, device | `bridge_zone_measuring_set()` |
-| `zone_controller` | Zone, device or none | `bridge_zone_controller_set()` |
-| `controller_question` | The Zone Controller that the question is about, `yes` or `no` | `bridge_controller_question_answer()` |
-| `device_zone` | Device, zone | `bridge_device_zone_set()` |
-| `device_offset` | Device, offset | `bridge_device_offset_set()` |
-| `device_remove` | Device | `bridge_device_remove()` |
-| `device_controls` | Wall thermostat: switches the heating, or nothing | `bridge_device_controls_set()` |
-| `boiler_interface` | Zone Controller, how it is wired: the page asks whether that is by OpenTherm ([`boiler-connection.md`](boiler-connection.md), "For the config page") | `bridge_controller_interface_set()` |
-| `boiler_water_max` | Zone Controller, 30 to 75 degrees C, or none | `bridge_controller_water_max_set()` |
-| `hot_water_device` | Zone Controller or none | `bridge_hot_water_device_set()` |
-| `hot_water_control` | Sensor or wall thermostat that controls no heating, in its zone, or none | `bridge_hot_water_control_set()` |
-| `app_window` | `open`, for a new code, or `close` | The protocol's (`bridge_apps.h`) |
-| `access_new`, `access_remove` | Nothing | The integrations' key (`config_access.h`). A new one ends the one before |
-| `app_remove` | The app's `id` | The protocol's |
-| `listen` | `yes` or `no`: listens to another tado bridge in place of running a home, after a restart. Only on a board that can | The board's (`bridge_listener.h`) |
-| `listen_forget` | Nothing. Forgets the key of the network it listens to | The board's |
-| `schedule_set` and others, `time_zone` | [`schedule-page.md`](schedule-page.md) has them | |
-
-- **Answers are JSON,** made in small pieces as they are sent. A change is sent as a few lines of text, which are easy to read in little memory.
-- **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`). The page has the text.
+- **The page reads five lists,** one after the other: the bridge, the zones, the devices, the hot water and the apps. They come over one connection. A device that comes or goes in between shows right at the next look.
+- **A refusal is a word and not a sentence,** one for each of the framework's reasons (`enum bridge_rc`, `config_change.c`). The page has the text.
 - **After a lost answer** the page reads the home again before it repeats anything, as moving a device to a new zone twice would give two zones, the first of which goes again with its schedule.
+- **What the page asks for has a function in the framework** (`bridge.h`, "Configure"). `config_edit.c` has the list of them.
 
 ### How to ask
 
@@ -126,7 +102,7 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | `{"state":"in_use"}`, `"clash"` or `"rest"` | 409 | Another browser has it, two asked at once, or ask again in half a minute |
 | `{"state":"waiting"}`, `"unlocked"`, `"clash"` or `"locked"` | 200 | To `GET /api/unlock` |
 | `{"state":"locked"}` | 200 | To `POST /api/lock` |
-| `{"state":...}` | 403 | The home was asked for with a key that is not unlocked |
+| `{"state":...}` | 403 | The home was asked for, or a change, with a key that is not unlocked |
 | Nothing | 403 | No such header, or not called by an address |
 
 ### How the bridge is doing
@@ -141,43 +117,6 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
 | `saved` | All changes are in flash |
 | `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening` |
-
-### The home
-
-`{"ready":true,"zones":[...],"devices":[...],"hot_water":{...},"apps":{...}}`. What is not known is left out, unless the table says otherwise. `question` is there only while the page is to ask about a new Zone Controller: its `device` and the `zones` that call none. `ready` is false while no change could be made (`bridge_zones_check()`).
-
-| Of | Has |
-| :--- | :--- |
-| A zone | `id`, `name`, `measuring`: a device or null, `controller`: a device, null for none, `"unknown"` or `"lost"`, `new`: true until the owner is done with one that the bridge made as a device paired |
-| A device | `id`, `kind`: `valve`, `thermostat`, `sensor`, `receiver` or `unknown`, `serial`, `zone`, `offset` in 0.01 °C, `heard_s`: seconds since its last message, `quiet`: it is missed (`BRIDGE_QUIET_S`), `low`: its battery, `due`: it has not read the last change yet, `needs`: a list of `interface`, `water_max`, `hot_water`, `reports`, `controller`, `place` and `circuit` (more than 10 control the heating). `wait`: why one that paired has no zone yet, `kind`, `controller_full`, `controllers`, `no_zone` or `home`. `unplaced`: true for one that `home` waits for |
-| A thermostat or receiver | Also `controls`: it switches the heating, `interface`, `water_max` in °C, 0 for none |
-| The hot water | `name`, `device` that switches it and `control`, each a device or null |
-| `access` | The key for integrations: null if there is none, else `used_s`: seconds since it was last used, left out if it was not since the bridge started |
-| The apps, only with a protocol that has them | `name`: the protocol's, `list` of `id` and `name`, as the app chose it or empty. While one can be added also `open_s`: seconds left, and `code`, which is empty for a moment while it is made |
-
-A device's `id` is its place in the bridge's list. Another device can get it once the first is removed, so a change names the device by its serial too **[I]**.
-
-### How to send a change
-
-The body of `POST /api/change` is a line for the change's name and one for each thing it is made with, in the order of the table above. It is at most 559 bytes, as a week needs most of that, with its `Content-Length` and no line end after the last line.
-
-```
-boiler_interface
-5 VA0123456789
-71
-```
-
-- **A device** is its `id`, a space and its serial, or the `id` alone while its serial is not known. `none` stands for none where the table allows it.
-- **Numbers:** an offset in 0.01 °C, a temperature in °C.
-- **`device_controls`** takes `yes` or `no`.
-
-| Answer | Code | When |
-| :--- | :--- | :--- |
-| `{"result":"ok"}`, for a new zone also `"zone":12`, for a new key also `"key":"..."` | 200 | It is saved |
-| `{"result":"not_a_change"}` | 409 | It could not be read. Nothing was done |
-| `{"result":"no_device"}` | 409 | The device is gone, or another one has its place |
-| `{"result":"full"}` and so on | 409 | The framework refused it, a word for each reason, such as `no_zone`, `not_in_zone`, `needs_zone` or `not_for_zone` (`config_change.c`) |
-| `{"state":...}` | 403 | The key is not unlocked |
 
 ## Unlocking
 
@@ -209,7 +148,7 @@ stateDiagram-v2
 | A zone name with code in it | Names are shown as text, never as part of the page |
 | Being kept busy | One connection at a time with a time limit, at the lowest priority. On the ESP32 that is 20 s without progress and 300 s in all, for the listener's log |
 
-**Other programs** have a key of their own, which opens none of the page's requests. The page may use theirs, `/api/v1/...`, with its own key while it is unlocked, and is to use nothing else for the home ([`integration-api.md`](integration-api.md), "Step 3: changes").
+**Other programs** have a key of their own, which opens none of the page's requests. They and the page make the same requests for the home ([`integration-api.md`](integration-api.md)), and three of those are for the unlocked page alone: to make a key, to remove it, and to add an app.
 
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
 
@@ -235,7 +174,7 @@ stateDiagram-v2
 - **What the page reads again and again goes over one connection** (fork owner, 2026-12-27): the state, the home, and the listener's state and log. It gives way to the next browser whenever nothing is on its way, is not kept after an answer if another browser waits, and is closed after 6 seconds without a request. The browser is told 4, so that it stops using it first.
 - **All other answers close it,** and so does a request with a body, without the page's own header, or with anything behind it. Another website can make a browser send a body here, but not that header. If the connection went on after such a request, the bridge could take its body for a request of the page (`may_keep()` in `config_page.c`).
 - **Names are UTF-8,** and the framework refuses any other, as HomeKit stops the bridge for one.
-- **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A request has a fixed largest size, and a longer one is refused.
+- **In memory it is never whole.** What it shows comes in small pieces, made as they are sent. A change is read letter by letter as it comes, up to 8 KB, and a longer one is refused.
 - **Cost:** about 46 KB of flash when it was made, 38 KB of it the page. That is 60 KB now, and 20 KB in the flash since it is compressed (2026-12-30), and 0.7 KB of memory more than the image had with the status page. The network task goes at most 2.8 KB deep of the 6 KB it has, counted from the image. The image with no server has about 20 KB of memory left, and 7.5 KB with HomeKit, 4 KB of it a reserve.
 
 ### On each board
@@ -251,13 +190,13 @@ A board with no button cannot unlock the page. There is no other way in until on
 
 ## Schedules
 
-They are entered here, on the card of their zone ([`schedule-page.md`](schedule-page.md)). An early draft has them entered from Home Assistant over HomeKit ([`companion.md`](companion.md)). It is not a decision, and nothing here depends on it.
+They are entered here, on the card of their zone ([`schedule-page.md`](schedule-page.md)). Other programs can set them too ([`integration-api.md`](integration-api.md), "A week").
 
 ## Steps
 
 | Step | Content | Exit |
 | :--- | :--- | :--- |
-| S1, built | The lock and `GET /api/home`, with the button and the light on both boards | Host tests of every way in and out of the lock |
+| S1, built | The lock and reading the home, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3, built | The page | Tried in a browser against the framework on a computer |
 | P1 and P2, built | Schedules, first on a tab of their own | [`schedule-page.md`](schedule-page.md) |
@@ -268,5 +207,5 @@ S2 lets the owner start changes that are sent to the devices, so it needs a safe
 
 | # | Question | Recommendation |
 | :--- | :--- | :--- |
-| Q1 | Where are schedules entered? | On this page first, as it needs no integration. Home Assistant could use the same functions later |
+| Q1 | Where are schedules entered? | On this page first, as it needs no integration. Since 2026-12-30 a program can use the same requests |
 | Q2 | A second way to unlock, by a password of the owner's own? | Not until the button turns out to be a nuisance |

@@ -34,6 +34,6 @@ async function app(limit,...c){ try{fs.unlinkSync('/dev/shm/ans')}catch{} fs.wri
   await until('removed from the list',t=>!t.includes('Home')&&/App \d+/.test(t)); await shot('6-removed');
   ok('the removed app sets nothing',(await app(12,'set',0,2,2300))[0]==='no');
   const other=await app(20,'read',1,2); ok('the other one goes on, target as it was',other[1]===2150);
-  const home=await p.evaluate(()=>call('GET','home').then(h=>JSON.stringify(h.apps))); say('HOME',home);
+  const home=await p.evaluate(()=>call('GET','v1/apps').then(JSON.stringify)); say('HOME',home);
   say(bad?'FAILED '+bad:'ALL DONE'); process.exit(0);
 })().catch(e=>{say('FAILED',e.stack);process.exit(1)});

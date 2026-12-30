@@ -254,6 +254,8 @@ static void test_edit_each(void) {
                 "bridge",
                 "{\"time_zone\":\"<+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45\"}",
                 "time zone <+1245>-12:45<+1345>,M9.5.0/2:45,M4.1.0/3:45"));
+    saved = false; /* it would be lost with the restart */
+    CHECK(refuses("PATCH", "bridge", "{\"listening\":true}", "503", "busy"));
     saved = true;
     CHECK(makes("PATCH", "bridge", "{\"listening\":true}", "listen 1"));
     CHECK(makes("PATCH", "bridge", "{\"listening\":false}", "listen 0"));
@@ -268,6 +270,18 @@ static void test_edit_each(void) {
     CHECK(makes("DELETE", "hot_water/schedule", NULL, "clear 0"));
     CHECK(makes("DELETE", "zones/3/manual", NULL, "follow 3"));
     CHECK(makes("DELETE", "hot_water/manual", NULL, "follow 0"));
+    /* To follow a schedule there must be one. That it was not sent has no reason. */
+    has_schedule[3] = BRIDGE_NO_ZONE;
+    CHECK(refuses("DELETE", "zones/3/manual", NULL, "409", "no_zone"));
+    has_schedule[3] = BRIDGE_NO_SCHEDULE;
+    CHECK(refuses("DELETE", "zones/3/manual", NULL, "404", "no_schedule"));
+    has_schedule[3] = BRIDGE_BUSY; /* only when its manual change ends is not read yet */
+    CHECK(makes("DELETE", "zones/3/manual", NULL, "follow 3"));
+    says = BRIDGE_INVALID;
+    (void)sent_body("DELETE", "zones/3/manual", NULL, true, 9);
+    CHECK(strcmp(made, "follow 3") == 0 && has(BRIDGE_SEND ? "503" : "not_here"));
+    made[0] = '\0';
+    says = BRIDGE_OK;
     told = false; /* a device without a serial yet */
     CHECK(makes("DELETE", "devices/slot5", NULL, "remove 5"));
     told = true;

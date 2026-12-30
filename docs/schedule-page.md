@@ -57,52 +57,28 @@ Without one the bridge refuses a schedule, so that no home heats an hour out. So
 
 ## The hot water
 
-- **On or off** is all that a relay can do, so the page shows no temperature. The stored form needs one, and the page gives 55 °C, as in freedo's captures (`PROTOCOL.md:208`) **[D]**.
-- **With an OpenTherm boiler** that switches the hot water, the list has temperatures from 30 to 65 °C, or to the boiler's own limit. The home's answer has them as `max`, in 0.01 °C, and `tank`.
+- **On or off** is all that a relay can do, so the page shows no temperature. The stored form needs one, and the bridge puts in 55 °C, as in freedo's captures (`PROTOCOL.md:208`) **[D]**.
+- **With an OpenTherm boiler** that switches the hot water, the list has temperatures from 30 to 65 °C, or to the boiler's own limit. The hot water's answer has them as `max`, in 0.01 °C, and `tank`.
 - **Below 55 °C with a tank,** the page says that legionella can survive in it. It says so only for a boiler that reports a tank (`046c`), and Save works all the same.
 - **A receiver was never tried.** The message is the same as for a wall thermostat, which is what freedo and tanoclo do **[D]**. Whether a receiver follows it has to be seen on hardware ([`schedules.md`](schedules.md), H8).
 
 ## The requests
 
-They follow the config page's, with the same key ([`config-page.md`](config-page.md), "The requests").
+They are those of the API, with the page's own key ([`integration-api.md`](integration-api.md), "Requests" and "A week"). How it stands with each zone comes with the zone: `schedule`, `follows`, `scheduled` and `ends`.
 
-| Request | Gives |
-| :--- | :--- |
-| `GET /api/schedules` | The time zone, the bridge's own time and how it stands with each zone and the hot water |
-| `GET /api/schedule/3` | `{"schedule":"7f01..."}`: the week of zone 3, 0 for the hot water. Or `{"result":"busy"}` while it is read from the flash, and the page asks again |
-
-`{"time_zone":"GMT0BST,M3.5.0/1,M10.5.0","day":4,"time":"14:05","schedules":[...]}` has the day from 0 for Monday. The rule is left out while none is set, and the day and the time while the bridge does not know them. Of each zone:
-
-| Name | Is |
-| :--- | :--- |
-| `zone` | Its number, 0 for the hot water. That is left out until its device spoke of it |
-| `schedule` | `yes`, `no`, or `busy` while the bridge still reads its flash |
-| `until_changed` | A manual change stays until someone changes it |
-| `says` | What the schedule says now, as the zone's device has it: `on`, and `target` in 0.01 °C where it has one. Left out until the device told its state |
-| `manual`, `is` | A manual change stands, and what is set now, in the same form |
-
-| Change | With | Function |
-| :--- | :--- | :--- |
-| `schedule_set` | Zone, week | `bridge_schedule_set()` |
-| `schedule_clear` | Zone | `bridge_schedule_clear()` |
-| `schedule_until_changed` | Zone, `yes` or `no` | `bridge_schedule_until_changed_set()` |
-| `schedule_follow` | Zone | `bridge_command_send()` with `BRIDGE_COMMAND_RESUME` |
-| `time_zone` | The rule | `bridge_time_zone_set()` |
-
-- **A week goes as a whole,** in the framework's own form (`BRIDGE_SCHEDULE_MAX`) as hexadecimal digits. Day by day, a lost connection could leave half of it.
-- **So a change can be longer:** 559 bytes and not 95, which costs about 460 bytes of memory.
+- **A week goes as a whole.** Day by day, a lost connection could leave half of it.
 - **A save is checked.** The flash is written a moment later, so the page reads the week again before it says "Saved".
-- **Copying** is one `schedule_set` for each zone chosen, one after the other. If one fails, the page names it and stops there. Save then goes on with that zone.
+- **Copying** is one `PUT` for each zone chosen, one after the other. If one fails, the page names it and stops there. Save then goes on with that zone.
 
 ```mermaid
 sequenceDiagram
   participant P as Page
   participant B as Bridge
   participant D as Zone's device
-  P->>B: schedule_set, zone 3 and its week
-  B-->>P: ok
-  P->>B: GET /api/schedule/3
-  B-->>P: busy, then the week
+  P->>B: PUT /api/v1/zones/3/schedule, with its week
+  B-->>P: 204
+  P->>B: GET /api/v1/zones/3/schedule
+  B-->>P: 503, busy, then the week
   Note over P: Saved
   Note over B,D: Later, at each change in the week
   B->>D: The new scheduled target

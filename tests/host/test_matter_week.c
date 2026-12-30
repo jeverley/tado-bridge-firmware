@@ -314,7 +314,7 @@ static int read_week(uint16_t endpoint, struct plan *p) {
     return schedules;
 }
 
-/* What the config page sees of it: the same calls as its own (bridge/config/config_home.c). */
+/* What the config page sees of it: the same calls as its own (bridge/config/config_page.c). */
 static enum bridge_rc page_get(uint8_t zone, uint8_t *w, size_t *n) {
     enum bridge_rc rc = BRIDGE_BUSY;
     for (unsigned i = 0; i < 100u && rc == BRIDGE_BUSY; i++) {

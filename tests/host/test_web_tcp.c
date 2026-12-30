@@ -10,7 +10,6 @@
 #include "config/config_change.h"
 #include "config/config_edit.h"
 #include "config/config_state.h"
-#include "config/config_home.h"
 #include "config/config_status.h"
 #include "config_page.h"
 #else
@@ -64,26 +63,6 @@ void board_random_get(uint8_t *out, size_t n) {
     static uint8_t x;
     memset(out, ++x, n);
 }
-static unsigned changes;
-bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
-    CHECK(strcmp(text, "a change") == 0);
-    changes++;
-    *out = (struct config_result){"ok", 7, false};
-    return true;
-}
-#define PIECES 80u
-size_t config_home_next(unsigned *at, char *out) {
-    return *at == PIECES ? 0 : (size_t)snprintf(out, PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
-}
-size_t config_schedules_next(unsigned *at, uint32_t now_ms, char *out) {
-    return 0;
-}
-const char *config_schedule_read(uint8_t zone, uint8_t *week, size_t *n) {
-    return "busy";
-}
-size_t config_schedule_next(unsigned *at, const uint8_t *week, size_t n, char *out) {
-    return 0;
-}
 /* The integrations' requests have a test of their own (test_config_api.c). */
 bool config_access_get(uint8_t key[16]) {
     return false;
@@ -97,25 +76,33 @@ uint32_t config_access_nonce_next(void) {
 void config_access_nonce_text(uint32_t nonce, char out[ACCESS_NONCE_MAX]) {
     *out = 0;
 }
+static unsigned changes, taken;
 bool config_edit_start(struct config_edit *e, const struct state_of *of, const char *method) {
-    return false;
+    taken = 0;
+    return strcmp(method, "PATCH") == 0;
 }
 void config_edit_methods_get(uint8_t kind, char out[EDIT_METHODS_MAX]) {
     out[0] = '\0';
 }
 void config_edit_put(struct config_edit *e, char c) {
+    CHECK(c == "a change"[taken]);
+    taken++;
 }
 void config_edit_make(struct config_edit *e,
                       bool                is_owner,
                       uint32_t            now_ms,
                       uint8_t            *week,
                       struct edit_result *out) {
+    CHECK(taken == 8u && is_owner);
+    changes++;
+    *out = (struct edit_result){.code = 201, .zone = 7};
 }
 uint16_t config_edit_code(enum bridge_rc rc) {
     return 409;
 }
 bool config_state_find(const char *path, struct state_of *of) {
-    return false;
+    of->kind = STATE_ZONES;
+    return strcmp(path, "zones") == 0;
 }
 uint32_t config_state_sum(uint32_t sum, const char *s, size_t n) {
     return sum;
@@ -133,8 +120,9 @@ enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX
 enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
     return BRIDGE_NO_ZONE;
 }
+#define PIECES 80u
 size_t config_state_next(const struct state_of *of, unsigned *at, char *out, uint32_t *sum) {
-    return 0;
+    return *at == PIECES ? 0 : (size_t)snprintf(out, PAGE_PIECE_MAX, "piece %03u%0300u\n", (*at)++, 0u);
 }
 size_t config_listener_text(char *out) {
     return 0 * (size_t)out[0];
@@ -400,15 +388,15 @@ static void test_config(void) {
     const char *k = strstr(a.text, "\"key\":\"");
     CHECK(k != NULL && strstr(a.text, "waiting") != NULL);
     memcpy(key, k + 7, 32);
-    ask("GET /api/home", key);
+    ask("GET /api/v1/zones", key);
     CHECK(strstr(a.text, "403") != NULL && strstr(a.text, "piece") == NULL);
     config_page_press();
-    ask("GET /api/home", key);
+    ask("GET /api/v1/zones", key);
     CHECK(strstr(a.text, "piece 000") != NULL && strstr(a.text, "piece 079") != NULL);
     CHECK_EQ((size_t)(a.text + a.n - strstr(a.text, "piece 000")), PIECES * 317u);
     /* A change, its text in a packet of its own, is made once. */
     char text[200];
-    snprintf(text, sizeof text, "POST /api/change HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
+    snprintf(text, sizeof text, "PATCH /api/v1/zones HTTP/1.1\r\nHost: 10.0.0.1\r\nX-Config-Key: %s\r\n"
              "Content-Length: 8\r\n\r\n", key);
     c_open(&a);
     c_ask(&a, text);
@@ -416,7 +404,7 @@ static void test_config(void) {
     CHECK(!a.end && changes == 0);
     c_ask(&a, "a change");
     turn(2000);
-    CHECK(a.end && changes == 1u && strstr(a.text, "{\"result\":\"ok\",\"zone\":7}") != NULL);
+    CHECK(a.end && changes == 1u && strstr(a.text, "{\"id\":7}") != NULL);
     c_close(&a);
 }
 

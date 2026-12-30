@@ -6,7 +6,6 @@
 #include "config/config_access.h"
 #include "config/config_change.h"
 #include "config/config_edit.h"
-#include "config/config_home.h"
 #include "config/config_lock.h"
 #include "config/config_schedule.h"
 #include "config/config_state.h"
@@ -17,7 +16,6 @@
 #include <string.h>
 
 _Static_assert(LOCK_KEY_LEN == sizeof((struct config_page_request *)0)->key, "config_page.h");
-_Static_assert(CHANGE_TEXT_MAX == PAGE_BODY_MAX, "config_page.h");
 _Static_assert(BRIDGE_SCHEDULE_MAX <= PAGE_BODY_MAX, "a week fits in its place");
 
 static uint32_t      clock_ms; /* the last pass's */
@@ -32,10 +30,6 @@ enum asks {
     ASKS_UNLOCK,
     ASKS_LOCK_STATE,
     ASKS_LOCK,
-    ASKS_HOME,
-    ASKS_CHANGE,
-    ASKS_SCHEDULES,
-    ASKS_SCHEDULE, /* one zone's */
     ASKS_PAGE,
     ASKS_API /* the API: a program with the key, or the unlocked page */
 };
@@ -46,10 +40,6 @@ enum answer {
     LISTENER,
     LISTENER_LOG,
     STATE,
-    HOME,
-    RESULT,
-    SCHEDULES,
-    SCHEDULE,
     PAGE,
     API,
     API_SAME, /* it has that already */
@@ -60,16 +50,6 @@ enum answer {
 enum header { NOT_SEEN, GOOD, BAD };
 
 /* --- The request ------------------------------------------------------------- */
-/* The zone at the end of "GET /api/schedule/12 ". */
-static bool zone_read(const char *s, uint8_t *zone) {
-    unsigned v = 0, digits = 0;
-    for (; *s >= '0' && *s <= '9' && digits < 3u; s++, digits++) {
-        v = v * 10u + (unsigned)(*s - '0');
-    }
-    *zone = (uint8_t)v;
-    return digits != 0 && *s == ' ' && v <= BRIDGE_ZONE_NUMBER_MAX;
-}
-
 /* A place in the listener's log. */
 static bool place_read(const char *s, uint64_t *place) {
     unsigned digits = 0;
@@ -95,7 +75,7 @@ static bool       api_read(const char *line, char out[PAGE_API_MAX]) {
     return true;
 }
 
-static uint8_t asks_for(const char *line, uint8_t *zone, uint64_t *place) {
+static uint8_t asks_for(const char *line, uint64_t *place) {
     static const struct {
         const char *start;
         uint8_t     asks;
@@ -107,21 +87,15 @@ static uint8_t asks_for(const char *line, uint8_t *zone, uint64_t *place) {
         {"POST /api/unlock ", ASKS_UNLOCK},
         {"GET /api/unlock ", ASKS_LOCK_STATE},
         {"POST /api/lock ", ASKS_LOCK},
-        {"GET /api/home ", ASKS_HOME},
-        {"POST /api/change ", ASKS_CHANGE},
-        {"GET /api/schedules ", ASKS_SCHEDULES},
     };
     for (unsigned i = 0; i < sizeof ALL / sizeof ALL[0]; i++) {
         if (strncmp(line, ALL[i].start, strlen(ALL[i].start)) == 0) {
             return ALL[i].asks;
         }
     }
-    static const char ONE[] = "GET /api/schedule/", LOG[] = "GET /api/log/";
-    if (strncmp(line, LOG, sizeof LOG - 1u) == 0 && place_read(line + sizeof LOG - 1u, place)) {
-        return ASKS_LOG_FROM;
-    }
-    return strncmp(line, ONE, sizeof ONE - 1u) == 0 && zone_read(line + sizeof ONE - 1u, zone)
-               ? ASKS_SCHEDULE
+    static const char LOG[] = "GET /api/log/";
+    return strncmp(line, LOG, sizeof LOG - 1u) == 0 && place_read(line + sizeof LOG - 1u, place)
+               ? ASKS_LOG_FROM
                : ASKS_OTHER;
 }
 
@@ -211,7 +185,7 @@ static void line_take(struct config_page_request *r) {
     const char *v;
     if (!r->started) {
         r->started = true;
-        r->asks    = api_read(line, r->api) ? ASKS_API : asks_for(line, &r->zone, &r->log_from);
+        r->asks    = api_read(line, r->api) ? ASKS_API : asks_for(line, &r->log_from);
         r->is_1_1  = !r->is_cut && r->n > 9u && strcmp(line + r->n - 9u, " HTTP/1.1") == 0;
     } else if ((v = value_of(line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
@@ -240,28 +214,6 @@ static void line_take(struct config_page_request *r) {
                && strstr(v, "eep-") == NULL) { /* "keep-alive", or it is closed */
         r->is_alone = true;
     }
-}
-
-static void change(struct config_page_request *r) {
-    struct config_result out = {"not_a_change", 0, false};
-    /* A NUL would hide what follows it. */
-    if (r->length == GOOD && memchr(r->body, '\0', r->body_n) == NULL
-        && config_change_make(r->body, clock_ms, &out) && strcmp(out.word, "ok") == 0) {
-        config_lock_changed(clock_ms);
-    }
-    r->answer   = RESULT;
-    r->word     = out.word;
-    r->zone     = out.zone;
-    r->made_key = out.made_key;
-}
-
-/* Read once, so that a piece sent again is the same. */
-static void schedule(struct config_page_request *r) {
-    size_t n  = 0;
-    r->word   = config_schedule_read(r->zone, (uint8_t *)r->body, &n);
-    r->zone   = 0;
-    r->body_n = (uint16_t)n;
-    r->answer = strcmp(r->word, "ok") == 0 ? SCHEDULE : RESULT;
 }
 
 /* The button is out of reach from afar, so the log needs no key (fork owner, 2026-12-27). A website
@@ -481,14 +433,6 @@ static void act(struct config_page_request *r, char *piece) {
         if (r->asks == ASKS_LOCK) {
             config_lock_close(clock_ms, r->key);
             r->state = LOCK_LOCKED;
-        } else if (r->asks == ASKS_HOME && r->state == LOCK_UNLOCKED) {
-            r->answer = HOME;
-        } else if (r->asks == ASKS_CHANGE && r->state == LOCK_UNLOCKED) {
-            change(r);
-        } else if (r->asks == ASKS_SCHEDULES && r->state == LOCK_UNLOCKED) {
-            r->answer = SCHEDULES;
-        } else if (r->asks == ASKS_SCHEDULE && r->state == LOCK_UNLOCKED) {
-            schedule(r);
         }
     }
     waiting = config_lock_is_waiting();
@@ -503,8 +447,6 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
         if (r->in_body) {
             if (r->is_edit) {
                 config_edit_put(&r->edit, (char)p[i]);
-            } else if (r->asks != ASKS_API) {
-                r->body[r->in_n] = (char)p[i];
             }
             r->is_in = ++r->in_n == r->body_n;
         } else if (p[i] == '\n') {
@@ -538,7 +480,7 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
  * the next request, with any header in it. */
 static bool may_keep(const struct config_page_request *r) {
     return (r->answer == STATUS || r->answer == LISTENER || r->answer == LISTENER_LOG
-            || r->answer == HOME || r->answer == API)
+            || r->answer == API)
            && r->is_1_1 && r->host == GOOD && r->header == GOOD && r->length == NOT_SEEN
            && !r->is_alone && !r->has_more;
 }
@@ -657,18 +599,12 @@ static size_t head(const struct config_page_request *r, char *out) {
                                     (unsigned long long)r->log_from);
         case STATUS:
         case LISTENER:
-        case HOME:
             return text(out, r->keeps ? JSON_OPEN KEEPS "\r\n" : JSON("200 OK"));
-        case SCHEDULES:
-        case SCHEDULE:
-            return text(out, JSON("200 OK"));
         case STATE:
             return text(out,
                         ok                       ? JSON("200 OK")
                         : r->asks == ASKS_UNLOCK ? JSON("409 Conflict")
                                                  : JSON("403 Forbidden"));
-        case RESULT:
-            return text(out, strcmp(r->word, "ok") == 0 ? JSON("200 OK") : JSON("409 Conflict"));
         case REFUSED:
             return text(out,
                         "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
@@ -713,20 +649,6 @@ static size_t state(const struct config_page_request *r, char *out) {
     }
     n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "}\n");
     return (size_t)n;
-}
-
-static size_t result(const struct config_page_request *r, char *out) {
-    uint8_t key[ACCESS_KEY_LEN];
-    int     n = snprintf(out, PAGE_PIECE_MAX, "{\"result\":\"%s\"", r->word);
-    if (r->zone != 0) {
-        n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"zone\":%u", r->zone);
-    }
-    if (r->made_key && config_access_get(key)) {
-        n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, ",\"key\":\"");
-        n += key_text(out + n, key);
-        n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "\"");
-    }
-    return (size_t)n + text(out + n, "}\n");
 }
 
 /* What was made: a zone, or a key. */
@@ -792,20 +714,13 @@ static size_t part_next(struct config_page_request *r, unsigned *at, char *out) 
         n = log_next(r, &in, out);
     } else if (r->answer == API) {
         n = api_next(r, &in, out);
-    } else if (r->answer == HOME) {
-        n = config_home_next(&in, out);
-    } else if (r->answer == SCHEDULES) {
-        n = config_schedules_next(&in, clock_ms, out);
-    } else if (r->answer == SCHEDULE) {
-        n = config_schedule_next(&in, (const uint8_t *)r->body, r->body_n, out);
     } else if ((r->answer == STATUS || r->answer == LISTENER || r->answer == STATE
-                || r->answer == RESULT || r->answer == API_MADE)
+                || r->answer == API_MADE)
                && in == 0) {
         n  = r->answer == STATUS     ? config_status_text(out)
              : r->answer == LISTENER ? config_listener_text(out)
              : r->answer == STATE    ? state(r, out)
-             : r->answer == API_MADE ? created(r, out)
-                                     : result(r, out);
+                                     : created(r, out);
         in = 1;
     }
     *at = in + 1u;

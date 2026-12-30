@@ -134,7 +134,7 @@ A local protocol reaches all but the last through the framework's interface (`br
 
 A local protocol gives these commands through `bridge/include/bridge.h`. HomeKit gives only "Resume a zone", as Auto; nothing sets a week yet.
 
-Over HomeKit, a companion integration in Home Assistant gives them through the pairing Home Assistant already has, with one request and one answer characteristic ([`companion.md`](companion.md)).
+A program such as a Home Assistant integration gives them over the API ([`integration-api.md`](integration-api.md), "A week"). It replaced a draft that sent them over HomeKit ([`companion.md`](companion.md)).
 
 ## Steps
 
@@ -142,7 +142,7 @@ Over HomeKit, a companion integration in Home Assistant gives them through the p
 | :--- | :--- | :--- |
 | H7a, **built** | The week, its record, the time zone, the engine, `resume`, the rule for manual changes | Host tests; later a spare valve follows a week on channel 16 |
 | H7b | The devices' copy | Host tests; later the week runs with the bridge off |
-| H7c, designed in `companion.md` | The messages over HomeKit, the companion integration | A week set from the companion integration |
+| H7c, replaced 2026-12-30 by the API (`integration-api.md`) | Setting a week from another program: built. An integration for Home Assistant: not begun | A week set from the integration |
 
 Hot water runs in H7a wherever the bridge can already command it; the wireless receiver waits for H8.
 

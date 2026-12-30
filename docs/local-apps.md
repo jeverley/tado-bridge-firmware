@@ -78,8 +78,9 @@ A new part of the Bridge tab, shown once the page is unlocked and only in an ima
 
 | Request | New |
 | :--- | :--- |
-| `GET /api/home` | `apps`, if there is a protocol: `name`, `open_s` and `code` while a window is open, and a `list` of `id` and `name` |
-| `POST /api/change` | `app_window` with `open` or `close`, and `app_remove` with the app's `id` |
+| `GET /api/v1/apps` | 404 without such a protocol. Else `name`, `open_s` and `code` while a window is open, and a `list` of `id` and `name` |
+| `POST` and `DELETE /api/v1/apps/window` | Lets one more app be added, or stops that. Only the unlocked page can do the first, and sees the `code` |
+| `DELETE /api/v1/apps/7` | Removes an app, by its `id` |
 
 - **All of it needs the key.** `GET /api/status` says nothing of apps.
 - **An app's name is shown as text,** as an app chooses it. One without a name shows as "App 2", by its number.
