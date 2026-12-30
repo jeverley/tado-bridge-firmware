@@ -332,7 +332,7 @@ static void stream(void) {
         air.b[i] = stream_byte(s.seq, i);
     }
     next = next > model_now_us ? next : model_now_us + 1500u;
-    send_at(next, len, s.seq % 2u != 0, s.seq % 3u ? -60 : -95);
+    send_at(next, len, s.seq % 2u != 0, s.seq % 3u ? -40 : -95);
     s.due += next > s.due_from_us;
     next = air.end_us + 1500u;
 }
@@ -387,7 +387,7 @@ static void timed(void) {
     n = model_now_us < at_ms(50) ? 0 : n;
     if (air.sync_us == NEVER && n < 20u && model_now_us > at_ms(100)) {
         n++;
-        send_at(model_now_us + 5000u, 40, true, n % 2u ? -50 : -90);
+        send_at(model_now_us + 5000u, 40, true, BOARD_STRONG_DBM - (n % 2u ? 0 : 1));
     }
 }
 static void too_long(void) {

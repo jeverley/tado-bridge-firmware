@@ -2,6 +2,7 @@
  * each, or none (Kconfig.projbuild). */
 #include "config_page.h"
 #include "network.h"
+#include "screen.h"
 #include "settings.h"
 
 #include "../../../src/button.h"
@@ -55,6 +56,7 @@ void config_button_poll(uint32_t now_ms) {
         was_down = down;
         if (button_is_short(ev, &held)) {
             config_page_press();
+            screen_wake();
         }
     }
 #endif

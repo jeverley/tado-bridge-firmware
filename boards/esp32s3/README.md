@@ -31,7 +31,7 @@ Work in `boards/esp32s3`. There are two images, one for each radio, and both hav
 
 ### Wi-Fi
 
-1. With no Wi-Fi details the board opens a network of its own, `bridge-setup`. The log over USB (`idf.py monitor`) has its password, which is made up at the first start and stays. Write it down if the board goes somewhere else.
+1. With no Wi-Fi details the board opens a network of its own, `bridge-setup`. The log over USB (`idf.py monitor`) has its password, which is made up at the first start and stays. Heltec's V4 has it on its screen. Write it down if the board goes somewhere else.
 2. Join it with a phone and open `http://192.168.4.1/`. Choose your Wi-Fi, which has to be a 2.4 GHz one, and give its password.
 3. The board restarts and joins it. Your router lists it as `bridge`, with its address.
 
@@ -62,14 +62,28 @@ It receives on its network's channel, or without one on 26, a new network's. As 
 
 ### With an SX1262
 
-For Seeed's XIAO ESP32S3 & Wio-SX1262 kit ([`docs/sx1262.md`](../../docs/sx1262.md)). **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
+For two boards ([`docs/sx1262.md`](../../docs/sx1262.md#hardware)): Heltec's WiFi LoRa 32 V4, version 4.2 or 4.3, and Seeed's XIAO ESP32S3 & Wio-SX1262 kit, which nobody here has. **Attach the antenna before power.** **It is the listener alone,** on tado's channel 26, and cannot send. It has not run on a real board or in the emulator, only the driver on a simulated chip (`tests/host/test_listen_sx1262.c`). Update the submodules first, as Semtech's driver is one.
 
 ```sh
-idf.py -B build/sx1262 -DSDKCONFIG=build/sx1262.sdkconfig \
+# Heltec's V4
+idf.py -B build/heltec_v4 -DSDKCONFIG=build/heltec_v4.sdkconfig \
+    "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.heltec_v4;sdkconfig.psram" build
+# Seeed's XIAO kit
+idf.py -B build/xiao_sx1262 -DSDKCONFIG=build/xiao_sx1262.sdkconfig \
     "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.xiao_sx1262;sdkconfig.psram;sdkconfig.octal_psram" build
 ```
 
-It listens from the first start. Turned off on the page, the radio is held in reset. The page's button is the kit's own (GPIO21), and its light GPIO48.
+Delete that folder and its `.sdkconfig` first if they are from an older version, as the old settings would win. The log names the board that the image is for (`board: this image is for ...`).
+
+It listens from the first start. Turned off on the page, the radio is held in reset.
+
+| | Heltec's V4 | XIAO |
+| :--- | :--- | :--- |
+| The page's button | Marked PRG (GPIO0) | The kit's own (GPIO21) |
+| Its light | The board's LED (GPIO35) | GPIO48 |
+| Screen | Yes | None |
+
+The V4's screen has the set-up's password, the board's address and what it hears, for a minute after a start or a press of PRG ([`docs/config-page.md`](../../docs/config-page.md#the-screen)).
 
 ## Test in the emulator
 

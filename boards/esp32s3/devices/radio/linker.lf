@@ -15,7 +15,9 @@ entries:
         txgate (noflash)
     elif BRIDGE_DEVICES_SX1262 = y:
         bus (noflash)
-        wio_sx1262 (noflash)
+        sx1262_pins (noflash)
+        heltec_v4 (noflash)
+        xiao_sx1262 (noflash)
         sx1262 (noflash)
         sx126x (noflash)
     else:

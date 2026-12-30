@@ -19,11 +19,12 @@
 #include <string.h>
 
 #if CONFIG_BRIDGE_DEVICES_SX1262
-/* As the kit is wired (docs/sx1262.md, "Hardware"), through the pin matrix. */
-#define PIN_CS     41
-#define PIN_MOSI   9
-#define PIN_SCK    7
-#define PIN_MISO   8
+/* As the board is wired, through the pin matrix. */
+#include "sx1262_board.h"
+#define PIN_CS     BOARD_CS
+#define PIN_MOSI   BOARD_MOSI
+#define PIN_SCK    BOARD_SCK
+#define PIN_MISO   BOARD_MISO
 #define SCK_MAX_HZ 8000000 /* the chip takes 16 MHz (datasheet table 8-1) */
 static void pins_connect(void) {
     const gpio_config_t out = {.pin_bit_mask = BIT64(PIN_SCK) | BIT64(PIN_MOSI),

@@ -516,6 +516,7 @@ static void test_requests(void) {
     CHECK(has("403") && has("waiting") && !has("rooms"));
     /* The light, two flashes in 2 s. */
     unsigned lit = 0, starts = 0;
+    CHECK(config_page_is_waiting());
     for (uint32_t t = 0; t < 2000u; t++) {
         lit += config_page_light_is_on(t);
         starts += config_page_light_is_on(t) && !config_page_light_is_on(t + 1999u);
@@ -525,6 +526,7 @@ static void test_requests(void) {
     config_page_press();
     step(10);
     CHECK(!config_page_light_is_on(0));
+    CHECK(!config_page_is_waiting());
     ask("GET /api/unlock", HOST, key);
     CHECK(has("{\"state\":\"unlocked\"}"));
     ask("GET /api/home", HOST, key);
@@ -549,6 +551,7 @@ static void test_requests(void) {
     ask("POST /api/unlock", HOST, "none");
     CHECK(has("409") && has("clash") && !has("key"));
     CHECK(!config_page_light_is_on(0));
+    CHECK(!config_page_is_waiting());
     ask("GET /api/unlock", HOST, key);
     CHECK(has("clash"));
     ask("POST /api/unlock", HOST, "none");

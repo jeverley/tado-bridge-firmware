@@ -31,6 +31,7 @@ static void on_wifi(void *arg, esp_event_base_t base, int32_t id, void *data) {
         const wifi_event_sta_disconnected_t *e = data;
         ESP_LOGW(TAG, "no Wi-Fi connection (reason %u)", (unsigned)e->reason);
         atomic_store(&connected, false);
+        network_is_lost();
         atomic_store(&lost, true);
     }
 }

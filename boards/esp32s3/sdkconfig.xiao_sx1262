@@ -1,4 +1,6 @@
-# Seeed's XIAO ESP32S3 with the Wio-SX1262, for the listener alone (docs/sx1262.md).
+# Seeed's XIAO ESP32S3 with the Wio-SX1262, for the listener alone (docs/sx1262.md). Its PSRAM is the
+# "R8" type: add sdkconfig.psram and sdkconfig.octal_psram.
 CONFIG_BRIDGE_DEVICES_SX1262=y
+CONFIG_BRIDGE_BOARD_XIAO_SX1262=y
 CONFIG_BRIDGE_CONFIG_BUTTON=21
 CONFIG_BRIDGE_CONFIG_LIGHT=48

@@ -62,6 +62,8 @@ void config_page_poll(uint32_t now_ms);
 /* From any task: a short press of the bridge's button. A press that opened the pairing window is
  * none. */
 void config_page_press(void);
+/* A browser waits for the press. */
+bool config_page_is_waiting(void);
 /* From any task: whether the board's light is on now. While a browser waits for the press it has
  * two flashes of 200 ms every 2 s, unlike a pairing window's. */
 bool config_page_light_is_on(uint32_t now_ms);

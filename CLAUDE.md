@@ -35,7 +35,7 @@ Before changing code, read the docs for that part, found through `docs/README.md
 - **When Matter code that takes in messages has changed** (`matter/`): also a few minutes of the fuzzer before the push (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out (fork owner, 2026-12-25).
 - **Runs with real apps** (`tests/host/matter/`, about 7 minutes for all, side by side). While working, run only the one that the change affects. Run all of them once, when the code is finished and reviewed, before the push (fork owner, 2026-12-25). Not beside `tools/check-all.sh`, as they count seconds.
 - **If a late fix changes the code after that,** run `tools/check-all.sh` again and the runs with real apps that the fix can affect, and say in the report which were not repeated.
-- **Before flashing:** `tools/check-all.sh` with ESP-IDF loaded, so that nothing is left out, and both ESP32-S3 builds of `boards/esp32s3/README.md` (CC1101 and SX1262, each with Wi-Fi), which the emulator test does not compile.
+- **Before flashing:** `tools/check-all.sh` with ESP-IDF loaded, so that nothing is left out, and the three ESP32-S3 builds of `boards/esp32s3/README.md` (CC1101, and SX1262 for Heltec's V4 and for the XIAO, each with Wi-Fi), which the emulator test does not compile.
 - **Docs only:** nothing more than `tools/check-no-firmware.sh`, which every push needs.
 
 ## Docs conventions
