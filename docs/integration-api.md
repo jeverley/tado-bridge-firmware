@@ -207,7 +207,7 @@ Read from `python-tado` 0.19.5 alone (`PyTado/zone/my_zone.py`, `PyTado/interfac
 | A manual change lies over the schedule and says how it ends | `on` and `target`, `scheduled`, `ends` |
 | Power and temperature are apart, and a zone that is off need have no temperature | `on` and `target` are apart too. A zone that is off has its frost protection as `target` |
 | Each zone says what it can do | `min` and `max` |
-| Each manual change can have its own end: the next block, a timer, or none. The zone has a default | One setting for each zone, and no timer ([`schedule-page.md`](schedule-page.md), "Left out"). Matter runs its own for a boost of the hot water. **Decided for step 4:** a change may end after a set time, with one timer for Matter and this API ("The timer") |
+| Each manual change can have its own end: the next block, a timer, or none. The zone has a default | One setting for each zone, and no timer yet. Matter runs its own for a boost of the hot water. **Decided for step 4:** the same three ends as tado, as the zone's default and for each change ("How a manual change ends") |
 | An open window is part of a zone's state: detected, and apart from that active | **Proposed, not built:** "detected" in the model |
 
 **The open window [I].** The bridge answers a device's `PUT h/<home>/z/N/ow` and drops what it says (`bridge/coordinator/request.c:221-223`) **[D]**. The model would get one field for each zone and a change bit, with a test. The bridge would still do nothing about it, as that is above the framework ([`coordinator.md`](coordinator.md), "In short"). It is a job of its own and no step here waits for it. Whether devices report a window with the documents that this bridge gives them was not checked, and only hardware can show that they do.
@@ -384,29 +384,56 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 
 ## Step 4: targets and modes
 
-**A design, nothing of it is built.** It sends commands to devices, which a default build does not do (`BRIDGE_SEND=0`, `bridge/command.c`) and which never ran on hardware. What is new is in three places: two requests, one timer in the framework, and Matter's boost on top of that timer.
+**A design, nothing of it is built.** It sends commands to devices, which a default build does not do (`BRIDGE_SEND=0`, `bridge/command.c`) and which never ran on hardware. What is new: a manual change can be made and can end in three ways, the framework gets a timer for one of them, and Matter's boost uses that timer.
+
+### How a manual change ends
+
+**Three ends, as in the tado app** (fork owner, 2026-12-30):
+
+| End | In the API | The page says |
+| :--- | :--- | :--- |
+| At the schedule's next change | `"ends":"next"` | Until the next scheduled change |
+| After a set time | `"ends":3600`, in seconds | For a time, with its length |
+| Once somebody changes it | `"ends":"changed"` | Until changed again |
+
+- **Each zone has a default.** It counts for every change that does not say how it ends: at a dial, from HomeKit, Matter or the API. Today it has the first and the last end, and it gets the second. A new schedule starts with `next`, as today.
+- **A change can bring its own,** which then counts in place of the default. The API can name all three. Matter's boost names a time.
+- **The default is set with the schedule,** as today: `PATCH /zones/3/schedule` with `{"ends":3600}`, or in a `PUT` of the week. A zone without a schedule has no default, and a change there stays until changed, unless it brings a time.
+- **Off is a change too.** With a time as the default, a zone that is turned off by hand comes on again after that time. To turn the heating off for the summer it takes `changed`. The API can say that with the change. A dial, HomeKit and Matter cannot, so the default has to be changed first. The page says so beside the choice.
+
+What others can name **[D]**:
+
+| End | tado's API | Matter, thermostat | Matter, boost of the hot water |
+| :--- | :--- | :--- | :--- |
+| Next scheduled change | Yes | No | No |
+| A time | Yes | Yes, 1 to 1440 minutes | Yes, always |
+| Until changed | Yes | Yes | No |
+| Once the water is hot | No | No | Yes, may be left out. Here it is taken and does nothing |
+
+Matter's are `TemperatureSetpointHold` and `TemperatureSetpointHoldDuration`, both optional (`Thermostat.xml`, 0x0023 and 0x0024), and `Duration` and `OneShot` (`WaterHeaterManagement.xml`), in the data model 1.6.1 of the official SDK.
 
 ### Requests
 
 | Request | Does |
 | :--- | :--- |
-| `PUT /zones/3/manual` with `{"on":true,"target":2100}` | A manual change: the zone is held at 21 °C |
-| The same with `{"on":false}` | Off by hand |
-| The same with `"for_s":3600` in it | For an hour, and then it ends by itself |
+| `PUT /zones/3/manual` with `{"on":true,"target":2100}` | Holds the zone at 21 °C, and ends by the zone's default |
+| The same with `"ends":3600`, `"next"` or `"changed"` in it | Ends as it says |
+| The same with `{"on":false}` | Off by hand. It can have `ends` too |
 | `PUT /hot_water/manual` | The same for the hot water |
-| `DELETE` to both | Ends the manual change, as built in step 3, and the time with it. New: with no schedule it ends a change with a time, back to what was before |
+| `DELETE` to both | Ends the manual change, as built in step 3. New: with no schedule it ends a change with a time, back to what was before |
+| `PATCH /zones/3/schedule` with `{"ends":3600}` | New value: the default is a time |
 
 - **`PUT`, as the manual change is one thing** that is there or not, and `DELETE` already removes it. The whole of it comes at once, so a target never goes out without its end.
 - **The names and values are those of a reading.** `target` is needed with `"on":true` where the reading has `min` and `max`, and has to be within them. It is refused for hot water that is only on or off, and with `"on":false`.
-- **`for_s` is 60 to 86,400,** a minute to a day, in seconds like the API's other times. Without it the change ends as the zone's own setting says (`ends` of its schedule).
+- **A time is 60 to 86,400 seconds,** a minute to a day, in whole minutes.
 - **A change by hand is always taken as one,** also with the target that the zone has now. That is how a person holds a zone, and Matter does the same ([`matter.md`](matter.md)).
 
 **A reading then also has:**
 
 | Name | Is |
 | :--- | :--- |
-| `ends` | A third value, `time`. It is there without a schedule too |
-| `left_s` | The seconds that are left. Not in the `ETag`, like the other times that run by themselves |
+| `ends` | `next`, `changed`, or the whole time in seconds. Of the change that stands, so its own end if it has one |
+| `left_s` | With a time, the seconds that are left. Not in the `ETag`, like the other times that run by themselves |
 | `command` | What became of the last command: `sending`, `arrived` or `given_up` (`bridge_command_state_get()`). Left out while not known |
 
 **204 means that the bridge has sent the change,** not that the device has it. A TRV can take seconds, and the bridge tries for about 4 minutes (`bridge/include/bridge.h`, `BRIDGE_COMMAND_SENDING`) **[D]**. Until then `on` and `target` give what was sent, and `command` says how far it is.
@@ -414,6 +441,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 | Refused with | When |
 | :--- | :--- |
 | 400 `invalid` | A wrong value, a target that is missing or not allowed |
+| 409 `no_schedule` | `"ends":"next"` for a zone without a schedule |
 | 409 `not_here` | The build sends no commands, which is the default |
 | 409 `not_known` | The zone's devices have not reported yet, so nothing can be sent. The reading has no `on` then |
 | 503 `busy` | The radio's queue is full |
@@ -423,72 +451,78 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 One for each zone and one for the hot water, in the framework (`bridge/coordinator/`), beside the schedules. The devices know nothing of it: they do not know when a manual change ends (`docs/schedules.md`, "Manual changes") **[D]**.
 
 ```mermaid
-stateDiagram-v2
-  state "As before: schedule, or by hand" as B
-  state "By hand, for a time" as T
-  B --> T: change with a time
-  T --> T: another one, the time starts anew
-  T --> B: time is up, or a restart
-  T --> M: change without a time, by an app, the API or a dial
-  T --> S: follow the schedule
-  state "By hand, ends as the zone says" as M
-  state "Schedule" as S
+flowchart TD
+  C["A manual change: dial, app or API"] --> Q{"Does it say how it ends?"}
+  Q -->|"yes"| E["Its own end"]
+  Q -->|"no"| D["The zone's default"]
+  E --> W{"Which end?"}
+  D --> W
+  W -->|"next"| N["Ends at the schedule's next change"]
+  W -->|"a time"| T["Ends when the time is up"]
+  W -->|"changed"| U["Stays"]
+  N --> S["Follows the schedule"]
+  T --> B["Follows the schedule, or is as before"]
 ```
 
 - **A change with a time ends when the time is up.** A block of the schedule that begins meanwhile does not end it: an hour is an hour. The schedule goes on underneath, so afterwards the zone is on what it says by then.
-- **The latest change wins.** Any newer change ends the timer, whether it comes from the API, Matter, HomeKit or a dial. The framework already counts manual changes wherever they were made (`bridge/messaging/exchange.h`, `struct exchange_program`, `changes`) **[D]**, and the timer belongs to one of them.
+- **The latest change wins.** A newer change takes the place of the one before, with its own end or the default. The framework already counts manual changes wherever they were made (`bridge/messaging/exchange.h`, `struct exchange_program`, `changes`) **[D]**, and a timer belongs to one of them. So with a time as the default, each turn of a dial starts it anew.
 - **What it goes back to:**
 
   | Before the change | Afterwards |
   | :--- | :--- |
   | It followed its schedule | The schedule |
   | A target by hand, with a schedule | The schedule |
-  | Off by hand, with a schedule | Off by hand. If a block would have ended that meanwhile, the schedule |
+  | Off by hand until changed, with a schedule | Off by hand until changed |
+  | Off by hand until the next change, with a schedule | Off by hand. If that change came meanwhile, the schedule |
+  | Another change with a time | What that one would have gone back to |
   | No schedule | On or off, and the target, as it was |
 
-  So heating or hot water that is off for the summer does not start its schedule again after one hour of use. These are the rules that Matter's boost has today. With a schedule that was deleted meanwhile, a heating zone goes back to the target from before, and hot water goes off.
-- **A restart ends it,** as it does a boost today: once the device has spoken, the bridge sends the end. After a power cut the bridge does not know how long it was off, and to end early is safer than to heat too long. It does so only if the device is still on what the change set. If it is on something else, somebody was there since, and that stands.
+  So heating or hot water that is off for the summer does not start its schedule again after one hour of use. Matter's boost has nearly the same rules today. With a schedule that was deleted meanwhile, a heating zone goes back to the target from before, and hot water goes off.
+- **A restart ends it,** as it does a boost today: once the device has spoken, the bridge sends the end. After a power cut the bridge does not know how long it was off, and to end early is safer than to heat too long. It does so only if the device is still on what the change set.
+- **A change that the bridge finds after a restart and knows nothing of** gets the zone's default. If that is a time, all of it from then on.
 - **The end arrives also if it is late.** With a schedule it is the message that a block sends to end a manual change, and the framework repeats that until the device has it (`bridge/coordinator/schedule.c`, `owed`) **[D]**. The other two ends, off and a target, get the same repeats. A device out of reach is asked every hour, so the end can be that late.
 
 ### In the flash
 
-- **What is kept:** for each zone that has a timer, that it has one, what the change set, and what was there before. Not the time that is left, as a restart ends it. So another change with a time does not write again if it sets the same.
-- **It is written just after the command,** within about 2 seconds (`bridge/storage/kvs.h`, `KVS_SETTLE_MS`). Matter's boost writes first and only then turns the water on. After a power cut in those 2 seconds the change would stay, and end as the zone's setting says. That is given up for a simpler order **[I]**.
-- **Wear:** each timer writes when it starts and when it ends, and several within 2 seconds write once. After 20 starts in a row, only one every 10 minutes is written. The ones between work too, but a restart does not end them. Matter refuses such a boost today; that goes.
+- **The default:** a time takes two more bytes in the zone's schedule record, for its minutes, and a flag. Records with the other two stay as they are. An image from before takes a record with a time for damaged, so going back to one loses that zone's schedule.
+- **A change that has a time or an end of its own:** what it set, how it ends, and with a time what was there before. Not the time that is left, as a restart ends it. An own `next` or `changed` goes on after a restart.
+- **It is written just after the command,** within about 2 seconds (`bridge/storage/kvs.h`, `KVS_SETTLE_MS`). Matter's boost writes first and only then turns the water on. After a power cut in those 2 seconds the change would end by the zone's default. That is given up for a simpler order **[I]**.
+- **Wear:** each such change writes when it starts and when it ends, and several within 2 seconds write once. The same change again does not write. After 20 starts in a row, only one every 10 minutes is written. The ones between work too, but count as unknown after a restart. Matter refuses such a boost today; that goes.
 - **Room:** at most 90 bytes for 16 zones and the hot water. The store has 47 left in the worst case **[V build]**, so it grows by 64 bytes of memory. An older image refuses a store that is larger than its own, which only a home with nearly everything in use would have.
 
-### Matter's boost on top of it
+### Matter and HomeKit
 
-- **Its own clock, its mark in the flash and its repeats go** (`matter/mt_water.c`). A boost is then the hot water on with a time. That time is Matter's, without the API's limits.
-- **A time that the API gave to hot water that is on shows as a boost** in Matter, and "stop boost" ends it.
+- **The boost's own clock, its mark in the flash and its repeats go** (`matter/mt_water.c`). A boost is then the hot water on with a time of its own. That time is Matter's, without the API's limits, and the zone's default does not count.
+- **Hot water that the API turns on with a time of its own shows as a boost** in Matter, and "stop boost" ends it. One that is on by hand with the default's time does not: an app that picks "Manual" has to see "Manual".
 - **What an app sees stays as it is:** the mode and the target from before, the events, and "Off" and "Schedule" as an end.
 - **One thing changes:** a block of the schedule no longer ends a boost.
-- **Zones stay as they are.** Home Assistant has nothing for a time on a thermostat, and HomeKit has none at all **[I]**. Their changes end as the zone's setting says.
+- **Zones:** a change from an app ends by the zone's default. Matter's hold would let an app say until changed, or a time. That can come later on top of this and is no part of step 4. Whether Home Assistant or other apps show it was not checked.
+- **HomeKit** has no end for a change here. The zone's default counts.
 
 ### The config page
 
-It shows "until 15:40" where it now shows how a manual change ends, and its button for the schedule ends it. It gets no controls for targets: that stays with apps and programs ([`config-page.md`](config-page.md)).
+"Manual changes last" gets its third choice, "For a time", with a length beside it that starts at one hour. A zone under a manual change says how it ends, with a time "until 15:40", and its button for the schedule ends it. The page gets no controls for targets: that stays with apps and programs ([`config-page.md`](config-page.md)).
 
 ### How it would be built
 
 | Part | Content | Checks |
 | :--- | :--- | :--- |
-| 1 | The timer in the framework, with its record | Host tests: each way it ends, a dial in between, a block in between, a device out of reach, a restart at any moment, a flash that fails. Deliberate breaks, and a review by `fw-reviewer`, as storage and what devices are sent change |
-| 2 | The two requests, the new readings, the page's text | Host tests, the fuzzer of the JSON reader, `curl`, the page in a browser |
+| 1 | In the framework: the default with a time, a change's own end, the timer, their records | Host tests: each end as default and as own, a dial in between, a block in between, a device out of reach, a restart at any moment, a flash that fails, records of an image from before. Deliberate breaks, and a review by `fw-reviewer`, as storage and what devices are sent change |
+| 2 | The requests, the readings, the page's third choice | Host tests, the fuzzer of the JSON reader, `curl`, the page in a browser |
 | 3 | Matter's boost on the timer | Its tests, the fuzzer, and the runs with real apps |
 
-- **Estimated cost [I]:** 2 to 3 KB of program flash without Matter, less with it as code goes there, and about 0.4 KB of memory.
+- **Estimated cost [I]:** 2.5 to 3.5 KB of program flash without Matter, less with it as code goes there, and about 0.4 KB of memory.
 - **On hardware first:** whether a zone's owner takes the bridge's command at all is still open ([`bridge.md`](bridge.md), "Commands"). Nothing here can be relied on before that was seen on the bench, on channel 16.
 
-### To decide
+### Decided and proposed
 
-| # | Question | Proposed |
+| # | Question | Answer |
 | :--- | :--- | :--- |
-| 1 | Does a block of the schedule end a change with a time? | No, an hour is an hour. This changes Matter's boost, which a block ends today |
-| 2 | What comes after it? | The schedule. But what was off by hand is off again, and a zone with no schedule is as it was |
-| 3 | Does a restart end it? | Yes, as with a boost today |
-| 4 | Can a change also say `next` or `changed` for itself? | No, the zone's setting does that. tado's API can, and it can be added later |
-| 5 | Does the page get controls for targets? | No |
+| 1 | Which ends can a manual change have? | **Decided** (fork owner, 2026-12-30): the next scheduled change, a time, or until changed, as the zone's default and for each change |
+| 2 | Does a block of the schedule end a change with a time? | Proposed: no, an hour is an hour. This changes Matter's boost, which a block usually ends today |
+| 3 | What comes after it? | Proposed: the schedule. But what was off by hand is off again, and a zone with no schedule is as it was |
+| 4 | Does a restart end it? | Proposed: yes, as with a boost today |
+| 5 | Does the page get controls for targets? | Proposed: no |
 
 ## Beside `companion.md`
 
@@ -530,7 +564,7 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 | 1 | The key: made, replaced and removed on the page | Built 2026-12-30, host-tested |
 | 2 | Reading: the paths above, the `ETag`, and the next client waits on the IB01 | Built 2026-12-30, host-tested. Its time on the IB01 is not measured |
 | 3 | One API for the page and programs, with all changes of the set-up and schedules ("Step 3: changes") | Built 2026-12-30, host-tested |
-| 4 | Targets and modes, with a manual change that may end after a set time, and `DELETE /zones/3/manual` to follow the schedule again. The latest change wins, beside Matter and HomeKit | Designed ("Step 4: targets and modes"), five questions open, not built. Sending targets is off in a default build and never ran on hardware |
+| 4 | Targets and modes, with a manual change that may end after a set time, and `DELETE /zones/3/manual` to follow the schedule again. The latest change wins, beside Matter and HomeKit | Designed ("Step 4: targets and modes"), four proposals open, not built. Sending targets is off in a default build and never ran on hardware |
 | Later | Home and away, as above | Host tests, a review as storage and what devices are sent change, and a run on a real bridge |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |
 
@@ -552,6 +586,7 @@ By the fork owner on 2026-12-30.
 | 8 | Does it take the form of tado's own server API? | No |
 | 9 | How many keys? | One for the whole home, so the store need not grow |
 | 10 | May a manual change end after a set time? | Yes, with one timer in the framework for Matter and this API (step 4) |
+| 10a | Which ends, and does the zone's default have them all? | The next scheduled change, a time, or until changed, as in the tado app. Both as the zone's default and for one change |
 | 11 | Does the model get "open window detected" for each zone? | Yes, as a job of its own |
 | 12 | Does the framework get home and away, for each zone and with one action for the whole home? | Yes, later |
 | 13 | Is it RESTful? | Yes |

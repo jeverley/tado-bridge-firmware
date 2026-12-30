@@ -147,7 +147,7 @@ It is there if the device that switches the hot water says that it is connected 
 - **All apps together may start 20 boosts in a row,** and then one every 10 minutes, as each is written to the flash. More than that gets "busy".
 - **Home Assistant turns the hot water on before it boosts it.** What it was before is therefore always "on". Hot water that was off by hand goes to its schedule afterwards, and without a schedule it stays on.
 
-When a manual change ends (at the next block, or once it is changed) has no place in the standard. It stays the framework's setting.
+**When a manual change ends** is the framework's setting. Matter has a part of it, which this bridge does not have: a thermostat can hold its target against the schedule, for 1 to 1440 minutes or until changed (`TemperatureSetpointHold` and `TemperatureSetpointHoldDuration`, both optional, `Thermostat.xml` of the data model 1.6.1) **[D]**. "At the next block" has no place in it. This note said until 2026-12-30 that the standard had nothing of the kind, which was wrong. A default with a time, and a boost on the framework's timer, are designed ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
 
 Matter gives the limits of 5 to 25 °C that the framework has, passes each change on, and returns the framework's answer. A valid change counts as done once the framework has it, even if a TRV cannot be told yet.
 

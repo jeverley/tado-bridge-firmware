@@ -39,7 +39,7 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 - **Fewer kinds of days:** going from each day to every day takes Monday's for all, and the page says so before it does it.
 - **An edit is not lost if the page locks** after 10 minutes. It is kept in that browser tab and is there again after the next unlock. Done or Cancel drops it.
 
-**When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. The tado app has a timer as well **[D]**. It is left out.
+**When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. The tado app has a timer as well **[D]**. It is to be the third choice here (fork owner, 2026-12-30), designed and not built ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
 
 ## A schedule for a new zone
 
