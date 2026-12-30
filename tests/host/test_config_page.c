@@ -446,6 +446,7 @@ static const char *ask_in(const char *text, size_t step) {
         done = config_page_input(&r, (const uint8_t *)text + i, n - i < step ? n - i : step);
     }
     CHECK(done && made[0] == '\0');
+    /* A change is made when the answer is asked for. */
     unsigned at = 0;
     size_t   len = 0, k;
     char     piece[PAGE_OUT_MAX], again[PAGE_OUT_MAX];
@@ -1030,7 +1031,7 @@ static void test_changes(void) {
     has_schedule[9] = BRIDGE_BUSY; /* only when its manual change ends is not read yet */
     CHECK(strcmp(change("schedule_follow\n9"), "follow 9") == 0 && has("\"ok\""));
     says = BRIDGE_INVALID;
-    CHECK(strcmp(change("schedule_follow\n9"), "follow 9") == 0 && has("busy"));
+    CHECK(strcmp(change("schedule_follow\n9"), "follow 9") == 0 && has(BRIDGE_SEND ? "busy" : "not_here"));
     says = BRIDGE_OK;
 
     has_apps = false; /* no protocol has any */
@@ -1241,6 +1242,7 @@ static void test_listener(void) {
 }
 
 #include "test_config_api.c"
+#include "test_config_edit.c"
 
 int main(void) {
     test_lock();
@@ -1258,5 +1260,6 @@ int main(void) {
     test_keeps();
     test_listener();
     test_api();
+    test_edit();
     return TEST_REPORT("test_config_page");
 }

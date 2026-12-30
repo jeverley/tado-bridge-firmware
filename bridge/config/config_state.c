@@ -354,7 +354,9 @@ static void bridge(struct text *t, uint32_t now_ms) {
         add(t, ",");
         add_text(t, "serial", info.serial);
     }
-    add(t, ",\"can\":[\"read\"],\"ready\":%s", yes_no(bridge_zones_check() == BRIDGE_OK));
+    add(t,
+        ",\"can\":[\"read\",\"change\"],\"ready\":%s",
+        yes_no(bridge_zones_check() == BRIDGE_OK));
     if (l != NULL) { /* only a board that can */
         add(t, ",\"listening\":%s", yes_no(l->is_on()));
     }
@@ -397,10 +399,10 @@ static void app(struct text *t, const struct bridge_app *a) {
 static void one(struct text *t, const struct state_of *of) {
     if (of->kind == STATE_BRIDGE) {
         bridge(t, of->now_ms);
-    } else if (of->kind == STATE_ZONE && bridge_zone_get(of->one) != NULL) {
-        zone(t, bridge_zone_get(of->one));
-    } else if (of->kind == STATE_DEVICE && bridge_device_is_present(of->one)) {
-        device(t, of->one);
+    } else if (of->kind == STATE_ZONE && bridge_zone_get((uint8_t)of->one) != NULL) {
+        zone(t, bridge_zone_get((uint8_t)of->one));
+    } else if (of->kind == STATE_DEVICE && bridge_device_is_present((uint8_t)of->one)) {
+        device(t, (uint8_t)of->one);
     } else if (of->kind == STATE_HOT_WATER) {
         hot_water(t);
     }
@@ -480,7 +482,7 @@ static bool zone_find(const char *s, uint8_t *zone) {
     return false;
 }
 
-static bool device_find(const char *s, uint8_t *dev) {
+bool config_state_device_find(const char *s, uint8_t *dev) {
     char id[ID_MAX];
     for (uint8_t i = 0; i < BRIDGE_DEVICES_MAX; i++) {
         id_get(i, id);
@@ -492,36 +494,77 @@ static bool device_find(const char *s, uint8_t *dev) {
     return false;
 }
 
-bool config_state_find(const char *path, struct state_of *of) {
-    static const char *const NAMES[] = {
-        [STATE_BRIDGE]         = "bridge",
-        [STATE_ZONES]          = "zones",
-        [STATE_DEVICES]        = "devices",
-        [STATE_HOT_WATER]      = "hot_water",
-        [STATE_WATER_SCHEDULE] = "hot_water/schedule",
-        [STATE_APPS]           = "apps",
-    };
-    static const char ZONE[] = "zones/", DEVICE[] = "devices/", SCHEDULE[] = "/schedule";
-    of->one = 0;
-    for (uint8_t i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) {
-        if (NAMES[i] != NULL && strcmp(path, NAMES[i]) == 0) {
-            of->kind = i;
-            return i != STATE_APPS || bridge_apps_get() != NULL;
+/* "/7", which is in the list of apps. */
+static bool app_find(const char *s, uint16_t *id) {
+    const struct bridge_apps *apps = bridge_apps_get();
+    struct bridge_app         a;
+    char                      text[8];
+    for (unsigned i = 0; i < BRIDGE_APPS_MAX && apps != NULL; i++) {
+        if (apps->get(i, &a)) {
+            snprintf(text, sizeof text, "/%u", a.id);
+            if (strcmp(s, text) == 0) {
+                *id = a.id;
+                return true;
+            }
         }
+    }
+    return false;
+}
+
+/* What a zone or the hot water has under it. */
+static bool under_find(const char *s, uint8_t itself, uint8_t *kind) {
+    *kind = *s == '\0' ? itself : strcmp(s, "/schedule") == 0 ? STATE_SCHEDULE : STATE_MANUAL;
+    return *kind != STATE_MANUAL || strcmp(s, "/manual") == 0;
+}
+
+bool config_state_find(const char *path, struct state_of *of) {
+    static const struct {
+        const char *name;
+        uint8_t     kind;
+    } NAMES[] = {
+        {"bridge", STATE_BRIDGE},
+        {"zones", STATE_ZONES},
+        {"devices", STATE_DEVICES},
+        {"apps", STATE_APPS},
+        {"apps/window", STATE_APP_WINDOW},
+        {"listener/key", STATE_LISTENER_KEY},
+        {"key", STATE_KEY},
+    };
+    static const char ZONE[] = "zones/", DEVICE[] = "devices/", WATER[] = "hot_water",
+                      APP[] = "apps";
+    of->one                 = 0;
+    for (unsigned i = 0; i < sizeof NAMES / sizeof NAMES[0]; i++) {
+        if (strcmp(path, NAMES[i].name) == 0) {
+            of->kind = NAMES[i].kind;
+            return of->kind == STATE_APPS || of->kind == STATE_APP_WINDOW
+                       ? bridge_apps_get() != NULL
+                   : of->kind == STATE_LISTENER_KEY ? bridge_listener_get() != NULL
+                                                    : true;
+        }
+    }
+    uint8_t one = 0;
+    if (strncmp(path, WATER, sizeof WATER - 1u) == 0) {
+        return under_find(path + sizeof WATER - 1u, STATE_HOT_WATER, &of->kind);
     }
     if (strncmp(path, ZONE, sizeof ZONE - 1u) == 0) {
         char         number[4];
         const char  *s = path + sizeof ZONE - 1u;
         const size_t n = strcspn(s, "/");
-        of->kind       = s[n] == '\0' ? STATE_ZONE : STATE_SCHEDULE;
-        if (n >= sizeof number || (s[n] != '\0' && strcmp(s + n, SCHEDULE) != 0)) {
+        if (n >= sizeof number || !under_find(s + n, STATE_ZONE, &of->kind)) {
             return false;
         }
         memcpy(number, s, n);
-        number[n] = '\0';
-        return zone_find(number, &of->one);
+        number[n]       = '\0';
+        const bool here = zone_find(number, &one);
+        of->one         = one;
+        return here;
     }
-    of->kind = STATE_DEVICE;
-    return strncmp(path, DEVICE, sizeof DEVICE - 1u) == 0
-           && device_find(path + sizeof DEVICE - 1u, &of->one);
+    if (strncmp(path, DEVICE, sizeof DEVICE - 1u) == 0) {
+        of->kind        = STATE_DEVICE;
+        const bool here = config_state_device_find(path + sizeof DEVICE - 1u, &one);
+        of->one         = one;
+        return here;
+    }
+    of->kind = STATE_APP;
+    return strncmp(path, APP, sizeof APP - 1u) == 0 && app_find(path + sizeof APP - 1u, &of->one);
 }

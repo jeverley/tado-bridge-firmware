@@ -105,6 +105,7 @@ const WHY = {
   no_time_zone: "Set the time zone first.",
   not_a_change: "The bridge rejected the request.",
   "schedule no_zone": "No data received from its devices yet.",
+  "schedule_follow not_here": "This firmware does not send commands to devices.",
   "schedule_follow busy": "The command could not be sent. Try again shortly.",
   "time_zone invalid": "The time zone rule is not valid.",
   "app_window full": "The maximum number of apps is paired. Remove one first."
@@ -525,7 +526,7 @@ async function removeKey() {
 }
 function drawAccess() {
   const a = home.access, parts = [el("h2", {textContent: "Integrations"}),
-    soft("Lets other programs on your network read your heating, such as a home automation system. They cannot change anything yet. After a later update, the same key will also allow changes.")];
+    soft("Lets other programs on your network, such as a home automation system, read your heating and change its settings and schedules.")];
   if (!a) return el("section", {}, ...parts, keysOf(button("Create key", makeKey)));
   if (newKey) return el("section", {}, ...parts, row("User name", el("span", {className: "code", textContent: "api"})), row("Key", el("span", {className: "code", textContent: newKey})),
     soft("Copy the key now. It is not shown again.", "needs"), keysOf(button("Done", () => {

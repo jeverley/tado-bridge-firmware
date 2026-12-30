@@ -442,7 +442,7 @@ static void home_clear(void) {
 #define BRIDGE_START "{\"api\":1,\"firmware\":\"abc1234\""
 static void test_api_reads(void) {
     home_clear();
-#define BRIDGE_ALONE BRIDGE_START ",\"can\":[\"read\"],\"ready\":true,\"key\":{\"used_s\":0}}"
+#define BRIDGE_ALONE BRIDGE_START ",\"can\":[\"read\",\"change\"],\"ready\":true,\"key\":{\"used_s\":0}}"
     CHECK(is("hot_water", "{\"name\":\"Hot water\",\"schedule\":false,\"reach\":\"unknown\"}\n"));
     CHECK(is("zones", "{\"zones\":[]}\n"));
     CHECK(is("devices", "{\"devices\":[]}\n"));
@@ -452,7 +452,7 @@ static void test_api_reads(void) {
     has_rule      = true;
     has_time      = false;
     rule          = "GMT0BST,M3.5.0/1,M10.5.0";
-#define BRIDGE_ALL ",\"serial\":\"IB0000000000\",\"can\":[\"read\"],\"ready\":true,\"listening\":false,\"time_zone\":\"GMT0BST,M3.5.0/1,M10.5.0\""
+#define BRIDGE_ALL ",\"serial\":\"IB0000000000\",\"can\":[\"read\",\"change\"],\"ready\":true,\"listening\":false,\"time_zone\":\"GMT0BST,M3.5.0/1,M10.5.0\""
     CHECK(is("bridge", BRIDGE_START BRIDGE_ALL ",\"key\":{\"used_s\":0}}\n"));
     has_time = true;
     CHECK(is("bridge", BRIDGE_START BRIDGE_ALL ",\"day\":6,\"time\":\"23:59\",\"key\":{\"used_s\":0}}\n"));
@@ -631,11 +631,6 @@ static void test_api_reads(void) {
                                       "devices/5", "zone", "bridge/x", "a_path_that_is_longer_than_any_that_there_is_0123456789"};
     for (unsigned i = 0; i < sizeof NOT / sizeof NOT[0]; i++) {
         CHECK(strcmp(api(NOT[i]), "{\"error\":\"not_found\"}\n") == 0 && has("404 Not Found"));
-    }
-    static const char *const METHODS[] = {"PATCH", "PUT", "DELETE", "POST", "get", "OPTIONS"};
-    for (unsigned i = 0; i < sizeof METHODS / sizeof METHODS[0]; i++) {
-        CHECK(strcmp(api_as(&us, METHODS[i], "/api/v1/zones/3"), "{\"error\":\"only_reads\"}\n") == 0);
-        CHECK(has("405 Method Not Allowed") && has("Allow: GET\r\n") && made[0] == '\0');
     }
     has_listener = is_listening = true;
     CHECK(strcmp(api("zones"), "{\"error\":\"listening\"}\n") == 0 && has("409 Conflict"));

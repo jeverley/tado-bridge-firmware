@@ -349,7 +349,7 @@ FRAMEWORK_NEUTRAL := bridge_network.c command.c bridge.c bridge_configure.c \
     $(addprefix model/,device.c device_slot.c zone.c system.c) \
     messaging/exchange.c $(addprefix storage/,kvs.c snapshot.c flash_pair.c flash_wipe.c records.c schedule_store.c) \
     $(addprefix coordinator/,request.c schedule.c time_zone.c utc_clock.c zone_config.c) \
-    status/status_page.c $(addprefix config/,config_access.c config_change.c config_home.c config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
+    status/status_page.c $(addprefix config/,config_access.c config_change.c config_edit.c config_json.c config_home.c config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
 FRAMEWORK_HDRS := $(wildcard $(FW)/*.h $(FW)/include/*.h $(FW)/*/*.h)
 $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAMEWORK_HDRS) $(wildcard $(SRC)/*.[ch] $(SRC)/*/*.[ch]) check_layers.sh check_parts.sh | $(OUT)
 	./check_layers.sh $(ROOT)
@@ -515,12 +515,12 @@ $(BRIDGE_TESTS): $(OUT)/test_bridge_%: test_bridge.c test.h $(FRAMEWORK_SRCS) $(
 	    $(if $(findstring none,$*),$(FRAMEWORK_SRCS),$(filter-out $(FW)/coordinator/%,$(FRAMEWORK_SRCS))) $(BOARD_SHA) -o $@
 
 # The config page's requests and lock (bridge/include/config_page.h) over a made-up home.
-CONFIG_SRCS := $(addprefix $(FW)/config/,config_access.c config_change.c config_home.c config_html.S config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
+CONFIG_SRCS := $(addprefix $(FW)/config/,config_access.c config_change.c config_edit.c config_json.c config_home.c config_html.S config_lock.c config_page.c config_schedule.c config_state.c config_status.c)
 HOME_SRCS   := $(addprefix $(FW)/config/,config_access.c config_home.c)
 # board_sha256_get(), as the boards have it.
 $(OUT)/board_sha256.o: board_sha256.c mbedtls_host_config.h | $(OUT)
 	$(CC) $(MBEDTLS_CFLAGS) $(FW_INC) -c $< -o $@
-$(OUT)/test_config_page: test_config_page.c test_config_api.c test.h $(CONFIG_SRCS) $(PAGE_GZ) $(BOARD_SHA) | $(OUT)
+$(OUT)/test_config_page: test_config_page.c test_config_api.c test_config_edit.c test.h $(CONFIG_SRCS) $(PAGE_GZ) $(BOARD_SHA) | $(OUT)
 	$(BUILD) $(FRAMEWORK_CFLAGS) -DBRIDGE_COORDINATOR=1 -Wconversion -Wno-sign-conversion $< $(CONFIG_SRCS) $(BOARD_SHA) -o $@
 
 # Setting up zones with no server, with the exchange's test for its ports.

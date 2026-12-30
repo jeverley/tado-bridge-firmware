@@ -172,7 +172,7 @@ const TESTS = {
     const buttons = () => t.card("Integrations").all().filter(n => n.tag === "button").map(b => b.textContent);
     t.draw("bridge");
     is(buttons(), ["Create key"]);
-    has(t.card("Integrations"), "cannot change anything yet");
+    has(t.card("Integrations"), "change its settings and schedules");
     bridge.access_new = () => { home.access = {}; return {result: "ok", key: KEY}; };
     await press("Create key");
     has(t.card("Integrations"), KEY);

@@ -1,6 +1,6 @@
 # An API for integrations
 
-**Built so far (2026-12-30): one key, and reading the home with all its settings.** It is host-tested, also with `curl` and three Python libraries, and has never run on hardware. Changes are designed and being built ("Step 3: changes"), and control is decided ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. The bridge's own config page is to use the same requests. It is for images with no server, on the IB01 and the ESP32-S3.
+**Built so far (2026-12-30): one key, reading the home with all its settings, and changing its set-up and schedules.** It is host-tested, also with `curl` and, for reading, three Python libraries, and has never run on hardware. Setting temperatures is decided ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. The bridge's own config page is to use the same requests. It is for images with no server, on the IB01 and the ESP32-S3.
 
 Marks as in the other notes: **[D]** read in a source, **[V build]** read from a linked image, **[V host]** run on a computer, **[I]** our own inference or choice. Nothing has run on hardware.
 
@@ -10,7 +10,7 @@ Marks as in the other notes: **[D]** read in a source, **[V build]** read from a
 - A program reads the zones, the devices and the hot water, each with a request of its own, and is told in a few bytes if nothing changed.
 - **The key itself is never sent.** Every program shows that it has it with HTTP Digest, which common tools and libraries know.
 - It is RESTful: a path names a thing, the method says what to do with it, and the usual HTTP codes say how that went.
-- For now a program can only read. Next the same key also changes the set-up and schedules, and later targets.
+- With the key a program reads and changes the set-up and schedules ("Step 3: changes"), and later targets.
 - **One API for the page and for programs** (fork owner, 2026-12-30). They differ in how they show that they may: the page with the bridge's button, a program with the key.
 - It does not copy tado's own server API ("Why not tado's own API").
 
@@ -77,7 +77,7 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/zones
 | 403 `{"state":"locked"}` | To the page: its session has ended |
 | 404 `{"error":"not_found"}` | There is no such zone, device or path |
 | 404 `{"error":"no_schedule"}` | The zone has none |
-| 405 `{"error":"only_reads"}` | Any method but `GET`, for now |
+| 405 `{"error":"not_allowed"}` | The path does not take this method. `Allow` names those that it takes |
 | 409 `{"error":"listening"}` | An ESP32-S3 that listens to another bridge has no home of its own to show. `/bridge` still works, and says so |
 | 503 `{"error":"busy"}`, with `Retry-After: 1` | A schedule is being read from the flash. Ask again |
 
@@ -86,7 +86,7 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/zones
 `/bridge`, one of `{"zones":[...]}`, one of `{"devices":[...]}`, and `/hot_water`, here a line each:
 
 ```json
-{"api":1,"firmware":"1a2b3c4","serial":"IB0000000000","can":["read"],"ready":true,"time_zone":"GMT0BST,M3.5.0/1,M10.5.0","day":2,"time":"14:05","key":{"used_s":0}}
+{"api":1,"firmware":"1a2b3c4","serial":"IB0000000000","can":["read","change"],"ready":true,"time_zone":"GMT0BST,M3.5.0/1,M10.5.0","day":2,"time":"14:05","key":{"used_s":0}}
 {"id":3,"name":"Lounge","temp":2051,"humidity":4830,"schedule":true,"on":true,"target":2100,"follows":false,"scheduled":{"on":true,"target":1900},"ends":"next","min":500,"max":2500,"demand":35,"reach":"heard","measuring":"VA0000000000","controller":"BR0000000000"}
 {"id":"VA0000000000","kind":"valve","zone":3,"temp":2051,"humidity":4830,"demand":35,"battery":80,"low":false,"reach":"heard","heard_s":412,"offset":0,"due":false,"needs":[]}
 {"name":"Hot water","device":"BR0000000000","schedule":true,"on":true,"follows":true,"scheduled":{"on":true},"reach":"heard","control":null}
@@ -112,7 +112,7 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/zones
 
 | Of | Name | Is |
 | :--- | :--- | :--- |
-| The bridge | `can` | What this API does here: `read` |
+| The bridge | `can` | What this API does here: `read` and `change` |
 | | `ready` | False just after a start, while nothing can be changed yet |
 | | `listening` | It listens to another bridge ([`debug-log.md`](debug-log.md)). Only on a board that can |
 | | `time_zone`, `day`, `time` | The rule for its clock, and its local time, with 0 for Monday. Left out while not set or not known |
@@ -315,7 +315,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 | `PUT /zones/3/schedule`, `/hot_water/schedule` | Sets the whole week, as below |
 | `PATCH` to the same with `{"ends":"next"}` or `"changed"` | How a manual change ends, without the week |
 | `DELETE` to the same | Removes the schedule. The zone stays as it is set then |
-| `DELETE /zones/3/manual`, `/hot_water/manual` | Ends the manual change: the schedule goes on. Only sent with `BRIDGE_SEND=1` |
+| `DELETE /zones/3/manual`, `/hot_water/manual` | Ends the manual change: the schedule goes on. A build without `BRIDGE_SEND=1`, the default, sends no commands and answers 409 `not_here` |
 | `PATCH /bridge` | One of: `{"time_zone":"GMT0BST,M3.5.0/1,M10.5.0"}`, `{"listening":true}`, after which the bridge restarts |
 | `DELETE /listener/key` | Forgets the network key that the listener found |
 | `DELETE /apps/7` | Removes an app |
@@ -326,7 +326,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 - **The same again is no change.** Setting a week today always writes the flash (`bridge/coordinator/schedule.c`, `schedule_set()`) **[D]**. The API first compares it with the one that is there, so a program that sends it every minute does not wear the flash.
 - **The latest change wins,** also between the page and a program. A program that wants to know first asks with the `ETag`.
 - **`/bridge` then says** `"can":["read","change"]`. A program looks there and not at the firmware's version.
-- **While it listens** to another bridge only `PATCH /bridge` and `DELETE /listener/key` work, beside `GET /bridge`.
+- **While it listens** to another bridge only `PATCH /bridge` with `listening` and `DELETE /listener/key` work, beside `GET /bridge`.
 
 ### A week
 
@@ -344,7 +344,7 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 - **Any grouping of the days is taken.** The page shows one that it has no choice for as seven days, and loses nothing (`config.html`, `unpack()`) **[D]**. The API gives back what was set.
 - **What was read can be sent back as it is.** So a block that is off may have a `target`, which is not looked at.
 - **Hot water that is only on or off** has no `target`. The bridge puts in the 55 °C that the page put in before.
-- **`ends` can be left out** of a `PUT`, and then stays.
+- **`ends` can be left out** of a `PUT`, and then stays. With a new week and another `ends` the bridge writes twice, one after the other. If the power fails in between, the week is new and `ends` is as before.
 - **After a `PUT`** the bridge writes for a moment. Until then a `GET` says 503 with `Retry-After: 1`.
 
 ### When it is refused
@@ -356,24 +356,29 @@ All under `/api/v1`. A change that worked is answered with 204, and one that mad
 | 403 `{"error":"needs_button"}` | Only the unlocked page may ("What needs the button") |
 | 404, 405 | As for reading. `Allow` names what the path takes |
 | 409 `{"error":"no_time_zone"}` and so on | The framework refused it. The words are those of [`config-page.md`](config-page.md), "A change" |
+| 411 `{"error":"no_length"}` | It comes in pieces of no known length (`Transfer-Encoding`), which the bridge does not read |
 | 413 `{"error":"too_long"}` | Over 8 KB. The longest week is about 4 KB |
 | 503 `{"error":"busy"}`, with `Retry-After: 1` | The flash is at work. The program asks again |
 
-### How it would be built
+### How it is built
 
-- **A small JSON reader of our own,** in the framework, that takes the text letter by letter and keeps only where it is. The text never has to fit in memory: a week becomes its 266 bytes at most as it comes in. The IB01 has no JSON library outside HomeKit's, and that one wants the whole text at once.
+- **A small JSON reader of our own,** in the framework (`bridge/config/config_json.c`), that takes the text letter by letter and keeps only where it is. The text never has to fit in memory: a week becomes its 266 bytes at most as it comes in. The IB01 has no JSON library outside HomeKit's, and that one wants the whole text at once.
 - **Names with `\u00fc`** and the like have to be read, as Python writes every letter beyond English like that by default.
-- **Nothing is read before it is known who asks.** The headers come first, so the bridge knows by then. The rest of a refused request is taken and dropped, or the program might see a broken connection in place of the answer.
+- **One table says what each path takes** (`bridge/config/config_edit.c`, `FIELDS`): the method, the field, the kind of value and the change. `Allow` comes from it too. The changes themselves are those of the page (`bridge/config/config_change.c`).
+- **Nothing is changed before the whole body is there** and read without a mistake.
+- **Nothing is read before it is known who asks.** The headers come first, so the bridge knows by then. The rest of a refused request is taken and dropped, or the program might see a broken connection in place of the answer. That can still happen with one of 64 KB or more, or of no known length.
 - **Protection stays the same.** A website cannot send any of this: the browser asks first with `OPTIONS`, and the bridge does not agree. The known gap stays too: someone who can alter traffic on the home network could alter a change on its way ("Protection").
-- **Cost, estimated [I]:** 5 to 7 KB of flash and less than 0.1 KB of memory. The network task's stack has to be measured again.
+- **Cost [V build]:** 4.9 KB of flash and 8 bytes of memory ("Memory").
+- **The network task's stack:** the answer to the proof, the path and the body are now handled as they arrive, inside lwIP's callback, where the proof was checked before. That adds up to about 1.6 KB of the task's 6 KB [V build] for our part, estimated [I] for lwIP's. A Matter pairing takes 2.7 KB of the same stack ([`matter.md`](matter.md)). Not measured on a bridge.
+- **Checked against [V host]:** Python's own JSON reader over 400,000 good and damaged texts, with no difference, and a fuzzer that looks for new paths by itself (`tests/host/fuzz_config_edit.c`), 6.8 million runs with no finding. `curl` changes a name and sets a week, and puts it back as it was read (`tests/host/test_config_api.sh`).
 
 **In three parts,** each tested and pushed by itself:
 
 | Part | Content | State |
 | :--- | :--- | :--- |
 | 1 | The answers have all that the page shows, schedules can be read, and the unlocked page may ask too | Built 2026-12-30, host-tested |
-| 2 | The JSON reader and all changes, for both. A review, and a fuzzer over the reader | Next |
-| 3 | The page makes these requests, and its old ones go away: `/api/home`, `/api/change`, `/api/schedules`, `/api/schedule` | After that |
+| 2 | The JSON reader and all changes, for both. A review, and a fuzzer over the reader | Built 2026-12-30, host-tested |
+| 3 | The page makes these requests, and its old ones go away: `/api/home`, `/api/change`, `/api/schedules`, `/api/schedule` | Next |
 
 **What reaches devices:** an offset is sent in every build. Schedules are sent only in a build with `BRIDGE_SEND=1`, as when the page sets them. None of it has run on hardware.
 
@@ -390,7 +395,7 @@ That draft has schedules entered from Home Assistant over its HomeKit connection
 | Set-up | Nothing to type in | A key to copy |
 | Readings, set-up, diagnostics | Would each need more messages | The same way in |
 
-**This one is to replace the draft** once changes work (fork owner, 2026-12-30), as one way in is enough. Its ideas for the integration itself, such as the Schedule helper as an editor, stay of use.
+**This one replaces the draft** when step 3 is finished (fork owner, 2026-12-30), as one way in is enough. Its ideas for the integration itself, such as the Schedule helper as an editor, stay of use.
 
 ## Memory
 
@@ -406,13 +411,15 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 
 **Part 1 of step 3** takes about 2 KB of program flash and no more memory: 199,224, 43,428 and 107,096 bytes are left. The old requests of the page are still in that, and go with part 3.
 
+**Part 2** takes 4.9 KB and 8 bytes of memory: 194,364, 38,576 and 102,164 bytes are left. The text of a change takes the place that the page's requests already had.
+
 ## Steps
 
 | Step | Content | State |
 | :--- | :--- | :--- |
 | 1 | The key: made, replaced and removed on the page | Built 2026-12-30, host-tested |
 | 2 | Reading: the paths above, the `ETag`, and the next client waits on the IB01 | Built 2026-12-30, host-tested. Its time on the IB01 is not measured |
-| 3 | One API for the page and programs, with all changes of the set-up and schedules ("Step 3: changes") | Part 1 of 3 built 2026-12-30, host-tested |
+| 3 | One API for the page and programs, with all changes of the set-up and schedules ("Step 3: changes") | Parts 1 and 2 of 3 built 2026-12-30, host-tested |
 | 4 | Targets and modes, with a manual change that may end after a set time, and `DELETE /zones/3/manual` to follow the schedule again. The latest change wins, beside Matter and HomeKit | Decided, not designed. Sending targets is off in a default build and never ran on hardware |
 | Later | Home and away, as above | Host tests, a review as storage and what devices are sent change, and a run on a real bridge |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |
@@ -426,7 +433,7 @@ By the fork owner on 2026-12-30.
 | # | Question | Decision |
 | :--- | :--- | :--- |
 | 1 | What is it for? | Readings, set-up, schedules and diagnostics, and also daily control, as people may build an integration of their own |
-| 2 | Read only, to begin with? | Yes, and the page says so. It also says that the same key will allow changes later |
+| 2 | Read only, to begin with? | Yes, until changes were built the same day. The page then said that keys would allow changes later, and now that they do |
 | 3 | How is it protected? | One key that is never sent, with HTTP Digest. This replaced two kinds of key and a signature of our own, which were too complicated |
 | 4 | Is the key made on the page and copied by hand? | Yes |
 | 5 | Does the IB01 get it too? | Yes |

@@ -5,6 +5,7 @@
 #include "board_interface.h"
 #include "config/config_access.h"
 #include "config/config_change.h"
+#include "config/config_edit.h"
 #include "config/config_home.h"
 #include "config/config_lock.h"
 #include "config/config_schedule.h"
@@ -53,7 +54,8 @@ enum answer {
     API,
     API_SAME, /* it has that already */
     API_NOT_SHOWN,
-    API_SAYS /* its code, and a word that says more */
+    API_SAYS, /* its code, and a word that says more */
+    API_MADE  /* a change, and maybe something new */
 };
 enum header { NOT_SEEN, GOOD, BAD };
 
@@ -192,16 +194,16 @@ static bool tag_read(const char *s, uint32_t *tag) {
     return i == 8u && s[1] == '"';
 }
 
-/* PAGE_BODY_MAX for one that is too long or no number. */
-static unsigned length_read(const char *s) {
+/* max for one that is as long or no number. */
+static unsigned length_read(const char *s, unsigned max) {
     unsigned v = 0;
     if (*s == '\0') {
-        return PAGE_BODY_MAX;
+        return max;
     }
-    for (; *s >= '0' && *s <= '9' && v < PAGE_BODY_MAX; s++) {
+    for (; *s >= '0' && *s <= '9' && v < max; s++) {
         v = v * 10u + (unsigned)(*s - '0');
     }
-    return *s == '\0' && v < PAGE_BODY_MAX ? v : PAGE_BODY_MAX;
+    return *s == '\0' && v < max ? v : max;
 }
 
 static void line_take(struct config_page_request *r) {
@@ -217,9 +219,13 @@ static void line_take(struct config_page_request *r) {
         r->has_key = !r->is_cut && key_read(r->key, v);
         r->header  = r->header == NOT_SEEN && (r->has_key || strcmp(v, "none") == 0) ? GOOD : BAD;
     } else if ((v = value_of(line, "content-length")) != NULL) {
-        const unsigned n = length_read(v);
-        r->length        = r->length == NOT_SEEN && n < sizeof r->body ? GOOD : BAD;
-        r->body_n        = r->length == GOOD ? (uint16_t)n : 0u;
+        /* One that is only somewhat too long for the API is taken in, or the program that still
+         * sends it might not see the answer. */
+        const unsigned max = r->asks == ASKS_API ? UINT16_MAX : PAGE_BODY_MAX;
+        const unsigned n   = length_read(v, max);
+        r->length          = r->length == NOT_SEEN && n < max ? GOOD : BAD;
+        r->is_too_long     = r->is_too_long || r->length == BAD || n > EDIT_BODY_MAX;
+        r->body_n          = r->length == GOOD ? (uint16_t)n : 0u;
     } else if (r->asks == ASKS_API && (v = value_of(line, "x-bridge-api")) != NULL) {
         r->has_api = *v != '\0';
     } else if (r->asks == ASKS_API && (v = value_of(line, "if-none-match")) != NULL) {
@@ -228,9 +234,10 @@ static void line_take(struct config_page_request *r) {
         r->auth = r->auth != 0 || r->is_cut
                       ? 1u + ACCESS_NO
                       : 1u + (uint8_t)config_access_check(line + (v - line), r->api);
-    } else if (value_of(line, "transfer-encoding") != NULL
-               || ((v = value_of(line, "connection")) != NULL
-                   && strstr(v, "eep-") == NULL)) { /* "keep-alive", or it is closed */
+    } else if (value_of(line, "transfer-encoding") != NULL) {
+        r->is_alone = r->is_unmeasured = true;
+    } else if ((v = value_of(line, "connection")) != NULL
+               && strstr(v, "eep-") == NULL) { /* "keep-alive", or it is closed */
         r->is_alone = true;
     }
 }
@@ -281,19 +288,15 @@ static void act_listener(struct config_page_request *r) {
  * another one, so that what was sent in between is not taken for it. It starts anywhere, or one
  * from before a restart would fit again. */
 static uint32_t moves;
-static bool     is_week(const struct config_page_request *r) {
-    return r->of[0] == STATE_SCHEDULE || r->of[0] == STATE_WATER_SCHEDULE;
-}
-
 static size_t
 api_piece(const struct config_page_request *r, unsigned *in, char *out, uint32_t *sum) {
-    if (is_week(r)) {
-        const size_t n =
-            config_week_next(in, r->of[1], (const uint8_t *)r->body, r->body_n, r->is_until, out);
+    if (r->of_kind == STATE_SCHEDULE) {
+        const size_t n = config_week_next(
+            in, (uint8_t)r->of_one, (const uint8_t *)r->body, r->body_n, r->is_until, out);
         *sum = config_state_sum(*sum, out, n);
         return n;
     }
-    const struct state_of of = {r->of[0], r->of[1], r->is_owner, clock_ms};
+    const struct state_of of = {r->of_kind, r->of_one, r->is_owner, clock_ms};
     return config_state_next(&of, in, out, sum);
 }
 
@@ -312,32 +315,21 @@ static void says(struct config_page_request *r, uint16_t code, const char *word)
     r->word   = word;
 }
 
-/* The framework's answer. */
-static void says_rc(struct config_page_request *r, enum bridge_rc rc) {
-    says(r,
-         rc == BRIDGE_BUSY ? 503u
-         : rc == BRIDGE_NO_ZONE || rc == BRIDGE_NO_DEVICE || rc == BRIDGE_NO_SCHEDULE
-                 || rc == BRIDGE_NO_APP
-             ? 404u
-             : 409u,
-         config_change_word(rc));
-}
-
 /* A week is read once, so that a piece sent again is the same. */
 static bool week_read(struct config_page_request *r) {
-    size_t         n = 0;
-    enum bridge_rc rc =
-        bridge_schedule_until_changed_get(r->of[1], &r->is_until); /* this may be busy first */
-    rc        = rc == BRIDGE_OK ? bridge_schedule_get(r->of[1], (uint8_t *)r->body, &n) : rc;
+    size_t         n  = 0;
+    enum bridge_rc rc = bridge_schedule_until_changed_get(
+        (uint8_t)r->of_one, &r->is_until); /* this may be busy first */
+    rc = rc == BRIDGE_OK ? bridge_schedule_get((uint8_t)r->of_one, (uint8_t *)r->body, &n) : rc;
     r->body_n = (uint16_t)n;
     if (rc != BRIDGE_OK) {
-        says_rc(r, rc);
+        says(r, rc == BRIDGE_NO_ZONE ? 404u : config_edit_code(rc), config_change_word(rc));
     }
     return rc == BRIDGE_OK;
 }
 
 static void api_read_it(struct config_page_request *r, char *piece) {
-    if (is_week(r) && !week_read(r)) {
+    if (r->of_kind == STATE_SCHEDULE && !week_read(r)) {
         return;
     }
     r->piece = 0;
@@ -384,21 +376,73 @@ static bool is_listening(void) {
     return l != NULL && l->is_on();
 }
 
-static void act_api(struct config_page_request *r, char *piece) {
-    struct state_of of   = {0};
-    const char     *path = strchr(r->api, ':');
+/* All headers are in. From here on it is known who asks, and what the body is good for. */
+static void api_start(struct config_page_request *r) {
+    struct state_of of     = {0};
+    char           *method = r->api;
+    char           *path   = strchr(r->api, ':');
     if (!api_may(r)) {
         return;
     }
     if (path == NULL || !config_state_find(path + sizeof API_ROOT, &of)) {
         says(r, 404, "not_found");
-    } else if (of.kind != STATE_BRIDGE && is_listening()) { /* it has no home of its own to show */
-        says(r, 409, "listening");
-    } else if (strncmp(r->api, "GET:", 4) != 0) {
-        says(r, 405, "only_reads");
+        return;
+    }
+    *path       = '\0';
+    r->of_kind  = of.kind;
+    r->of_one   = of.one;
+    r->is_reads = strcmp(method, "GET") == 0;
+    if (r->is_reads ? of.kind >= STATE_READABLE : !config_edit_start(&r->edit, &of, method)) {
+        says(r, 405, "not_allowed");
+    } else if (is_listening() && of.kind != STATE_BRIDGE && of.kind != STATE_LISTENER_KEY) {
+        says(r, 409, "listening"); /* it has no home of its own */
+    } else if (!r->is_reads && (r->is_too_long || r->is_unmeasured)) {
+        says(r, r->is_too_long ? 413u : 411u, r->is_too_long ? "too_long" : "no_length");
     } else {
-        r->of[0] = of.kind;
-        r->of[1] = of.one;
+        r->may     = true;
+        r->is_edit = !r->is_reads;
+    }
+}
+
+static void api_change(struct config_page_request *r, char *piece) {
+    struct edit_result out;
+    config_edit_make(&r->edit, r->is_owner, clock_ms, (uint8_t *)piece, &out);
+    if (out.code >= 300u) {
+        says(r, out.code, out.word);
+        return;
+    }
+    r->answer   = API_MADE;
+    r->code     = out.code;
+    r->zone     = out.zone;
+    r->made_key = out.made_key;
+    if (r->is_owner) {
+        config_lock_changed(clock_ms);
+    }
+}
+
+/* What the path named can go while the body comes, and another device get its place. */
+static bool is_still_there(const struct config_page_request *r) {
+    struct state_of of = {0};
+    return config_state_find(r->api + strlen(r->api) + sizeof API_ROOT, &of)
+           && of.kind == r->of_kind && of.one == r->of_one;
+}
+
+static void act_api(struct config_page_request *r, char *piece) {
+    if (!r->may) {
+        return;
+    }
+    if (r->is_owner) { /* it may have been locked while the body came */
+        r->state = config_lock_get(clock_ms, r->key);
+        if (r->state != LOCK_UNLOCKED) {
+            r->answer = STATE;
+            return;
+        }
+    }
+    if (!is_still_there(r)) {
+        says(r, 404, "not_found");
+    } else if (r->is_edit) {
+        api_change(r, piece);
+    } else {
         api_read_it(r, piece);
     }
 }
@@ -457,8 +501,12 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
             break;
         }
         if (r->in_body) {
-            r->body[r->in_n++] = (char)p[i];
-            r->is_in           = r->in_n == r->body_n;
+            if (r->is_edit) {
+                config_edit_put(&r->edit, (char)p[i]);
+            } else if (r->asks != ASKS_API) {
+                r->body[r->in_n] = (char)p[i];
+            }
+            r->is_in = ++r->in_n == r->body_n;
         } else if (p[i] == '\n') {
             if (r->n != 0 && r->body[r->n - 1u] == '\r') {
                 r->n--;
@@ -467,6 +515,9 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
                 r->in_body = r->body_n != 0;
                 r->is_in   = !r->in_body;
                 memset(r->body, 0, sizeof r->body);
+                if (r->asks == ASKS_API) {
+                    api_start(r);
+                }
                 continue;
             }
             r->body[r->n] = '\0';
@@ -519,10 +570,29 @@ static size_t text(char *out, const char *s) {
     "X-Content-Type-Options: nosniff\r\n"
 
 static const char *code_text(uint16_t code) {
-    return code == 404u   ? "404 Not Found"
-           : code == 405u ? "405 Method Not Allowed\r\nAllow: GET"
+    return code == 201u   ? "201 Created"
+           : code == 400u ? "400 Bad Request"
+           : code == 403u ? "403 Forbidden"
+           : code == 404u ? "404 Not Found"
+           : code == 405u ? "405 Method Not Allowed"
+           : code == 411u ? "411 Length Required"
+           : code == 413u ? "413 Content Too Large"
            : code == 503u ? "503 Service Unavailable\r\nRetry-After: 1"
                           : "409 Conflict";
+}
+#define JSON_CLOSES                                                     \
+    "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" \
+    "X-Content-Type-Options: nosniff\r\n" CLOSES
+
+/* What it takes in place of what it was asked. */
+static size_t head_says(const struct config_page_request *r, char *out) {
+    char   methods[EDIT_METHODS_MAX];
+    size_t n = (size_t)snprintf(out, PAGE_PIECE_MAX, "HTTP/1.1 %s" JSON_CLOSES, code_text(r->code));
+    if (r->code == 405u) {
+        config_edit_methods_get(r->of_kind, methods);
+        n += (size_t)snprintf(out + n, PAGE_PIECE_MAX - n, "Allow: %s\r\n", methods);
+    }
+    return n + (size_t)snprintf(out + n, PAGE_PIECE_MAX - n, "\r\n{\"error\":\"%s\"}\n", r->word);
 }
 
 /* Not taken from a cache, but what changed is asked for with the tag. */
@@ -544,13 +614,13 @@ static size_t head_api(const struct config_page_request *r, char *out) {
                                     "\r\n",
                                     (unsigned long)r->sum);
         case API_SAYS:
-            return (size_t)snprintf(out,
-                                    PAGE_PIECE_MAX,
-                                    "HTTP/1.1 %s\r\nContent-Type: application/json\r\n"
-                                    "Cache-Control: no-store\r\nX-Content-Type-Options: "
-                                    "nosniff\r\n" CLOSES "\r\n{\"error\":\"%s\"}\n",
-                                    code_text(r->code),
-                                    r->word);
+            return head_says(r, out);
+        case API_MADE:
+            return r->code == 204u ? text(out, "HTTP/1.1 204 No Content\r\n" CLOSES "\r\n")
+                                   : (size_t)snprintf(out,
+                                                      PAGE_PIECE_MAX,
+                                                      "HTTP/1.1 %s" JSON_CLOSES "\r\n",
+                                                      code_text(r->code));
         default:
             config_access_nonce_text(r->nonce, nonce);
             return (size_t)snprintf(out,
@@ -606,6 +676,7 @@ static size_t head(const struct config_page_request *r, char *out) {
         case API_SAME:
         case API_NOT_SHOWN:
         case API_SAYS:
+        case API_MADE:
             return head_api(r, out);
         default:
             return text(out,
@@ -656,6 +727,20 @@ static size_t result(const struct config_page_request *r, char *out) {
         n += snprintf(out + n, PAGE_PIECE_MAX - (size_t)n, "\"");
     }
     return (size_t)n + text(out + n, "}\n");
+}
+
+/* What was made: a zone, or a key. */
+static size_t created(const struct config_page_request *r, char *out) {
+    uint8_t key[ACCESS_KEY_LEN];
+    if (r->code == 204u) {
+        return 0;
+    }
+    if (!r->made_key || !config_access_get(key)) {
+        return (size_t)snprintf(out, PAGE_PIECE_MAX, "{\"id\":%u}\n", r->zone);
+    }
+    const size_t n = text(out, "{\"key\":\"");
+    const size_t k = (size_t)key_text(out + n, key);
+    return n + k + text(out + n + k, "\"}\n");
 }
 
 /* The part ends where the log did when it was asked for, or it would never end. It ends sooner if
@@ -714,11 +799,12 @@ static size_t part_next(struct config_page_request *r, unsigned *at, char *out) 
     } else if (r->answer == SCHEDULE) {
         n = config_schedule_next(&in, (const uint8_t *)r->body, r->body_n, out);
     } else if ((r->answer == STATUS || r->answer == LISTENER || r->answer == STATE
-                || r->answer == RESULT)
+                || r->answer == RESULT || r->answer == API_MADE)
                && in == 0) {
         n  = r->answer == STATUS     ? config_status_text(out)
              : r->answer == LISTENER ? config_listener_text(out)
              : r->answer == STATE    ? state(r, out)
+             : r->answer == API_MADE ? created(r, out)
                                      : result(r, out);
         in = 1;
     }

@@ -8,6 +8,7 @@
 #include "bridge_listener.h"
 #include "config/config_access.h"
 #include "config/config_change.h"
+#include "config/config_edit.h"
 #include "config/config_state.h"
 #include "config/config_home.h"
 #include "config/config_status.h"
@@ -95,6 +96,23 @@ uint32_t config_access_nonce_next(void) {
 }
 void config_access_nonce_text(uint32_t nonce, char out[ACCESS_NONCE_MAX]) {
     *out = 0;
+}
+bool config_edit_start(struct config_edit *e, const struct state_of *of, const char *method) {
+    return false;
+}
+void config_edit_methods_get(uint8_t kind, char out[EDIT_METHODS_MAX]) {
+    out[0] = '\0';
+}
+void config_edit_put(struct config_edit *e, char c) {
+}
+void config_edit_make(struct config_edit *e,
+                      bool                is_owner,
+                      uint32_t            now_ms,
+                      uint8_t            *week,
+                      struct edit_result *out) {
+}
+uint16_t config_edit_code(enum bridge_rc rc) {
+    return 409;
 }
 bool config_state_find(const char *path, struct state_of *of) {
     return false;

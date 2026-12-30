@@ -685,8 +685,10 @@ if(SERVER_MODE_NONE_DEF)
         ../src/web/web_tcp.c
         ../bridge/config/config_access.c
         ../bridge/config/config_change.c
+        ../bridge/config/config_edit.c
         ../bridge/config/config_home.c
         ../bridge/config/config_html.S
+        ../bridge/config/config_json.c
         ../bridge/config/config_lock.c
         ../bridge/config/config_page.c
         ../bridge/config/config_schedule.c

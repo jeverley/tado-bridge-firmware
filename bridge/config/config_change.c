@@ -75,34 +75,6 @@ static bool device_read(char *s, uint8_t *dev) {
     return true;
 }
 
-enum what {
-    ZONE_NAME,
-    ZONE_MEASURING,
-    ZONE_CONTROLLER,
-    ZONE_NEW,
-    ZONE_DONE,
-    CONTROLLER_QUESTION,
-    DEVICE_ZONE,
-    DEVICE_OFFSET,
-    DEVICE_REMOVE,
-    DEVICE_CONTROLS,
-    BOILER_INTERFACE,
-    BOILER_WATER_MAX,
-    HOT_WATER_DEVICE,
-    HOT_WATER_CONTROL,
-    APP_WINDOW,
-    APP_REMOVE,
-    SCHEDULE_SET,
-    SCHEDULE_CLEAR,
-    SCHEDULE_UNTIL_CHANGED,
-    SCHEDULE_FOLLOW,
-    TIME_ZONE,
-    LISTEN,
-    LISTEN_FORGET,
-    ACCESS_NEW,
-    ACCESS_REMOVE,
-};
-
 /* What each is made with: z a zone's number, d a device, D a device or "none", s a name, y "yes" or
  * "no", o an offset, i an interface, w a temperature, O "open" or "close",
  * a an app's number, h a week in hexadecimal digits. */
@@ -130,21 +102,16 @@ static const struct {
     [SCHEDULE_UNTIL_CHANGED] = {"schedule_until_changed", "zy"},
     [SCHEDULE_FOLLOW]        = {"schedule_follow", "z"},
     [TIME_ZONE]              = {"time_zone", "s"},
-    [LISTEN]                 = {"listen", "y"},
-    [LISTEN_FORGET]          = {"listen_forget", ""},
+    [LISTENER_SWITCH]        = {"listen", "y"},
+    [LISTENER_FORGET]        = {"listen_forget", ""},
     [ACCESS_NEW]             = {"access_new", ""},
     [ACCESS_REMOVE]          = {"access_remove", ""},
 };
 #define CHANGES_N (sizeof CHANGES / sizeof CHANGES[0])
 
 struct with {
-    uint8_t        dev;
-    bool           gone; /* the device is another one by now */
-    bool           yes;
-    int32_t        v; /* the zone, or the number */
-    const char    *name;
-    const uint8_t *week;
-    size_t         week_n;
+    struct change_with w;
+    bool               gone; /* the device is another one by now */
 };
 
 static int digit(char c) {
@@ -154,52 +121,52 @@ static int digit(char c) {
 /* The bytes take the place of their digits. */
 static bool week_read(char *s, struct with *w) {
     uint8_t *to = (uint8_t *)s;
-    w->week     = to;
+    w->w.week   = to;
     for (; *s; s += 2) {
         const int a = digit(s[0]);
         const int b = a < 0 ? -1 : digit(s[1]);
-        if (b < 0 || w->week_n == BRIDGE_SCHEDULE_MAX) {
+        if (b < 0 || w->w.week_n == BRIDGE_SCHEDULE_MAX) {
             return false;
         }
-        to[w->week_n++] = (uint8_t)(a << 4 | b);
+        to[w->w.week_n++] = (uint8_t)(a << 4 | b);
     }
-    return w->week_n != 0;
+    return w->w.week_n != 0;
 }
 
 static bool with_read(char as, char *s, struct with *w) {
     switch (as) {
         case 'D':
             if (strcmp(s, "none") == 0) {
-                w->dev = BRIDGE_DEVICE_NONE;
+                w->w.dev = BRIDGE_DEVICE_NONE;
                 return true;
             }
             /* fall through */
         case 'd':
-            if (!device_read(s, &w->dev)) {
+            if (!device_read(s, &w->w.dev)) {
                 return false;
             }
-            w->gone = w->dev == BRIDGE_DEVICE_NONE;
+            w->gone = w->w.dev == BRIDGE_DEVICE_NONE;
             return true;
         case 's':
-            w->name = s;
+            w->w.name = s;
             return true;
         case 'y':
-            w->yes = strcmp(s, "yes") == 0;
-            return w->yes || strcmp(s, "no") == 0;
+            w->w.yes = strcmp(s, "yes") == 0;
+            return w->w.yes || strcmp(s, "no") == 0;
         case 'h':
             return week_read(s, w);
         case 'z':
-            return number_read(s, 0, (int32_t)BRIDGE_ZONE_NUMBER_MAX, &w->v);
+            return number_read(s, 0, (int32_t)BRIDGE_ZONE_NUMBER_MAX, &w->w.v);
         case 'o':
-            return number_read(s, INT16_MIN, INT16_MAX, &w->v);
+            return number_read(s, INT16_MIN, INT16_MAX, &w->w.v);
         case 'O':
-            w->v = strcmp(s, "open") == 0;
-            return w->v || strcmp(s, "close") == 0;
+            w->w.yes = strcmp(s, "open") == 0;
+            return w->w.yes || strcmp(s, "close") == 0;
         case 'i':
         case 'a':
-            return number_read(s, 0, UINT16_MAX, &w->v);
+            return number_read(s, 0, UINT16_MAX, &w->w.v);
         default:
-            return number_read(s, 0, UINT8_MAX, &w->v);
+            return number_read(s, 0, UINT8_MAX, &w->w.v);
     }
 }
 
@@ -226,23 +193,28 @@ static enum bridge_rc listen(bool on) {
     return l == NULL ? BRIDGE_NOT_HERE : on && !bridge_is_saved() ? BRIDGE_BUSY : l->is_on_set(on);
 }
 
-/* While it listens it runs no home, so nothing of one can be changed. */
-static bool is_only_listening(enum what what) {
+bool config_change_is_off(enum change_what what) {
     const struct bridge_listener *l = bridge_listener_get();
-    return what != LISTEN && what != LISTEN_FORGET && l != NULL && l->is_on();
+    return what != LISTENER_SWITCH && what != LISTENER_FORGET && l != NULL && l->is_on();
 }
 
-/* The framework says only that it was not sent. */
+/* The framework says only that it was not sent. A build that sends none is not worth asking again.
+ */
 static enum bridge_rc follow(uint8_t zone) {
     bool                 until;
     const enum bridge_rc rc = bridge_schedule_until_changed_get(zone, &until);
     if (rc == BRIDGE_NO_ZONE || rc == BRIDGE_NO_SCHEDULE) {
         return rc;
     }
-    return bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0) ? BRIDGE_OK : BRIDGE_BUSY;
+    return bridge_command_send(zone, BRIDGE_COMMAND_RESUME, 0) ? BRIDGE_OK
+           : BRIDGE_SEND                                       ? BRIDGE_BUSY
+                                                               : BRIDGE_NOT_HERE;
 }
 
-static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms, uint8_t *made) {
+enum bridge_rc config_change_do(enum change_what          what,
+                                const struct change_with *w,
+                                uint32_t                  now_ms,
+                                uint8_t                  *made) {
     const uint8_t zone = (uint8_t)w->v;
     switch (what) {
         case ZONE_NAME: /* zone 0 is the hot water */
@@ -275,7 +247,7 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
         case HOT_WATER_CONTROL:
             return bridge_hot_water_control_set(w->dev);
         case APP_WINDOW:
-            return app_window(w->v != 0);
+            return app_window(w->yes);
         case SCHEDULE_SET:
             return bridge_schedule_set(zone, w->week, w->week_n);
         case SCHEDULE_CLEAR:
@@ -284,9 +256,9 @@ static enum bridge_rc make(enum what what, const struct with *w, uint32_t now_ms
             return bridge_schedule_until_changed_set(zone, w->yes);
         case SCHEDULE_FOLLOW:
             return follow(zone);
-        case LISTEN:
+        case LISTENER_SWITCH:
             return listen(w->yes);
-        case LISTEN_FORGET:
+        case LISTENER_FORGET:
             return bridge_listener_get() != NULL ? bridge_listener_get()->key_forget()
                                                  : BRIDGE_NOT_HERE;
         case ACCESS_NEW:
@@ -312,7 +284,7 @@ static char *line_next(char **rest) {
 bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) {
     char       *rest = text;
     const char *name = line_next(&rest);
-    struct with w    = {.dev = BRIDGE_DEVICE_NONE};
+    struct with w    = {.w = {.dev = BRIDGE_DEVICE_NONE}};
     unsigned    i    = 0;
     while (i < CHANGES_N && strcmp(CHANGES[i].name, name) != 0) {
         i++;
@@ -331,12 +303,12 @@ bool config_change_make(char *text, uint32_t now_ms, struct config_result *out) 
     }
     out->zone     = 0;
     out->made_key = false;
-    if (is_only_listening((enum what)i)) {
+    if (config_change_is_off((enum change_what)i)) {
         out->word = "listening";
         return true;
     }
     const enum bridge_rc rc =
-        w.gone ? BRIDGE_NO_DEVICE : make((enum what)i, &w, now_ms, &out->zone);
+        w.gone ? BRIDGE_NO_DEVICE : config_change_do((enum change_what)i, &w.w, now_ms, &out->zone);
     out->word     = config_change_word(rc);
     out->zone     = rc == BRIDGE_OK ? out->zone : 0;
     out->made_key = rc == BRIDGE_OK && i == ACCESS_NEW;
