@@ -31,7 +31,7 @@ Work in `boards/esp32s3`. There are two images, one for each radio, and both hav
 
 ### Wi-Fi
 
-1. With no Wi-Fi details the board opens a network of its own, `bridge-setup`. The log over USB (`idf.py monitor`) has its password, which is made up at the first start and stays. Heltec's V4 has it on its screen. Write it down if the board goes somewhere else.
+1. With no Wi-Fi details the board opens a network of its own, `bridge-setup`. The log over USB (`idf.py -B build/<folder> monitor`) has its password, which is made up at the first start and stays. Heltec's V4 has it on its screen. Write it down if the board goes somewhere else.
 2. Join it with a phone and open `http://192.168.4.1/`. Choose your Wi-Fi, which has to be a 2.4 GHz one, and give its password.
 3. The board restarts and joins it. Your router lists it as `bridge`, with its address.
 
@@ -39,9 +39,40 @@ Work in `boards/esp32s3`. There are two images, one for each radio, and both hav
 - **The details are not encrypted** in the board's flash. Erase it before you give the board away (`idf.py erase-flash`), which also removes the bridge's rooms and the listener's key.
 - **They can be built in** with `idf.py menuconfig`, "Bridge". The password is then in `sdkconfig`, which git ignores, and in the image in `build/`. Share neither. What a phone gave goes first.
 
+### The first flash
+
+**Name the folder in every command.** A bare `idf.py flash` builds and flashes the CC1101's image, whose pins are wrong for the SX1262 boards. `PORT` is the board's USB port, such as `/dev/ttyACM0` or `COM5`.
+
+1. Build in a new folder, so that the version in the log is the commit you built.
+2. Remove any battery and attach the antenna. On the V4, the 868 MHz one goes on the socket at the end away from USB.
+3. **Hold the boot button (PRG on the V4) while you plug in USB,** and let go after 2 s. The program that the board was sold with then does not start. On a LoRa board it may send, so this matters near a home with tado **[I]**.
+4. Erase what is on it, then flash:
+
+```sh
+idf.py -B build/heltec_v4 -p PORT erase-flash
+idf.py -B build/heltec_v4 -p PORT flash monitor
+```
+
+If nothing starts, press reset (RST on the V4).
+
+**The V4's log should have:**
+
+| Line | Meaning |
+| :--- | :--- |
+| `heltec_v4 runs from ota_0` | The right image |
+| `amplifier KCT8103L, version 4.3` | On a 4.3. If it names the GC1109 there, stop |
+| `frequency set to 36452d.., reads back ...` | 868.32 MHz. Note the second number |
+| `receives on channel 26, and has no way to send` | It listens |
+| `screen: answers, power pin low` or `high` | Note which |
+
+- **Unplug it at once** if the log says `in mode 6, sending`, if anything gets hot, or if tado devices lose their connection.
+- **If it restarts for ever or crashes,** hold the boot button, press and release reset, let go, and flash again. That loader is in the chip's ROM, so no image can remove it.
+- **Leave the network key for another day.** To learn it, a device has to pair again, and it is not known whether that keeps its settings ([`docs/debug-log.md`](../../docs/debug-log.md)).
+- **Before you share the log over USB,** remove the set-up password and the name of your Wi-Fi.
+
 ### Updates
 
-The first image goes on over USB (`idf.py flash`). After that each build also makes `bridge-<board>.update` in its folder, which the config page takes under Bridge, Firmware update ([`docs/coordinator.md`](../../docs/coordinator.md#on-the-esp32-s3)). A file for another board is refused. A Wi-Fi password that you built in is in that file too. If the details are only built in, build them into the next image as well: without them it has no network, and the old image is back after 10 minutes.
+The first image goes on over USB ("The first flash"). After that each build also makes `bridge-<board>.update` in its folder, which the config page takes under Bridge, Firmware update ([`docs/coordinator.md`](../../docs/coordinator.md#on-the-esp32-s3)). A file for another board is refused. A Wi-Fi password that you built in is in that file too. If the details are only built in, build them into the next image as well: without them it has no network, and the old image is back after 10 minutes.
 
 Until the new image is kept, about a minute, any restart brings the old one back. Turning the monitoring on or off and the Wi-Fi setup are restarts too. The page says when it is over.
 

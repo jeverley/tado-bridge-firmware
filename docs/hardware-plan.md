@@ -38,7 +38,7 @@ A2 to A5 follow the steps of [`sx1262.md`](sx1262.md), which has the details and
 
 | | What | Done when |
 | :--- | :--- | :--- |
-| **A1** | **The listening image for the V4.** The code is built. It needs a `fw-reviewer` verdict before it is flashed | Verdict "safe to flash" |
+| **A1** | **The listening image for the V4.** **Done 2026-12-30:** the `fw-reviewer` found commit `009ea32` safe to flash and saw no way for it to send, if the steps of [`boards/esp32s3/README.md`](../boards/esp32s3/README.md#the-first-flash), "The first flash", are followed. A change to its code needs a new verdict | Verdict "safe to flash" |
 | **A2** | **Listen,** near a home whose tado bridge is running | The limits in `sx1262.md`, "What step 2 measures", hold |
 | **A3** | **Send test frames** at lowest power, on channel 16 near a live network, after a safety review. Sending with an SX1262 is a design and has to be built first | The second receiver reads them, and nothing is on another channel |
 | **A4** | **Pair the spare device,** then send it commands, each after a review. The bridge's address on this board has to be settled first (`esp32-radio.md`, "To settle") | It reports, **takes a target from the bridge,** and does both again after a restart |
