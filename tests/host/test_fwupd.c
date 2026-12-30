@@ -529,8 +529,9 @@ static void test_update_cycle(void) {
     /* The last block's answer again: the same answer; another block: no. */
     CHECK_EQ(send(img_b, SZ_B, nblocks(SZ_B), t), FWUPD_DONE);
     CHECK_EQ(send(img_b, SZ_B, 0, t), FWUPD_REFUSED);
-    CHECK_EQ(ticks(&t, 2000, true), FWUPD_EV_NONE);
-    CHECK_EQ(ticks(&t, 2000, true), FWUPD_EV_RESTART); /* FWUPD_RESTART_MS after the last block */
+    t += 10000; /* the check of the image took so long: the answer still has its time */
+    CHECK_EQ(ticks(&t, 3000, true), FWUPD_EV_NONE);
+    CHECK_EQ(ticks(&t, 1000, true), FWUPD_EV_RESTART); /* FWUPD_RESTART_MS after the first tick */
 
     /* The bootloader installs B; B starts under test and confirms after
      * 60 s healthy, not before, and an unhealthy tick starts the count again. */

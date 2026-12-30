@@ -61,7 +61,7 @@ A2 to A5 follow the steps of [`sx1262.md`](sx1262.md), which has the details and
 
 | # | Question | State |
 | :--- | :--- | :--- |
-| 1 | How does an owner update an image with no server? The key that updates are checked with is built into the image today (`coordinator.md`, "Updating the bridge"), so one download cannot suit everybody | Open. The fork owner asks whether an upload on the unlocked config page can take the key's place (2026-12-30) |
+| 1 | How does an owner update an image with no server? | Settled (fork owner, 2026-12-30): a file on the unlocked config page, with no key, so one download suits everybody (`coordinator.md`, "Updating the bridge") |
 | 2 | Who runs B2? | Open. Nobody here has a bench |
 | 3 | Which stack for Matter on the ESP32-S3? | Open. Recommended: our own `matter/`, so that A5 tests what the IB01 will run (`matter.md`, "If it moves to the ESP32-S3") |
 

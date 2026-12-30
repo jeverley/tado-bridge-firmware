@@ -11,6 +11,7 @@ docs/datasheets/*.txt
 *.s19
 *.dfu
 *.uf2
+*.update
 *.img
 *.dump
 *.raw

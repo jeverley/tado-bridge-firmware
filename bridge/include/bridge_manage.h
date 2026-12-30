@@ -2,7 +2,7 @@
 #define BRIDGE_MANAGE_H
 
 /* Managing the bridge: the pairing window, updates, what the bridge is and a
- * restart. For whoever asks: a server's connection, the owner's update tool,
+ * restart. For whoever asks: a server's connection, the config page,
  * a local protocol (docs/bridge-interfaces.md). Each caller turns the outcomes
  * into its own protocol's answers, and lets only those through who may ask.
  *
@@ -104,6 +104,7 @@ struct bridge_info {
     const char *server;                         /* for people: "with no server" */
     uint32_t    up_s;                           /* since it last started */
     uint8_t     reset;                          /* why it did, in tado's codes */
+    bool        takes_updates;                  /* this board has bridge_update_begin() */
     /* The images: the running one, the one to install, the one before. */
     bool     known;                       /* the two in flash have been read */
     uint32_t run_ver, cand_ver, prev_ver; /* 0 with no state */

@@ -189,9 +189,11 @@ bool kvs_is_written(enum kvs_store s, uint32_t state) {
 }
 
 /* What the bridge says of itself (bridge/core/manage.c). */
-void bridge_info_get(struct bridge_info *out) {
+static uint32_t info_up_s = 183960u;
+static bool     info_takes_updates;
+void            bridge_info_get(struct bridge_info *out) {
     *out = (struct bridge_info){
-        .build = "abc1234", .server = "beside its own server", .up_s = 183960u};
+        .build = "abc1234", .server = "beside its own server", .up_s = info_up_s, .takes_updates = info_takes_updates};
 }
 
 /* The ids of the slots' devices (bridge/model/device_slot.c). */

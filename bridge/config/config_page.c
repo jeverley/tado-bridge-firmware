@@ -1,6 +1,7 @@
 #include "config_page.h"
 
 #include "bridge_listener.h"
+#include "bridge_manage.h"
 
 #include "board_interface.h"
 #include "config/config_access.h"
@@ -16,6 +17,7 @@
 #include <string.h>
 
 _Static_assert(LOCK_KEY_LEN == sizeof((struct config_page_request *)0)->key, "config_page.h");
+_Static_assert(BRIDGE_UPDATE_BLOCK == PAGE_BLOCK_MAX, "a block fits in its place");
 _Static_assert(BRIDGE_SCHEDULE_MAX <= PAGE_BODY_MAX, "a week fits in its place");
 
 static uint32_t      clock_ms; /* the last pass's */
@@ -31,7 +33,8 @@ enum asks {
     ASKS_LOCK_STATE,
     ASKS_LOCK,
     ASKS_PAGE,
-    ASKS_API /* the API: a program with the key, or the unlocked page */
+    ASKS_UPDATE, /* a block of the bridge's new image, from the unlocked page alone */
+    ASKS_API     /* the API: a program with the key, or the unlocked page */
 };
 enum answer {
     NOT_FOUND,
@@ -97,6 +100,24 @@ static uint8_t asks_for(const char *line, uint64_t *place) {
     return strncmp(line, LOG, sizeof LOG - 1u) == 0 && place_read(line + sizeof LOG - 1u, place)
                ? ASKS_LOG_FROM
                : ASKS_OTHER;
+}
+
+static bool number_read(const char **s, char end, uint16_t *v) {
+    uint32_t n     = 0;
+    unsigned digit = 0;
+    for (; **s >= '0' && **s <= '9' && digit < 5u; ++*s, digit++) {
+        n = n * 10u + (unsigned)(**s - '0');
+    }
+    *v = (uint16_t)n;
+    return digit != 0 && n <= UINT16_MAX && *(*s)++ == end;
+}
+
+/* "POST /api/update/12/350 ": block 12, where 350 is the last one. */
+static bool update_read(const char *line, struct config_page_request *r) {
+    static const char START[] = "POST /api/update/";
+    const char       *s       = line + sizeof START - 1u;
+    return strncmp(line, START, sizeof START - 1u) == 0 && number_read(&s, '/', &r->block_at)
+           && number_read(&s, ' ', &r->block_last) && r->block_at <= r->block_last;
 }
 
 /* The value of a header of this name, or NULL. Its case does not matter. */
@@ -185,7 +206,9 @@ static void line_take(struct config_page_request *r) {
     const char *v;
     if (!r->started) {
         r->started = true;
-        r->asks    = api_read(line, r->api) ? ASKS_API : asks_for(line, &r->log_from);
+        r->asks    = api_read(line, r->api) ? ASKS_API
+                     : update_read(line, r) ? ASKS_UPDATE
+                                            : asks_for(line, &r->log_from);
         r->is_1_1  = !r->is_cut && r->n > 9u && strcmp(line + r->n - 9u, " HTTP/1.1") == 0;
     } else if ((v = value_of(line, "host")) != NULL) {
         r->host = r->host == NOT_SEEN && !r->is_cut && is_address(v) ? GOOD : BAD;
@@ -195,7 +218,9 @@ static void line_take(struct config_page_request *r) {
     } else if ((v = value_of(line, "content-length")) != NULL) {
         /* One that is only somewhat too long for the API is taken in, or the program that still
          * sends it might not see the answer. */
-        const unsigned max = r->asks == ASKS_API ? UINT16_MAX : PAGE_BODY_MAX;
+        const unsigned max = r->asks == ASKS_API      ? UINT16_MAX
+                             : r->asks == ASKS_UPDATE ? PAGE_BLOCK_MAX + 1u
+                                                      : PAGE_BODY_MAX;
         const unsigned n   = length_read(v, max);
         r->length          = r->length == NOT_SEEN && n < max ? GOOD : BAD;
         r->is_too_long     = r->is_too_long || r->length == BAD || n > EDIT_BODY_MAX;
@@ -399,6 +424,79 @@ static void act_api(struct config_page_request *r, char *piece) {
     }
 }
 
+/* --- An update of the bridge ------------------------------------------------------ */
+/* docs/coordinator.md "Updating the bridge". The unlocked page sends the image in blocks, each a
+ * request of its own that is answered once the block is in the flash. One that was sent again, as
+ * its answer was lost, gets the same answer. Only this sends one in an image with no server. */
+enum { BLOCK_NEW, BLOCK_READY, BLOCK_OUT, BLOCK_ANSWERED };
+static uint32_t turn; /* for the whole image */
+
+static bool block_may(struct config_page_request *r) {
+    r->answer = REFUSED;
+    if (r->host != GOOD || r->header != GOOD || !r->has_key) {
+        return false;
+    }
+    r->state  = config_lock_get(clock_ms, r->key);
+    r->answer = STATE;
+    if (r->state != LOCK_UNLOCKED) {
+        return false;
+    }
+    if (r->length != GOOD || r->is_unmeasured) {
+        says(r, r->is_too_long ? 413u : 411u, r->is_too_long ? "too_long" : "no_length");
+        return false;
+    }
+    config_lock_changed(clock_ms);
+    return true;
+}
+
+/* False if there is no answer yet. */
+static bool block_result(struct config_page_request *r) {
+    static char               why[96]; /* one request at a time */
+    enum bridge_update_result rc;
+    if (!bridge_update_result_take(turn, &rc, why, sizeof why)) {
+        if (!bridge_update_is_held(turn)) {
+            says(r, 503, "busy");
+            return true;
+        }
+        return false;
+    }
+    if (rc == BRIDGE_UPDATE_CONTINUE || rc == BRIDGE_UPDATE_DONE) {
+        r->answer = API_MADE;
+        r->code   = 204;
+    } else {
+        says(r, rc == BRIDGE_UPDATE_BAD ? 400u : rc == BRIDGE_UPDATE_TOO_LARGE ? 413u : 409u, why);
+    }
+    return true;
+}
+
+/* False until the block is on its way. */
+static bool block_hand_over(const struct config_page_request *r) {
+    enum bridge_update_result rc;
+    if (!bridge_update_is_held(turn)) {
+        turn = bridge_update_begin(clock_ms);
+    }
+    /* The outcome of a block whose browser has gone. */
+    (void)bridge_update_result_take(turn, &rc, NULL, 0);
+    return bridge_update_block(
+        turn, clock_ms, r->block_at, r->block_at < r->block_last, r->block, r->body_n, true);
+}
+
+bool config_page_waits(struct config_page_request *r) {
+    if (r->asks != ASKS_UPDATE || r->update == BLOCK_ANSWERED) {
+        return false;
+    }
+    if (r->update == BLOCK_NEW) {
+        r->update = block_may(r) ? BLOCK_READY : BLOCK_ANSWERED;
+    }
+    if (r->update == BLOCK_READY && block_hand_over(r)) {
+        r->update = BLOCK_OUT;
+    }
+    if (r->update == BLOCK_OUT && block_result(r)) {
+        r->update = BLOCK_ANSWERED;
+    }
+    return r->update != BLOCK_ANSWERED;
+}
+
 /* A browser sends a header of ours for another website only if the bridge agrees to it, when asked
  * with OPTIONS. It never does: that is answered with 404. */
 static void act(struct config_page_request *r, char *piece) {
@@ -413,6 +511,9 @@ static void act(struct config_page_request *r, char *piece) {
     if (r->asks == ASKS_API) {
         act_api(r, piece);
         return;
+    }
+    if (r->asks == ASKS_UPDATE) {
+        return; /* config_page_waits() has made it */
     }
     if (r->asks == ASKS_PAGE) {
         r->answer = PAGE; /* there is nothing of the home in it */
@@ -447,6 +548,8 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
         if (r->in_body) {
             if (r->is_edit) {
                 config_edit_put(&r->edit, (char)p[i]);
+            } else if (r->asks == ASKS_UPDATE) {
+                r->block[r->in_n] = p[i]; /* body_n is no more than it holds */
             }
             r->is_in = ++r->in_n == r->body_n;
         } else if (p[i] == '\n') {

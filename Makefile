@@ -97,9 +97,6 @@ endif
 ifeq ($(BRIDGE_SEND)$(BRIDGE_MODEL),10)
 $(error BRIDGE_SEND=1 needs BRIDGE_MODEL=1: the commands it sends are the model's)
 endif
-# SERVER_MODE=none: the owner's public key for updates over the home
-# network, as tools/update/upload.py keygen prints it (docs/coordinator.md).
-UPDATE_KEY		?=
 SERVER_CA_PEM	?=
 ifeq ($(filter tanoclo tado none,$(SERVER_MODE)),)
 $(error SERVER_MODE must be tanoclo, tado or none, not '$(SERVER_MODE)')
@@ -130,7 +127,7 @@ DEVICE_LC		:= $(shell echo $(DEVICE) | tr '[:upper:]' '[:lower:]')
 FAMILY			:= $(shell echo $(DEVICE_LC) | cut -c1-7)
 FAMILY_CMAKE	:= cmake/$(FAMILY).cmake
 LINKER_SCRIPT	:= cmake/$(DEVICE_LC).ld
-DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-model$(BRIDGE_MODEL)-page$(STATUS_PAGE)-send$(BRIDGE_SEND)-rec$(BRIDGE_RECORDS)-hk$(HOMEKIT)-hks$(HK_SESSIONS)-mt$(MATTER)-key$(UPDATE_KEY)$(CA_TAG)
+DEVICE_STAMP	:= $(BUILD_DIR)/.device-$(DEVICE_LC)-$(BUILD_TYPE)-tx$(RADIO_TX_ALLOWED)-ch$(RADIO_NET_CHANNEL)-psa$(RADIO_PSA)-fp$(RADIO_FP_COALESCE)-v$(FW_VERSION)-$(SERVER_MODE)-model$(BRIDGE_MODEL)-page$(STATUS_PAGE)-send$(BRIDGE_SEND)-rec$(BRIDGE_RECORDS)-hk$(HOMEKIT)-hks$(HK_SESSIONS)-mt$(MATTER)$(CA_TAG)
 OPENCM3_LIB		:= vendor/libopencm3/lib/libopencm3_$(FAMILY).a
 
 .PHONY: all format build cmake clean flash rtt size test identity-tool server-tool
@@ -160,13 +157,13 @@ $(BUILD_DIR)/Makefile: cmake/CMakeLists.txt $(FAMILY_CMAKE) $(LINKER_SCRIPT) cma
 		-DRADIO_TX_ALLOWED=$(RADIO_TX_ALLOWED) -DFW_VERSION=$(FW_VERSION) \
 		-DRADIO_NET_CHANNEL=$(RADIO_NET_CHANNEL) \
 		-DRADIO_PSA=$(RADIO_PSA) -DRADIO_FP_COALESCE=$(RADIO_FP_COALESCE) \
-		-DSERVER_MODE=$(SERVER_MODE) -UBRIDGE_FRAMEWORK -DBRIDGE_MODEL=$(BRIDGE_MODEL) -DSTATUS_PAGE=$(STATUS_PAGE) -DBRIDGE_SEND=$(BRIDGE_SEND) -DBRIDGE_RECORDS=$(BRIDGE_RECORDS) -DUPDATE_KEY=$(UPDATE_KEY) \
+		-DSERVER_MODE=$(SERVER_MODE) -UBRIDGE_FRAMEWORK -DBRIDGE_MODEL=$(BRIDGE_MODEL) -DSTATUS_PAGE=$(STATUS_PAGE) -DBRIDGE_SEND=$(BRIDGE_SEND) -DBRIDGE_RECORDS=$(BRIDGE_RECORDS) \
 		-DHOMEKIT=$(HOMEKIT) -DHK_SESSIONS=$(HK_SESSIONS) -DMATTER=$(MATTER) \
 		$(if $(CA_PATH),-DSERVER_CA_PEM=$(CA_PATH),-USERVER_CA_PEM) cmake/
 
 # Start from a clean build directory whenever DEVICE, BUILD_TYPE,
 # RADIO_TX_ALLOWED, RADIO_NET_CHANNEL, RADIO_PSA, RADIO_FP_COALESCE, FW_VERSION, SERVER_MODE, BRIDGE_MODEL, STATUS_PAGE,
-# BRIDGE_SEND, BRIDGE_RECORDS, HOMEKIT, HK_SESSIONS, MATTER, UPDATE_KEY or SERVER_CA_PEM changes, so a cached value can never pick the variant
+# BRIDGE_SEND, BRIDGE_RECORDS, HOMEKIT, HK_SESSIONS, MATTER or SERVER_CA_PEM changes, so a cached value can never pick the variant
 $(DEVICE_STAMP):
 	rm -rf $(BUILD_DIR)
 	mkdir -p $(BUILD_DIR)

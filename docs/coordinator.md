@@ -431,7 +431,7 @@ The documents are not kept: they are made from this each time. A backup is this 
 
 | Lost with the server | Instead |
 | :--- | :--- |
-| **Updating the bridge.** Updates come through tanoclo (`b/fw`), and in tado mode there is no path | An upload over the home network, signed with the owner's key ("Updating the bridge" below) |
+| **Updating the bridge.** Updates come through tanoclo (`b/fw`), and in tado mode there is no path | A file sent by the unlocked config page ("Updating the bridge" below) |
 | Opening pairing from an app | The bridge's button, later a local protocol |
 | Device firmware updates | None. A device needing one goes back to tado for it |
 | History, energy, geofencing, weather, notifications | Home Assistant |
@@ -486,26 +486,40 @@ The cloud sends a document only when it changes, so each device's offset is chan
 
 ## Updating the bridge
 
-Built and host-tested 2026-12-22, not on hardware yet. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: `src/update_direct/coord_update.c`, with its TCP port 47110 in `coord_update_port.c`.
+Decided by the fork owner on 2026-12-30, in place of the signed upload of 2026-12-22. Built and host-tested, and the page tried in a browser over the real framework, not on hardware **[V host]**. The slots, the checks, the install and the rollback are those of an update through a server (`design.md`, "Implementation: self-update, application side (#24)"). Only the way in is new: the unlocked config page.
 
-1. `tools/update/upload.py keygen` makes the key, once, in `~/.config/tado-bridge/update-key`, and prints its public half. Keep a copy of the file: without it only the debug probe can update the bridge.
-2. `make SERVER_MODE=none UPDATE_KEY=<public half> BUILD_DIR=build-none`. The build refuses a mistyped key. It cannot tell another person's key from yours. The first such image goes on with the debug probe or through tanoclo.
-3. `tools/update/upload.py direct build-none/tado-bridge.bin <address>` sends an image and stays until the bridge has kept it or gone back. `direct-status <address>` shows what runs.
+1. `make SERVER_MODE=none BUILD_DIR=build-none` makes `tado-bridge.update` beside the image: a first block with its size and SHA-256, and then the image (`tools/update/upload.py body`). The first image with no server goes on with the debug probe or through tanoclo.
+2. On the config page, unlocked with the bridge's button, under Bridge: Firmware update, Select file.
+3. The page sends the file, the bridge restarts on it, and the page loads again.
+
+```mermaid
+flowchart LR
+  U["Page unlocked"] --> S["File sent, SHA-256 checked"] --> R["Restart on the new image"]
+  R -->|"runs a minute with its network up"| K["Kept"]
+  R -->|"crashes, or has no network, 3 starts"| B["The old image is back"]
+```
 
 **The rules [V host]:**
 
-- The script signs the image's header, which holds its SHA-256, together with a random number the bridge has just made up (ECDSA on P-256 with SHA-256, checked by the mbedTLS the firmware already has). So no byte of an image can change, and a recorded update cannot be sent again. Nothing is written before the signature is checked.
-- After the restart the script signs in to the new image. Without that the image is not confirmed, and the old one is back after 3 starts of 10 minutes each. This holds for an image that crashes, one built with another key or none, and a script that was stopped too early. **It also holds for a no-server image sent through tanoclo:** run `upload.py direct --watch-only <image> <address>`, which also takes over after an interrupted update.
-- The script refuses an image without its own key, unless `--other-key` is given. An image for a server has none: it is kept by its server's connection. One for tado's cloud then takes no update at all.
-- The upload is not encrypted. An image holds no secret of the owner's.
-- An older image is taken like any other, so that you can go back to one. The signature covers one image and one connection, so only the holder of the key can do that.
-- One connection at a time, 10 s for its request and 30 s for each block. Someone on the home network can keep the port busy, and with that hold up an update, but not write anything.
+- **There is no key and no signature.** Who may change the home may update the bridge. The SHA-256 finds a damaged file and not a wrong one.
+- **The unlock is asked for with every block** of 1024 bytes. A page that is locked in between sends no more, and what was sent is never installed.
+- **A block is answered once it is in the flash** (`config_page_waits()`). A block whose answer was lost is sent again and counts once.
+- **The new image is kept by itself,** with nothing to do on the page: after a minute with an identity, the network and the radio (`src/server/session.h`). One that has them for no minute in 10 starts again, and after 3 starts the old one is back.
+- **An older image is taken like any other,** so that you can go back to one. The exception is one with no server built from 2026-12-22 to 2026-12-30: it waits for a sign-in by the old tool, and the newer image returns. An image for a server is taken too, and is kept only if it reaches its server. One for tado's cloud then takes no update at all.
+- **Other programs cannot update the bridge.** Their key opens no request of the page's own (`integration-api.md`).
+- **A bridge with no network record refuses an update,** as it does through a server (`no network record in use`, `src/fwupd.c`). So a new one is updated after its first pairing.
+- **One sender at a time,** as before (`bridge_update_begin()`).
 
-This changes the earlier decision that update images are not signed for this path alone; updates through a server stay as they are.
+**What this leaves open,** accepted by the fork owner:
+
+- An image that runs and has its network, but whose config page is broken, is kept. Then only the debug probe can replace it.
+- The page is not encrypted. Someone who listens on the home network while it is unlocked can copy its key and install an image until it locks (`config-page.md`, "What protects it").
+
+On the ESP32-S3 the page does not offer it, as that board takes no updates over the network yet (`board_update_block()` in `boards/esp32s3/`).
 
 ## Safety
 
-- **A new image counts as good** once `upload.py` has signed in to it with the owner's key and it has had an identity, the network and the radio for a minute since (`src/server/session.h`). So an image that could not be updated again is not kept. The time is not asked for, so that an outage of the internet never undoes an update.
+- **A new image counts as good** once it has had an identity, the network and the radio for a minute (`src/server/session.h`). The time is not asked for, so that an outage of the internet never undoes an update.
 - **Never two coordinators on one network.** Going to no server means the other server is off for this bridge. A stock bridge on the same network key must be off.
 - **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a zone.
 - **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.
@@ -534,7 +548,7 @@ Each stage that transmits something new needs a `fw-reviewer` verdict, and so do
 | C1 | Adopt devices as they are, or write every document anew? | **Decided: adopt** (fork owner, 2026-12-22) |
 | C2 | Where does the time come from? | **Decided: SNTP** (fork owner, 2026-12-22), the router's server first, then a public one. The time zone is a setting in the bridge, needed from H7. A controller that offers the time, as Matter's can, is a bonus and never required |
 | C3 | When does a manual change end, once schedules exist? | **Decided: not the framework's** (fork owner, 2026-12-22). A target stays until something changes it; the functionality above may end it. Proposed as a setting for each zone (`schedules.md`, S1). **Changed** (fork owner, 2026-12-30): three ends, the next block, a duration or indefinite, as the zone's default and for each change, with one timer in the framework. Built ([`integration-api.md`](integration-api.md), "The timer") |
-| C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-22): a signed upload on the home network**, no button press; a new image is kept once `upload.py` has signed in to it; only images with no server take it |
+| C4 | How is the bridge updated with no server? | **Decided (fork owner, 2026-12-30): a file on the unlocked config page**, with no key; a new image is kept once it has run for a minute with its network up; only images with no server take it. Replaces the signed upload of 2026-12-22 |
 | C5 | How does the live home on channel 26 move over? | Open, and needed for H6e: recording there means running this firmware on channel 26 beside tado's cloud |
 | C6 | How does an owner without a debug probe see what the bridge knows? | **Decided (fork owner, 2026-12-22): a read-only status page** on the home network, with nothing private on it. With no server the config page has replaced it (2026-12-24). The log itself stays on the probe |
 

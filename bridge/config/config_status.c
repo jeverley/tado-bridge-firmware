@@ -39,7 +39,7 @@ size_t config_status_text(char *out) {
     const int n = snprintf(out,
                            PAGE_PIECE_MAX,
                            "{\"firmware\":\"%.*s\",\"up_s\":%lu,\"devices\":%u,\"incomplete\":%u,"
-                           "\"due\":%u,\"schedules\":\"%s\",\"saved\":%s%s}\n",
+                           "\"due\":%u,\"schedules\":\"%s\",\"saved\":%s%s%s}\n",
                            (int)sizeof info.build,
                            info.build,
                            (unsigned long)info.up_s,
@@ -48,6 +48,7 @@ size_t config_status_text(char *out) {
                            due,
                            schedules(),
                            bridge_is_saved() ? "true" : "false",
+                           info.takes_updates ? ",\"updates\":true" : "",
                            listener == NULL    ? ""
                            : listener->is_on() ? ",\"listening\":true"
                                                : ",\"listening\":false");

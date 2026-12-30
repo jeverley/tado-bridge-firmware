@@ -151,6 +151,10 @@ void web_socket_poll(uint32_t now_ms) {
     if (page.s < 0) {
         return;
     }
+    if (page.asked && config_page_waits(&page.req)) {
+        page.moved_ms = now_ms;
+        return;
+    }
     const uint32_t wait_ms = page.kept && !page.heard ? PAGE_KEEP_MS : PAGE_MS;
     bool goes_on = now_ms - page.moved_ms < wait_ms && now_ms - page.since_ms < PAGE_MAX_MS;
     bool moved   = page.asked;

@@ -1,12 +1,10 @@
 /* The TCP port of the status page or the config page
- * (bridge/include/status_page.h, config_page.h). As src/update_direct/coord_update_port.c, lwIP's
- * callbacks only record what happened, and the net task's pass does the
- * work.
+ * (bridge/include/status_page.h, config_page.h). lwIP's callbacks only record
+ * what happened, and the net task's pass does the work.
  *
  * The page is the least important connection: its listener has lwIP's lowest
  * priority, which its connections take over. So one can never push another
- * out when all are in use, and gives way to the server's, the local protocol's or the
- * update's. */
+ * out when all are in use, and gives way to the server's or the local protocol's. */
 #include "web_tcp.h"
 
 #if SERVER_MODE_NONE
@@ -32,6 +30,7 @@ typedef struct config_page_request request_t;
 #define request_input config_page_input
 #define request_next  config_page_next
 #define request_keeps config_page_keeps
+#define request_waits config_page_waits
 #define KEEP_MS       PAGE_KEEP_MS
 #else
 #define PIECE_MAX     STATUS_PAGE_LINE_MAX
@@ -39,6 +38,10 @@ typedef struct status_page_request request_t;
 #define request_input status_page_input
 #define KEEP_MS       PAGE_MS
 static bool                        request_keeps(const request_t *r) {
+    (void)r;
+    return false;
+}
+static bool request_waits(request_t *r) {
     (void)r;
     return false;
 }
@@ -201,6 +204,10 @@ void web_poll(uint32_t now_ms) {
     if (!page.timed) {
         page.timed    = true;
         page.since_ms = now_ms;
+    }
+    if (!page.gone && page.asked && request_waits(&page.req)) {
+        page.since_ms = now_ms; /* it is the flash that takes long, not the client */
+        return;
     }
     const bool idle = page.kept && !page.heard;
     if (page.gone || now_ms - page.since_ms >= (idle ? KEEP_MS : PAGE_MS)) {

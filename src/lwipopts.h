@@ -102,10 +102,9 @@ uint32_t rng_u32(void);
 #define MEMP_NUM_PBUF  4
 /* DHCP, DNS, one spare; mDNS; the time (SERVER_MODE=none); Matter and its mDNS */
 #define MEMP_NUM_UDP_PCB (3 + HOMEKIT + SERVER_MODE_NONE + 2 * MATTER)
-/* The server connection and one spare; with no server, the update's
- * (src/update_direct/coord_update_port.c). The page on port 80 takes the
- * spare one (src/web/web_tcp.c). HomeKit adds its own. A listener
- * each for that page, the update and HomeKit. */
+/* The server connection and one spare; with no server, both are for the page
+ * on port 80 (src/web/web_tcp.c), which takes the spare one otherwise.
+ * HomeKit adds its own. A listener each for that page and HomeKit. */
 #if HOMEKIT
 #define MEMP_NUM_TCP_PCB (2 + HK_IP_SESSIONS)
 #define MEMP_NUM_TCP_SEG (8 + 4 * HK_IP_SESSIONS)
@@ -116,14 +115,14 @@ uint32_t rng_u32(void);
 #define MEMP_NUM_TCP_SEG 8
 #endif
 /* When all of them are in use, lwIP ends one of lower priority for a new one.
- * The server's has lwIP's usual priority. A local protocol's and the update's
+ * The server's has lwIP's usual priority. A local protocol's
  * have this one, which half-open connections take over from the listener: so
  * they cannot keep the bridge from its server, nor push each other out. The
  * page on port 80 is below it, at TCP_PRIO_MIN. */
 #define LOCAL_TCP_PRIO (TCP_PRIO_MIN + 1)
-/* With no server the config page is on port 80, beside the update. */
-#if STATUS_PAGE + 2 * SERVER_MODE_NONE + HOMEKIT
-#define MEMP_NUM_TCP_PCB_LISTEN (STATUS_PAGE + 2 * SERVER_MODE_NONE + HOMEKIT)
+/* With no server the config page is on port 80. */
+#if STATUS_PAGE + SERVER_MODE_NONE + HOMEKIT
+#define MEMP_NUM_TCP_PCB_LISTEN (STATUS_PAGE + SERVER_MODE_NONE + HOMEKIT)
 #else
 #define MEMP_NUM_TCP_PCB_LISTEN 1 /* none listens, but the pool cannot be empty */
 #endif

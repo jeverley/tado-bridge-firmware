@@ -32,12 +32,26 @@ void board_random_get(uint8_t *out, size_t n) {
 static unsigned schedules;
 static bool     has_rule, has_time, saved;
 static uint32_t up_s = 90061;
+static bool     takes_updates;
 static const char *bridge_serial = "";
 static const char *rule = "";
 void bridge_info_get(struct bridge_info *out) {
-    *out = (struct bridge_info){.up_s = up_s, .server = "with no server"};
+    *out = (struct bridge_info){.up_s = up_s, .server = "with no server", .takes_updates = takes_updates};
     snprintf(out->serial, sizeof out->serial, "%s", bridge_serial);
     memcpy(out->build, "abc1234", sizeof out->build);
+}
+/* An update has a test of its own (test_page_update.c). */
+uint32_t bridge_update_begin(uint32_t now_ms) {
+    return 0;
+}
+bool bridge_update_is_held(uint32_t ticket) {
+    return false;
+}
+bool bridge_update_block(uint32_t ticket, uint32_t now_ms, uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in) {
+    return false;
+}
+bool bridge_update_result_take(uint32_t ticket, enum bridge_update_result *rc, char *why, size_t cap) {
+    return false;
 }
 unsigned bridge_schedule_count_get(void) {
     return schedules;
@@ -658,6 +672,9 @@ static void test_status(void) {
     needs = 0;
     CHECK(strcmp(status(), "{\"firmware\":\"abc1234\",\"up_s\":90061,\"devices\":0,\"incomplete\":0,"
                            "\"due\":0,\"schedules\":\"none\",\"saved\":false}\n") == 0);
+    takes_updates = true;
+    CHECK(strstr(status(), "\"saved\":false,\"updates\":true}") != NULL);
+    takes_updates = false;
     /* In a zone, a receiver, in no zone, and one that has a change to read. */
     present[5] = present[6] = present[7] = present[63] = true;
     zones[2] = (struct bridge_zone){.used = true, .zone = 3};

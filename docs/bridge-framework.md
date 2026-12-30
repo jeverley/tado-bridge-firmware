@@ -131,12 +131,12 @@ The left column is the code before step 1.
 | `src/local/local_port.c` | Split. Choosing what becomes of a command, noticing a reused device slot and the log lines go to the framework; reading the device list and the locks stay, in `src/board/` |
 | `src/local/coordinator/coord_port.c` | Split. The order in which a device's message is answered goes to the framework; members, joiners, the time server and the LED stay, in `src/board/` |
 | `src/local/model/kvs_flash.c`, `src/local/coordinator/schedule_flash.c` | One file in the firmware, behind the five storage functions |
-| `src/local/coordinator/coord_update*` | Stays in the firmware, in `src/update_direct/` |
+| `src/local/coordinator/coord_update*` | Stayed in the firmware, in `src/update_direct/`, until the config page replaced it on 2026-12-30 (`coordinator.md`, "Updating the bridge") |
 | `src/status/status_page.*` | `bridge/status/` |
 | `src/web/web_tcp.c`, `src/homekit/` | Stay in the firmware |
 | `src/coap.[ch]` | `bridge/core/`, its header in `bridge/include/`; the rest of the firmware includes it from there |
 
-**Updates stay out [I].** `coord_update.c` builds without the board, but it is written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the framework.
+**Updates stay out [I].** `coord_update.c` (removed 2026-12-30) built without the board, but it was written around this firmware's image header and slots (`src/fwimg.h`, `src/fwupd.h`). An ESP32 has its own image format, slots and rollback. Leaving updates out takes nine functions off the port, and every need for mbedTLS out of the framework.
 
 **CRC-32 [I].** `src/crc32.h` is one function of ten lines, which the firmware's own records and relay use too. The framework has a copy under its own name (`bridge_crc32.h`), so that neither side needs the other for it.
 

@@ -102,6 +102,35 @@ static uint32_t heard_lines, heard_ms;
 static bool     listener_is_on(void) {
     return listening;
 }
+/* An update: only its length is checked. Then the bridge has just started again. */
+static struct {
+    uint32_t next;
+    bool     out, more;
+} update;
+uint32_t bridge_update_begin(uint32_t ms) {
+    return 1;
+}
+bool bridge_update_is_held(uint32_t ticket) {
+    return ticket == 1u;
+}
+bool bridge_update_block(uint32_t ticket, uint32_t ms, uint32_t num, bool more, const uint8_t *data, size_t len, bool in) {
+    update.next    = num;
+    update.more    = more;
+    update.out     = true;
+    return true;
+}
+bool bridge_update_result_take(uint32_t ticket, enum bridge_update_result *rc, char *why, size_t cap) {
+    if (!update.out) {
+        return false;
+    }
+    update.out = false;
+    *rc        = update.more ? BRIDGE_UPDATE_CONTINUE : BRIDGE_UPDATE_DONE;
+    if (!update.more) {
+        printf("An update of %u blocks.\n", update.next + 1u);
+        info_up_s = 3;
+    }
+    return true;
+}
 static enum bridge_rc listener_set(bool on) {
     listening = on;
     return BRIDGE_OK;
@@ -265,7 +294,7 @@ static uint32_t ms(void) {
 static int kept = -1; /* open for the next request */
 static void serve(int s) {
     struct config_page_request r = {0};
-    uint8_t                   b[512];
+    uint8_t                   b[2048];
     char                      piece[PAGE_OUT_MAX];
     unsigned                  at = 0;
     ssize_t                   n;
@@ -274,6 +303,8 @@ static void serve(int s) {
     setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, &wait, sizeof wait);
     while ((n = recv(s, b, sizeof b, 0)) > 0) {
         if (config_page_input(&r, b, (size_t)n)) {
+            while (config_page_waits(&r)) {
+            }
             while ((k = config_page_next(&r, &at, piece)) != 0
                    && send(s, piece, k, MSG_NOSIGNAL) == (ssize_t)k) {
             }
@@ -288,6 +319,7 @@ static void serve(int s) {
 }
 
 int main(int argc, char **argv) {
+    info_takes_updates = true;
     const struct sockaddr_in at  = {.sin_family = AF_INET,
                                     .sin_port   = htons((uint16_t)(argc > 1 ? atoi(argv[1]) : 8080)),
                                     .sin_addr   = {.s_addr = htonl(INADDR_LOOPBACK)}};

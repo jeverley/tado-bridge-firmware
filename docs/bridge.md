@@ -87,7 +87,7 @@ Files, in `bridge/`, with its headers for others in `bridge/include/`. The files
 | `storage/schedule_store.h`, `.c` | The zones' weekly schedules, a record each (`schedules.md`) | `flash_pair` |
 | `bridge_protocol_storage.h`, `storage/flash_wipe.h`, `.c` | Erasing what a local protocol kept, for the factory reset of every image (`local-apps.md`) | The port's storage |
 | `bridge_records.h`, `storage/records.h`, `.c` | A local protocol's own records, with `BRIDGE_RECORDS=1` (`local-apps.md`) | `flash_pair` |
-| Bridge: `board/coord_port.c`, `board/coord_sntp.c`, `update_direct/` | With no server: what stands in for the session, the time server and updates | FreeRTOS, lwIP, mbedTLS |
+| Bridge: `board/coord_port.c`, `board/coord_sntp.c` | With no server: what stands in for the session, and the time server | FreeRTOS, lwIP |
 
 The status page is `bridge/status/status_page.c`, its text, and `src/web/web_tcp.c`, port 80 on this board (`coordinator.md`, "Logs and the status page"). It is a read-only diagnostic, not a way to control the home, and reads through the same interface. With no server the config page is on that port instead, `bridge/config/` ([`config-page.md`](config-page.md)).
 

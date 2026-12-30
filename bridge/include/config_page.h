@@ -16,6 +16,7 @@
 #define PAGE_PIECE_MAX 440u                  /* the longest piece of an answer, with its NUL */
 #define PAGE_OUT_MAX   (PAGE_PIECE_MAX + 8u) /* with its length before it, if it is sent so */
 #define PAGE_BODY_MAX  560u                  /* a header line with its NUL, or a week */
+#define PAGE_BLOCK_MAX 1024u                 /* of an update of the bridge */
 #define PAGE_API_MAX   48u                   /* an integration's method and path, with its NUL */
 
 /* A change that comes by the API, as its body arrives. Its parts are for config_json.c and
@@ -72,8 +73,9 @@ struct config_page_request {
     bool     keeps;      /* the answer leaves the connection open */
     bool     is_chunked; /* each piece of the answer has its length before it */
     union {
-        char               body[PAGE_BODY_MAX]; /* or a zone's week, to be answered */
-        struct config_edit edit;                /* or what is made of the body, with is_edit */
+        char               body[PAGE_BODY_MAX];   /* or a zone's week, to be answered */
+        struct config_edit edit;                  /* or what is made of the body, with is_edit */
+        uint8_t            block[PAGE_BLOCK_MAX]; /* or a block of an update */
     };
     bool        is_reads, is_edit; /* the API is to give something, or to change it */
     bool        may;               /* what the API is asked for can be done */
@@ -92,8 +94,10 @@ struct config_page_request {
     uint32_t    sum;       /* of the text when it was asked for, */
     uint32_t    sent, now; /* of the pieces sent, and with the one from piece on */
     unsigned    piece;
-    uint32_t    nonce;   /* or for its next try */
-    bool        is_done; /* what it asks for, once */
+    uint32_t    nonce;                /* or for its next try */
+    uint16_t    block_at, block_last; /* of an update: which one this is, and the last one */
+    uint8_t     update;               /* how far the block is */
+    bool        is_done;              /* what it asks for, once */
     uint8_t     answer;
     uint8_t     state;            /* of the lock, for the answer */
     uint8_t     zone;             /* a new one's */
@@ -103,6 +107,10 @@ struct config_page_request {
 };
 /* True once the whole request is in. What comes after that goes in here as well. */
 bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n);
+/* In each pass once the whole request is in, before its answer is asked for: true while there is
+ * none yet, as a block of an update is on its way to the flash. That can take a minute, and always
+ * ends. */
+bool config_page_waits(struct config_page_request *r);
 /* The answer's next piece with its header, into out (PAGE_OUT_MAX bytes). The first call
  * does what the request asks for, once. *at starts as 0, and the same one gives the same piece
  * again. Returns its length, 0 at the end. */

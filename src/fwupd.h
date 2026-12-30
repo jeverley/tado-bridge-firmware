@@ -56,8 +56,9 @@
 #define FWUPD_CONFIRM_MS  60000u  /* healthy this long in TESTING: CONFIRMED */
 #define FWUPD_TEST_MAX_MS 600000u /* not confirmed this long after the boot: restart */
 #define FWUPD_IDLE_MS     120000u /* a transfer without a block this long is dropped */
-#define FWUPD_RESTART_MS  3000u   /* after the last block: time for its answer to go out */
-#define FWUPD_RETRY_MS    10000u  /* after a failed CONFIRMED write or boot-state read */
+#define FWUPD_RESTART_MS  3000u /* after the last block is checked: time for its answer to go out \
+                                 */
+#define FWUPD_RETRY_MS 10000u   /* after a failed CONFIRMED write or boot-state read */
 
 /* --- Flash operations (the radio task runs them) ------------------------------- */
 enum fwupd_op_kind {

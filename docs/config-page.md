@@ -26,7 +26,7 @@ flowchart LR
 | Zones | See a zone that is new, and put its device in with another. See why a device that has paired has no zone yet, and give it one. Rename a zone. Choose its measuring device, if it has more than one, and its Zone Controller. Give each zone and the hot water a weekly schedule ([`schedules.md`](schedules.md)). Go from a zone to one of its devices or to its controller's settings. With no app paired, add one |
 | Devices | Put a device in a zone or in a new one, set its temperature offset, remove it |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank (with a Zone Controller on OpenTherm: hot water control) and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
-| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. Set the time zone. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
+| Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. Set the time zone. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)). Update the firmware from a file, on a board that takes updates ([`coordinator.md`](coordinator.md), "Updating the bridge") |
 
 **The firmware, the running time and the count of devices also show before it is unlocked,** so that the owner can look without going to the bridge. They name no zone and no device.
 
@@ -62,7 +62,7 @@ Temperatures and on or off can be set too, for as long as the owner chooses ([`i
 
 One request, answered with "saved" or with why it was refused. A valid change is always saved, also if a device cannot be told yet (`zone-controller-flows.md`, flow 2). One that breaks a zone rule is not valid: an eighth device in a zone, or a second wall thermostat or sensor. There is no preview, as the states above and the list of zones show what follows. The page warns only before an 11th zone on one Zone Controller, as tado allows 10.
 
-**The page asks before four changes,** as they cannot be undone by changing them back. The text is the page's own:
+**The page asks before an update of the firmware, and before four changes,** as they cannot be undone by changing them back. The text is the page's own:
 
 | Change | It says |
 | :--- | :--- |
@@ -84,6 +84,7 @@ The page reads and changes the home with the same requests as any other program,
 | `POST /api/unlock` | Asks for access. The answer is the key, which counts from the press | No |
 | `GET /api/unlock` | Waiting, unlocked, or locked | Yes |
 | `POST /api/lock` | Locks again | Yes |
+| `POST /api/update/3/247` | Block 3 of an update whose last block is 247, up to 1024 bytes as they are. 204 once it is in the flash. A refusal is `{"error":"..."}` with a sentence: 400 or 409 for the image, 411 or 413 for the length, 503 while the bridge sends or stores something else | Yes |
 | `/api/v1/...` | All that the home has, and each change ([`integration-api.md`](integration-api.md), "The requests" and "Step 3: changes") | Yes |
 | `GET /api/listener`, `GET /api/log`, `GET /api/log/1234` | The state of the listener, the last lines of its log, and its lines from a place on. The header `X-Log-At` says where the text begins, which is another place if that one is gone. 404 unless the board listens ([`debug-log.md`](debug-log.md)) | No |
 
@@ -116,6 +117,7 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | `due` | Devices that have not read the last change yet |
 | `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
 | `saved` | All changes are in flash |
+| `updates` | Only on a board that takes updates from this page: `true` |
 | `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening` |
 
 ## Unlocking
@@ -150,7 +152,7 @@ stateDiagram-v2
 
 **Other programs** have a key of their own, which opens none of the page's requests. They and the page make the same requests for the home ([`integration-api.md`](integration-api.md)), and three of those are for the unlocked page alone: to make a key, to remove it, and to add an app.
 
-**The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
+**The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks, also to install firmware ([`coordinator.md`](coordinator.md), "Updating the bridge").
 
 **What the button cannot tell** is which browser it is pressed for. The page says when to press, and that is the only time to do it.
 

@@ -366,17 +366,17 @@ $(OUT)/framework-neutral.stamp: $(addprefix $(FW)/,$(FRAMEWORK_NEUTRAL)) $(FRAME
 	touch $@
 
 SESSION_TESTS := $(foreach m,tanoclo tado,$(foreach f,0 1,$(OUT)/test_session_$(m)_$(f)))
-PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_manual $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_config_page_send $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6 $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_matter_random $(OUT)/test_matter_attacks $(OUT)/test_matter_week $(OUT)/test_matter_group $(OUT)/test_matter_event $(OUT)/test_coord_update
+PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_timeout $(OUT)/test_ws_send $(OUT)/test_msgq $(SESSION_TESTS) $(OUT)/test_hap_crypto $(OUT)/test_hk_setup $(OUT)/test_hk_runloop $(OUT)/test_model $(OUT)/test_exchange $(OUT)/test_hk_mfi $(OUT)/test_hk_events $(OUT)/test_hk_accessories $(OUT)/test_hk_send_0 $(OUT)/test_hk_send_1 $(foreach m,server none,$(foreach s,0 1,$(OUT)/test_command_$(m)_$(s) $(OUT)/test_bridge_$(m)_$(s))) $(OUT)/test_zone_config $(OUT)/test_zone_random $(OUT)/test_schedule $(OUT)/test_manual $(OUT)/test_records $(OUT)/test_configure $(OUT)/test_configure_server $(OUT)/test_config_page $(OUT)/test_config_page_send $(OUT)/test_web_tcp $(OUT)/test_config_tcp $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6 $(OUT)/test_hk_tcp $(OUT)/test_matter $(OUT)/test_matter_random $(OUT)/test_matter_attacks $(OUT)/test_matter_week $(OUT)/test_matter_group $(OUT)/test_matter_event $(OUT)/test_page_update
 # make run, and side by side make -j4 run: each test is a target of its own, run-<test>,
 # such as run-test_store. All of them run even if one fails. The slow ones come first,
 # so that none is left alone at the end.
-SCRIPTS := test_direct_tool test_server_tool test_server_mode test_channel_build test_restore_tool \
+SCRIPTS := test_server_tool test_server_mode test_channel_build test_restore_tool \
     test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page test_page_zones test_config_api
 # These run as four programs each, which share the test that takes them longest.
 PARTS   := 0 1 2 3
 IN_PARTS := test_boot test_matter_attacks
 PART_RUNS = $(foreach t,$(IN_PARTS),$(addprefix $t-,$(PARTS)))
-SLOW    := test_direct_tool test_server_tool $(PART_RUNS) test_matter test_matter_random test_matter_group test_devlist test_zone_random
+SLOW    := test_server_tool $(PART_RUNS) test_matter test_matter_random test_matter_group test_devlist test_zone_random
 RUNS    := $(filter-out test_tls_trust $(IN_PARTS),$(notdir $(PROGRAMS))) $(SCRIPTS)
 CHECKS  := $(addprefix run-,$(SLOW) $(filter-out $(SLOW),$(RUNS)))
 .PHONY: checks $(CHECKS) $(addprefix run-,$(IN_PARTS))
@@ -403,8 +403,6 @@ run-test_server_tool: server-tool
 	@./test_server_tool.sh $(SERVER_TOOL) $(OUT)/server-tool
 run-test_upload_tool: $(OUT)/test_fwupd
 	@./test_upload_tool.sh $< $(OUT)/upload-tool
-run-test_direct_tool: $(OUT)/test_coord_update
-	@./test_direct_tool.sh $< $(OUT)/direct-tool
 run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_page_zones run-test_server_mode: run-test_%: | $(OUT)
 	@./test_$*.sh $(OUT)/$(subst _,-,$*)
 
@@ -588,7 +586,7 @@ $(OUT)/test_web_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(FW)/include/st
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=1 \
 	    -I. -I$(SRC) $(FW_INC) -I$(LWIP)/include $< $(SRC)/web/web_tcp.c $(WEB_LWIP) -o $@
 # The same port with the config page in the image.
-$(OUT)/test_config_tcp: test_web_tcp.c test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(PAGE_GZ) $(SRC)/lwipopts.h | $(OUT)
+$(OUT)/test_config_tcp: test_web_tcp.c page_stubs.h test.h $(SRC)/web/web_tcp.c $(CONFIG_SRCS) $(PAGE_GZ) $(SRC)/lwipopts.h | $(OUT)
 	$(BUILD) -std=c11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
 	    -DMEMP_NUM_TCP_PCB=4 -DSERVER_MODE_NONE=1 -DSERVER_MODE_TADO=0 -DBRIDGE_COORDINATOR=1 \
@@ -604,16 +602,14 @@ $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6: $(OUT)/test_net_rx_%: test_net_rx.c t
 	    -DSERVER_MODE_NONE=0 -DSERVER_MODE_TADO=0 $(NET_RX) \
 	    -I. -Inet_rx -I$(SRC) -I$(LWIP)/include $< $(SRC)/net_rx.c $(WEB_LWIP) -o $@
 
-# The update with no server (src/update_direct/coord_update.h): with the
-# firmware's signature check, and the update logic, bootloader and flash
-# models of test_fwupd.c, which it includes. test_direct_tool.sh runs the
-# real tool against it.
-COORD_UPDATE_SRCS := $(addprefix $(SRC)/,update_direct/coord_update.c \
-    update_direct/coord_update_sig.c fwupd.c store.c fwimg.c \
-    boot/bootctl.c ../bridge/core/coap.c ../bridge/core/manage.c)
-$(OUT)/test_coord_update: test_coord_update.c test_fwupd.c test.h $(COORD_UPDATE_SRCS) $(TLS_OBJS) | $(OUT)
+# An update from the config page (bridge/config/config_page.c) with the real update logic, and the
+# bootloader and flash models of test_fwupd.c, which it includes.
+PAGE_UPDATE_SRCS := $(addprefix $(SRC)/,fwupd.c store.c fwimg.c boot/bootctl.c ../bridge/core/coap.c \
+    ../bridge/core/manage.c ../bridge/config/config_page.c ../bridge/config/config_lock.c)
+$(OUT)/test_page_update: test_page_update.c page_stubs.h test_fwupd.c test.h $(PAGE_UPDATE_SRCS) $(PAGE_GZ) $(FRAMEWORK_HDRS) $(TLS_OBJS) | $(OUT)
 	$(BUILD) $(TLS_MBEDTLS_CFLAGS) -std=gnu11 -DRADIO_NET_CHANNEL=26 -DRADIO_TX_ALLOWED=1 \
-	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 $(FW_INC) -I$(SRC)/boot $< $(COORD_UPDATE_SRCS) $(TLS_OBJS) -o $@
+	    -DSERVER_MODE_TADO=0 -DSERVER_MODE_NONE=1 -DBRIDGE_COORDINATOR=1 -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 \
+	    $(FW_INC) -I$(FW) -I$(OUT) -I$(SRC)/boot $< $(PAGE_UPDATE_SRCS) $(FW)/config/config_html.S $(TLS_OBJS) -o $@
 
 # The HomeKit ADK's crypto backend ported to mbedTLS 3.6
 # (src/homekit/hap_crypto_mbedtls3.c, docs/homekit.md): Apple's crypto test

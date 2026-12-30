@@ -58,7 +58,7 @@ static volatile bool blk_cancelled; /* its sender left after it was submitted */
 
 /* What session_ready() stands for (src/server/session.h). */
 #if SERVER_MODE_NONE
-#define HEALTHY "the network up, upload.py signed in"
+#define HEALTHY "the network up"
 #else
 #define HEALTHY "the server session ready"
 #endif
