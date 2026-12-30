@@ -47,7 +47,7 @@ jobs:
           grep -n 'Provisioning:' build.log
 
       - name: Host tests
-        run: make test
+        run: make -j"$(nproc)" test
 
       - name: Collect the images with SHA-256 sums
         run: |
