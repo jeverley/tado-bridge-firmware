@@ -95,9 +95,9 @@ These were checked in a mock-up, from start to end for each kind of home and dev
 
 ## Schedules
 
-**None by itself.** With one, a target that is set in an app would end at the next block, at 22:30 for example, and the owner would never have made that schedule. Without one, the zone keeps what was set.
+**None by itself.** With one, a target that is set in an app would end at the next block, at 22:00 for example, and the owner would never have made that schedule. Without one, the zone keeps what was set.
 
-The page offers one on the card of a new zone: "No schedule. The current setting is kept.", with "Add a schedule" and "Done". The proposal of 20 °C and 17 °C is filled in, and nothing counts before Save, as decided on 2026-12-25. It is the same for the hot water and for zones taken over from tado.
+The page offers one on the card of a new zone: "No schedule. The current setting is kept.", with "Add a schedule" and "Done". The proposal of 20 °C and 18 °C is filled in, and nothing counts before Save, as decided on 2026-12-25. It is the same for the hot water and for zones taken over from tado.
 
 **The price:** a zone without a schedule has no "Schedule" preset in Matter, nor the proposed "Away" ([`integration-api.md`](integration-api.md), "Home and away"). The app can set a lower target instead.
 

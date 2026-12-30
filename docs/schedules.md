@@ -126,7 +126,7 @@ The hot water comes last, and only if a device switches it. With "No hot water t
 | Copy | To other zones, ticked in a list. One Save then covers them all. It replaces the week they have, as in the tado app **[D]**, and leaves alone when their manual changes end. Not to or from the hot water |
 | Save, Cancel, Delete | Nothing counts before Save. Delete asks first, and the zone stays as it is set then |
 
-- **A new schedule starts with a proposal,** 20 °C from 06:30 and 17 °C from 22:30 on every day, and on from 06:00 to 07:30 for the hot water **[I]**. It is only a start to edit.
+- **A new schedule starts with a proposal,** 20 °C from 07:00 and 18 °C from 22:00 on every day, and on from 07:00 to 22:00 for the hot water (fork owner, 2026-12-30). It is only a start to edit. The heating's is what tado gives a new room, by its engineering blog ("How tado° starts heating hundreds of thousands of homes at 7:00", part 1) **[D]**. That was read in the excerpts of a search only, is about five years old, and does not say what tado gives the hot water. That tado has the same hours there is the fork owner's recollection. A post of 2016 on tado's API shows a hot water schedule with them, by the excerpts of a search, but it may be its writer's own ("The Tado API", blog.scphillips.com) **[I]**. tanoclo starts with 20 °C and 50 °C all day (`tanoclo/ws-server/api/routes/zones/schedule.js:88-108`, version `345347a`) **[D]**.
 - **Fewer kinds of days:** going from each day to every day takes Monday's for all, and the page says so before it does it.
 - **An edit is not lost if the page locks** after 10 minutes. It is kept in that browser tab and is there again after the next unlock. Done or Cancel drops it.
 
@@ -150,6 +150,7 @@ Without one the bridge refuses a schedule, so that no home heats an hour out. So
 
 - **On or off** is all that a relay can do, so the page shows no temperature. The stored form needs one, and the bridge puts in 55 °C, as in freedo's captures (`PROTOCOL.md:208`) **[D]**.
 - **With an OpenTherm boiler** that switches the hot water, the list has temperatures from 30 to 65 °C, or to the boiler's own limit. The hot water's answer has them as `max`, in 0.01 °C, and `tank`.
+- **Off with nothing that turns it on again,** its card says that a tank should be heated above 55 °C once a week, and that the bridge does not do so by itself (fork owner, 2026-12-30). So does the editor for a week that never turns it on. It says "a tank" as only OpenTherm tells whether there is one. Why: [`coordinator.md`](coordinator.md), "Hot water and legionella".
 - **Below 55 °C with a tank,** the page says that legionella can survive in it. It says so only for a boiler that reports a tank (`046c`), and Save works all the same.
 - **A receiver was never tried.** The message is the same as for a wall thermostat, which is what freedo and tanoclo do **[D]**. Whether a receiver follows it has to be seen on hardware ("Steps").
 
@@ -237,6 +238,6 @@ The fork owner took all three as proposed (2026-12-22).
 | S2 | Devices' copy: a step of its own? | Yes, after the bridge runs the week |
 | S3 | A week in UTC for the devices, or the offset in their documents? | UTC |
 
-**On the page** (fork owner, 2026-12-25): the days are grouped in three ways as in the tado app, and a new schedule starts with 20 °C from 06:30 and 17 °C from 22:30, which counts only once it is saved.
+**On the page** (fork owner, 2026-12-25): the days are grouped in three ways as in the tado app, and a new schedule starts with a proposal (20 °C from 07:00 and 18 °C from 22:00 since 2026-12-30), which counts only once it is saved.
 
 **No zone gets a schedule by itself** (fork owner, 2026-12-29). The page offers one when it shows a new zone ([`pairing-journey.md`](pairing-journey.md), "Schedules").
