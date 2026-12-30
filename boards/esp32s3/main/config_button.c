@@ -32,7 +32,25 @@ void config_button_start(void) {
 #endif
 }
 
+#if CONFIG_BRIDGE_NETWORK_EMULATOR
+/* The emulator has no button. */
+static void press_when_asked(uint32_t now_ms) {
+    static bool     asked;
+    static uint32_t since;
+    if (!asked && config_page_light_is_on(now_ms)) {
+        asked = true;
+        since = now_ms;
+    } else if (asked && now_ms - since >= 3000u) {
+        asked = false;
+        config_page_press();
+    }
+}
+#endif
+
 void config_button_poll(uint32_t now_ms) {
+#if CONFIG_BRIDGE_NETWORK_EMULATOR
+    press_when_asked(now_ms);
+#endif
 #if BUTTON >= 0
     static bool     held;
     static uint32_t last_ms, down_ms;

@@ -14,6 +14,7 @@
 #include "cc110l.h"
 #include "fwupd.h"
 #include "handoff.h"
+#include "identity.h"
 #include "log.h"
 #include "mx25r.h"
 #include "network.h"
@@ -204,7 +205,7 @@ static void update_op_run(void) {
     if (op == NULL) {
         return; /* withdrawn by the update task a moment ago (src/handoff.h) */
     }
-    op->network = network_active();
+    op->identity = identity_state() == IDENTITY_OK;
     if (op->kind == FWUPD_OP_RESTART) {
         /* The update task asked: an update was written (PENDING), or the
          * candidate under test was not confirmed in time. At a quiet

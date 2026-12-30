@@ -462,6 +462,14 @@ const TESTS = {
     t.expire();
     await t.pass();
     has({text: t.text()}, "Firmware update");
+    bridge["GET status"].trial = true;
+    t.expire();
+    await t.pass();
+    has({text: t.text()}, "Do not restart the bridge");
+    assert(ids.list.all().find(n => n.textContent === "Select file").disabled);
+    delete bridge["GET status"].trial;
+    t.expire();
+    await t.pass();
     is(await pick(file("\x7fELF", 5000), "yes"), []);
     has({text: t.said()}, "not an update file");
     is(await pick(file("TFW1", 1024), "yes"), []); /* with no image in it */
@@ -512,6 +520,23 @@ const TESTS = {
     t.draw("bridge");
     await t.pass();
     has({text: t.text()}, "Uptime");
+    assert(!t.text().includes("Firmware update"));
+    bridge["GET status"].updates = true; /* it is updated all the same */
+    t.expire();
+    await t.pass();
+    t.draw("bridge"); /* the page reads the home at most every 2 seconds */
+    has({text: t.text()}, "Select an update file");
+    /* While a new firmware is on trial it does not restart. */
+    bridge["GET status"].trial = true;
+    t.expire();
+    await t.pass();
+    t.draw("log");
+    ids.list.all().find(n => n.textContent === "Stop monitoring").onclick();
+    has({text: t.said()}, "Try again in a minute");
+    is(sent, []);
+    delete bridge["GET status"].trial;
+    t.expire();
+    await t.pass();
     t.draw("log");
     answers = ["yes"];
     ids.list.all().find(n => n.textContent === "Stop monitoring").onclick();

@@ -159,8 +159,8 @@ static mbedtls_sha256_context sha;
     } while (0)
 
 static bool op(struct fwupd_op *o) {
-    o->done    = false;
-    o->network = false;
+    o->done     = false;
+    o->identity = false;
     return fwupd_port_op(o);
 }
 
@@ -364,8 +364,8 @@ start(const uint8_t *data, size_t len, bool more, bool session_ok, uint32_t now_
                     "boot state not read (flash not ready or radio task not running)");
     }
     boot_learn(&o);
-    if (!o.network) {
-        return fail(FWUPD_REFUSED, "no network record in use");
+    if (!o.identity) { /* no image would ever count as good (src/server/session.h) */
+        return fail(FWUPD_REFUSED, "this bridge has no identity record");
     }
     struct fwimg_boot b = u.boot;
     if (b.state == FWIMG_BOOT_TESTING || b.state == FWIMG_BOOT_PENDING

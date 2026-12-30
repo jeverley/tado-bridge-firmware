@@ -1,6 +1,5 @@
 /* What the framework's core needs of the board, but for the devices and the
- * identity (devices/). There is no light yet and no update: each says so, as
- * board_interface.h has it. */
+ * identity (devices/). Updates are in update.c. There is no light yet. */
 #include "board_interface.h"
 #include "devices.h"
 
@@ -14,47 +13,15 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* --- Updates: not yet ------------------------------------------------------------ */
-static bool refused; /* a block's outcome waits to be collected */
-
-bool board_update_block(uint32_t num, bool more, const uint8_t *data, size_t len, bool signed_in) {
-    (void)num, (void)more, (void)data, (void)len, (void)signed_in;
-    if (refused) {
-        return false;
-    }
-    refused = true;
-    return true;
-}
-bool board_update_is_busy(void) {
-    return refused;
-}
-bool board_update_result_take(enum bridge_update_result *rc, char *why, size_t cap) {
-    if (!refused) {
-        return false;
-    }
-    refused = false;
-    *rc     = BRIDGE_UPDATE_REFUSED;
-    if (cap > 0) {
-        snprintf(why, cap, "this board takes no update over the network yet");
-    }
-    return true;
-}
-void   board_update_cancel(void) {}
-size_t board_update_status_get(char *out, size_t cap) {
-    if (cap == 0) {
-        return 0;
-    }
-    const int n = snprintf(out, cap, "no updates over the network yet");
-    return (size_t)n < cap ? (size_t)n : cap - 1u;
-}
-
 /* --- The board itself --------------------------------------------------------------- */
 void board_info_get(struct bridge_info *out) {
     const esp_app_desc_t *app = esp_app_get_description();
     memset(out, 0, sizeof *out);
-    out->server = "with no server";
-    out->up_s   = (uint32_t)(esp_timer_get_time() / 1000000);
-    out->run_st = BRIDGE_IMAGE_PRESENT | BRIDGE_IMAGE_ACTIVE;
+    out->server        = "with no server";
+    out->up_s          = (uint32_t)(esp_timer_get_time() / 1000000);
+    out->takes_updates = true;
+    out->on_trial      = !board_image_is_confirmed();
+    out->run_st        = BRIDGE_IMAGE_PRESENT | BRIDGE_IMAGE_ACTIVE;
     memcpy(out->run_id, app->app_elf_sha256, sizeof out->run_id);
     memcpy(out->build, app->version, sizeof out->build);
     devices_serial_get(out->serial, sizeof out->serial);

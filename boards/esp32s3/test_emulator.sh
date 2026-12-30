@@ -28,6 +28,8 @@ build() { # <name> <project> [options]
 page_port=12180
 radio_page_port=12181
 listen_page_port=12182
+update_page_port=12183
+heard_page_port=12184
 time_port=12123 # as in sdkconfig.emulator
 started=()
 trap 'kill "${started[@]}" 2> /dev/null' EXIT
@@ -55,6 +57,14 @@ until_line() { # <log> <line>: 90 s at most, false if it did not come
 stop() {
     kill "$pid" 2> /dev/null
     wait "$pid" 2> /dev/null
+}
+ends() { # it restarts, and the emulator ends with that: 30 s at most
+    local i
+    for ((i = 0; i < 60; i++)); do
+        kill -0 "$pid" 2> /dev/null || break
+        sleep 0.5
+    done
+    stop
 }
 run() { # <name> <log> <last line>
     start "$1" "$2"
@@ -100,6 +110,8 @@ for b in "${builds[@]}"; do
     wait "$b" || exit 1
 done
 records radio
+cp "$out/board.flash.bin" "$out/update.flash.bin"
+cp "$out/listen.flash.bin" "$out/heard.flash.bin"
 
 for c in 0 1; do
     run "framework_$c" "framework_$c.log" 'framework_test: ' &
@@ -143,6 +155,49 @@ done
     stop
     run listen listen_2.log 'restarts, as it was turned off'
     run listen listen_3.log 'radio: RX on channel'
+} &
+{
+    # An update from the config page (main/update.c). Each start is on the flash of the one before.
+    update_net=(-nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$update_page_port-:80")
+    update_alone=(-nic hubport,hubid=1,model=open_eth) # nobody else is there
+    send() { # <log of the board> <file> [wrong]
+        until_line "$1" 'network: address'
+        timeout 200 python3 "$here/emulator_update.py" $update_page_port "$out/board/bridge-emulator.update" ${3:-} \
+            > "$out/$2" 2>&1
+        until_line "$1" 'update: block .*whole: restarting'
+        ends
+    }
+    start update update_1.log "${update_net[@]}"
+    send update_1.log update_sent_1.txt wrong
+    # On trial and without a network: the power goes, and the old image is back.
+    start update update_2.log "${update_alone[@]}"
+    until_line update_2.log 'on trial'
+    stop
+    start update update_3.log "${update_net[@]}"
+    send update_3.log update_sent_3.txt
+    # The same, with the power on: it gives up by itself.
+    start update update_4.log "${update_alone[@]}"
+    until_line update_4.log 'going back to the old one'
+    ends
+    start update update_5.log "${update_net[@]}"
+    send update_5.log update_sent_5.txt
+    # With its network it is kept.
+    start update update_6.log "${update_net[@]}"
+    until_line update_6.log 'the new image is kept'
+    stop
+    run update update_7.log 'update: emulator runs'
+} &
+{
+    # A board that listens is updated too.
+    heard_net=(-nic "user,model=open_eth,hostfwd=tcp:127.0.0.1:$heard_page_port-:80")
+    start heard heard_1.log "${heard_net[@]}"
+    until_line heard_1.log 'network: address'
+    timeout 200 python3 "$here/emulator_update.py" $heard_page_port "$out/listen/bridge-emulator.update" \
+        > "$out/heard_sent.txt" 2>&1
+    until_line heard_1.log 'network: all is heard'
+    until_line heard_1.log 'update: block .*whole: restarting'
+    ends
+    run heard heard_2.log 'update: emulator runs'
 } &
 side_runs=$(jobs -p)
 python3 "$here/emulator_time.py" $time_port > "$out/time.log" 2>&1 &
@@ -221,11 +276,14 @@ done
 want listen_3.log "radio: RX on channel 26"
 grep -q 'listener: receives' "$out/listen_3.log" && { echo "test_emulator: it still listens"; fail=1; }
 want listen_state.txt '{"key":"in_use","receiving":true,"messages":3,"repeats":0,"damaged":0,"foreign":1,"incomplete":0,"lost":0,"heard_s":'
-want listen_status.txt '"listening":true'
+want listen_status.txt '"updates":true,"listening":true'
 want listen_after.txt '"listening":true'
 [ "$(grep -a '^200 [01]$' "$out/listen_kept.txt" | tr '\n' ' ')" = "200 1 200 0 200 0 200 0 200 0 " ] \
     || { echo "test_emulator: the page's connection is not kept"; fail=1; }
 want listen_log.txt "X-Log-At: "
+want heard_sent.txt "good: sent"
+want heard_1.log "network: messages 3, wrong key 1, lost 0"
+want heard_2.log "update: emulator runs from ota_1, on trial"
 # Three messages, the last one joined from its parts.
 for f in listen_log.txt listen_lines.txt; do
     sed '1,/^\r$/d' "$out/$f" > "$out/$f.lines"
@@ -240,10 +298,28 @@ if grep -liE "somebody|736f6d65626f6479|SECR|53454352" "$out"/listen_[123].log "
     echo "test_emulator: a secret shows"
     fail=1
 fi
+want update_sent_1.txt 'locked: block 0 of'
+want update_sent_1.txt '403 {"state":"locked"}'
+want update_sent_1.txt 'this is not an update file for this bridge'
+want update_sent_1.txt 'this update file is for another board'
+want update_sent_1.txt 'with a gap: block 6 of'
+want update_sent_1.txt 'the image was damaged on the way'
+for n in 1 3 5; do
+    want update_sent_$n.txt "good: sent"
+    grep -qE 'update: emulator runs from ota_0.?$|update: emulator runs from ota_0.\[' "$out/update_$n.log" \
+        || { echo "test_emulator: update_$n.log is not the old image"; fail=1; }
+done
+want update_2.log "update: emulator runs from ota_1, on trial"
+want update_4.log "update: emulator runs from ota_1, on trial"
+want update_4.log "going back to the old one"
+want update_6.log "update: emulator runs from ota_1, on trial"
+want update_6.log "the new image is kept"
+want update_7.log "update: emulator runs from ota_1"
+grep -q "on trial" "$out/update_7.log" && { echo "test_emulator: the kept image is still on trial"; fail=1; }
 want second.log "kept from the last run: value yes, schedule yes, zone yes"
 want first.log "all is set"
 want second.log "all is set"
-for log in first.log second.log setup.log radio.log listen_1.log listen_2.log listen_3.log; do
+for log in first.log second.log setup.log radio.log listen_1.log listen_2.log listen_3.log update_1.log update_2.log update_3.log update_4.log update_5.log update_6.log update_7.log heard_1.log heard_2.log; do
     if grep -E 'Guru Meditation|abort\(\)|task_wdt|no usable partition' "$out/$log"; then
         fail=1
     fi

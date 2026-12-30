@@ -56,9 +56,10 @@
 #define FWUPD_CONFIRM_MS  60000u  /* healthy this long in TESTING: CONFIRMED */
 #define FWUPD_TEST_MAX_MS 600000u /* not confirmed this long after the boot: restart */
 #define FWUPD_IDLE_MS     120000u /* a transfer without a block this long is dropped */
-#define FWUPD_RESTART_MS  3000u /* after the last block is checked: time for its answer to go out \
-                                 */
-#define FWUPD_RETRY_MS 10000u   /* after a failed CONFIRMED write or boot-state read */
+#define FWUPD_RESTART_MS                                                                        \
+    3000u                     /* after the last block is checked: time for its answer to go out \
+                               */
+#define FWUPD_RETRY_MS 10000u /* after a failed CONFIRMED write or boot-state read */
 
 /* --- Flash operations (the radio task runs them) ------------------------------- */
 enum fwupd_op_kind {
@@ -80,7 +81,7 @@ struct fwupd_op {
     const uint8_t    *src;
     struct fwimg_boot boot;
     bool              found, blank;
-    bool              network; /* filled in by the radio task: a network is active */
+    bool              identity; /* filled in by the radio task: the bridge has one */
     bool              ok;
     volatile bool     done; /* set by the radio task, last */
 };
@@ -140,7 +141,7 @@ enum fwupd_rc {
 
 /* One Block1 block of POST b/fw: num, M (more) and its payload. session_ok:
  * the server session is ready. Block 0 starts a transfer (after the checks:
- * header, session, network record, boot state, not the running image) and
+ * header, session, identity, boot state, not the running image) and
  * first saves the running image into the previous slot unless it is
  * already there, whole; the block after the one stored last is stored; the
  * one stored last again is answered as before without a write (its answer

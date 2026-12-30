@@ -507,7 +507,7 @@ flowchart LR
 - **The new image is kept by itself,** with nothing to do on the page: after a minute with an identity, the network and the radio (`src/server/session.h`). One that has them for no minute in 10 starts again, and after 3 starts the old one is back.
 - **An older image is taken like any other,** so that you can go back to one. The exception is one with no server built from 2026-12-22 to 2026-12-30: it waits for a sign-in by the old tool, and the newer image returns. An image for a server is taken too, and is kept only if it reaches its server. One for tado's cloud then takes no update at all.
 - **Other programs cannot update the bridge.** Their key opens no request of the page's own (`integration-api.md`).
-- **A bridge with no network record refuses an update,** as it does through a server (`no network record in use`, `src/fwupd.c`). So a new one is updated after its first pairing.
+- **A bridge with nothing paired takes updates too** (fork owner, 2026-12-30). Until then the IB01 refused one without a network record. The notes give no reason for that, and it would have kept a bridge whose record is damaged from its repair. One without an identity record is still refused, as no new image would ever be kept there.
 - **One sender at a time,** as before (`bridge_update_begin()`).
 
 **What this leaves open,** accepted by the fork owner:
@@ -515,7 +515,21 @@ flowchart LR
 - An image that runs and has its network, but whose config page is broken, is kept. Then only the debug probe can replace it.
 - The page is not encrypted. Someone who listens on the home network while it is unlocked can copy its key and install an image until it locks (`config-page.md`, "What protects it").
 
-On the ESP32-S3 the page does not offer it, as that board takes no updates over the network yet (`board_update_block()` in `boards/esp32s3/`).
+### On the ESP32-S3
+
+Decided by the fork owner on 2026-12-30. Built, and run in the emulator, not on a real board (`boards/esp32s3/main/update.c`, `test_emulator.sh`). The page and its requests are the same. What is under them is ESP-IDF's own: two places for an image, its check, and its rollback.
+
+| | IB01 | ESP32-S3 |
+| :--- | :--- | :--- |
+| The file | `tado-bridge.update`: size and checksum, then the image | `bridge-heltec_v4.update` or that of another board: the image itself, which ESP-IDF closes with a SHA-256 |
+| Another board's file | Refused | Refused, by the board's name in the image (`main/board_id.cmake`) |
+| Kept after | A minute with its identity, network and radio | A minute with an address in the home network. A listener needs no identity, and one whose radio fails can still be updated on its page |
+| The old one is back after | 3 starts of 10 minutes at most | **Any** restart before it is kept, a power cut too, or 10 minutes without the network. The page says so meanwhile |
+
+- **The first image over USB brings the rollback along,** as it is a setting of the start program, which an update never replaces.
+- **Speed:** 36 ms for each block of 1 KB in the emulator's time, so about 35 s for the V4's image of 955 blocks. Wi-Fi adds to that, and has not been measured **[I]**. The board could take larger blocks. 1 KB is the IB01's size, and one size keeps one page and one set of rules.
+- **While the flash is erased or written** the radio can lose frames, as with every write there.
+
 
 ## Safety
 

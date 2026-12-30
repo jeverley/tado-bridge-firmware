@@ -32,11 +32,11 @@ void board_random_get(uint8_t *out, size_t n) {
 static unsigned schedules;
 static bool     has_rule, has_time, saved;
 static uint32_t up_s = 90061;
-static bool     takes_updates;
+static bool     takes_updates, on_trial;
 static const char *bridge_serial = "";
 static const char *rule = "";
 void bridge_info_get(struct bridge_info *out) {
-    *out = (struct bridge_info){.up_s = up_s, .server = "with no server", .takes_updates = takes_updates};
+    *out = (struct bridge_info){.up_s = up_s, .server = "with no server", .takes_updates = takes_updates, .on_trial = on_trial};
     snprintf(out->serial, sizeof out->serial, "%s", bridge_serial);
     memcpy(out->build, "abc1234", sizeof out->build);
 }
@@ -675,6 +675,9 @@ static void test_status(void) {
     takes_updates = true;
     CHECK(strstr(status(), "\"saved\":false,\"updates\":true}") != NULL);
     takes_updates = false;
+    on_trial      = true;
+    CHECK(strstr(status(), "\"saved\":false,\"trial\":true}") != NULL);
+    on_trial = false;
     /* In a zone, a receiver, in no zone, and one that has a change to read. */
     present[5] = present[6] = present[7] = present[63] = true;
     zones[2] = (struct bridge_zone){.used = true, .zone = 3};

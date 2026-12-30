@@ -9,6 +9,7 @@
 #include "network.h"
 #include "screen.h"
 #include "settings.h"
+#include "update.h"
 
 #include "bootloader_random.h"
 #include "esp_heap_caps.h"
@@ -33,6 +34,7 @@ void app_main(void) {
     bootloader_random_enable();
     ESP_ERROR_CHECK(esp_task_wdt_add(NULL));
 
+    update_start();
     settings_start();
     bridge_flash_boot(true);
     bridge_boot();
@@ -50,6 +52,7 @@ void app_main(void) {
         config_page_poll(now);
         config_button_poll(now);
         screen_poll(now);
+        update_poll(now);
         bridge_uplink_poll(now);
         if (board_devices_is_ready()) {
             bridge_poll(now);

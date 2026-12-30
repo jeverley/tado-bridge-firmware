@@ -163,7 +163,6 @@ static int file_send(size_t n, unsigned from) {
 
 static void fresh(void) {
     reset_models();
-    m.net_on = true;
     make_image(img_a, 8192, 1);
     install_int(img_a, 8192);
     clock_ms += 2u * BRIDGE_UPDATE_SILENT_MS;

@@ -118,7 +118,8 @@ Each request that needs the key, and those to unlock, have the header `X-Config-
 | `schedules` | `none`, `no_time_zone`, `no_time` or `running` |
 | `saved` | All changes are in flash |
 | `updates` | Only on a board that takes updates from this page: `true` |
-| `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening` |
+| `trial` | Only while a new firmware has not been kept yet: `true`. A restart may bring the old one back |
+| `listening` | Only on a board that can listen: whether it does. Every change but the two for it is then refused, with `listening`. An update of the firmware is taken |
 
 ## Unlocking
 

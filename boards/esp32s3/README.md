@@ -13,7 +13,7 @@ A first step: the bridge framework (`bridge/`) runs on an ESP32-S3, so far only 
 | Network | Wi-Fi by default (`main/network_wifi.c`), with its details from a phone. It is only built so far, as the emulator has no Wi-Fi: there an Ethernet of its own takes the place (`main/network_emulator.c`) |
 | The time | Works: from the time server the router names, or a public one. The IB01's own checks of each answer (`src/board/coord_sntp.c`) |
 | Config page | Works: `http://<address>/`, as on the IB01. The log has the address |
-| Updates | Refused. The partitions have room for two images |
+| Updates | From the config page, with the old image back if the new one fails. In the emulator only so far |
 | Bridge identity and network | Read from the partition `radio`, if they are there. Nothing puts them there yet, except in the emulator |
 | Server | None: the framework runs the home itself |
 
@@ -38,6 +38,12 @@ Work in `boards/esp32s3`. There are two images, one for each radio, and both hav
 - **To change it:** hold the board's button for 5 s and let go. It opens its own network again, for 10 minutes. It never does so by itself once it has details, also when the Wi-Fi is lost.
 - **The details are not encrypted** in the board's flash. Erase it before you give the board away (`idf.py erase-flash`), which also removes the bridge's rooms and the listener's key.
 - **They can be built in** with `idf.py menuconfig`, "Bridge". The password is then in `sdkconfig`, which git ignores, and in the image in `build/`. Share neither. What a phone gave goes first.
+
+### Updates
+
+The first image goes on over USB (`idf.py flash`). After that each build also makes `bridge-<board>.update` in its folder, which the config page takes under Bridge, Firmware update ([`docs/coordinator.md`](../../docs/coordinator.md#on-the-esp32-s3)). A file for another board is refused. A Wi-Fi password that you built in is in that file too. If the details are only built in, build them into the next image as well: without them it has no network, and the old image is back after 10 minutes.
+
+Until the new image is kept, about a minute, any restart brings the old one back. Turning the monitoring on or off and the Wi-Fi setup are restarts too. The page says when it is over.
 
 ### With a CC1101
 
@@ -87,7 +93,7 @@ The V4's screen has the set-up's password, the board's address and what it hears
 
 ## Test in the emulator
 
-Needs ESP-IDF's `qemu-xtensa` tool as well (`python $IDF_PATH/tools/idf_tools.py install qemu-xtensa`). It takes about 20 seconds once built, as the time in which the board only waits is skipped, and uses the ports 12180 to 12182 and 12123 of the computer.
+Needs ESP-IDF's `qemu-xtensa` tool as well (`python $IDF_PATH/tools/idf_tools.py install qemu-xtensa`). It takes about a minute once built, as the time in which the board only waits is skipped, and uses the ports 12180 to 12184 and 12123 of the computer.
 
 ```sh
 ./test_emulator.sh
@@ -96,6 +102,7 @@ Needs ESP-IDF's `qemu-xtensa` tool as well (`python $IDF_PATH/tools/idf_tools.py
 1. `framework_test/` runs the framework's own test, `tests/host/test_bridge.c`, on the ESP32-S3's processor, with a server and without.
 2. The board runs with a made-up valve in place of the radio (`devices/pretend_devices.c`). It asks for the time, reports its zone and temperature, and gets a schedule. The time comes from `emulator_time.py`, which sends wrong answers before the right one, and the config page is fetched, also after a client that says nothing. Then the board starts again on the same flash, and the value, the zone and the schedule must still be there.
 3. The radio code runs on the chip of the host tests (`devices/radio/pretend_chip.c`), with an identity and a network made up for it. Frames arrive: two good ones, one of them twice, one spoilt, one for another bridge, one with a wrong key, and ten that wake a device. Each must be counted as what it is, the framework must know the valve, and nothing may be sent. Before that, it asks for Wi-Fi details, on the emulator's Ethernet, and keeps them.
-4. The board listens to a made-up network (`devices/radio/pretend_network.c`). It learns the key from a pairing, shows the messages on the page, still has the key after a restart, and is then turned off.
+4. The board is updated as the config page does it (`emulator_update.py`). Files that are no image, for another board, with a gap or damaged are refused. A new image whose power goes, or that finds no network for 10 minutes, gives way to the old one, and one with its network is kept. A board that listens is updated as well.
+5. The board listens to a made-up network (`devices/radio/pretend_network.c`). It learns the key from a pairing, shows the messages on the page, still has the key after a restart, and is then turned off.
 
 What an emulator cannot show: Wi-Fi, the radio's timing, flash that wears or loses power, and real random numbers.
