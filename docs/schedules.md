@@ -69,7 +69,7 @@ The framework has two parts, and no opinion:
 - `resume(zone)` ends the manual change, `6240`=0 in the message above;
 - it tells the layer above when a zone's block changes.
 
-On top, one setting for each zone: **until the next block**, or **until changed**. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change, and a timer is not part of it. Midnight is no block change when the day starts with the target the evening ended on.
+On top, one setting for each zone: **until the next block**, or **until changed**. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change, and a timer is not part of it. One is designed ([`integration-api.md`](integration-api.md), "The timer"). Midnight is no block change when the day starts with the target the evening ended on.
 
 A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. Matter needs it at the end of a hot water boost: sending "off" again then would keep the hot water off until the block after. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
 
