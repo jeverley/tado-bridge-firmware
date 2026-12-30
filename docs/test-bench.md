@@ -62,7 +62,7 @@ The backup shows the bench IB01 is configured for **channel 26**, the same chann
 
 - **The bench unit no longer runs the stock firmware [V]:** the P1 image replaced it on 2026-11-11 (`make flash`, OpenOCD verify OK). The stock firmware only returns if the backup is restored with `tools/restore.sh` (`hardware.md`, "Restore tool (#104)"; it ran stock once more on 2026-12-20 for the round trip, then our custom state was restored).
 - Re-plugging the ST-Link or a reset now starts our firmware, not the stock one. The CC110L keeps its register state across an MCU reset, so after a test that touched the radio, power-cycle the board so it returns to power-on defaults instead of the stock channel-26 configuration (reviewer request, done after P1).
-- Stage P8.2 will run the stock firmware again on purpose (owner, 2026-12-07), with Ethernet behind a firewall: see `stock-capture-plan.md`.
+- Stage P8.2 ran the stock firmware again on purpose, and ended on 2026-12-09 (`stock-capture-plan.md`).
 - The backup and the proven restore (`tools/restore.sh`) bring the stock firmware back if needed; never restore it while Ethernet is plugged in, since it would reach the tado cloud through the laptop's NAT (see Ethernet section) **[I]**.
 
 ## Bench tools
@@ -150,7 +150,7 @@ Tested 2026-11-11 without changing anything.
 | Trust anchor for P4 (#15) | **`bench-ca.pem`** (public part only; embed as a build or config value, `docs/design.md:156`). The firmware must verify the IP SAN `10.42.0.1`, not a DNS name. The leaf is sent without the CA; the chain is leaf plus anchor. Pinning the leaf instead would also work, but then every re-issue needs a new firmware. **Conflict (2026-12-19) [D]:** pinning this leaf alone would not work: mbedTLS trusts an end-entity certificate from its trust list only if it is self-issued (`vendor/mbedtls/library/x509_crt.c:2448-2470`), and the leaf is issued by the bench CA; host test `tests/host/test_tls_trust.c`, case "anchor = leaf", refused with `NOT_TRUSTED`. A self-signed leaf can be pinned (`install.md` step 3) |
 | `tadoRootCA.cer` | A copy of `bench-ca.pem`, only so the server finds the file it reads at start-up |
 
-The certificate validity runs to 2046, so a bridge with no real-time clock cannot fail on dates other than by having a wrong clock **[I]**; the firmware has no time source yet.
+The certificate validity runs to 2046, so a bridge with no real-time clock cannot fail on dates other than by having a wrong clock **[I]**; the firmware had no time source then.
 
 **Verification (2026-11-14) [V]:**
 
@@ -167,7 +167,7 @@ The certificate validity runs to 2046, so a bridge with no real-time clock canno
 
 Not yet tested: the laptop's VPN (`tun0`) interface, which is not covered by the bind but gets nothing because Docker publishes on `10.42.0.1` only **[I]**.
 
-**NAT gives the bridge internet access.** Our firmware never contacts tado, but the stock firmware would try to reach the tado cloud if it ran with Ethernet plugged in. It is no longer on the board since P1 (2026-11-11), so this only matters after a restore. P0 runs with Ethernet unplugged anyway (`tanoclo/patch_ib_firmware/README.md:247`).
+**NAT gives the bridge internet access.** Our firmware contacts tado only if it is built with `SERVER_MODE=tado`, but the stock firmware would try to reach the tado cloud if it ran with Ethernet plugged in. It is no longer on the board since P1 (2026-11-11), so this only matters after a restore. P0 runs with Ethernet unplugged anyway (`tanoclo/patch_ib_firmware/README.md:247`).
 
 ## Bench lesson: RTT after a restart into a different image (2026-12-10) [V]
 

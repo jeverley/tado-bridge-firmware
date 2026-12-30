@@ -287,7 +287,7 @@ So zones can be in four different groups for each app in all, where the standard
 - Zones, which device is in which, the measuring device, each zone's controller, and all boiler settings.
 - The time zone.
 - "Add an app", and the list of apps with a way to remove one.
-- Schedules for zones and hot water: built on the config page (`schedule-page.md`).
+- Schedules for zones and hot water: built on the config page (`schedules.md`).
 
 Pairing a TRV stays with the bridge's button, and firmware updates with the update tool. Nothing here depends on Matter 1.7 ("Matter 1.7").
 
@@ -370,7 +370,7 @@ sequenceDiagram
 
 **Built, by the owner's decision of 25 December 2026,** before the first run on a bridge. Editing schedules from an app is the main reason to offer Matter as well as HomeKit. It costs 4 KB of flash, and the image even takes a little less memory than before, as a table that was kept for it since M1 got smaller.
 
-**Schedules on the config page stay** (`schedule-page.md`). They work with any app, and need no Home Assistant. Both show and change the same week.
+**Schedules on the config page stay** (`schedules.md`). They work with any app, and need no Home Assistant. Both show and change the same week.
 
 ## How it is built
 

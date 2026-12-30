@@ -1,6 +1,6 @@
 # What a local protocol gets from the framework
 
-Design, 2026-12-25, approved by the fork owner the same day. **All of it is built,** on the framework's side. Matter's side is on its own branch. Matter needs three things that the framework did not have (`matter.md` on the branch `matter`, "What Matter asks of the framework"). None of them knows of Matter, so another protocol can use them too.
+Design, 2026-12-25, approved by the fork owner the same day. **All of it is built,** on the framework's side. Matter uses all of it. It needed three things that the framework did not have (`matter.md`, "What Matter asks of the framework"). None of them knows of Matter, so another protocol can use them too.
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 

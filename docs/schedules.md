@@ -1,6 +1,6 @@
 # Schedules with no server
 
-Design, 2026-12-22. Its first step, H7a, is built and tested on the host only: the bridge runs each zone's week. A week is entered on the config page, on the zone's card ([`schedule-page.md`](schedule-page.md)). Entering one from Home Assistant is H7c. The devices' copy (H7b) is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server owns the week.
+Design, 2026-12-22. Its first step, H7a, is built and tested on the host only: the bridge runs each zone's week. A week is entered on the config page, on the zone's card ("On the config page"), over the API ([`integration-api.md`](integration-api.md), "A week") or from a Matter app ([`matter.md`](matter.md), "Weekly schedules"). The devices' copy (H7b) is not built. It is for `SERVER_MODE=none` alone: with tado or tanoclo the server owns the week.
 
 Marks as in the other notes: **[D]** documented in a reference repository, **[I]** our own inference or choice. `:nnn` is a line of `freedo/docs/PROTOCOL.md`. Nothing here has been tried on a device by us.
 
@@ -9,18 +9,16 @@ Marks as in the other notes: **[D]** documented in a reference repository, **[I]
 - The bridge keeps a week for each zone and runs it: at a block change it writes the zone's new scheduled target to the zone's owner, as tado's cloud does.
 - Where it can, it also gives the devices a copy, which they run alone when the bridge is gone.
 - These are two steps. The first changes no device's document and works in every home, one with a wireless receiver too.
-- A manual change is never overwritten by the week. When it ends is a setting on top.
+- A manual change is never overwritten by the week. When it ends is a setting of the zone, or of the change itself.
 
 ```mermaid
 flowchart LR
-  subgraph above["Above the framework"]
-    L["Local protocol"]
-    R["Rule: when a manual change ends"]
-  end
+  L["Config page, API, Matter, HomeKit"]
   subgraph fw["Bridge framework"]
     W[("Each zone's week")]
     E["What should the zone be on now?"]
-    S["Week as the devices read it"]
+    S["Week as the devices read it<br/>(H7b, not built)"]
+    R["Rule and timer:<br/>when a manual change ends"]
   end
   C["Clock and time zone"] --> E
   L -- "set, read, clear a week" --> W
@@ -39,7 +37,7 @@ flowchart LR
 
 | Earlier plan | Now | Why |
 | :--- | :--- | :--- |
-| Always turn offline schedules on (`02b3` = 1) | A second step, only where the bridge can write the devices' documents | A new document empties the device's store first, so everything in it must be known, and it homes a valve's motor. In a home with a wireless receiver the bridge refuses to write documents at all (`coordinator.md`, "Zones and devices") |
+| Always turn offline schedules on (`02b3` = 1) | A second step, only where the bridge can write the devices' documents | A new document empties the device's store first, so everything in it must be known, and it homes a valve's motor. |
 | The time zone goes to the devices as `02b2`, written to every valve at each clock change | The devices get `02b2` = 0 and a week already in UTC. A clock change is then only a new week to fetch | No new documents and no motor homing twice a year **[I]** |
 | One record pair of 6 KB for all zones | A pair for each zone | 6 KB does not fit a 4 KB sector, and an edit then writes only its own zone |
 | A stored week stops when it is deleted | The bridge must serve an empty week once | A 2.03, which it answers today, makes the device keep the old week and run it when the bridge is gone (`:582-585`) **[D]** |
@@ -64,12 +62,7 @@ A block turned off sends `61e0`=0. The device then uses 5 °C for a zone (`:534-
 
 A dial always sends the same manual change, and the devices do not know when it should end: that was a room setting in tado's cloud (`:309-325`) **[D]**. So it needs something in the bridge. A timer from tado's app, or "until the next block", is sent as another kind, `6240`=3, but with no end either (`:277-302`) **[D]**.
 
-The framework has two parts, and no opinion:
-
-- `resume(zone)` ends the manual change, `6240`=0 in the message above;
-- it tells the layer above when a zone's block changes.
-
-On top, one setting for each zone: **until the next block**, **for a duration**, or **indefinitely**. One change can have an end of its own. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change. The timer for a duration, and what comes after one, is in [`integration-api.md`](integration-api.md), "The timer". Midnight is no block change when the day starts with the target the evening ended on.
+The framework decides (fork owner, 2026-12-30; until then it was left to the layer above). `resume(zone)` ends a manual change, `6240`=0 in the message above. When that happens by itself is one setting for each zone: **until the next block**, **for a duration**, or **indefinitely**. One change can have an end of its own. With the first, the block change and the end of the manual change are one message. It runs in the bridge, so it works without Home Assistant. Its limits **[I]**: a block change that passes while the bridge is off does not end a manual change. The timer for a duration, and what comes after one, is in [`integration-api.md`](integration-api.md), "The timer". Midnight is no block change when the day starts with the target the evening ended on.
 
 A block that is to end a manual change waits while a command to the zone has no answer, or was given up and the device has not said yet what it is on. A newer manual change drops it. `due` in `bridge_schedule_now_get()` says that a block waits (2026-12-26), until the device has it. The end of a duration is owed to the device in the same way. A device that was out of reach is asked every hour, so the block can be that late **[V host]**.
 
@@ -106,6 +99,88 @@ One setting for the home: the rule for local and summer time in the POSIX form, 
 
 Blocks are kept in local time. On the night of a clock change a block in the hour that is skipped starts when the hour ends, and one in the hour that comes twice starts once, at the first.
 
+## On the config page
+
+Each zone's card under Zones has its schedule, and the hot water has a card after them ([`config-page.md`](config-page.md)). A week is entered as in the tado app (help 3387209) **[D]**. The page sends nothing to a device: it saves the week, and the bridge follows it. Tried in a browser on a computer over the real framework, with a safety review on 2026-12-25 **[V host]**.
+
+### What the owner sees
+
+**The cards.** Each shows what applies now, and offers what makes sense then:
+
+| The zone | The card says | Offers |
+| :--- | :--- | :--- |
+| Has no schedule | "No schedule. The current setting is kept." | Add a schedule |
+| Follows it | "On schedule: 21 °C." | Edit schedule |
+| Was changed by hand | "Manual: 19 °C. Scheduled: 21 °C." | Resume schedule, Edit schedule |
+| Has not told its state yet | "Waiting for data from its devices." | Edit schedule |
+
+The hot water comes last, and only if a device switches it. With "No hot water tank" or "No hot water control" there is no card. Its "Resume schedule" is the only one there is: Apple Home shows it as a switch, which has no such button, and in Matter it is a water heater ([`matter.md`](matter.md)).
+
+**One week.** It opens in place of the list of zones, and Save and Cancel lead back to its card:
+
+| Part | How |
+| :--- | :--- |
+| Days | A choice of three: every day, Monday to Friday with Saturday and Sunday, or each day |
+| Changes in a day | A time, and one list with off and the temperatures in steps of 0.5 °C, so that a change fits one line on a phone. The first is at 00:00 and stays there, as in the tado app **[D]**. 12 at most |
+| When a manual change ends | At the next scheduled time, after a duration from 15 minutes to 24 hours, or not by itself |
+| Copy | To other zones, ticked in a list. One Save then covers them all. It replaces the week they have, as in the tado app **[D]**, and leaves alone when their manual changes end. Not to or from the hot water |
+| Save, Cancel, Delete | Nothing counts before Save. Delete asks first, and the zone stays as it is set then |
+
+- **A new schedule starts with a proposal,** 20 °C from 06:30 and 17 °C from 22:30 on every day, and on from 06:00 to 07:30 for the hot water **[I]**. It is only a start to edit.
+- **Fewer kinds of days:** going from each day to every day takes Monday's for all, and the page says so before it does it.
+- **An edit is not lost if the page locks** after 10 minutes. It is kept in that browser tab and is there again after the next unlock. Done or Cancel drops it.
+
+**When a manual change ends** goes for the button on a thermostat, a TRV's wheel and the apps alike. It is one menu with the tado app's three choices (fork owner, 2026-12-30). A zone that is turned off by hand comes on again after a duration too, which the page says beside the menu. A single change can last differently ([`integration-api.md`](integration-api.md), "Step 4: targets and modes").
+
+### A new zone
+
+A tado account comes with a default schedule already set up (tado help 3387209) **[D]**. Here a new zone has none until the owner saves one, and it keeps what is set on the thermostat or in an app.
+
+**Agreed** (fork owner, 2026-12-29): that stays so, and the page offers a schedule when it shows a new zone. A default schedule was proposed the same day and is dropped by this: it would end a target that somebody set from a Matter app at the next block. Reasons and wording: [`pairing-journey.md`](pairing-journey.md), "Schedules".
+
+### Setting the time zone
+
+Without one the bridge refuses a schedule, so that no home heats an hour out. So "Add a schedule" first asks for it and offers the browser's own. It can be set and changed under Bridge.
+
+- **The browser works out the rule.** The bridge needs the form `GMT0BST,M3.5.0/1,M10.5.0`. The page finds when the clock changes in the next six years and makes the rule from that. Tried for the 418 places that a browser on a computer knows, by the bridge's own code against the time zone database: none gave a wrong time, and 7 gave no rule **[V host]**. The seven are Cairo, Gaza, Godthab, Hebron, Jerusalem, Santiago and Scoresbysund.
+- **For those,** or for a bridge in another place, the page has a field to type the rule in.
+- **The bridge's own time shows under Bridge,** such as "Friday 14:05", with a button to change the time zone. That is the easiest check that it is right. While the bridge does not know the time, the top of Zones says that schedules are paused.
+
+### Hot water on the page
+
+- **On or off** is all that a relay can do, so the page shows no temperature. The stored form needs one, and the bridge puts in 55 °C, as in freedo's captures (`PROTOCOL.md:208`) **[D]**.
+- **With an OpenTherm boiler** that switches the hot water, the list has temperatures from 30 to 65 °C, or to the boiler's own limit. The hot water's answer has them as `max`, in 0.01 °C, and `tank`.
+- **Below 55 °C with a tank,** the page says that legionella can survive in it. It says so only for a boiler that reports a tank (`046c`), and Save works all the same.
+- **A receiver was never tried.** The message is the same as for a wall thermostat, which is what freedo and tanoclo do **[D]**. Whether a receiver follows it has to be seen on hardware ("Steps").
+
+### The page's requests
+
+They are those of the API, with the page's own key ([`integration-api.md`](integration-api.md), "Requests" and "A week"). How it stands with each zone comes with the zone: `schedule`, `follows`, `scheduled` and `ends`.
+
+- **A week goes as a whole.** Day by day, a lost connection could leave half of it.
+- **A save is checked.** The flash is written a moment later, so the page reads the week again before it says "Saved".
+- **Copying** is one `PUT` for each zone chosen, one after the other. If one fails, the page names it and stops there. Save then goes on with that zone.
+
+```mermaid
+sequenceDiagram
+  participant P as Page
+  participant B as Bridge
+  participant D as Zone's device
+  P->>B: PUT /api/v1/zones/3/schedule, with its week
+  B-->>P: 204
+  P->>B: GET /api/v1/zones/3/schedule
+  B-->>P: 503, busy, then the week
+  Note over P: Saved
+  Note over B,D: Later, at each change in the week
+  B->>D: The new scheduled target
+  D-->>B: Its answer
+```
+
+### Left out of the page
+
+- **Home and away, starting early, several schedules for one zone.** The tado app has these. The bridge does not know who is at home, and has no such functions. Home and away is agreed for later ([`integration-api.md`](integration-api.md), "Home and away").
+- **A copy of the week on the devices,** for when the bridge is off. That is a step of its own ("Steps", H7b).
+
 ## Limits, storage and cost
 
 - 7 days for each zone, 1 to 12 blocks a day, the first at 00:00. Heating zones 5 to 25 °C, hot water 30 to 65 °C, or to the boiler's own limit if that is lower ([`boiler-connection.md`](boiler-connection.md)), or off. The document is then at most 945 bytes and a day 132, of the 1817 and 255 the device takes (`:548-558`).
@@ -132,7 +207,7 @@ Blocks are kept in local time. On the night of a clock change a block in the hou
 
 A local protocol reaches all but the last through the framework's interface (`bridge/include/bridge.h`), resume as the command `BRIDGE_COMMAND_RESUME`. It is told when a week, its rule for manual changes or the time zone changed.
 
-A local protocol gives these commands through `bridge/include/bridge.h`. HomeKit gives only "Resume a zone", as Auto; nothing sets a week yet.
+The config page, the API and Matter set weeks. HomeKit gives only "Resume a zone", as Auto.
 
 A program such as a Home Assistant integration gives them over the API ([`integration-api.md`](integration-api.md), "A week"). It replaced a draft that sent them over HomeKit ([`companion.md`](companion.md)).
 
@@ -144,7 +219,7 @@ A program such as a Home Assistant integration gives them over the API ([`integr
 | H7b | The devices' copy | Host tests; later the week runs with the bridge off |
 | H7c, replaced 2026-12-30 by the API (`integration-api.md`) | Setting a week from another program: built. An integration for Home Assistant: not begun | A week set from the integration |
 
-Hot water runs in H7a wherever the bridge can already command it; the wireless receiver waits for H8.
+Hot water runs in H7a. With a wireless receiver it is built too, but no capture shows that one takes it ([`coordinator.md`](coordinator.md), "The wireless receiver"), so see that on hardware before relying on it.
 
 **Host tests:** each day and minute of a week, both clock changes in both hemispheres, a restart in the middle of a block, a manual change across a block change under both rules, an owner that never answers, the served document read back and compared with freedo's encoder, a UTC week that crosses midnight and Sunday, an empty week after a delete, a power cut at each step of a write.
 
@@ -162,4 +237,6 @@ The fork owner took all three as proposed (2026-12-22).
 | S2 | Devices' copy: a step of its own? | Yes, after the bridge runs the week |
 | S3 | A week in UTC for the devices, or the offset in their documents? | UTC |
 
-**Proposed, not decided** (2026-12-29): no zone gets a schedule by itself. The page offers one when it shows a new zone ([`pairing-journey.md`](pairing-journey.md), "Schedules").
+**On the page** (fork owner, 2026-12-25): the days are grouped in three ways as in the tado app, and a new schedule starts with 20 °C from 06:30 and 17 °C from 22:30, which counts only once it is saved.
+
+**No zone gets a schedule by itself** (fork owner, 2026-12-29). The page offers one when it shows a new zone ([`pairing-journey.md`](pairing-journey.md), "Schedules").

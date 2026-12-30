@@ -86,7 +86,7 @@ The coordinator sits where the session is. An uplink that the framework gives to
 | Device configuration | `d/config`: zones and roles, temperature offset, boiler interface | Server | H6a keeps it, H6c and H6d edit it |
 | Zone configuration | `h/<home>/z/N/config`: members, open window detection, controller gains | Server | H6a keeps it, H6c and H6d edit it |
 | Zone state | Follow it, and get a command to the owner | Server, and the zone's owner | H6b |
-| Open window, away | Functionality, above the framework | Server | Not in this plan |
+| Open window, away | See [`integration-api.md`](integration-api.md) | Server | Agreed for later, not built |
 | End of a manual change | `bridge/coordinator/manual.h` | Server | Built, host-tested (`integration-api.md`, "The timer") |
 | Zones | Create, rename, delete, move a device, choose the measuring device | Server | H6c |
 | New and removed devices | Pairing works; the new device needs a zone, which it gets by itself since 2026-12-29 ("Zones and devices"), and a removed one leaves a gap | Server | H6c |
@@ -94,7 +94,7 @@ The coordinator sits where the session is. An uplink that the framework gives to
 | Bridge updates and support | Updating the firmware, reading logs | Server | Before H6 leaves the bench |
 | Schedules | The week and the block changes | Server | H7: the bridge runs the week (H7a, built) |
 | Boiler | Flow limit, interface, fault codes | Server and thermostat | H8 |
-| Hot water | On, off, target, timer | Server | H8 |
+| Hot water | On, off, target, timer | Server | Built, host-tested. Not for a real home before H8 |
 | Child lock, identify | `d/lock`, `d/identify` | Server | After H8 |
 | Device firmware | Acknowledge `fw/state`, offer nothing | Server | H6a; no updates, see "What is lost" |
 
@@ -126,7 +126,7 @@ In `bridge/coordinator/`, beside the model and portable like it, reached by a pr
 | `coord_sntp` | A time server's packets; the bridge's own |
 | `coord_port` | The bridge's side of it all, which stands in for `src/server/session.c` behind `src/server/session.h`: it hands each message to `bridge/include/bridge_network.h`, which has it answered, and asks for the time |
 
-The commands exist; nothing configures zones yet (see "Zones and devices").
+The config page and the API configure zones ("Zones and devices").
 
 ## What each request gets
 
@@ -137,8 +137,8 @@ The commands exist; nothing configures zones yet (see "Zones and devices").
 | `GET d/<serial>/config`, `h/<home>/z/N/config`, `h/<home>/c/N/config` | See "Adopting a network" | `:596-735`, `:1961-2030` |
 | `GET h/<home>/z/N/s` | 2.05 with the zone's block. Not known yet: an empty 2.05, which changes nothing in the device | `:1285-1340` |
 | `PUT h/<home>/z/N/overlay`, `DELETE` | 2.05. The dial was turned, or the change ended | `:309-345` |
-| `PUT h/<home>/z/N/ow` | 2.05. Nothing is written back, and the model does not keep it (`bridge/coordinator/request.c:221-223`). A status in the model is proposed ([`integration-api.md`](integration-api.md), "What tado's API teaches") | `:1345-1361` |
-| `GET h/<home>/z/N/sched` | 2.03 until H7, with or without an ETag. An empty body or one without all seven days would stop the stored week | `:582-585` |
+| `PUT h/<home>/z/N/ow` | 2.05. Nothing is written back, and the model does not keep it (`bridge/coordinator/request.c:221-223`). A status in the model is agreed, not built ([`integration-api.md`](integration-api.md), "What tado's API teaches") | `:1345-1361` |
+| `GET h/<home>/z/N/sched` | 2.03 until H7b, the devices' own copy, with or without an ETag. An empty body or one without all seven days would stop the stored week | `:582-585` |
 | `GET d/<serial>/lock` | 2.03 with or without an ETag, as the lock's state is not known here. 2.05 with it once the bridge manages the lock | `:843-846` |
 | `sen`, `act`, `mnt`, `err`, `fallback`, `fw/state`, `hvac/...` | 2.04 | `server-api.md` |
 | Anything else | 4.04, and a log line, so gaps show on the bench | |
@@ -272,7 +272,7 @@ Built and host-tested 2026-12-22 for **valves, wireless sensors and the wall the
 - **What an edit resets on a valve:** a display turned upside down goes back to upright, as the bridge does not learn that setting (`0149`).
 - **A new home** gets a random home number with its first device. If a thermostat or receiver has a server's documents, or a device has not said what it is, the bridge waits, as the home may have a number.
 - **A device leaves the network** only by the button on it; nothing sent by radio can do it (`:1251-1252`) **[D]**. tanoclo's notes list a debug command that may, which nobody here has tried (`open-questions.md` row 50). The bridge can forget it without that ("Removing a device").
-- **Nothing calls them yet.** The framework's interface offers them as its configure part (`bridge/include/bridge.h`), but no protocol uses it. A local protocol is to do it, and a bench tool before that.
+- **Who calls them:** the config page and the API, through the configure part of the framework's interface (`bridge/include/bridge.h`).
 
 The documents follow freedo's builders, and the host test compares them with its captured documents: a valve's whole, and the fields and their order for a zone with a boiler and for the hot water. The thermostat's follows its code and the captured records. A zone with no wall thermostat was never captured from the cloud, but homes run freedo's **[D]**.
 
@@ -509,7 +509,7 @@ This changes the earlier decision that update images are not signed for this pat
 - **Never two coordinators on one network.** Going to no server means the other server is off for this bridge. A stock bridge on the same network key must be off.
 - **Fail towards the last state**, not towards off. Losing the clock, a controller or the record never writes "off" to a zone.
 - **An unreadable record** is as none: every device that holds a document hears "unchanged" and keeps it.
-- **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be, before H8 takes hot water over.
+- **Hot water.** Devices have a `z/legionella` resource (`:1226`) **[D]**. Whether the cloud, the thermostat or the boiler runs that cycle is not known. It must be known before this bridge runs a real home's hot water. The control itself is built and has met no real boiler.
 - **The live network's channel.** It is on 26, where our firmware sends near it only with the owner's approval. H6 runs with the spare valve on 16. A network adopted there keeps its channel, as the record decides it. Moving the live home is a separate decision.
 
 ## Stages
@@ -523,7 +523,7 @@ This changes the earlier decision that update images are not signed for this pat
 | H6d | Built and host-tested 2026-12-22, not on hardware yet. The same with the wall thermostat that drives the boiler | A thermostat takes the bridge's document and still drives its boiler |
 | H6e | The status page: built 2026-12-22 **[V host]**. Recording what tado sends the receiver: proposed | The facts of the live home read from the page |
 | H7 | Schedules | `schedules.md` |
-| H8 | Boiler, hot water and the wireless receiver | Needs captures from the owner's own set-up (Q8) |
+| H8 | Boiler, hot water and the wireless receiver, proven. The control of hot water and the receiver's documents are built and host-tested | Needs captures from the owner's own set-up (Q8) |
 
 Each stage that transmits something new needs a `fw-reviewer` verdict, and so do the new records. Host tests replay freedo's documented messages against each part.
 

@@ -1,6 +1,6 @@
 # The bridge framework
 
-Status: built and tested on the host, 2026-12-22. **It has not run on a bridge yet.** It is off by default, and an image without it has none of what this page describes.
+Status: built and tested on the host, 2026-12-22. **It has not run on a bridge yet.** Its core is in every image. The model of the home is off by default beside a server, and an image without it has none of what this page describes.
 
 With the bridge framework the bridge keeps what its devices report: each zone's target, temperature, humidity and demand, each device's readings and battery, and the hot water. It can show that in a browser and take commands from code on the bridge. With `SERVER_MODE=none` it also runs the home without a server ([`coordinator.md`](coordinator.md)).
 
@@ -21,11 +21,11 @@ Three options, because they answer different questions:
 | `none` | 1, the default there | The bridge runs the home itself |
 | `none` | 0 | Refused by the Makefile and CMake |
 
-`BRIDGE_SEND=1`, refused without the model, lets the model's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. HomeKit (`HOMEKIT=1`, `homekit.md`) is the one local protocol that gives commands.
+`BRIDGE_SEND=1`, refused without the model, lets the model's commands reach the devices. With 0, the default, a command is logged and refused, so that no controller shows a change that never reached a device. HomeKit, Matter, the config page and the API give commands. It holds back commands and schedules alone: a change of the set-up, such as an offset, goes out in every image with no server (`integration-api.md`, "Steps").
 
 ## The parts
 
-A local protocol is how controllers on the home network would reach the bridge, HomeKit or Matter for example. None is built in. Under them is the bridge framework, `bridge/`, which holds what does not depend on any one protocol, so another protocol or another board, such as an ESP32, can reuse it **[V host]**. It has one interface over two parts (fork owner, 2026-12-22), the model and the coordinator:
+A local protocol is how controllers on the home network would reach the bridge, HomeKit or Matter for example. An image has one at most, and none by default. Under them is the bridge framework, `bridge/`, which holds what does not depend on any one protocol, so another protocol or another board, such as an ESP32, can reuse it **[V host]**. It has one interface over two parts (fork owner, 2026-12-22), the model and the coordinator:
 
 ```mermaid
 flowchart TB
@@ -45,7 +45,7 @@ flowchart TB
 
 - **Read:** what the home does and how it is set up: zones, devices, the system configuration, each zone's scheduled target now and whether a manual change stands over it, with any server or none.
 - **Command:** what the owner wants now: a target, off, hot water, or back to the schedule (`bridge_command_send()`). Over OpenTherm the hot water takes a target too ([`boiler-connection.md`](boiler-connection.md)). Whether the device got it is in `bridge_command_state_get()`.
-- **Configure:** how the home is set up: schedules, the time zone, zones and offsets. `BRIDGE_CONFIGURABLE` says at build time whether this image may. Beside a server it answers "not here", and a read of it what was seen, or "not known". Nothing uses it yet.
+- **Configure:** how the home is set up: schedules, the time zone, zones and offsets. `BRIDGE_CONFIGURABLE` says at build time whether this image may. Beside a server it answers "not here", and a read of it what was seen, or "not known". The config page, the API and Matter use it.
 
 A protocol includes `bridge.h` and nothing else of the framework. It also keeps its own keys there, in a store or records of its own (`local-apps.md`), and provides the calls that the core makes on it. The coordinator uses the model, messaging and storage, and none of those uses the coordinator. `tests/host/check_layers.sh` checks both. The core goes through `bridge_network.h` alone. Only the radio task may write the flash, so it runs the framework's flash jobs. In turn the framework uses nothing of the firmware's: it builds without `src/`. The firmware sees only `bridge/include/`; its include path in `cmake/CMakeLists.txt` has no other folder of the framework, and the script checks it too.
 
@@ -161,7 +161,7 @@ Passive, nothing is sent:
 
 ### Owning the week with no server
 
-Design: `schedules.md`. The bridge keeps and runs each zone's week, and a manual change ends by a setting for each zone. Built and tested on the host. A week is entered on the config page (`schedule-page.md`).
+Design: `schedules.md`. The bridge keeps and runs each zone's week, and a manual change ends by a setting for each zone. Built and tested on the host. A week is entered on the config page, over the API or from a Matter app.
 
 ## Resources
 
@@ -173,4 +173,4 @@ Static RAM counts what the linker places; an image must stay at or under 126976 
 | `BRIDGE_MODEL=1` | 254920 B | 112812 B |
 | `SERVER_MODE=none` | 213852 B | 108452 B |
 
-Nothing calls the functions that set up the home yet (`bridge_configure.c`), so the linker leaves them out of these images. With them, `SERVER_MODE=none` is 220284 B of flash, 6.4 KB more, and the RAM stays about the same.
+These are of 2026-12-22, before the config page. Newer ones are in `matter.md`, "Does it fit", and `memory-savings.md`.

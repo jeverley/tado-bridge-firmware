@@ -1,6 +1,6 @@
 # The config page: zones and devices in a browser
 
-Design, 2026-12-24. **Built: steps S1 to S3, and the schedules** ([`schedule-page.md`](schedule-page.md)). Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
+Design, 2026-12-24. **Built: steps S1 to S3, and the schedules** ([`schedules.md`](schedules.md)). Every image with no server (`SERVER_MODE=none`) has it, at `http://<the bridge's address>/`, in place of the status page (fork owner, 2026-12-24). It has run in a browser on a computer, not on hardware. With tado or tanoclo the server decides how the home is set up, so those images have the status page and not this one. The framework makes all of these changes (`bridge.h`, "Configure").
 
 Marks as in the other notes: **[D]** read in this repository's source, **[I]** our own inference or choice.
 
@@ -23,7 +23,7 @@ flowchart LR
 
 | Place | The owner can |
 | :--- | :--- |
-| Zones | See a zone that is new, and put its device in with another. See why a device that has paired has no zone yet, and give it one. Rename a zone. Choose its measuring device, if it has more than one, and its Zone Controller. Give each zone and the hot water a weekly schedule ([`schedule-page.md`](schedule-page.md)). Go from a zone to one of its devices or to its controller's settings. With no app paired, add one |
+| Zones | See a zone that is new, and put its device in with another. See why a device that has paired has no zone yet, and give it one. Rename a zone. Choose its measuring device, if it has more than one, and its Zone Controller. Give each zone and the hot water a weekly schedule ([`schedules.md`](schedules.md)). Go from a zone to one of its devices or to its controller's settings. With no app paired, add one |
 | Devices | Put a device in a zone or in a new one, set its temperature offset, remove it |
 | Heating | Say what each wall thermostat switches, whether there is a hot water tank (with a Zone Controller on OpenTherm: hot water control) and what switches it, and for each Zone Controller how it is connected and, for OpenTherm, the highest water temperature or none ([`boiler-connection.md`](boiler-connection.md)) |
 | Bridge | See how the bridge is doing: its firmware, how long it has run, how many devices need something, whether schedules run and whether all changes are saved. Set the time zone. With a local protocol that has apps, such as Matter: add one with a code, see them and remove one ([`local-apps.md`](local-apps.md)) |
@@ -209,7 +209,7 @@ The code is `boards/esp32s3/main/screen.c`, with Espressif's driver, and `screen
 
 ## Schedules
 
-They are entered here, on the card of their zone ([`schedule-page.md`](schedule-page.md)). Other programs can set them too ([`integration-api.md`](integration-api.md), "A week").
+They are entered here, on the card of their zone ([`schedules.md`](schedules.md)). Other programs can set them too ([`integration-api.md`](integration-api.md), "A week").
 
 ## Steps
 
@@ -218,7 +218,7 @@ They are entered here, on the card of their zone ([`schedule-page.md`](schedule-
 | S1, built | The lock and reading the home, with the button and the light on both boards | Host tests of every way in and out of the lock |
 | S2, built | The changes, all of them | Host tests of each change and each refusal. Memory measured |
 | S3, built | The page | Tried in a browser against the framework on a computer |
-| P1 and P2, built | Schedules, first on a tab of their own | [`schedule-page.md`](schedule-page.md) |
+| P1 and P2, built | Schedules, first on a tab of their own | [`schedules.md`](schedules.md) |
 
 S2 lets the owner start changes that are sent to the devices, so it needs a safety review before a flash. Nothing in it changes what is sent or how it is stored. The zone rules do, and come before it as a change of their own.
 

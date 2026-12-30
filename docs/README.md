@@ -2,6 +2,25 @@
 
 Research and design notes for the IB01 firmware. This file is the index.
 
+## Where each subject belongs
+
+Each subject has one home. Every other note links to it and does not repeat its state, so that one change is made in one place (fork owner, 2026-12-30).
+
+| Subject | Home |
+| :--- | :--- |
+| What runs on real hardware, and what a user can rely on | Root [`README.md`](../README.md), "Status" |
+| What of the framework is built | [`bridge-interfaces.md`](bridge-interfaces.md), "The target" |
+| What a board provides, and how many functions | [`bridge-interfaces.md`](bridge-interfaces.md), "The board" |
+| Schedules, on the page too | [`schedules.md`](schedules.md) |
+| When a manual change ends, and the timer | [`integration-api.md`](integration-api.md), "Step 4: targets and modes" |
+| Home and away, open window | [`integration-api.md`](integration-api.md), "Home and away" and "What tado's API teaches" |
+| Zones, controllers, the wireless receiver, updates with no server | [`coordinator.md`](coordinator.md) |
+| The way to real hardware | [`hardware-plan.md`](hardware-plan.md) |
+| What nobody knows yet | [`open-questions.md`](open-questions.md) |
+| Decisions | "Project decisions" below. A newer one replaces an older one, which then says so |
+
+**History, and no rules for today:** `prototype-plan.md`, `status.md`, `cleanup-p8.md`, `any-device-plan.md`, `direct-cloud-plan.md`, `companion.md`, and the results of bench runs.
+
 ## Source repos
 
 Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folder that holds these repos side by side:
@@ -60,7 +79,6 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 | [`boiler-connection.md`](boiler-connection.md) | How a Zone Controller is connected to the boiler: tado's connections and codes, who sets them, the highest water temperature, and what this bridge does with no server. |
 | [`zone-controller-flows.md`](zone-controller-flows.md) | How a zone's demand reaches its Zone Controller, and what happens when either changes, is removed or falls silent. Marks what is documented and what is inferred, against tado's server. Agreed and built, not on hardware yet. |
 | [`schedules.md`](schedules.md) | Schedules with no server (H7): how the bridge keeps and runs each zone's week, the devices' own copy, how a manual change ends, the steps. H7a, the bridge running the week, is built and host-tested; a week is entered on the config page. |
-| [`schedule-page.md`](schedule-page.md) | Schedules on the config page (built, not on hardware): what the owner sees, the time zone, the hot water, the requests, the steps. |
 | [`bridge-framework.md`](bridge-framework.md) | Steps 1 to 4 of 5 built: the bridge framework for this firmware and an ESP32, and how a server plugs in. Folder layout, the one port interface, steps. |
 | [`esp32-radio.md`](esp32-radio.md) | A CC1101 radio on the ESP32-S3. Receiving is built and has run in an emulator only; sending is a plan. Wiring, what carries over from the IB01, answering in time, a listen-only first test. |
 | [`hardware-plan.md`](hardware-plan.md) | The way to real hardware, for the ESP32-S3 and the IB01: what is needed, the steps, what to settle. |
@@ -103,7 +121,7 @@ Citations such as `freedo/docs/PROTOCOL.md:1305` are relative to a working folde
 - The reset button and Matter (fork owner, 2026-12-25): released after 10 to 20 s it removes all of Matter's apps and nothing else, and held for 20 s it is the factory reset, which removes them too. In a Matter image only. Design: `matter.md`, "Pairing".
 - Matter's apps are added and removed on the config page's Bridge tab, with no tab of their own (fork owner, 2026-12-25). The bridge lets nobody pair unless the owner or an app that is paired asks for it. Design: `local-apps.md`, "B. Apps on the config page".
 - Rooms as in the tado app (fork owner, 2026-12-24), with no server: a room is made with its first device and goes with its last, its schedule too; 7 devices at most, one of them at most a wall thermostat or wireless sensor. It replaces the choice to keep empty rooms with their schedule. A device that is only silent keeps its room. Built and host-tested 2026-12-24. Design: `heating-setup.md`, "Zone rules".
-- "Zone" in place of "room" for devices that share a target (fork owner, 2026-12-29), as each is one Matter thermostat and an app has rooms of its own. "Room" stays for a real room and for what tado's app says. The notes on the framework, Matter and the proposals say so already. The config page, HomeKit and the notes that describe them (`config-page.md`, `schedule-page.md`, `heating-setup.md`, `homekit.md`, `bridge.md` and others) follow with the code, which waits for the owner. (Later the same day: they followed with step 2 of the plan in `pairing-journey.md`, host-tested, not on hardware.) Design: `pairing-journey.md`, "What the page says".
+- "Zone" in place of "room" for devices that share a target (fork owner, 2026-12-29), as each is one Matter thermostat and an app has rooms of its own. "Room" stays for a real room and for what tado's app says. The notes on the framework, Matter and the proposals say so already. The config page, HomeKit and the notes that describe them (`config-page.md`, `schedules.md`, `heating-setup.md`, `homekit.md`, `bridge.md` and others) follow with the code, which waits for the owner. (Later the same day: they followed with step 2 of the plan in `pairing-journey.md`, host-tested, not on hardware.) Design: `pairing-journey.md`, "What the page says".
 - After a controller is replaced, the config page asks once whether the zones that call no boiler should call the new one (fork owner, 2026-12-29). The bridge does not switch them by itself, as the owner may have wanted none. Built 2026-12-29 and host-tested, not on hardware. Design: `pairing-journey.md`, rule 8.
 - A schedule is on its zone's card on the config page, and the tab "Schedules" goes (fork owner, 2026-12-29), as it is an attribute of a zone. Built 2026-12-29, tried in a browser on a computer, not on hardware. Design: `pairing-journey.md`, "Schedules without a tab".
 - A zone that the bridge makes as a device pairs is called "Zone 3" if the home has two others, or by the next number that is no zone's name (fork owner, 2026-12-29). It replaces the choice of the same day to name it after its device, as the page shows the devices on the zone's card. Built and host-tested, not on hardware. Design: `pairing-journey.md`, rule 2.

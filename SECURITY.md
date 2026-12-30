@@ -27,4 +27,4 @@ Out of scope:
 
 ## Image trust
 
-Images are not signed. An update is trusted because it arrives over TLS from your server and matches its SHA-256 (see [`README.md`](README.md), "Status").
+With a server, images are not signed. An update is trusted because it arrives over TLS from your server and matches its SHA-256 (see [`README.md`](README.md), "Status"). With no server, an update must be signed with the owner's key ([`docs/coordinator.md`](docs/coordinator.md), "Updating the bridge").

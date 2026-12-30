@@ -1,6 +1,6 @@
 # HomeKit
 
-Status: built up to H7a and tested on the host. **It has not run on a bridge yet.** Proposed by the fork owner (jeverley, 2026-12-21) as an optional build of this firmware. It was meant to be offered to the original project as a draft pull request, which was never opened. Nothing here changes the default image.
+Status: built up to H7a and tested on the host. **It has not run on a bridge yet.** Proposed by the fork owner (jeverley, 2026-12-21) as an optional build of this firmware. Nothing here changes the default image.
 
 Citations follow `README.md`, "Conventions". Paths starting `HomeKitADK/` are Apple's open-source HomeKit Accessory Development Kit (`https://github.com/apple/HomeKitADK`, Apache 2.0, last commit 2021-10-23), checked out next to this repo like `freedo/` and `tanoclo/`. Tags: **[V]** measured on hardware, **[V build]** measured from a build, **[D]** documented, **[I]** our inference.
 
@@ -219,7 +219,7 @@ In tado mode the Target Heating Cooling State maps to overlays (Off and Heat) an
 
 ## Schedules
 
-A local protocol can write schedules only with no server (`bridge.md`, "Schedules"; `schedules.md`). Auto in HomeKit then means that the zone follows its week. An image with a server does not offer Auto. A week is entered on the config page ([`schedule-page.md`](schedule-page.md)). Choosing Auto for a zone without one is refused.
+A local protocol can write schedules only with no server (`bridge.md`, "Schedules"; `schedules.md`). Auto in HomeKit then means that the zone follows its week. An image with a server does not offer Auto. A week is entered on the config page ([`schedules.md`](schedules.md)). Choosing Auto for a zone without one is refused.
 
 ## Stages
 
@@ -234,7 +234,7 @@ A local protocol can write schedules only with no server (`bridge.md`, "Schedule
 | H5 | MFi coprocessor driver with its fallback, setup code and ID in the identity record. The driver built and host-tested 2026-12-21; the self-test write awaits the owner; setup code and ID not yet | Pairs with the label's QR code, no warning |
 | **Step 2** | **HomeKit with no server** | |
 | H6 | `SERVER_MODE=none`: no session, the bridge as coordinator, in steps H6.0 to H6d (`coordinator.md`, "Stages") | Spare valve paired and controlled on channel 16, host tests |
-| H7 | Schedules, in steps H7a to H7c (`schedules.md`): the bridge runs the week, the devices' copy, another program over the API (`integration-api.md`, in place of `companion.md`) | Week set from the companion integration, kept with the bridge off |
+| H7 | Schedules, in steps H7a to H7c (`schedules.md`): the bridge runs the week, the devices' copy, another program over the API (`integration-api.md`, in place of `companion.md`) | Week set over the API, kept with the bridge off |
 | H8 | Hot water and the devices of step 1 with no server | The owner's setup runs with no server |
 
 Every stage keeps the hard rules of `CLAUDE.md`: channel 16 for tests near a live network, no transmit on 26 there without the owner's approval, a `fw-reviewer` verdict before anything that transmits is flashed. Stages H1 to H4 talk to tado's cloud, which needs the owner's go-ahead as in `direct-cloud-plan.md:24` **[D]**.
