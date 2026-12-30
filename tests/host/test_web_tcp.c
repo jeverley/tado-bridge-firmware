@@ -99,8 +99,21 @@ void config_access_nonce_text(uint32_t nonce, char out[ACCESS_NONCE_MAX]) {
 bool config_state_find(const char *path, struct state_of *of) {
     return false;
 }
-uint32_t config_state_sum(const struct state_of *of) {
+uint32_t config_state_sum(uint32_t sum, const char *s, size_t n) {
+    return sum;
+}
+size_t config_week_next(
+    unsigned *at, uint8_t zone, const uint8_t *week, size_t n, bool until, char *out) {
     return 0;
+}
+const char *config_change_word(enum bridge_rc rc) {
+    return "";
+}
+enum bridge_rc bridge_schedule_get(uint8_t zone, uint8_t out[BRIDGE_SCHEDULE_MAX], size_t *n) {
+    return BRIDGE_NO_ZONE;
+}
+enum bridge_rc bridge_schedule_until_changed_get(uint8_t zone, bool *on) {
+    return BRIDGE_NO_ZONE;
 }
 size_t config_state_next(const struct state_of *of, unsigned *at, char *out, uint32_t *sum) {
     return 0;

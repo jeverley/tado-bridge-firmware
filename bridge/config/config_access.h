@@ -29,7 +29,7 @@ enum access {
     ACCESS_STALE, /* the key is right, the nonce is not: it asks again with a new one */
     ACCESS_OK,
 };
-/* What follows "Authorization:", which is taken apart. target: "GET:/api/v1/home". */
+/* What follows "Authorization:", which is taken apart. target: "GET:/api/v1/zones". */
 enum access config_access_check(char *said, const char *target);
 /* The next nonce to give out, and its text. */
 uint32_t config_access_nonce_next(void);

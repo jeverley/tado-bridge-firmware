@@ -36,7 +36,7 @@ enum asks {
     ASKS_SCHEDULES,
     ASKS_SCHEDULE, /* one zone's */
     ASKS_PAGE,
-    ASKS_API /* an integration */
+    ASKS_API /* the API: a program with the key, or the unlocked page */
 };
 enum answer {
     NOT_FOUND,
@@ -53,9 +53,7 @@ enum answer {
     API,
     API_SAME, /* it has that already */
     API_NOT_SHOWN,
-    API_NOT_THERE,
-    API_ONLY_READS,
-    API_LISTENING
+    API_SAYS /* its code, and a word that says more */
 };
 enum header { NOT_SEEN, GOOD, BAD };
 
@@ -79,7 +77,7 @@ static bool place_read(const char *s, uint64_t *place) {
     return digits != 0 && *s == ' ';
 }
 
-/* An integration's request, "PUT /api/v1/zones/3 HTTP/1.1", kept as "PUT:/api/v1/zones/3". */
+/* A request of the API, "PUT /api/v1/zones/3 HTTP/1.1", kept as "PUT:/api/v1/zones/3". */
 static const char API_ROOT[] = "/api/v1/";
 static bool       api_read(const char *line, char out[PAGE_API_MAX]) {
     const size_t method = strcspn(line, " ");
@@ -283,49 +281,131 @@ static void act_listener(struct config_page_request *r) {
  * another one, so that what was sent in between is not taken for it. It starts anywhere, or one
  * from before a restart would fit again. */
 static uint32_t moves;
-static uint32_t sum_of(const struct config_page_request *r) {
-    const struct state_of of = {r->of[0], r->of[1]};
-    return config_state_sum(&of) ^ moves;
+static bool     is_week(const struct config_page_request *r) {
+    return r->of[0] == STATE_SCHEDULE || r->of[0] == STATE_WATER_SCHEDULE;
 }
 
-/* An integration has the key, and never the button, the page's requests or its lock. The header is
- * for browsers: one that knows the key would add that by itself to what another website asks for,
- * but not the header. So without it the answer does not ask for the key either. */
-static void act_api(struct config_page_request *r) {
-    struct state_of of;
-    uint8_t         key[ACCESS_KEY_LEN];
-    const char     *path = strchr(r->api, ':');
-    r->answer            = REFUSED;
-    if (r->host != GOOD || !r->has_api || !config_access_get(key)) {
+static size_t
+api_piece(const struct config_page_request *r, unsigned *in, char *out, uint32_t *sum) {
+    if (is_week(r)) {
+        const size_t n =
+            config_week_next(in, r->of[1], (const uint8_t *)r->body, r->body_n, r->is_until, out);
+        *sum = config_state_sum(*sum, out, n);
+        return n;
+    }
+    const struct state_of of = {r->of[0], r->of[1], r->is_owner, clock_ms};
+    return config_state_next(&of, in, out, sum);
+}
+
+/* piece is a place to make them in, PAGE_PIECE_MAX bytes. */
+static uint32_t sum_of(const struct config_page_request *r, char *piece) {
+    uint32_t sum = STATE_SUM_START;
+    unsigned in  = 0;
+    while (api_piece(r, &in, piece, &sum) != 0) {
+    }
+    return sum ^ moves;
+}
+
+static void says(struct config_page_request *r, uint16_t code, const char *word) {
+    r->answer = API_SAYS;
+    r->code   = code;
+    r->word   = word;
+}
+
+/* The framework's answer. */
+static void says_rc(struct config_page_request *r, enum bridge_rc rc) {
+    says(r,
+         rc == BRIDGE_BUSY ? 503u
+         : rc == BRIDGE_NO_ZONE || rc == BRIDGE_NO_DEVICE || rc == BRIDGE_NO_SCHEDULE
+                 || rc == BRIDGE_NO_APP
+             ? 404u
+             : 409u,
+         config_change_word(rc));
+}
+
+/* A week is read once, so that a piece sent again is the same. */
+static bool week_read(struct config_page_request *r) {
+    size_t         n = 0;
+    enum bridge_rc rc =
+        bridge_schedule_until_changed_get(r->of[1], &r->is_until); /* this may be busy first */
+    rc        = rc == BRIDGE_OK ? bridge_schedule_get(r->of[1], (uint8_t *)r->body, &n) : rc;
+    r->body_n = (uint16_t)n;
+    if (rc != BRIDGE_OK) {
+        says_rc(r, rc);
+    }
+    return rc == BRIDGE_OK;
+}
+
+static void api_read_it(struct config_page_request *r, char *piece) {
+    if (is_week(r) && !week_read(r)) {
         return;
     }
-    if (path == NULL) { /* longer than any there is */
-        r->answer = API_NOT_THERE;
-    } else if (r->auth != 1u + ACCESS_OK) {
+    r->piece = 0;
+    r->sent  = STATE_SUM_START;
+    if (moves == 0) {
+        board_random_get((uint8_t *)&moves, sizeof moves);
+    }
+    r->sum    = sum_of(r, piece);
+    r->answer = r->has_tag && r->tag == r->sum ? API_SAME : API;
+}
+
+/* Whether it may: the unlocked page with its key, or a program that shows that it has the other
+ * one. A program needs a header as well, which is for browsers: one that knows the key would add
+ * that by itself to what another website asks for, but not the header. So without it the answer
+ * does not ask for the key either. False if the answer is made. */
+static bool api_may(struct config_page_request *r) {
+    uint8_t key[ACCESS_KEY_LEN];
+    r->answer = REFUSED;
+    if (r->host != GOOD) {
+        return false;
+    }
+    if (r->header != NOT_SEEN) {
+        if (r->header != GOOD || !r->has_key) {
+            return false;
+        }
+        r->state    = config_lock_get(clock_ms, r->key);
+        r->answer   = STATE;
+        r->is_owner = r->state == LOCK_UNLOCKED;
+        return r->is_owner;
+    }
+    if (!r->has_api || !config_access_get(key)) {
+        return false;
+    }
+    if (r->api[0] != '\0' && r->auth != 1u + ACCESS_OK) {
         r->answer = API_NOT_SHOWN;
         r->nonce  = config_access_nonce_next();
-    } else if (bridge_listener_get() != NULL && bridge_listener_get()->is_on()) {
-        r->answer = API_LISTENING;
-    } else if (!config_state_find(path + sizeof API_ROOT, &of)) {
-        r->answer = API_NOT_THERE;
+        return false;
+    }
+    return true; /* a path that is longer than any there is needs no key to be told so */
+}
+
+static bool is_listening(void) {
+    const struct bridge_listener *l = bridge_listener_get();
+    return l != NULL && l->is_on();
+}
+
+static void act_api(struct config_page_request *r, char *piece) {
+    struct state_of of   = {0};
+    const char     *path = strchr(r->api, ':');
+    if (!api_may(r)) {
+        return;
+    }
+    if (path == NULL || !config_state_find(path + sizeof API_ROOT, &of)) {
+        says(r, 404, "not_found");
+    } else if (of.kind != STATE_BRIDGE && is_listening()) { /* it has no home of its own to show */
+        says(r, 409, "listening");
     } else if (strncmp(r->api, "GET:", 4) != 0) {
-        r->answer = API_ONLY_READS;
+        says(r, 405, "only_reads");
     } else {
         r->of[0] = of.kind;
         r->of[1] = of.one;
-        r->piece = 0;
-        r->sent  = STATE_SUM_START;
-        if (moves == 0) {
-            board_random_get((uint8_t *)&moves, sizeof moves);
-        }
-        r->sum    = sum_of(r);
-        r->answer = r->has_tag && r->tag == r->sum ? API_SAME : API;
+        api_read_it(r, piece);
     }
 }
 
 /* A browser sends a header of ours for another website only if the bridge agrees to it, when asked
  * with OPTIONS. It never does: that is answered with 404. */
-static void act(struct config_page_request *r) {
+static void act(struct config_page_request *r, char *piece) {
     if (r->asks == ASKS_OTHER || r->asks == ASKS_STATUS) {
         r->answer = r->asks == ASKS_STATUS ? STATUS : NOT_FOUND;
         return;
@@ -335,7 +415,7 @@ static void act(struct config_page_request *r) {
         return;
     }
     if (r->asks == ASKS_API) {
-        act_api(r);
+        act_api(r, piece);
         return;
     }
     if (r->asks == ASKS_PAGE) {
@@ -407,7 +487,7 @@ bool config_page_input(struct config_page_request *r, const uint8_t *p, size_t n
  * the next request, with any header in it. */
 static bool may_keep(const struct config_page_request *r) {
     return (r->answer == STATUS || r->answer == LISTENER || r->answer == LISTENER_LOG
-            || r->answer == HOME)
+            || r->answer == HOME || r->answer == API)
            && r->is_1_1 && r->host == GOOD && r->header == GOOD && r->length == NOT_SEEN
            && !r->is_alone && !r->has_more;
 }
@@ -438,9 +518,12 @@ static size_t text(char *out, const char *s) {
     "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\n" \
     "X-Content-Type-Options: nosniff\r\n"
 
-#define API_ERROR(code, more, word)                                                      \
-    "HTTP/1.1 " code "\r\nContent-Type: application/json\r\nCache-Control: no-store\r\n" \
-    "X-Content-Type-Options: nosniff\r\n" more CLOSES "\r\n{\"error\":\"" word "\"}\n"
+static const char *code_text(uint16_t code) {
+    return code == 404u   ? "404 Not Found"
+           : code == 405u ? "405 Method Not Allowed\r\nAllow: GET"
+           : code == 503u ? "503 Service Unavailable\r\nRetry-After: 1"
+                          : "409 Conflict";
+}
 
 /* Not taken from a cache, but what changed is asked for with the tag. */
 static size_t head_api(const struct config_page_request *r, char *out) {
@@ -449,21 +532,25 @@ static size_t head_api(const struct config_page_request *r, char *out) {
         case API:
             return (size_t)snprintf(out,
                                     PAGE_PIECE_MAX,
-                                    JSON_OPEN "ETag: W/\"%08lx\"\r\n%s" CLOSES "\r\n",
+                                    JSON_OPEN "ETag: W/\"%08lx\"\r\n%s\r\n",
                                     (unsigned long)r->sum,
-                                    r->is_chunked ? "Transfer-Encoding: chunked\r\n" : "");
+                                    r->keeps        ? KEEPS
+                                    : r->is_chunked ? "Transfer-Encoding: chunked\r\n" CLOSES
+                                                    : CLOSES);
         case API_SAME:
             return (size_t)snprintf(out,
                                     PAGE_PIECE_MAX,
                                     "HTTP/1.1 304 Not Modified\r\nETag: W/\"%08lx\"\r\n" CLOSES
                                     "\r\n",
                                     (unsigned long)r->sum);
-        case API_NOT_THERE:
-            return text(out, API_ERROR("404 Not Found", "", "not_found"));
-        case API_ONLY_READS:
-            return text(out, API_ERROR("405 Method Not Allowed", "Allow: GET\r\n", "only_reads"));
-        case API_LISTENING:
-            return text(out, API_ERROR("409 Conflict", "", "listening"));
+        case API_SAYS:
+            return (size_t)snprintf(out,
+                                    PAGE_PIECE_MAX,
+                                    "HTTP/1.1 %s\r\nContent-Type: application/json\r\n"
+                                    "Cache-Control: no-store\r\nX-Content-Type-Options: "
+                                    "nosniff\r\n" CLOSES "\r\n{\"error\":\"%s\"}\n",
+                                    code_text(r->code),
+                                    r->word);
         default:
             config_access_nonce_text(r->nonce, nonce);
             return (size_t)snprintf(out,
@@ -518,9 +605,7 @@ static size_t head(const struct config_page_request *r, char *out) {
         case API:
         case API_SAME:
         case API_NOT_SHOWN:
-        case API_NOT_THERE:
-        case API_ONLY_READS:
-        case API_LISTENING:
+        case API_SAYS:
             return head_api(r, out);
         default:
             return text(out,
@@ -594,13 +679,12 @@ static size_t log_next(struct config_page_request *r, unsigned *in, char *out) {
 /* A piece that could not be sent is asked for again, and counts as it is then. If more than one is,
  * the tag is no good, and the program only gets a full answer once more than it had to. */
 static size_t api_next(struct config_page_request *r, unsigned *in, char *out) {
-    const struct state_of of = {r->of[0], r->of[1]};
     if (*in != r->piece) {
         r->sent  = r->now;
         r->piece = *in;
     }
     r->now         = r->sent;
-    const size_t n = config_state_next(&of, in, out, &r->now);
+    const size_t n = api_piece(r, in, out, &r->now);
     if (n == 0 && (r->now ^ moves) != r->sum) {
         moves++;
     }
@@ -646,7 +730,7 @@ size_t config_page_next(struct config_page_request *r, unsigned *at, char *out) 
     static const char END[] = "0\r\n\r\n";
     if (!r->is_done) {
         r->is_done = true;
-        act(r);
+        act(r, out);
         r->keeps      = may_keep(r);
         r->is_chunked = r->keeps || (r->answer == API && r->is_1_1); /* a cut answer shows */
     }

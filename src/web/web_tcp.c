@@ -23,7 +23,7 @@
 #include <string.h>
 
 #define PAGE_MS    20000u /* for the request and the whole answer */
-#define PAGE_CHUNK 400u
+#define PAGE_CHUNK 512u
 
 /* What answers a request: the config page with no server, else the status page. */
 #if SERVER_MODE_NONE

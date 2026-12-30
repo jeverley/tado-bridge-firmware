@@ -13,7 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PAGE_PIECE_MAX 320u                  /* the longest piece of an answer, with its NUL */
+#define PAGE_PIECE_MAX 440u                  /* the longest piece of an answer, with its NUL */
 #define PAGE_OUT_MAX   (PAGE_PIECE_MAX + 8u) /* with its length before it, if it is sent so */
 #define PAGE_BODY_MAX  560u                  /* a change, with its NUL; a longer one is refused */
 #define PAGE_API_MAX   48u                   /* an integration's method and path, with its NUL */
@@ -39,10 +39,13 @@ struct config_page_request {
     bool        keeps;               /* the answer leaves the connection open */
     bool        is_chunked;          /* each piece of the answer has its length before it */
     char        body[PAGE_BODY_MAX]; /* or a zone's week, to be answered */
-    char        api[PAGE_API_MAX];   /* an integration's: "GET:/api/v1/home" */
+    char        api[PAGE_API_MAX];   /* an integration's: "GET:/api/v1/zones" */
     bool        has_api;             /* its header */
     uint8_t     auth;                /* 0 not said, else 1 + enum access */
-    uint8_t     of[2];               /* struct state_of */
+    uint8_t     of[2];               /* of struct state_of */
+    bool        is_owner;            /* it is from the unlocked page */
+    bool        is_until;            /* of the week in body: a manual change stays until changed */
+    uint16_t    code;                /* of the answer, with the word */
     bool        has_tag;             /* what it has already: the answer's checksum was this */
     uint32_t    tag;
     uint32_t    sum;       /* of the text when it was asked for, */

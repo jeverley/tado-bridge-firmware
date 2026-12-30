@@ -209,7 +209,7 @@ stateDiagram-v2
 | A zone name with code in it | Names are shown as text, never as part of the page |
 | Being kept busy | One connection at a time with a time limit, at the lowest priority. On the ESP32 that is 20 s without progress and 300 s in all, for the listener's log |
 
-**Other programs** have a key and requests of their own, which open none of the page's ([`integration-api.md`](integration-api.md)).
+**Other programs** have a key of their own, which opens none of the page's requests. The page may use theirs, `/api/v1/...`, with its own key while it is unlocked, and is to use nothing else for the home ([`integration-api.md`](integration-api.md), "Step 3: changes").
 
 **The gap that is left:** the page is not encrypted. Someone who can listen on the home network while it is unlocked could use the key until it locks.
 

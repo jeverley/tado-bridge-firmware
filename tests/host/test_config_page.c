@@ -414,6 +414,7 @@ static void test_lock_rests(void) {
 /* --- Requests ------------------------------------------------------------------------ */
 static char answer[65536];
 static size_t answer_n;
+static unsigned longest_piece; /* piece after a header */
 
 /* The pieces with their lengths become the body again. */
 static bool keeps;
@@ -454,6 +455,7 @@ static const char *ask_in(const char *text, size_t step) {
         CHECK_EQ(config_page_next(&r, &at, piece), k); /* what is sent again is the same */
         CHECK(same == at && k < sizeof piece - 1u && (k == 0 || memcmp(piece, again, k) == 0));
         memcpy(answer + len, piece, k);
+        longest_piece = len != 0 && k > longest_piece ? (unsigned)k : longest_piece;
         len += k;
     } while (k != 0);
     answer[len] = '\0';

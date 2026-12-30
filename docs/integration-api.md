@@ -1,26 +1,27 @@
 # An API for integrations
 
-**Steps 1 and 2 are built (2026-12-30): one key, and reading the home.** It is host-tested, also with `curl` and three Python libraries, and has never run on hardware. Changes are designed ("Step 3: changes") and control is decided, but neither is built ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. It is for images with no server, on the IB01 and the ESP32-S3.
+**Built so far (2026-12-30): one key, and reading the home with all its settings.** It is host-tested, also with `curl` and three Python libraries, and has never run on hardware. Changes are designed and being built ("Step 3: changes"), and control is decided ("Steps"). The API lets a program of the owner's choice, such as a home automation system, use a bridge that runs the home itself. The bridge's own config page is to use the same requests. It is for images with no server, on the IB01 and the ESP32-S3.
 
 Marks as in the other notes: **[D]** read in a source, **[V build]** read from a linked image, **[V host]** run on a computer, **[I]** our own inference or choice. Nothing has run on hardware.
 
 ## In short
 
 - The owner makes a key on the config page and copies it into each program. There is one key for the home. It lasts until it is replaced or removed.
-- A program reads zones, devices and hot water in one request, `GET /api/v1/home`, and is told in a few bytes if nothing changed.
+- A program reads the zones, the devices and the hot water, each with a request of its own, and is told in a few bytes if nothing changed.
 - **The key itself is never sent.** Every program shows that it has it with HTTP Digest, which common tools and libraries know.
 - It is RESTful: a path names a thing, the method says what to do with it, and the usual HTTP codes say how that went.
-- For now a program can only read. Later the same key also changes the set-up, schedules and targets.
+- For now a program can only read. Next the same key also changes the set-up and schedules, and later targets.
+- **One API for the page and for programs** (fork owner, 2026-12-30). They differ in how they show that they may: the page with the bridge's button, a program with the key.
 - It does not copy tado's own server API ("Why not tado's own API").
 
 ```mermaid
 flowchart LR
-  O["Owner, page unlocked"] -->|"makes the key"| P["Config page"]
+  O["Owner"] -->|"presses the button"| P["Config page, unlocked"]
   P -->|"key, shown once"| O
   O -->|"copies the key"| I["Integration"]
-  I -->|"GET /api/v1/home, signed with the key"| A["API, read only for now"]
-  P --> F["Bridge framework"]
-  A --> F
+  I -->|"/api/v1/..., signed with the key"| A["API"]
+  P -->|"/api/v1/..., with its unlocked session"| A
+  A --> F["Bridge framework"]
   M["Matter or HomeKit"] -->|"daily control"| F
 ```
 
@@ -29,7 +30,7 @@ flowchart LR
 On a computer, with a made-up home (`config-page.md`, "How it is built"), or with a bridge's IPv4 address:
 
 ```
-curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
+curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/zones
 ```
 
 `tools/api/read-home.py` is a small example in Python. It shows the zones, and again whenever something changes.
@@ -41,7 +42,7 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
 - **One for the whole home** (fork owner, 2026-12-30). Replacing it cuts off every program until each has the new one.
 - **It ends at once** when it is replaced or removed. A factory reset removes it. Removing the apps with the reset button leaves it.
 - **The page shows when it was last used.** That time is kept in RAM alone, so reading never writes the flash.
-- **It can never** make or remove a key, unlock the page, use the page's own requests, reset the bridge or update the firmware.
+- **It can never** make or remove a key, add an app, unlock the page, reset the bridge or update the firmware.
 - **The page's lock does not know of it.** A program never makes the page say "in use", nor keeps it unlocked.
 
 **Kept as it is, not as a hash [I]:** Digest needs the key itself on both sides. Somebody who can read the flash has the network key as well.
@@ -51,18 +52,21 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
 ## The requests
 
 - **The path begins with `/api/v1/`.** What is there never changes its meaning. New fields can come, and a program ignores those that it does not know. A change that breaks this gets `/api/v2/`.
-- **The page's own requests are not part of this** (`/api/home` without `v1`, `/api/change`). They are private to the page and may change at any time.
-- **Each answer closes the connection,** so a program never holds it.
+- **Requests with no `v1`** (`/api/status`, `/api/unlock`, `/api/log` and so on) are private to the page and may change at any time.
+- **Each answer closes a program's connection,** so it never holds it. The unlocked page keeps its own while it reads.
 
 | Path | Is |
 | :--- | :--- |
-| `/api/v1/bridge` | The bridge: `{"api":1,"firmware":"1a2b3c4","serial":"IB0000000000","can":["read"]}`. The serial is left out on a board with no identity |
-| `/api/v1/home` | All that follows, at once |
+| `/api/v1/bridge` | The bridge itself |
 | `/api/v1/zones`, `/api/v1/zones/3` | The zones, or one by its number |
-| `/api/v1/devices`, `/api/v1/devices/VA0000000000` | The devices, or one by its serial |
+| `/api/v1/devices`, `/api/v1/devices/VA0000000000` | The devices, or one by its `id` |
 | `/api/v1/hot_water` | The hot water |
+| `/api/v1/zones/3/schedule`, `/api/v1/hot_water/schedule` | A schedule ("A week") |
+| `/api/v1/apps` | The apps of Matter or HomeKit that are paired. Only in an image that has one of them |
 
-**`/home` is the one to ask for again and again.** The bridge serves one connection at a time, and one request for all is quicker than one for each zone. Every 10 to 30 s is enough, as devices report about every half hour (`bridge.h`, `BRIDGE_QUIET_S`). So there is no push.
+**Every 10 to 30 s is enough to ask,** as devices report about every half hour (`bridge.h`, `BRIDGE_QUIET_S`). So there is no push.
+
+**There is no request for all at once** (fork owner, 2026-12-30; until then `/home` was one, for less than a day). It would be a second way to read the same, to be kept as long as `/api/v1` is. Between two requests a device can come or go, so a zone may name one that is not in the list of devices. The next look puts that right. One answer for all would only make this rarer, as it too is made while it is sent. If it is missed, it can be added later and breaks nothing.
 
 | Answer | When |
 | :--- | :--- |
@@ -70,24 +74,32 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
 | 304 | Nothing changed ("What changed") |
 | 401, with a `WWW-Authenticate` header | The key is wrong, or its proof is still missing or used up. A library asks again by itself |
 | 403 | There is no key, the header `X-Bridge-Api` is missing, or the bridge was not called by its IPv4 address |
-| 404 `{"error":"not_found"}` | There is no such zone, device or path, or no hot water |
+| 403 `{"state":"locked"}` | To the page: its session has ended |
+| 404 `{"error":"not_found"}` | There is no such zone, device or path |
+| 404 `{"error":"no_schedule"}` | The zone has none |
 | 405 `{"error":"only_reads"}` | Any method but `GET`, for now |
-| 409 `{"error":"listening"}` | An ESP32-S3 that listens to another bridge has no home of its own to show |
+| 409 `{"error":"listening"}` | An ESP32-S3 that listens to another bridge has no home of its own to show. `/bridge` still works, and says so |
+| 503 `{"error":"busy"}`, with `Retry-After: 1` | A schedule is being read from the flash. Ask again |
 
-### The home
+### What they say
+
+`/bridge`, one of `{"zones":[...]}`, one of `{"devices":[...]}`, and `/hot_water`, here a line each:
 
 ```json
-{"zones":[{"id":3,"name":"Lounge","temp":2051,"humidity":4830,"on":true,"target":2100,"follows":false,"scheduled":{"on":true,"target":1900},"ends":"next","min":500,"max":2500,"demand":35,"reach":"heard"}],
- "devices":[{"serial":"VA0000000000","kind":"valve","zone":3,"temp":2051,"humidity":4830,"demand":35,"battery":80,"low":false,"reach":"heard","heard_s":412}],
- "unnamed":0,
- "hot_water":{"reach":"heard","on":true,"follows":true,"scheduled":{"on":true}}}
+{"api":1,"firmware":"1a2b3c4","serial":"IB0000000000","can":["read"],"ready":true,"time_zone":"GMT0BST,M3.5.0/1,M10.5.0","day":2,"time":"14:05","key":{"used_s":0}}
+{"id":3,"name":"Lounge","temp":2051,"humidity":4830,"schedule":true,"on":true,"target":2100,"follows":false,"scheduled":{"on":true,"target":1900},"ends":"next","min":500,"max":2500,"demand":35,"reach":"heard","measuring":"VA0000000000","controller":"BR0000000000"}
+{"id":"VA0000000000","kind":"valve","zone":3,"temp":2051,"humidity":4830,"demand":35,"battery":80,"low":false,"reach":"heard","heard_s":412,"offset":0,"due":false,"needs":[]}
+{"name":"Hot water","device":"BR0000000000","schedule":true,"on":true,"follows":true,"scheduled":{"on":true},"reach":"heard","control":null}
 ```
+
+**Readings and what is set,** of a zone, a device or the hot water:
 
 | Name | Is |
 | :--- | :--- |
 | `temp`, `target` | 0.01 °C. `humidity` is in 0.01 % |
 | `on`, `target` | What is set now. **A zone that is off has `target` 500,** its frost protection (below). `scheduled` has the same while it says off |
 | `min`, `max` | The targets that it takes. Left out for hot water that is only on or off |
+| `schedule` | Whether it has one. Left out for a moment after a start, until the flash was read |
 | `follows` | It follows its schedule, under no manual change. False without a schedule. Not one `mode` with `on`, as a zone can follow its schedule and be off by it |
 | `scheduled` | What the schedule says now, in the same form (`bridge_schedule_now_get()`). Only with a schedule |
 | `ends` | When a manual change ends: `next`, at the schedule's next change, or `changed`, once somebody changes it (`bridge_schedule_until_changed_get()`). Only while there is one and the zone has a schedule |
@@ -95,20 +107,41 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
 | `kind` | `valve`, `thermostat`, `sensor`, `receiver` or `unknown` |
 | `reach` | `heard`, `quiet` or `unknown`, by the framework's one rule (`local-apps.md`, C) |
 | `heard_s` | Seconds since the device's last message |
-| `unnamed` | How many devices are left out as their serial is not known yet |
-| `hot_water` | Left out if there is none. With OpenTherm it also has `target`, `min`, `max` and `temp` |
+
+**The set-up** (`bridge/config/config_state.c`):
+
+| Of | Name | Is |
+| :--- | :--- | :--- |
+| The bridge | `can` | What this API does here: `read` |
+| | `ready` | False just after a start, while nothing can be changed yet |
+| | `listening` | It listens to another bridge ([`debug-log.md`](debug-log.md)). Only on a board that can |
+| | `time_zone`, `day`, `time` | The rule for its clock, and its local time, with 0 for Monday. Left out while not set or not known |
+| | `key` | `null` if there is none, and `used_s`, the seconds since it was last used |
+| A zone | `measuring` | The device that measures it, or null |
+| | `controller` | The device that calls the boiler for it, or null. Left out if it is not known. `controller_lost` is true if it is no longer there |
+| | `new` | The bridge made this zone for a new device, and nobody has confirmed it |
+| A device | `id` | Its serial, or its place until that is known (below) |
+| | `offset` | What is added to its reading, in 0.01 °C |
+| | `due` | It has not read the last change yet |
+| | `needs` | What is missing, in the page's words ([`config-page.md`](config-page.md), "The home") |
+| | `wait`, `unplaced` | Why it has no zone yet, and that others wait for it ([`pairing-journey.md`](pairing-journey.md)) |
+| | `controls`, `interface`, `water_max` | A thermostat or receiver: whether it switches the heating, how it is wired to the boiler, and the hottest heating water in °C, 0 for no limit |
+| | `zones_to_take` | It came while these zones have no controller, and somebody has to say whether they use it |
+| The hot water | `device`, `control` | What switches it, and which device it can also be set from, or null |
+| | `tank` | The boiler has one. Only with OpenTherm |
+| The apps | `name`, `list`, `open_s` | The protocol, its apps, and how long another one can still be added. The code for that shows on the unlocked page alone |
 
 - **Off is not cold without limit** (fork owner, 2026-12-29). tado does not let a room drop below 5 °C while its heating is off (tado help 3403597) **[D]**. So `target` always says what the zone is held at, and `on` tells off from a zone that is set to 5 °C. The model does not know this: it keeps the target from before, which is not passed on for a zone that is off. Hot water has no frost protection here, so its `target` is left out while it is off.
 - **The devices themselves appear to keep the 5 °C** **[I]**. The message that turns a zone off has no temperature. By freedo's reading of the firmware, the thermostat then sets the zone's target to 5.00 °C (`freedo/docs/PROTOCOL.md:1313-1325`), and an "off" in a stored week selects 5 °C (`:536-538`) **[D]**. No capture shows it, so it is to be tested on hardware before anyone relies on it.
 - **What is not known is left out.** The framework does not always say so by itself, and these three would be wrong if passed on as they are **[D]**: a zone's target is 20 °C before its first report (`bridge/model/zone.c`, `zone_slot_init()`), a battery level is 100 % before the first reading (`bridge.h`, `bridge_device_battery_get()`), and a zone's demand is 0. `config_state.c` takes the first only once `bridge_schedule_now_get()` answers, and the others from the devices' own fields.
-- **A device goes by its serial,** never by its place. Its serial comes with the first messages that name it.
+- **A device goes by its serial.** That comes with the first messages that name it. Until then, up to an hour after it was paired, its `id` is its place in the bridge's list, `slot5`, so that it can be seen and removed. That one ends once the serial is known, and another device can have it later. A program should not keep it.
 - **A zone goes by tado's number for it.** The number of a zone that is gone is not given again until all 99 have been used ([`coordinator.md`](coordinator.md), "Zones and devices").
 
 ### What changed
 
 **HTTP's own way:** each answer has an `ETag`, and a program sends it back as `If-None-Match`. If nothing changed, the answer is 304 with no text.
 
-- **It is a checksum of the text without `heard_s`,** which always changes, so it is a "weak" one: `W/"5f3a91c2"` **[I]**. A counter would need a place in the code for every change, and one in RAM starts again at a restart.
+- **It is a checksum of the text without `heard_s`, `used_s`, `open_s`, `day` and `time`,** which change by themselves, so it is a "weak" one: `W/"5f3a91c2"` **[I]**. A counter would need a place in the code for every change, and one in RAM starts again at a restart.
 - **What it costs:** the text is made twice for a full answer: for the tag, and to send it. The time for that on the IB01 is not measured, as it takes hardware.
 - **Something that changes while it is sent, and changes back,** is not missed: the bridge compares what it sent with the tag, and every tag is another one after that. They are also other ones after a restart.
 - **Its limits:** two different texts have the same tag once in 4 billion. A tag stands for one path, and the first one in the header counts.
@@ -124,6 +157,8 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
 | Algorithm, `qop` | `SHA-256`, `auth`. Nothing weaker is taken: no MD5, and no key that is sent as it is |
 | Also needed | The header `X-Bridge-Api` with any value, and the bridge's IPv4 address in place of a name |
 
+**The page shows its own key instead,** in `X-Config-Key`, which it got with the press of the button and which ends with its session ([`config-page.md`](config-page.md), "Unlocking"). With that header the other key is not looked at.
+
 - **A request that was overheard is worth nothing.** It fits one method and path, and its number and count are used up.
 - **A website in the owner's browser gets nothing.** A browser that knows the key would add it by itself to what another website asks for. But it lets that website send our header only if the bridge agrees when asked with `OPTIONS`, and it never does. Without the header the answer is 403 and does not ask for a key, so a browser shows no window for one either.
 - **Several programs at once** each get a number of their own. The bridge remembers the four that were used last, and one more program only means that some requests are made twice. A stranger who asks for numbers all day does not push those four out. After a restart every program gets a new number, and its library does that unseen.
@@ -133,7 +168,7 @@ curl --digest -u api:<key> -H "X-Bridge-Api: 1" http://192.168.1.20/api/v1/home
 
 **The gaps that are left:**
 
-- **Readings can be overheard** by someone who can listen on the home network, with zone names and serials.
+- **Readings can be overheard** by someone who can listen on the home network, with zone names and serials. So can the page's key, which is sent as it is, while the page is unlocked. That was so before.
 - **The key can be overheard at the moment it is shown,** as the page is not encrypted.
 - **Someone who can alter the traffic,** and not only listen, could change what an answer says, and later what a change says while it is on its way: with `auth`, Digest does not cover the body. Full encryption would close all three and could come with a later version. HTTPS is left out for its certificates, which every client would complain about, and its memory **[I]**.
 
@@ -225,7 +260,7 @@ Matter's presets are set for each thermostat, and "Unoccupied" is defined as "Th
 
 1. **Each zone, and the hot water, is home or away by itself,** kept over a restart. A program with the key sets it, or the page, or a Matter app. The bridge never guesses it.
 2. **"Away" and "home" for the whole home set all zones at once,** in one request and with one button on the page. This is an action and not a second state, so the two cannot disagree. The page and the API say "away" for the home when all zones are.
-3. **Each block says whether it follows away,** yes by default, for zones and hot water. The page can set it for all blocks of a zone at once. A block that ignores away does so also when its zone alone was set to away. `/home` and the page then say both.
+3. **Each block says whether it follows away,** yes by default, for zones and hot water. The page can set it for all blocks of a zone at once. A block that ignores away does so also when its zone alone was set to away. The API and the page then say both.
 4. **Each zone has its away setting.** A heating zone: a temperature, or off, which keeps 5 °C. Hot water: off by default, or on, with a temperature over OpenTherm only.
 5. **Away takes the place of what the schedule says,** and is no manual change. The bridge writes it as it writes a change of block (`bridge/messaging/exchange.h`, `exchange_program_set()`).
 6. **`6160` stays 1 (home) in every message, as today.** So away is an ordinary schedule message with another target. tado sends one value for the whole home, and zones that differ are in no capture. It also avoids the open point on hot water: with `6160`=2, it is not verified that the thermostat keeps it on without a manual change (`freedo/docs/PROTOCOL.md:400-401`). Whether `6440` is needed is to be settled in the design of this step: tado sends it at a switch, and not at a change of block.
@@ -252,47 +287,46 @@ Matter's presets are set for each thermostat, and "Unoccupied" is defined as "Th
 
 ## Step 3: changes
 
-**A proposal of 2026-12-30, not decided or built.** What is for the owner to decide is at its end.
+**Decided by the fork owner on 2026-12-30:** nothing is for the page alone. The page and a program make the same requests, and a program with the key can do what the page can. This replaced a proposal that kept most of the set-up on the page.
 
-### What a program can change
+### What needs the button
 
-**What there is a reason to change again and again.** What is set once, standing beside the boiler, stays on the page, where the owner is asked twice before a wrong choice **[I]**.
+| | A program with the key | The unlocked page |
+| :--- | :--- | :--- |
+| Zones, devices, boiler, hot water, time zone, schedules, the listener | Yes | Yes |
+| To make, replace or remove the key | No | Yes |
+| To add an app of Matter or HomeKit, and to see its code | No | Yes |
 
-| Through the API | On the page alone |
-| :--- | :--- |
-| Schedules: read, set, removed, and when a manual change ends | Pairing, and removing a device |
-| A zone's name, and the hot water's | Which zone a device is in, new zones, and what measures there |
-| A device's temperature offset | Which device calls the boiler, how it is wired, its water temperature, what switches the hot water |
-| | The time zone, the apps, the key |
-
-- **Why the line is there:** a wrong boiler setting can stop the heating or leave the boiler on (`config.html`, "Confirm the boiler connection") **[D]**. A program that repeats a mistake every minute must not be able to do that, nor a key in the wrong hands.
-- **More can come later** without `/api/v2/`, as a new field breaks nothing. The other way round would.
-- **It narrows decision 1,** which says "set-up" with no limit.
+- **Why those two:** both give access that lasts. An app that was added stays when the key is removed, so a key that got out could never be taken back.
+- **The answer to a program** is 403 `{"error":"needs_button"}`.
+- **The risk that comes with the rest:** a wrong boiler setting can stop the heating or leave the boiler on (`config.html`, "Confirm the boiler connection") **[D]**. The page asks twice before it. A program has to do so itself.
 
 ### Requests
 
-| Request | Does | Answer |
-| :--- | :--- | :--- |
-| `PATCH /zones/3` with `{"name":"Study"}`, the same for `/hot_water` | Names it | 204 |
-| `PATCH /devices/VA0000000000` with `{"offset":-50}` | Sets the offset, in 0.01 °C | 204 |
-| `GET /zones/3/schedule`, `/hot_water/schedule` | The week, as below | 200, or 404 `no_schedule` |
-| `PUT` to the same | Sets the whole week | 204 |
-| `PATCH` to the same with `{"ends":"next"}` or `"changed"` | How a manual change ends, without the week | 204 |
-| `DELETE` to the same | Removes it. The zone stays as it is set then | 204 |
+All under `/api/v1`. A change that worked is answered with 204, and one that made something with 201.
+
+| Request | Does |
+| :--- | :--- |
+| `PATCH /zones/3` | One of: `{"name":"Study"}`, `{"measuring":"VA0000000000"}`, `{"controller":"BR0000000000"}` or `null` for none, `{"new":false}` once somebody has confirmed it |
+| `POST /zones` with `{"name":"Study","device":"VA0000000000"}` | Makes a zone with this device in it. The answer is `{"id":4}` |
+| `PATCH /devices/VA0000000000` | One of: `{"zone":3}`, `{"offset":-50}`, `{"controls":true}`, `{"interface":71}`, `{"water_max":55}`, `{"take_zones":true}` or `false`, for its `zones_to_take` |
+| `DELETE /devices/VA0000000000` | Removes it. The last one of a zone takes the zone with it |
+| `PATCH /hot_water` | One of: `{"name":"Tank"}`, `{"device":"BR0000000000"}` or `null`, `{"control":"RU0000000000"}` or `null` |
+| `PUT /zones/3/schedule`, `/hot_water/schedule` | Sets the whole week, as below |
+| `PATCH` to the same with `{"ends":"next"}` or `"changed"` | How a manual change ends, without the week |
+| `DELETE` to the same | Removes the schedule. The zone stays as it is set then |
+| `DELETE /zones/3/manual`, `/hot_water/manual` | Ends the manual change: the schedule goes on. Only sent with `BRIDGE_SEND=1` |
+| `PATCH /bridge` | One of: `{"time_zone":"GMT0BST,M3.5.0/1,M10.5.0"}`, `{"listening":true}`, after which the bridge restarts |
+| `DELETE /listener/key` | Forgets the network key that the listener found |
+| `DELETE /apps/7` | Removes an app |
+| `POST /apps/window`, `DELETE /apps/window` | Lets one more app be added, or stops that. The first needs the button |
+| `POST /key`, `DELETE /key` | Makes a key, `{"key":"..."}`, in place of the one before, or removes it. Both need the button |
 
 - **One setting in each `PATCH`.** The framework saves each by itself, so with two the first could be saved and the second refused. With one, a change is made or not **[I]**.
 - **The same again is no change.** Setting a week today always writes the flash (`bridge/coordinator/schedule.c`, `schedule_set()`) **[D]**. The API first compares it with the one that is there, so a program that sends it every minute does not wear the flash.
-- **The latest change wins,** also beside the page. A program that wants to know first asks with the `ETag`.
+- **The latest change wins,** also between the page and a program. A program that wants to know first asks with the `ETag`.
 - **`/bridge` then says** `"can":["read","change"]`. A program looks there and not at the firmware's version.
-
-**What `/home` gets with it,** so that all that can be set can also be read, and for diagnostics:
-
-| Of | New |
-| :--- | :--- |
-| A zone | `measuring` and `controller`: a serial, or null |
-| A device | `offset`, and `controls`, `interface` and `water_max` if it switches the heating. `due`: it has not read the last change yet. `needs` and `wait`: what is missing, in the page's words (`config-page.md`, "The home") |
-
-The full schedules are not in `/home`, as each is read from the flash.
+- **While it listens** to another bridge only `PATCH /bridge` and `DELETE /listener/key` work, beside `GET /bridge`.
 
 ### A week
 
@@ -309,7 +343,7 @@ The full schedules are not in `/home`, as each is read from the flash.
 - **Readable, not the page's hexadecimal form,** which is made for one page and says nothing to people. The rules are the framework's: every day once, the first block at 00:00, then in order, 12 at most (`bridge/include/bridge.h`, "Configure: schedules").
 - **Any grouping of the days is taken.** The page shows one that it has no choice for as seven days, and loses nothing (`config.html`, `unpack()`) **[D]**. The API gives back what was set.
 - **What was read can be sent back as it is.** So a block that is off may have a `target`, which is not looked at.
-- **Hot water that is only on or off** has no `target`. The bridge puts in the 55 °C that the page puts in.
+- **Hot water that is only on or off** has no `target`. The bridge puts in the 55 °C that the page put in before.
 - **`ends` can be left out** of a `PUT`, and then stays.
 - **After a `PUT`** the bridge writes for a moment. Until then a `GET` says 503 with `Retry-After: 1`.
 
@@ -319,31 +353,29 @@ The full schedules are not in `/home`, as each is read from the flash.
 | :--- | :--- |
 | 400 `{"error":"not_json"}` | It cannot be read as JSON |
 | 400 `{"error":"invalid"}` | A field that there is not, a wrong value, or none. A wrong name is refused and not passed over, or a typing mistake would seem to have worked |
+| 403 `{"error":"needs_button"}` | Only the unlocked page may ("What needs the button") |
 | 404, 405 | As for reading. `Allow` names what the path takes |
-| 409 `{"error":"no_time_zone"}` and so on | The framework refused it, in the page's words |
+| 409 `{"error":"no_time_zone"}` and so on | The framework refused it. The words are those of [`config-page.md`](config-page.md), "A change" |
 | 413 `{"error":"too_long"}` | Over 8 KB. The longest week is about 4 KB |
 | 503 `{"error":"busy"}`, with `Retry-After: 1` | The flash is at work. The program asks again |
 
 ### How it would be built
 
-- **A small JSON reader of our own,** in the framework, that takes the text letter by letter and keeps only where it is. The text never has to fit in memory: a week becomes its 266 bytes at most as it comes in, in the place that the page's change uses. The IB01 has no JSON library outside HomeKit's, and that one wants the whole text at once.
+- **A small JSON reader of our own,** in the framework, that takes the text letter by letter and keeps only where it is. The text never has to fit in memory: a week becomes its 266 bytes at most as it comes in. The IB01 has no JSON library outside HomeKit's, and that one wants the whole text at once.
 - **Names with `\u00fc`** and the like have to be read, as Python writes every letter beyond English like that by default.
-- **Nothing is read before the key is checked.** The headers come first, so the bridge knows by then. The rest of a refused request is taken and dropped, or the program might see a broken connection in place of the answer.
+- **Nothing is read before it is known who asks.** The headers come first, so the bridge knows by then. The rest of a refused request is taken and dropped, or the program might see a broken connection in place of the answer.
 - **Protection stays the same.** A website cannot send any of this: the browser asks first with `OPTIONS`, and the bridge does not agree. The known gap stays too: someone who can alter traffic on the home network could alter a change on its way ("Protection").
 - **Cost, estimated [I]:** 5 to 7 KB of flash and less than 0.1 KB of memory. The network task's stack has to be measured again.
 
-**Order:** 3a, what `/home` gets and reading a schedule. 3b, the JSON reader with the `PATCH`es. 3c, setting a schedule, and the page's text, which then no longer says that programs cannot change anything. One review for all, and a fuzzer over the JSON reader.
+**In three parts,** each tested and pushed by itself:
+
+| Part | Content | State |
+| :--- | :--- | :--- |
+| 1 | The answers have all that the page shows, schedules can be read, and the unlocked page may ask too | Built 2026-12-30, host-tested |
+| 2 | The JSON reader and all changes, for both. A review, and a fuzzer over the reader | Next |
+| 3 | The page makes these requests, and its old ones go away: `/api/home`, `/api/change`, `/api/schedules`, `/api/schedule` | After that |
 
 **What reaches devices:** an offset is sent in every build. Schedules are sent only in a build with `BRIDGE_SEND=1`, as when the page sets them. None of it has run on hardware.
-
-### For the owner to decide
-
-| # | Question | Recommended |
-| :--- | :--- | :--- |
-| 1 | Does the API change only names, offsets and schedules, with the rest of the set-up on the page alone? | Yes |
-| 2 | One setting in each `PATCH`? | Yes |
-| 3 | Is a week written in readable JSON, as above? | Yes |
-| 4 | Does `/home` also show the set-up that only the page can change? | Yes, for diagnostics |
 
 ## Beside `companion.md`
 
@@ -372,13 +404,15 @@ Measured on 2026-12-30 with GCC 13.2.1 and the default options **[V build]**, in
 
 **The page was then compressed,** the same day, as HomeKit with no server had too little left for steps 3 and 4. It takes 20 KB in place of 60 KB, which leaves 201,112, 45,320 and 109,248 bytes free in the three images above.
 
+**Part 1 of step 3** takes about 2 KB of program flash and no more memory: 199,224, 43,428 and 107,096 bytes are left. The old requests of the page are still in that, and go with part 3.
+
 ## Steps
 
 | Step | Content | State |
 | :--- | :--- | :--- |
 | 1 | The key: made, replaced and removed on the page | Built 2026-12-30, host-tested |
 | 2 | Reading: the paths above, the `ETag`, and the next client waits on the IB01 | Built 2026-12-30, host-tested. Its time on the IB01 is not measured |
-| 3 | Changes to the set-up and schedules: `PATCH /zones/3`, `PUT` and `DELETE /zones/3/schedule` and so on, with JSON, which the bridge cannot read yet | Designed 2026-12-30 ("Step 3: changes"), for the owner to decide |
+| 3 | One API for the page and programs, with all changes of the set-up and schedules ("Step 3: changes") | Part 1 of 3 built 2026-12-30, host-tested |
 | 4 | Targets and modes, with a manual change that may end after a set time, and `DELETE /zones/3/manual` to follow the schedule again. The latest change wins, beside Matter and HomeKit | Decided, not designed. Sending targets is off in a default build and never ran on hardware |
 | Later | Home and away, as above | Host tests, a review as storage and what devices are sent change, and a run on a real bridge |
 | Later | A Home Assistant integration, in a repository of its own | A design of its own |
@@ -403,4 +437,7 @@ By the fork owner on 2026-12-30.
 | 10 | May a manual change end after a set time? | Yes, with one timer in the framework for Matter and this API (step 4) |
 | 11 | Does the model get "open window detected" for each zone? | Yes, as a job of its own |
 | 12 | Does the framework get home and away, for each zone and with one action for the whole home? | Yes, later |
-| 13 | Is it RESTful? | Yes. The page's own requests stay as they are, as only the page uses them |
+| 13 | Is it RESTful? | Yes |
+| 14 | Is some of the set-up for the page alone? | No. The page uses this API too, and its own requests for the home go away. Only the key and adding an app need the button. Until then decision 13 kept the page's requests |
+| 15 | Does one request give all of the home at once? | No. The page and programs ask for the lists that they need |
+| 16 | One setting in each `PATCH`, and a week in readable JSON? | Yes |

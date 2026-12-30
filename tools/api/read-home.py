@@ -37,7 +37,7 @@ def main():
     bridge.headers["X-Bridge-Api"] = "1"
     had = {}
     while True:
-        answer = bridge.get(f"http://{address}/api/v1/home", headers=had, timeout=20)
+        answer = bridge.get(f"http://{address}/api/v1/zones", headers=had, timeout=20)
         if answer.status_code in (401, 403):
             sys.exit("The bridge refused the key.")
         answer.raise_for_status()
