@@ -169,7 +169,7 @@ An event is a numbered note that something happened. The values say how things a
 - **The time is counted from the bridge's start,** as the standard allows. Matter has no clock from the framework. It begins again after 49.7 days, so the numbers give the order and not the time.
 - **One app can push out the others' events,** as each boost during a boost is one more. It needs the right to manage the hot water. The values are still told at once.
 - **They are told as soon as a change is,** whether the app marks them as urgent or not.
-- **A device that is quiet when it is added** is no event. A boost that began before a restart ends with one after it, also if its time ran out while the power was off. It has none if an app stops it before the hot water's device has spoken after a restart, and the bridge then restarts once more. The hot water goes off all the same.
+- **A device that is quiet when it is added** is no event. A boost that began before a restart ends with one after it, also if its time ran out while the power was off. One that is stopped before the hot water's device has spoken again has its event at once.
 - **An app has three paths for each subscription,** for values and events together, which is the standard's least.
 - **Home Assistant** does nothing with the events of the hot water (S1, `water_heater.py`, `event.py`) **[D]**.
 

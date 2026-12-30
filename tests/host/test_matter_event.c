@@ -351,6 +351,42 @@ static void boosts(void) {
     }
 }
 
+/* Stopped after a restart, before its device has spoken: told at once, and once, also if another
+ * restart comes first. */
+static void stopped_early(void) {
+    hot_water();
+    CHECK(home_do("water plan off"));
+    for (unsigned way = 0; way < 4u; way++) {
+        CHECK_EQ(boost(W, 600), 0);
+        (void)told_in(3);
+        uint32_t number = 0;
+        read_events((struct ask){W, BOOST, MT_ANY}, -1);
+        number       = heard[heard_n - 1u].number;
+        home_unknown = true;
+        restart();
+        CHECK(connect(true)
+              && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
+        water_waits(3);
+        CHECK_EQ(heard_n, 0);
+        if (way % 2u == 0u) {
+            CHECK_EQ(boost_stop(W), 0);
+        } else {
+            CHECK(bridge_manual_end(0)); /* on the page */
+        }
+        water_waits(3);
+        CHECK(heard_n == 1u && is(0, W, BOOST, 1));
+        if (way >= 2u) {
+            number = heard[0].number;
+            restart();
+            CHECK(connect(true)
+                  && subscribe_events((struct ask){W, BOOST, MT_ANY}, (long)number + 1, false));
+        }
+        home_unknown = false;
+        water_waits(20);
+        CHECK(heard_n == (way >= 2u ? 0u : 1u) && !bridge_hot_water_get()->on && !boost_there());
+    }
+}
+
 /* The end that has to be sent again, as it got lost, is one end. */
 static void lost_end(void) {
     hot_water();
@@ -679,6 +715,7 @@ static const struct {
 } event_tests[] = {
     T(starts),
     T(boosts),
+    T(stopped_early),
     T(lost_end),
     T(flash),
     T(written_late),

@@ -133,6 +133,9 @@ void mt_water_poll(void) {
     if (!known && is_a_boost(&m) && !m.is_over) {
         told = true;
     }
+    if (m.is_open && m.is_over) {
+        boost_ended(); /* stopped before its device has spoken: another restart may come first */
+    }
     if (is_manual(&manual) && !m.is_open) {
         if (boosted && !told) {
             boost_begun(m.left_s, bridge_hot_water_get()->target_c100, MT_E_HAS_TARGET);
