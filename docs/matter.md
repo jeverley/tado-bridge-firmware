@@ -16,7 +16,7 @@ Tags follow `README.md`, plus **[V build]** for a size read from a linked image 
 
 Matter sees the bridge as one node with numbered parts, called endpoints.
 
-**One zone is one Matter thermostat.** A zone is one or more devices that share a target, often those of one room. The rooms that an app has, such as the areas of Home Assistant, are its own, and moving a thermostat between them changes nothing here. The config page says "zone" too (`README.md`, "Project decisions") **[D]**.
+**One zone is one Matter thermostat.** A zone is one or more devices that share a target, often those of one room. The rooms that an app has, such as the areas of Home Assistant, are its own, and moving a thermostat between them changes nothing here. The config page says "zone" too (`decisions.md`) **[D]**.
 
 ```mermaid
 flowchart TD
@@ -34,7 +34,7 @@ flowchart TD
 | A TRV, wall thermostat or other device | A Bridged Node with a temperature sensor, a humidity sensor and a battery | A device with those sensors, the battery's level and a low battery warning |
 | Hot water, if the home has it | A Bridged Node that is a water heater | Whether a boost is on and a button that stops it, and a water heater once Home Assistant takes an empty temperature |
 
-Zones and devices are separate because a zone's values are not one device's (`README.md`, "Project decisions"). All are directly under the Aggregator. Alexa needs endpoint 1 to be the Aggregator or the main device, and only finds devices on port 5540 (S2) **[D]**, so both are fixed that way.
+Zones and devices are separate because a zone's values are not one device's (`decisions.md`). All are directly under the Aggregator. Alexa needs endpoint 1 to be the Aggregator or the main device, and only finds devices on port 5540 (S2) **[D]**, so both are fixed that way.
 
 Matter does not list humidity among a thermostat's own parts, only as something it may read elsewhere (S3) **[D]**. So the zone is also marked as a humidity sensor. Home Assistant accepts the pair **[V host]**. The other apps have to be tried **[I]**.
 
@@ -383,7 +383,7 @@ flowchart LR
 ```
 
 - **An own small stack in C.** The official one is too big. For comparison, rs-matter, a small one in Rust, gives 600 to 650 KB of flash and about 80 KB of memory for its smallest build (S8) **[D]**.
-- **A folder of its own,** `matter/`, that knows no board and no operating system. `MATTER=1` chooses it, and the default stays off. It is refused together with `HOMEKIT=1` or a server (one with a server is wanted later, with no schedules or timed changes: `README.md`, "Project decisions", 2026-12-30), and it needs `BRIDGE_SEND=1` to change anything.
+- **A folder of its own,** `matter/`, that knows no board and no operating system. `MATTER=1` chooses it, and the default stays off. It is refused together with `HOMEKIT=1` or a server (one with a server is wanted later, with no schedules or timed changes: `decisions.md`, 2026-12-30), and it needs `BRIDGE_SEND=1` to change anything.
 - **No new task.** It runs in the network task, through the same hooks as HomeKit (`src/local_protocol.h`). That is the framework's own task, so nothing has to be handed over.
 - **Known code for the cryptography,** mbedTLS, which is already in the image. Only the protocols around it are new.
 

@@ -1,10 +1,11 @@
 # tado-bridge-firmware
 
-A bridge framework for tado's devices (`bridge/`), with protocols (a server, `matter/`, HomeKit), for more than one board. The first board is the tado Internet Bridge (IB01): STM32F411 + CC110L radio + ENC28J60 Ethernet + MX25R1635F flash, with its code in `src/`. The second is an ESP32-S3 (`boards/esp32s3/`). It began as a fork of aavdiere/tado-bridge-firmware. The fork owner has no bench, so nothing since v0.1.0 has run on hardware (`docs/README.md`, "Project decisions").
+A bridge framework for tado's devices (`bridge/`), with protocols (a server, `matter/`, HomeKit), for more than one board. The first board is the tado Internet Bridge (IB01): STM32F411 + CC110L radio + ENC28J60 Ethernet + MX25R1635F flash, with its code in `src/`. The second is an ESP32-S3 (`boards/esp32s3/`). It began as a fork of aavdiere/tado-bridge-firmware. The fork owner has no bench, so nothing since v0.1.0 has run on hardware (`docs/decisions.md`).
 
 ## Start here
 
-- `docs/README.md`: index of the design notes and every project decision.
+- `docs/README.md`: index of the design notes.
+- `docs/decisions.md`: every project decision that applies, by topic. Replaced and finished ones: `docs/decisions-history.md`.
 - `docs/open-questions.md`: what is still open, with a status summary at the top.
 - `docs/test-bench.md`: bench setup, what Claude may do on hardware, and how the stock network is protected.
 - `docs/hardware-plan.md`: the way to real hardware. The plan of each part is in its own note.
@@ -75,8 +76,9 @@ Three levels (fork owner, 2026-12-31). CI does the full round, so a branch may b
 - Cite every claim about hardware, tado's protocol or another project with a path and line number. For our own code name the file and function, as line numbers go stale (fork owner, 2026-12-31). Tag claims **[V]** measured on hardware, **[D]** documented, **[I]** our inference.
 - Change the docs in the same commit as the code, including the target drawing in `docs/bridge-interfaces.md` when the design changes. Draw diagrams in Mermaid.
 - **A change that a user would notice** also goes into `CHANGELOG.md`, under `Unreleased`, on the same branch: what it does for them, what they have to do, and how far it is tested. Not refactoring, tests, CI or notes. Correct an entry that a later change makes wrong.
-- Record conflicts between sources instead of silently picking one. Record owner decisions in `docs/README.md` under "Project decisions".
-- Update docs as findings arrive. **Each subject has one home** (`docs/README.md`, "Where each subject belongs"): state a fact and what is built there, and link to it from elsewhere. A decision that replaces an older one is marked on the older one in the same commit.
+- Record conflicts between sources instead of silently picking one.
+- **Owner decisions go in `docs/decisions.md`,** at the top of their topic, with who and when, in a few sentences. The details go in that topic's note. Name another entry by its title and date, never as "above" or "below" (fork owner, 2026-12-31).
+- Update docs as findings arrive. **Each subject has one home** (`docs/README.md`, "Where each subject belongs"): state a fact and what is built there, and link to it from elsewhere. A decision that replaces an older one moves the older one to the top of `docs/decisions-history.md` in the same commit, with a mark that names the new one. If only a part is replaced, the older one stays and that part is marked.
 
 ## Subagents
 

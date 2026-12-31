@@ -1,6 +1,6 @@
 # Decisions: history
 
-Decisions that are done, ended or replaced, newest first. **No rules for today:** those are in [`decisions.md`](decisions.md).
+Decisions that are done, ended or replaced, by date, newest first. Those that moved here after 2026-12-31 are on top. **No rules for today:** those are in [`decisions.md`](decisions.md).
 
 "Fork owner" is the owner of this project. "Owner" is the original project's, whose decisions up to 2026-12-20 hold here unless a later one replaces them. Issue and stage numbers (`#N`, `P0` to `P12`) are the original project's. An entry without a date is from 2026-11-11.
 
