@@ -1,6 +1,6 @@
 # Memory savings
 
-Where the firmware can use less memory, part by part, and what each saving costs. Fixed memory comes first, then the heap's highest use, then flash. One image is to hold a server's connection and Matter together one day (low priority, and with no schedules from Matter: `README.md`, "Project decisions", 2026-12-30), and `HOMEKIT=1` beside a server had 520 bytes left.
+Where the firmware can use less memory, part by part, and what each saving costs. Fixed memory comes first, then the heap's highest use, then flash. One image is to hold a server's connection and Matter together one day (low priority, and with no schedules from Matter: `decisions.md`, 2026-12-30), and `HOMEKIT=1` beside a server had 520 bytes left.
 
 ## Part 0: the device tables across parts
 
@@ -92,7 +92,7 @@ One commit each:
 6. **B**, radio members
 7. **C**, net members, with its marker check
 
-**Checks, by `../CLAUDE.md`**
+**Checks, by `../CLAUDE.md` as it was then** (changed 2026-12-31)
 
 - **Each step:** the tests of the changed files, the new code broken on purpose, and the docs in the same commit.
 - **Before each push:** `tools/check-all.sh` and `tools/check-no-firmware.sh`.

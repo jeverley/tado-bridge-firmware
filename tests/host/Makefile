@@ -373,7 +373,7 @@ PROGRAMS := $(addprefix $(OUT)/,$(TESTS)) $(OUT)/test_tls_trust $(OUT)/test_tls_
 # such as run-test_store. All of them run even if one fails. The slow ones come first,
 # so that none is left alone at the end.
 SCRIPTS := test_server_tool test_server_mode test_channel_build test_restore_tool \
-    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page test_page_zones test_config_api
+    test_restore_tcl test_upload_tool test_swd_stub test_identity_tool test_tls_trust test_flash_tool test_config_isolation test_log_page test_page_zones test_config_api test_ci_scripts
 # These run as four programs each, which share the test that takes them longest.
 PARTS   := 0 1 2 3
 IN_PARTS := test_boot test_matter_attacks
@@ -386,6 +386,9 @@ run:
 	@if $(MAKE) -k --no-print-directory checks; then echo "host tests: all passed"; \
 	else echo "host tests: FAILED"; exit 1; fi
 checks: $(CHECKS) $(OUT)/framework-neutral.stamp
+# The layer and parts checks alone, for CI's quick check.
+.PHONY: layers
+layers: $(OUT)/framework-neutral.stamp
 # The lines of one test stay together.
 MAKEFLAGS += --output-sync=target
 
@@ -405,7 +408,7 @@ run-test_server_tool: server-tool
 	@./test_server_tool.sh $(SERVER_TOOL) $(OUT)/server-tool
 run-test_upload_tool: $(OUT)/test_fwupd
 	@./test_upload_tool.sh $< $(OUT)/upload-tool
-run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_page_zones run-test_server_mode: run-test_%: | $(OUT)
+run-test_swd_stub run-test_restore_tcl run-test_restore_tool run-test_flash_tool run-test_channel_build run-test_config_isolation run-test_log_page run-test_page_zones run-test_server_mode run-test_ci_scripts: run-test_%: | $(OUT)
 	@./test_$*.sh $(OUT)/$(subst _,-,$*)
 
 run-test_config_api: $(OUT)/config_serve

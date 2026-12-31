@@ -1,6 +1,6 @@
 # Own PAN ID (#43): results
 
-Bench tests of 2026-11-23, channel 16 only (nothing was sent on channel 26). Captures and RTT logs are kept in `~/ib01-captures/pan43/`, not in git. Tags: **[V]** measured on hardware, **[D]** documented, **[I]** our inference. Background and plan: `open-questions.md` row 33, `README.md` "Project decisions".
+Bench tests of 2026-11-23, channel 16 only (nothing was sent on channel 26). Captures and RTT logs are kept in `~/ib01-captures/pan43/`, not in git. Tags: **[V]** measured on hardware, **[D]** documented, **[I]** our inference. Background and plan: `open-questions.md` row 33, `decisions-history.md`.
 
 ## Result in one line
 
@@ -43,7 +43,7 @@ Spare paired on PAN `0xABCD` (record seq 3); 25 overlay PUTs 60 s apart.
 
 ## Decisions (owner, 2026-11-23)
 
-Keep fixed PAN `0xABCD` (plan step 2); the random PAN of step 3 is not built. Keep the three commits on main although the PAN stays `0xABCD`; close #43 (`README.md`, "Project decisions").
+Keep fixed PAN `0xABCD` (plan step 2); the random PAN of step 3 is not built. Keep the three commits on main although the PAN stays `0xABCD`; close #43 (`decisions.md`).
 
 ## What stays in the code
 

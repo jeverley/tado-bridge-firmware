@@ -1,19 +1,27 @@
 name: build
 
-# Builds the generic default image (no config/local.cmake, so no server CA
-# and no server address built in: the bridge connects only with a server
-# record in flash, docs/build.md "Server record (#93)"), runs the host tests,
-# and on a v* tag drafts a release. CI cannot flash or run anything: the
-# images are not tested on hardware here.
+# The full check: every image, the Enhanced ACK's path, all host tests and the
+# ESP32-S3's three images. For a pull request, drafts too, it runs on the branch
+# merged with main. A push to a branch without one gets quick.yml. "full" is the
+# one result to require on main: it also passes when only notes changed.
+# On a v* tag it then drafts a release. The images are generic (no
+# config/local.cmake, so no server CA and no server address built in: the bridge
+# connects only with a server record in flash, docs/build.md "Server record
+# (#93)"). CI cannot flash or run anything: nothing is tested on hardware here.
 
 on:
   push:
+    branches: [main]
     tags: ['v*']
-    branches: ['**']
   pull_request:
 
 permissions:
   contents: read
+
+# A newer push to a pull request stops its older run. Runs on main and tags all finish.
+concurrency:
+  group: build-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 env:
   # ubuntu-24.04 apt: gcc-arm-none-eabi 13.2.1 (Arm GNU Toolchain 13.2.rel1
@@ -22,38 +30,74 @@ env:
   TOOLCHAIN_NOTE: gcc-arm-none-eabi from ubuntu-24.04 apt
 
 jobs:
-  build:
+  scope:
     runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Is there more than notes to check?
+        id: files
+        env:
+          # A pull request is checked out merged: its first parent is main.
+          BASE: ${{ github.event_name == 'pull_request' && 'HEAD^1' || github.event.before }}
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then echo build=true
+          else tools/needs-build.sh "$BASE"; fi | tee -a "$GITHUB_OUTPUT"
+
+  images:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
-
+          fetch-depth: 2 # the commit before is the one to compare with
       - name: Install the toolchain and the host-test tools
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             gcc-arm-none-eabi libnewlib-arm-none-eabi binutils-arm-none-eabi \
-            cmake make gcc libc6-dev openssl python3 git
-          arm-none-eabi-gcc --version | head -1
-          cmake --version | head -1
+            cmake make gcc libc6-dev openssl python3 git gawk xxd
 
-      - name: Build the default image
+      - name: Build every image and compare the ACK's path
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
         run: |
           test ! -e config/local.cmake
-          make 2>&1 | tee build.log
-          arm-none-eabi-size build/tado-bridge-boot.elf build/tado-bridge.elf
-          # The only provisioning message a generic build may print.
-          grep -n 'Provisioning:' build.log
+          if tools/check-all.sh --images HEAD^1; then exit 0; fi
+          cat build/check/ack-*.log build/check/base.log 2>/dev/null || true
+          if [[ $(cat build/check/images.result) != passed ]]; then
+            tail -n 40 build/check/images/*.log; exit 1
+          fi
+          # The images build, so it is the ACK's path. That may be meant: the label
+          # says so for a pull request (add it, then run the job again). On main it
+          # was settled in the pull request.
+          if [[ -z $PR ]] || gh api "repos/$GITHUB_REPOSITORY/issues/$PR/labels" --jq '.[].name' \
+              | grep -qx ack-path-change; then
+            echo "::warning::Enhanced ACK's path: $(cat build/check/ack-path.result)"
+          else
+            echo "::error::Enhanced ACK's path: $(cat build/check/ack-path.result). If that is meant, add the label ack-path-change and run this job again."
+            exit 1
+          fi
 
-      - name: Host tests
-        run: make -j"$(nproc)" test
-
-      - name: Collect the images with SHA-256 sums
+      - name: Collect the default image with SHA-256 sums
         run: |
-          mkdir -p dist
-          cp build/tado-bridge.bin build/tado-bridge-boot.bin build/tado-bridge.elf dist/
-          (cd dist && sha256sum tado-bridge.bin tado-bridge-boot.bin tado-bridge.elf | tee SHA256SUMS)
+          cd build/check/images
+          arm-none-eabi-size default/tado-bridge-boot.elf default/tado-bridge.elf
+          # The only provisioning message a generic build may print.
+          grep -n 'Provisioning:' default.log
+          mkdir -p "$GITHUB_WORKSPACE/dist"
+          cp default/tado-bridge.bin default/tado-bridge-boot.bin default/tado-bridge.elf "$GITHUB_WORKSPACE/dist/"
+          cd "$GITHUB_WORKSPACE/dist"
+          sha256sum tado-bridge.bin tado-bridge-boot.bin tado-bridge.elf | tee SHA256SUMS
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -61,11 +105,74 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  tests:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Install the toolchain and the host-test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi binutils-arm-none-eabi \
+            cmake make gcc libc6-dev openssl python3 git gawk xxd
+
+      - name: Host tests
+        run: make -j"$(nproc)" test
+
+  esp32s3:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    container: espressif/idf:v5.5.7
+    strategy:
+      fail-fast: false
+      matrix:
+        # As in boards/esp32s3/README.md, "Build".
+        include:
+          - { board: cc1101, psram: sdkconfig.psram;sdkconfig.octal_psram }
+          - { board: heltec_v4, psram: sdkconfig.psram }
+          - { board: xiao_sx1262, psram: sdkconfig.psram;sdkconfig.octal_psram }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+
+      - name: Build the image for ${{ matrix.board }}
+        shell: bash
+        working-directory: boards/esp32s3
+        run: |
+          git config --global --add safe.directory '*'
+          . "$IDF_PATH/export.sh" > /dev/null
+          idf.py -B build/${{ matrix.board }} -DSDKCONFIG=build/${{ matrix.board }}.sdkconfig \
+            "-DSDKCONFIG_DEFAULTS=sdkconfig.defaults;sdkconfig.${{ matrix.board }};${{ matrix.psram }}" build
+
+  full:
+    needs: [scope, images, tests, esp32s3]
+    # Always, as GitHub takes a skipped job for a passed one.
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Did everything that was due pass?
+        env:
+          BUILD: ${{ needs.scope.outputs.build }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "build=$BUILD: $RESULTS"
+          case "$BUILD: $RESULTS" in
+            "true: success success success success") ;;
+            "false: success skipped skipped skipped") echo "Only notes changed." ;;
+            *) exit 1 ;;
+          esac
+
   release:
     # A v* tag only: a clean image with FW_VERSION from the tag, as a DRAFT
     # release for the owner to review and publish by hand.
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: full
     runs-on: ubuntu-24.04
     permissions:
       contents: write

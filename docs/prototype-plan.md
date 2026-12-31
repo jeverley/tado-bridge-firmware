@@ -102,7 +102,7 @@ Each task is delegated to a subagent with its own model and effort, defined in `
 - Clock: HSE crystal, 96 MHz, registers as predicted (`hardware.md`). The #7 VOSRDY concern is settled: HSE+PLL completed without the "regulator scale 1 not ready" fault, PWR_CR `0000c000`, so VOSRDY sets within the 5 ms timeout on this unit.
 - LEDs and buttons: power (PB1) and cloud (PB5) blink from the net and radio tasks (P1 test wiring); router (PB0) follows factory reset (PB10), pairing (PB8) follows pair (PC15), observed by the owner. RTT logged clean press and release events for both buttons.
 - Watchdog: factory reset held >5 s gave `HANG TEST: net task stops checking in`, about 5 `watchdog: not kicked, missing check-in mask 2` lines at 500 ms intervals, then a reset with `reset: RCC_CSR 24000000: IWDG PIN`. Both buttons >5 s gave `HANG TEST: radio task spins`, a reset and `IWDG PIN`. RTT via OpenOCD reattached by itself after each reset.
-- The temporary hang path used for the watchdog test was removed from the firmware afterwards (owner decision 2026-11-11, `README.md` "Project decisions"); the lines above are history.
+- The temporary hang path used for the watchdog test was removed from the firmware afterwards (owner decision 2026-11-11, `decisions.md`); the lines above are history.
 - RAM at runtime: FreeRTOS heap free 25632 of 32768 bytes (minimum the same); unused stack words radio/net/hk 489/489/352 of 512 (early data point for open question 17, not a conclusion).
 - The owner power-cycled the board afterwards so the CC110L is back at power-on defaults rather than the stock channel-26 configuration.
 - Non-blocking review notes are tracked in the "Follow-ups from the P1 pre-flash review" issue (P2 milestone).
@@ -228,7 +228,7 @@ Restructured in the 2026-11-16 review. The steps run in this order, because each
 
 ### P7.1: Channel 26, listen-before-transmit and full check
 
-Owner decision 2026-11-20 (`docs/README.md`, "Project decisions"). Milestone "P7.1", issue #20. Runs after P7 and before P8. **Status: done 2026-11-23, closed by the owner on runs A1 and B (A2 not run; `README.md`, "Project decisions", "P7.1 closed"; results in `p71-results.md`, "P7.1 runs A1 and B result"). The P7.1 exception has ended: the channel-26 hard rule (`CLAUDE.md`, `test-bench.md`) applies in full again, and nothing of ours transmits on channel 26.**
+Owner decision 2026-11-20 (`docs/decisions-history.md`). Milestone "P7.1", issue #20. Runs after P7 and before P8. **Status: done 2026-11-23, closed by the owner on runs A1 and B (A2 not run; `decisions-history.md`, "P7.1 closed"; results in `p71-results.md`, "P7.1 runs A1 and B result"). The P7.1 exception has ended: the channel-26 hard rule (`CLAUDE.md`, `test-bench.md`) applies in full again, and nothing of ours transmits on channel 26.**
 
 Plan:
 
@@ -241,7 +241,7 @@ Context:
 - freedo found that LBT halved CSL ACK delivery next to the stock network: 43.9 % against 81.7 % (`freedo/docs/PROTOCOL.md:1594-1602`) **[D]**.
 - Our LBT design: `radio-runtime.md:174`.
 - Bench so far on channel 16 **[V]**: quiet, 0 busy listens per minute, highest listen RSSI about -103 dBm, first-attempt delivery (71 of 71 downlinks during forced erases, #22). This says nothing about a busy channel.
-- Owner decisions: keep LBT (2026-11-11, `open-questions.md` row 25); #20 skipped for now (2026-11-18, `docs/README.md`).
+- Owner decisions: keep LBT (2026-11-11, `open-questions.md` row 25); #20 skipped for now (2026-11-18, `docs/decisions-history.md`).
 
 Open points to settle when the stage starts (none decided):
 
@@ -255,10 +255,10 @@ Open points to settle when the stage starts (none decided):
 
 ### P8: Code clean-up checkpoint
 
-Owner request, 2026-11-14 (`docs/README.md`, "Project decisions"). Runs after P7. Opus skims the whole repository and rewrites messy or unclear code without changing functionality. Issues: #32 (survey and progress list), #33 (per-module clean-up), #34 (proposal for major changes).
+Owner request, 2026-11-14 (`docs/decisions-history.md`). Runs after P7. Opus skims the whole repository and rewrites messy or unclear code without changing functionality. Issues: #32 (survey and progress list), #33 (per-module clean-up), #34 (proposal for major changes).
 
 - **Behaviour-preserving only.** No functional change. Verify each step with the build and the size report, and where hardware is involved with the existing bench checks within `test-bench.md`. Any change touching the bootloader, the storage format or radio timing still needs a `fw-reviewer` "safe to flash" verdict before it is flashed.
-- **Test-only code:** remove none that the owner wants kept; otherwise the existing rule applies, no test-only code is left in (`docs/README.md`, "Project decisions", 2026-11-11).
+- **Test-only code:** remove none that the owner wants kept; otherwise the existing rule applies, no test-only code is left in (`docs/decisions.md`, 2026-11-11).
 - **Small steps, frequent checkpoints.** One commit per file or module, with the build passing, so work can resume from the last commit if usage runs out.
 - **Progress list:** a checklist of files and modules (done, todo, needs proposal) lives in #32 and is ticked after each commit, so a later session can continue.
 - **Major changes are not made directly.** Architecture, module boundaries, API changes and renames across modules are written up as a plan and proposed to the owner for approval first (#34).
@@ -268,7 +268,7 @@ Owner request, 2026-11-14 (`docs/README.md`, "Project decisions"). Runs after P7
 
 ### P8.1: Direct tado cloud build option
 
-Owner decision 2026-11-23 (`docs/README.md`, "Project decisions"). Milestone "P8.1 Direct tado cloud build option", issues #44-#49, one per stage of `docs/direct-cloud-plan.md` (commit `ea78a7c`), which holds the scope. Runs after P8 and before P9. **Status: planned, not started.**
+Owner decision 2026-11-23 (`docs/decisions-history.md`). Milestone "P8.1 Direct tado cloud build option", issues #44-#49, one per stage of `docs/direct-cloud-plan.md` (commit `ea78a7c`), which holds the scope. Runs after P8 and before P9. **Status: planned, not started.**
 
 - #44 Stage 0: capture through tanoclo proxy (no firmware change). **Needs the owner's explicit go-ahead before it runs: it sends the bench bridge's serial to tado's cloud.** Gate: if the cloud rejects a serial-only login, the stages after it stop and the owner decides.
 - #45 Stage 1: TLS and WebSocket changes (`fw-driver`).
@@ -279,11 +279,11 @@ Owner decision 2026-11-23 (`docs/README.md`, "Project decisions"). Milestone "P8
 
 ### P8.2: Stock firmware capture through tanoclo
 
-Owner decision 2026-12-07 (`docs/README.md`, "Project decisions"). Milestone "P8.2 Stock firmware capture through tanoclo", issues #50-#59, one per step of `docs/stock-capture-plan.md`, which holds the scope. Runs before P8.1 stages 1-5; capture C (#56) supplies the evidence for the P8.1 gate (#44). **Status: planned, not started.**
+Owner decision 2026-12-07 (`docs/decisions-history.md`). Milestone "P8.2 Stock firmware capture through tanoclo", issues #50-#59, one per step of `docs/stock-capture-plan.md`, which holds the scope. Runs before P8.1 stages 1-5; capture C (#56) supplies the evidence for the P8.1 gate (#44). **Status: planned, not started.**
 
 ### P9: Pull request to tanoclo
 
-Owner decision 2026-11-20 (`docs/README.md`, "Project decisions"): the tanoclo pull request is its own last stage. Milestone "P9 Pull request to tanoclo", issue #38.
+Owner decision 2026-11-20 (`docs/decisions-history.md`): the tanoclo pull request is its own last stage. Milestone "P9 Pull request to tanoclo", issue #38.
 
 - **Prepared (2026-11-23):** the tanoclo changes are on the owner's fork https://github.com/aavdiere/tanoclo, branch `bridge-pairing-support`: 4 commits on upstream main `345347a` (`send-raw` `waitAck`/`timeoutMs`, register a reported joiner at auth and at its first message with a serial, CHANGELOG). **The owner opens the pull request themself** (owner decision 2026-11-23); Claude never runs `gh pr create` for tanoclo. The bench branches in `../tanoclo` (such as `bench/send-raw-waitack`) stay local.
 - **To add (2026-12-15): commands for a sleeping valve from the REST API were never sent [V].** The REST API runs as a child process (`IS_CHILD_PROCESS`). `internalPushViabridge()` queues a command for a valve that was not heard in the last 4 s (identify, lock, config) in that process's own sleepy-device queue (`ws-server/lib/coap-transport.js:474`). Only the main process sees uplinks and calls `drainSleepyDownlink()` (`ws-server/lib/message-router/index.js:338`), so nothing drains the child's queue. On the bench, a portal identify (2026-12-15 20:52:58Z, both valves) logged `is sleeping. Queuing downlink command for /d/identify` and never reached the bridge. Fix: local branch `fix/rest-child-sleepy-queue` in `../tanoclo`, commit `8a0cea2` on upstream main `e8985d8`, not pushed. The child hands the item to the main process over IPC (`QUEUE_SLEEPY_DOWNLINK`, without the non-serialisable `bridgeClient`). The main process sends it at once if the device is awake, else queues it where the next uplink drains it. One vitest case in `ws-server/test/test_sleepy_queue.test.js`: it fails on main and passes with the fix. It was run with a stub `test()` inside the container, because the image has no vitest. On the bench it is bind-mounted (`coap-transport.js`, `server.js`) since 2026-12-15 21:04Z.
@@ -295,7 +295,7 @@ Owner decision 2026-11-20 (`docs/README.md`, "Project decisions"): the tanoclo p
 
 ### P11: Airtime: polite access and traffic cuts
 
-Owner decision 2026-12-15 (`docs/README.md`, "Project decisions"). Milestone "P11 Airtime: polite access and traffic cuts". Plan and scope: `docs/polite-access-plan.md`.
+Owner decision 2026-12-15 (`docs/decisions.md`). Milestone "P11 Airtime: polite access and traffic cuts". Plan and scope: `docs/polite-access-plan.md`.
 
 - **Stage 1 (#67):** airtime admission, defer, ACK reserve, anchored retry, gates at 27 s (commits `5c93ebc`..`6c58bde`); open until bench-verified.
 - **S2 measure (#68-#71), S3 traffic cuts (#72-#77), S4 polite access behind `RADIO_PSA`, default 1 since 2026-12-16 (#78-#85), S5 PSA bench run and default decision (#86, #87).**
