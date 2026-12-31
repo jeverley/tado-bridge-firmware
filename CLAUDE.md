@@ -27,6 +27,16 @@ Before changing code, read the docs for that part, found through `docs/README.md
 - **HomeKit coprocessor (MFI337S3959, probably PB6/PB7): read and sign only** (fork owner, 2026-12-21; was: never drive its I2C bus). Only an image built with `HOMEKIT=1` may drive the bus, and only to read the chip (versions, device ID, certificate, status), write a challenge, read the signature and put it to sleep, as the stock firmware does at every HomeKit pairing. Nothing else is written to it, and its contents stay as shipped. Every other image never touches the bus. Design: `docs/homekit.md`.
 - **IB01 safety:** power over USB with the ST-Link's 3V3 wire disconnected (owner decision, 2026-11-14: the ST-Link 3V3 sagged below the ENC28J60's minimum; never feed the board from two sources at once); never reconfigure PA13 or PA14 (SWD); no NRST on the test points, so flash with OpenOCD, not `st-flash --connect-under-reset`. Details: `docs/hardware.md`, `docs/prototype-plan.md`.
 
+## Ask before building
+
+Fork owner, 2026-12-31, as sessions had made poor choices without thinking them through.
+
+- **Before building, think the design through and put the choices to the owner,** in one message, and wait for the answer. A choice is the owner's if it changes what a user sees or can do, how the home is heated, what is stored or sent to a device, or what other parts or programs build on, or if it is hard to change later.
+- **For each choice:** the options, what each one costs, what speaks against the one you recommend, and why you recommend it still. Read the docs and the code for that part first, and say what you could not find out.
+- **One that comes up while building** is asked then, not at the end. Go on meanwhile only with what it cannot affect.
+- **Decide alone** only names, the inside of a function or file, and what an earlier decision or the code around it already settles. If in doubt, ask.
+- **The pull request brings no surprises:** it lists what was agreed, the small choices in brief, and known gaps and limits.
+
 ## How much to check
 
 Three levels (fork owner, 2026-12-31). CI does the full round, so a branch may be red for a while and `main` may not.
@@ -39,7 +49,6 @@ Three levels (fork owner, 2026-12-31). CI does the full round, so a branch may b
 
 - **Add a test for each change of behaviour.**
 - **Bootloader, storage format, or code that sends or acknowledges on the radio:** before the merge, also break the new code on purpose, and get one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference. Other code needs neither until it is flashed.
-- **Do not stop to ask** about an open point that has a sensible default: choose it, go on, and list the choices, known gaps and limits in the pull request. Ask first only for what is hard to undo, for hardware, and for a real change of what the product does.
 - **Matter, before the merge:** once, when the code is finished.
   - Code that takes in messages (`matter/`): a few minutes of the fuzzer (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out.
   - What an app sees: the runs with real apps that the change can affect (`tests/host/matter/`, about 7 minutes for all). Not beside other heavy work, as they count seconds.
@@ -57,7 +66,7 @@ Three levels (fork owner, 2026-12-31). CI does the full round, so a branch may b
 
 - After the prefix a few words, such as `fix/boost-lost-after-restart`. A pull request's title starts with the type too: `fix: keep a boost after a restart`.
 - **Claude may create and push branches with these prefixes** (fork owner, 2026-12-31), in place of the name that a cloud session was given. A `claude/...` branch is fine where the session allows no other.
-- **Claude may open a draft pull request to our `main` without asking** (fork owner, 2026-12-31), and should do so early, as the full check runs only on pull requests and `main`. Marking it ready and merging stay with the owner.
+- **Claude opens a pull request only when the owner asks,** and offers to when the work is finished (fork owner, 2026-12-31). Until then the quick check runs on each push, and `tools/check-all.sh` is there for risky work. Merging stays with the owner.
 - **`upstream/`** holds one fix that needs nothing of ours. The pull request goes to their repository, and only when the owner asks. If we need the fix too, it also comes to our `main` on a `fix/` branch.
 
 ## Docs conventions

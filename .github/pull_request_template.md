@@ -1,6 +1,6 @@
 ## What and why
 
-## Choices made, known gaps and limits
+## What was agreed, small choices, known gaps and limits
 
 ## Checklist
 
