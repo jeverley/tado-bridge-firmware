@@ -14,7 +14,7 @@ for _ in $(seq 100); do grep -q http "$dir/out" && break; sleep 0.1; done
 ask() { curl -s --noproxy '*' -m 20 "$@"; }
 page() { ask -H "X-Config-Key: $lock" "$@"; }
 api() { ask --digest -u "api:$key" -H "X-Bridge-Api: 1" -w '%{http_code}' "$@"; }
-ask --compressed "$at/" | cmp - ../../bridge/config/config.html || bad "the page"
+cmp <(ask --compressed "$at/") <(sh ../../bridge/config/config_html.sh) || bad "the page"
 lock=$(ask -X POST -H "X-Config-Key: none" "$at/api/unlock" | sed -n 's/.*"key":"\([0-9a-f]*\)".*/\1/p')
 echo >&9
 for _ in $(seq 50); do page "$at/api/unlock" | grep -q unlocked && break; sleep 0.1; done

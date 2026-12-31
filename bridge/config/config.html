@@ -793,23 +793,24 @@ const hottest = () => Math.floor((home.hot_water.max || 6500) / 100);
 const ofZone = id => id === 0 ? home.hot_water : zone(id);
 const weekOf = id => "v1/" + (id === 0 ? "hot_water" : "zones/" + id) + "/schedule";
 
+/* What a new schedule starts with, as the bridge would give it. The build puts defaults.json here (config_html.sh). */
+const DEFAULTS =
+;
 async function openWeek(id, name) {
   const isNew = !ofZone(id).schedule, hot = id === 0;
-  let ends = "next";
-  let week = {days: "every", weeks: [hot ? [{t: "00:00", v: null}, {t: "07:00", v: Math.min(55, hottest())}, {t: "22:00", v: null}] : [{t: "00:00", v: 18}, {t: "07:00", v: 20}, {t: "22:00", v: 18}]]};
+  let r = DEFAULTS[hot ? "hot_water" : "zones"];
   if (!isNew) {
     try {
-      const r = await settled("GET", weekOf(id));
-      if (r.state) return door(r.state);
-      if (r.error) return say(WHY["schedule " + r.error] || WHY[r.error] || "Try again.");
-      week = unpack(r.week);
-      ends = r.ends;
-      if (hot) for (const x of week.weeks.flat()) if (x.v !== null) x.v = Math.min(x.v, hottest()); /* as the bridge runs it */
+      r = await settled("GET", weekOf(id));
     } catch (e) {
       return say("The bridge did not respond. Try again.");
     }
+    if (r.state) return door(r.state);
+    if (r.error) return say(WHY["schedule " + r.error] || WHY[r.error] || "Try again.");
   }
-  edit = {id, name, isNew, ends, copying: false, to: [], ...week};
+  const week = unpack(r.week);
+  if (hot) for (const x of week.weeks.flat()) if (x.v !== null) x.v = Math.min(x.v, hottest()); /* as the bridge runs it */
+  edit = {id, name, isNew, ends: r.ends, copying: false, to: [], ...week};
   draw();
   scrollTo(0, 0);
 }

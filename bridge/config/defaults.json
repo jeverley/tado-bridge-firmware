@@ -1,0 +1,18 @@
+{
+  "zones": {
+    "ends": "next",
+    "week": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "blocks": [
+      {"from": "00:00", "on": true, "target": 1800},
+      {"from": "07:00", "on": true, "target": 2000},
+      {"from": "22:00", "on": true, "target": 1800}
+    ]}]
+  },
+  "hot_water": {
+    "ends": "next",
+    "week": [{"days": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "blocks": [
+      {"from": "00:00", "on": false},
+      {"from": "07:00", "on": true, "target": 5500},
+      {"from": "22:00", "on": false}
+    ]}]
+  }
+}

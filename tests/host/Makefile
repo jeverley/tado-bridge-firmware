@@ -503,8 +503,9 @@ $(COMMAND_TESTS): $(OUT)/test_command_%: test_command.c test.h $(FW)/command.c $
 
 # The config page, compressed as in an image: config_html.S finds it by -I$(OUT).
 PAGE_GZ := $(OUT)/config.html.gz
-$(PAGE_GZ): $(FW)/config/config.html | $(OUT)
-	gzip -9nc $< > $@
+$(PAGE_GZ): $(FW)/config/config_html.sh $(FW)/config/config.html $(FW)/config/defaults.json | $(OUT)
+	sh $< > $@.html
+	gzip -9nc $@.html > $@
 # SHA-256, as a board gives it.
 BOARD_SHA := $(OUT)/board_sha256.o $(OUT)/sha256.o $(OUT)/platform_util.o
 

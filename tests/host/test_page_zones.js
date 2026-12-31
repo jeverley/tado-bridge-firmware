@@ -1,8 +1,10 @@
 /* What the config page offers for zones and devices, and what it asks the bridge for: the whole script
- * of bridge/config/config.html, with a page that is only a tree of objects and a bridge that is a list
+ * of the config page as it is built (bridge/config/config_html.sh), with a page that is only a tree of objects and a bridge that is a list
  * of answers. */
 const fs = require("fs"), path = require("path"), assert = require("assert");
-const page = fs.readFileSync(path.join(__dirname, "../../bridge/config/config.html"), "utf8");
+const config = path.join(__dirname, "../../bridge/config");
+const page = require("child_process").execFileSync("sh", [path.join(config, "config_html.sh")], {encoding: "utf8"});
+const DEFAULTS = JSON.parse(fs.readFileSync(path.join(config, "defaults.json"), "utf8"));
 const script = page.slice(page.indexOf("<script>") + 8, page.indexOf("</script>"));
 
 class Node {
@@ -22,6 +24,17 @@ class Node {
   close(value) { this.open = false; this.returnValue = value; asked.push(ids.title.textContent); this.on.close(); }
 }
 let answers = [], asked = [], sent = [], bridge = {}, home, ids;
+/* What defaults.json has must be a week that the bridge takes. */
+for (const [part, min, max] of [["zones", 500, 2500], ["hot_water", 3000, 6500]]) {
+  const {week, ends} = DEFAULTS[part];
+  assert(["next", "indefinite"].includes(ends) || ends >= 60 && ends <= 86400 && ends % 60 === 0, part);
+  assert.deepStrictEqual(week.flatMap(p => p.days).sort(), ["fri", "mon", "sat", "sun", "thu", "tue", "wed"], part);
+  for (const {blocks} of week) {
+    assert(blocks[0].from === "00:00" && blocks.length <= 12, part);
+    blocks.forEach((b, i) => assert(/^([01]\d|2[0-3]):[0-5]\d$/.test(b.from) && (!i || b.from > blocks[i - 1].from)
+      && (b.on ? b.target >= min && b.target <= max : b.on === false), part + " " + b.from));
+  }
+}
 /* bridge: what it says to a request, "POST zones", else that it was done. A function can change the home or fail.
  * What is sent is kept with its body, 'POST zones {"name":"Zone 2"}'. */
 async function fetch(url, {method, body}) {
@@ -335,16 +348,16 @@ const TESTS = {
     /* A new one. */
     sent.length = 0;
     takes("zones/1/schedule");
-    /* It opens with a proposal, and nothing is sent before Save. */
+    /* It opens with what defaults.json has, and nothing is sent before Save. */
     await press("Add a schedule");
-    is(ids.list.all().filter(n => n.tag === "select" && /set to/.test(n.ariaLabel || "")).map(n => +n.value), [18, 20, 18]);
+    is(ids.list.all().filter(n => n.tag === "select" && /set to/.test(n.ariaLabel || "")).map(n => +n.value), DEFAULTS.zones.week[0].blocks.map(b => b.target / 100));
     await press("Cancel");
     is(sent, []);
     has(card("z1"), "No schedule.");
     await press("Add a schedule");
     await t.choose(ids.list, "Manual changes last", "indefinite");
     await press("Save");
-    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: [{days: EVERY, blocks: [at("00:00", 1800), at("07:00", 2000), at("22:00", 1800)]}], ends: "indefinite"})]);
+    is(sent, ["PUT zones/1/schedule " + JSON.stringify({week: DEFAULTS.zones.week, ends: "indefinite"})]);
     is(t.said(), "Saved");
     /* One that is there, with its days grouped as the page has no choice for, and copied to another zone. */
     sent.length = 0;
@@ -386,12 +399,17 @@ const TESTS = {
     await press("Edit schedule");
     await press("Delete schedule", "yes");
     is(sent, ["DELETE hot_water/schedule"]);
-    /* A new one opens with a proposal too. */
+    /* A new one opens with what defaults.json has too. */
     home.hot_water = {name: "Tank", device: "BP1", control: null, reach: "heard", schedule: false, on: true};
     t.draw("zones");
     await press("Add a schedule");
-    is(ids.list.all().filter(n => /, (time|set to)$/.test(n.ariaLabel || "")).map(n => n.value), ["off", "07:00", "on", "22:00", "off"]);
-    await press("Cancel");
+    is(ids.list.all().filter(n => /, (time|set to)$/.test(n.ariaLabel || "")).map(n => n.value),
+      DEFAULTS.hot_water.week[0].blocks.flatMap((b, i) => [...(i ? [b.from] : []), b.on ? "on" : "off"]));
+    sent.length = 0;
+    takes("hot_water/schedule");
+    await press("Save");
+    is(sent, ["PUT hot_water/schedule " + JSON.stringify({week: DEFAULTS.hot_water.week, ends: DEFAULTS.hot_water.ends})]);
+    t.draw("zones");
     home.hot_water.schedule = true;
     /* A week that never turns it on says what that means for a tank, until a time does. */
     const NEVER = "never turns the hot water on";
