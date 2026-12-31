@@ -74,6 +74,7 @@ Three levels (fork owner, 2026-12-31). CI does the full round, so a branch may b
 - One Markdown file per topic in `docs/`, listed in `docs/README.md`.
 - Cite every claim about hardware, tado's protocol or another project with a path and line number. For our own code name the file and function, as line numbers go stale (fork owner, 2026-12-31). Tag claims **[V]** measured on hardware, **[D]** documented, **[I]** our inference.
 - Change the docs in the same commit as the code, including the target drawing in `docs/bridge-interfaces.md` when the design changes. Draw diagrams in Mermaid.
+- **A change that a user would notice** also goes into `CHANGELOG.md`, under `Unreleased`, on the same branch: what it does for them, what they have to do, and how far it is tested. Not refactoring, tests, CI or notes. Correct an entry that a later change makes wrong.
 - Record conflicts between sources instead of silently picking one. Record owner decisions in `docs/README.md` under "Project decisions".
 - Update docs as findings arrive. **Each subject has one home** (`docs/README.md`, "Where each subject belongs"): state a fact and what is built there, and link to it from elsewhere. A decision that replaces an older one is marked on the older one in the same commit.
 

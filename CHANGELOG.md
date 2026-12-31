@@ -11,12 +11,18 @@ Nothing in this section has run on a real bridge or board.
 ### Added
 
 - The bridge's model, a build option that is off by default (`BRIDGE_MODEL=1`): the bridge keeps what its devices report and shows it on a read-only status page on port 80. `STATUS_PAGE=0` leaves the page out. See [`docs/bridge.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/bridge.md). Tested on the host only.
-- `SERVER_MODE=none`, a build without a server: the bridge answers its devices itself, keeps their zones and schedules, and takes updates over the home network signed with the owner's key. Tested on the host only.
-- HomeKit, a build option that is off by default (`HOMEKIT=1`), on top of the local framework. See [`docs/homekit.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/homekit.md). Tested on the host only.
+- `SERVER_MODE=none`, a build without a server: the bridge answers its devices itself and keeps their zones and schedules, for up to 25 wall thermostats and wireless receivers. See [`docs/coordinator.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/coordinator.md). It sends a device commands, such as a new temperature, only if built with `BRIDGE_SEND=1`, which is off by default. Tested on the host only.
+- With no server, a config page on port 80 for zones, devices, schedules and hot water, unlocked with the bridge's button. See [`docs/config-page.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/config-page.md).
+- With no server, a device that pairs gets a zone of its own by itself, or waits on the config page if the bridge cannot tell which. See [`docs/pairing-journey.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/pairing-journey.md).
+- With no server, an API for other programs in the home network, with a key that is made on the config page. It reads the home, changes its set-up and schedules, and sets temperatures. See [`docs/integration-api.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/integration-api.md).
+- With no server, temperatures can be set by hand on the config page and over the API, until the schedule's next change, for a duration, or until changed. Needs `BRIDGE_SEND=1`.
+- With no server, updates from the unlocked config page, with the file `tado-bridge.update` that the build makes. The previous image comes back if the new one does not run for a minute with its network up. There is no signature: who may change the home may update the bridge.
+- HomeKit, a build option that is off by default (`HOMEKIT=1`), on top of the bridge framework. See [`docs/homekit.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/homekit.md). Tested on the host only.
 - Matter, a build option that is off by default (`SERVER_MODE=none MATTER=1`), with up to five apps. See [`docs/matter.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/matter.md). Tested on the host only, and not to be flashed yet.
 - A first step to an ESP32-S3, which runs the framework in an emulator. Its radio only listens. See [`boards/esp32s3/`](https://github.com/jeverley/tado-bridge-firmware/blob/main/boards/esp32s3/README.md).
 - The ESP32-S3 can listen to a home's own tado bridge and log the messages on its config page, to confirm what devices and tado's server send. See [`docs/debug-log.md`](https://github.com/jeverley/tado-bridge-firmware/blob/main/docs/debug-log.md). Tested in an emulator only.
-- The ESP32-S3 takes its Wi-Fi details from a phone.
+- The ESP32-S3 takes its Wi-Fi details from a phone, and updates from its config page. Tested in an emulator only, except for the Wi-Fi, which is only built.
+- The ESP32-S3 works with a second radio, the SX1262, beside the CC1101, on two boards: Heltec's WiFi LoRa 32 V4, whose screen says how to reach the bridge, and Seeed's XIAO kit. Both only listen. Tested with a simulated radio only.
 
 ### Changed
 
