@@ -92,7 +92,7 @@ One commit each:
 6. **B**, radio members
 7. **C**, net members, with its marker check
 
-**Checks, by `../CLAUDE.md`**
+**Checks, by `../CLAUDE.md` as it was then** (changed 2026-12-31)
 
 - **Each step:** the tests of the changed files, the new code broken on purpose, and the docs in the same commit.
 - **Before each push:** `tools/check-all.sh` and `tools/check-no-firmware.sh`.

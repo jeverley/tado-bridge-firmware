@@ -1,0 +1,65 @@
+name: quick
+
+# For a push to a branch with no open pull request: every image compiles, and the
+# framework keeps to its layers. With one, build.yml checks all of it, merged with
+# main, and this steps aside. The names differ so that a quick pass never counts as
+# the full one.
+
+on:
+  push:
+    branches-ignore: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: quick-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scope:
+    runs-on: ubuntu-24.04
+    outputs:
+      build: ${{ steps.files.outputs.build }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Is there a pull request, or are there only notes?
+        id: files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Without an answer it is checked here as well.
+          open=$(gh api -X GET "repos/$GITHUB_REPOSITORY/pulls" -f state=open \
+            -f head="$GITHUB_REPOSITORY_OWNER:$GITHUB_REF_NAME" --jq length) || open=0
+          if (( open > 0 )); then
+            echo "An open pull request: build.yml checks this push."
+            echo build=false >> "$GITHUB_OUTPUT"
+          else
+            # The whole branch, as an earlier push's run may have been stopped.
+            tools/needs-build.sh "$(git merge-base origin/main HEAD)" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  compile:
+    needs: scope
+    if: needs.scope.outputs.build == 'true'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+      - name: Install the toolchain and the host-test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-arm-none-eabi libnewlib-arm-none-eabi binutils-arm-none-eabi \
+            cmake make gcc libc6-dev openssl python3 git gawk xxd
+
+      - name: Compile every image
+        run: tools/check-all.sh --compile || { tail -n 40 build/check/images/*.log; exit 1; }
+
+      - name: The framework's layers and parts
+        if: success() || failure()
+        run: make -C tests/host layers

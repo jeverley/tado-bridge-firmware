@@ -1,15 +1,29 @@
 name: no-firmware
 
+# On every push to any branch, as this repository is public from the push on. It is
+# never stopped by a newer push. A branch: the commits that main lacks. main and
+# tags: the whole history. A pull request only from a fork, whose pushes are not
+# seen here.
+
 on:
   push:
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
   scan:
+    if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name != github.repository
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Refuse firmware, dumps and keys anywhere in history
-        run: tools/check-no-firmware.sh --history
+      - name: Refuse firmware, dumps and keys
+        run: |
+          if [[ $GITHUB_REF == refs/heads/main || $GITHUB_REF_TYPE == tag ]]; then
+            tools/check-no-firmware.sh --history
+          else
+            tools/check-no-firmware.sh --new origin/main
+          fi

@@ -2,7 +2,9 @@
 # The full round of checks, side by side: all host tests, all images, the Enhanced
 # ACK's path in each image against the last pushed commit, and the emulator test when
 # ESP-IDF's environment is loaded. Prints a line for each and fails if one does.
-#   tools/check-all.sh [commit to compare the ACK's path with]
+#   tools/check-all.sh [part] [commit to compare the ACK's path with]
+# A part, for CI: --tests (the host tests), --images (the images and the ACK's path) or
+# --compile (the images alone).
 # The logs, the images and those of the other commit are in build/check.
 # tools/check-no-firmware.sh is for the push itself and not part of this.
 set -uo pipefail
@@ -17,6 +19,11 @@ images=(
     "none-homekit SERVER_MODE=none HOMEKIT=1"
     "matter SERVER_MODE=none MATTER=1 BRIDGE_SEND=1"
 )
+part=all
+case "${1:-}" in
+    --tests | --images | --compile) part=${1#--}; shift ;;
+    -*) echo "usage: $0 [--tests | --images | --compile] [commit]" >&2; exit 2 ;;
+esac
 for tool in arm-none-eabi-gcc cmake gawk xxd python3 openssl; do
     command -v "$tool" > /dev/null || { echo "check-all: $tool is missing"; exit 1; }
 done
@@ -77,21 +84,23 @@ ack_paths() {
     return $bad
 }
 
-{
+[[ $part != all && $part != tests ]] || {
     if make -j"$(nproc)" test > "$out/tests.log" 2>&1; then say tests passed
     else say tests "FAILED, see $out/tests.log"; fi
 } &
-{
+[[ $part == tests ]] || {
     mkdir -p "$out/images"
     if ! build_images "$root" "$out/images"; then say images "FAILED, see $out/images"
     else
         say images passed
-        if ! base_images 2> "$out/base.log"; then say ack-path "NOT COMPARED, see $out/base.log"
+        if [[ $part == compile ]]; then :
+        elif ! base_images 2> "$out/base.log"; then say ack-path "NOT COMPARED, see $out/base.log"
         elif ack_paths; then say ack-path "passed, the same as in ${base:0:7}"
         else say ack-path "DIFFERS from ${base:0:7}, see $out/ack-*.log"; fi
     fi
 } &
-if command -v idf.py > /dev/null && command -v qemu-system-xtensa > /dev/null; then
+if [[ $part != all ]]; then :
+elif command -v idf.py > /dev/null && command -v qemu-system-xtensa > /dev/null; then
     {
         if boards/esp32s3/test_emulator.sh > "$out/emulator.log" 2>&1; then say emulator passed
         else say emulator "FAILED, see $out/emulator.log"; fi
@@ -100,7 +109,10 @@ else
     echo "emulator: LEFT OUT, as ESP-IDF's environment is not loaded"
 fi
 wait
-if [[ ! -s $out/tests.result || ! -s $out/images.result || -n $(grep -L '^passed' "$out"/*.result) ]]; then
+need=(tests images)
+[[ $part == all ]] || need=("${part/compile/images}")
+for check in "${need[@]}"; do [[ -s $out/$check.result ]] || say "$check" "FAILED, no result"; done
+if [[ -n $(grep -L '^passed' "$out"/*.result) ]]; then
     echo "check-all: FAILED after $((SECONDS - start)) s"
     exit 1
 fi
