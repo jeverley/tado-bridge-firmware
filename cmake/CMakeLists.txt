@@ -85,8 +85,8 @@ if(NOT FW_VERSION MATCHES "^[0-9]+$" OR FW_VERSION GREATER 4294967295)
 endif()
 
 ################################################################################
-# Radio transmitter (owner decision 2026-11-17, docs/README.md "Project
-# decisions"): ON by default, so the committed build transmits on its
+# Radio transmitter (owner decision 2026-11-17, docs/decisions.md,
+# "Transmitter on"): ON by default, so the committed build transmits on its
 # network's channel, within the transmit gate (src/txgate.h), the airtime budget and
 # the PATABLE cap (src/cc110l.c). OFF builds a receive-only image: the
 # transmit functions refuse and STX, SFTX and the TX FIFO panic. Passed to

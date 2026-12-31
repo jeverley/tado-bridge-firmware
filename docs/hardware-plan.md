@@ -9,7 +9,7 @@ Plan of 2026-12-27, brought up to date 2026-12-30. **Nothing here has run on rea
 - **The ESP32-S3 comes first,** as it needs no bridge to be opened. The fork owner has Heltec's V4, with an SX1262 radio (2026-12-30).
 - **Its first job is to listen** to a home's own tado network. That sends nothing, and shows whether the radio is fast enough to answer devices later.
 - **It cannot prove the IB01's own parts:** its radio timing, Ethernet chip, flash, updates and tight memory. Someone has to run those on a bridge.
-- **The first image for the IB01 is Matter without a server.** Server and Matter together come later, at low priority (`README.md`, "Project decisions").
+- **The first image for the IB01 is Matter without a server.** Server and Matter together come later, at low priority (`decisions.md`).
 
 ```mermaid
 flowchart LR

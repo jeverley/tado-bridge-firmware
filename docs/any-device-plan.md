@@ -2,7 +2,7 @@
 
 ## Context
 
-Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TARGET_EUI64` in the gitignored `config/local.cmake`, `PROVISION_PAIR_EUI64`, `src/radio_pair.c:152-200`, `cmake/CMakeLists.txt:179-187`). It answers no other device's Beacon Request, and without a named target the build holds no code that opens a window (`docs/README.md`, "Transmitter on in committed code"). The P8.1 stage 4 run (2026-12-10) showed the bridge working directly against tado's cloud, with the spare paired from the tado app. To use it for real devices, the owner decided (2026-12-10):
+Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TARGET_EUI64` in the gitignored `config/local.cmake`, `PROVISION_PAIR_EUI64`, `src/radio_pair.c:152-200`, `cmake/CMakeLists.txt:179-187`). It answers no other device's Beacon Request, and without a named target the build holds no code that opens a window (`docs/decisions.md`, "Transmitter on in committed code"). The P8.1 stage 4 run (2026-12-10) showed the bridge working directly against tado's cloud, with the spare paired from the tado app. To use it for real devices, the owner decided (2026-12-10):
 
 1. **Any device may pair, with no limit, as on the stock network.** The named-device rule goes.
 2. **The network stays on channel 16** (test channel). That shows our firmware works, and the owner moves devices off the stock network (channel 26) one by one: factory reset, then pair with our bridge.
@@ -12,7 +12,7 @@ Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TA
 
 ## Rules that do not change
 
-**Changed since (fork owner, 2026-12-28):** the channel rules below and in the next section were lifted from the code, and named-device pairing is gone (`README.md`, "Project decisions"; `test-bench.md`).
+**Changed since (fork owner, 2026-12-28):** the channel rules below and in the next section were lifted from the code, and named-device pairing is gone (`decisions.md`; `test-bench.md`).
 
 - Never transmit on channel 26. The transmit gate (`src/txgate.h` rules 1-2) stays, and the default build stays `RADIO_NET_CHANNEL=16`, `RADIO_ALLOW_CH26=0`.
 - Never ACK a Data frame not addressed to our EUI-64 (Enhanced ACK rule, `txgate.h` rules 3-4).
@@ -30,7 +30,7 @@ Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TA
 
 Earlier windows saw stock devices of the owner's real network send Beacon Requests on channel 16: they scan every channel when they search (`docs/bench-radio.md:429`; stock device 1 and 2, -56 to -80 dBm at the bridge, run 1 and run 2 of #41). The bridge ignored them because they were not the named target (`PAIR_REQ_NOT_TARGET`). With any-device pairing, **a stock device that happens to be searching while our window is open would join our network and leave the stock one.** Stock bridges have the same behaviour; it is the reason stock pairing is short and user-started.
 
-**Owner decision (2026-12-10): (b), as stock; later the same day the length part of (c): every window lasts at most 120 s (any number of devices in it, `docs/README.md` "Project decisions").** The options that were offered:
+**Owner decision (2026-12-10): (b), as stock; later the same day the length part of (c): every window lasts at most 120 s (any number of devices in it, `docs/decisions.md`).** The options that were offered:
 
 - **(a) One join per window (recommended):** the window closes right after the first device pairs (PAIRED and the found report). The owner opens a new window for each device. A wrong join is then at most one device, seen at once in the log and in the app.
 - (b) Keep the stock behaviour: the window stays open for its 600 s and any number of devices may join.
@@ -44,7 +44,7 @@ Each stage is a GitHub issue under a new milestone "P10 Any-device pairing and d
 
 ### Stage 0: decisions and rules (`docs-keeper`, owner) - DONE 2026-12-10 (#60)
 
-- Record the decisions of 2026-12-10 in `docs/README.md` ("Project decisions") and this plan in the docs index.
+- Record the decisions of 2026-12-10 in `docs/decisions.md` and this plan in the docs index.
 - Window behaviour decided (owner, 2026-12-10): as stock, 600 s, any number of devices; the risk above is accepted. Shortened the same day (owner): every window lasts at most 120 s, still any number of devices (`PAIR_WINDOW_MS`, `src/pair.h`; built in #62).
 - Update the rule text in `CLAUDE.md` ("Hard rules", channel paragraph) and `docs/test-bench.md` to the new pairing rule; owner confirms the wording.
 - Capacity: **64 devices** (owner, 2026-12-10). Today 16 everywhere (`RELAY_PEERS` 16, owner decision, `src/relay.h:74`; `REPORT_NBR_MAX` 16, `src/server/report.h:130`; `MEMBERS_MAX` 16), so stage 1 raises the limits and checks RAM (88.4 KB bss of 128 KB, heap fixed at 32 KB; the tado image's lowest free heap is 6.3 KB).

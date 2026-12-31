@@ -51,7 +51,7 @@ What an image has is chosen when it is built ([`docs/build.md`](docs/build.md)).
 
 Experimental. Keep a way to control the heating by hand.
 
-**Tested on a real bridge, in v0.1.0.** One IB01, on a test network of its own, by the original project (details and evidence: [`docs/status.md`](docs/status.md), [`docs/README.md`](docs/README.md)). The code of most of this has changed since, and has not been tested on a bridge again:
+**Tested on a real bridge, in v0.1.0.** One IB01, on a test network of its own, by the original project (details and evidence: [`docs/status.md`](docs/status.md), [`docs/decisions-history.md`](docs/decisions-history.md)). The code of most of this has changed since, and has not been tested on a bridge again:
 
 - A TLS and WebSocket session to tanoclo.
 - Pairing any tado device on channel 16, opened by the bridge button or by the server. The window lasts 120 s.
@@ -105,7 +105,8 @@ For the IB01, and at your own risk, as an image from this repository has not run
 
 - [`docs/install.md`](docs/install.md): step-by-step install guide.
 - [`docs/status.md`](docs/status.md): the stage table, the development history.
-- [`docs/README.md`](docs/README.md): index of the design notes and every project decision.
+- [`docs/README.md`](docs/README.md): index of the design notes.
+- [`docs/decisions.md`](docs/decisions.md): every project decision that applies.
 - [`docs/design.md`](docs/design.md): the design (stack, storage, self-update, server mode).
 - [`docs/hardware.md`](docs/hardware.md): IB01 hardware, pin map, SWD test points, backup.
 - [`docs/build.md`](docs/build.md): build and options.

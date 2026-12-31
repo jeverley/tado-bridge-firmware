@@ -88,7 +88,7 @@ const char *tls_error(int *code) {
  * "Stage 0 result, rerun with the stock login"): its records may be up to
  * 16 KB, although all seen were under 1.5 KB. The receive buffer stays as
  * it is (MBEDTLS_SSL_IN_CONTENT_LEN, src/tado_mbedtls_config.h; decision of
- * 2026-12-10, docs/README.md "Project decisions"): mbedTLS refuses a larger
+ * 2026-12-10, docs/decisions.md): mbedTLS refuses a larger
  * record, -0x7100 if it does not fit the buffer
  * (vendor/mbedtls/library/ssl_msg.c:2165-2167 from :5122), -0x7200 if its
  * plaintext is over the limit (:4309-4311). Both also mean other faults

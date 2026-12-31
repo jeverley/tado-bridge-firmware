@@ -4,7 +4,7 @@ Split from `test-bench.md` (size limit). Bench rules stay there.
 
 ## Stage 3 log (2026-12-10, UTC) [V]
 
-Owner decision 2026-12-10: the bridge may stay on tado's cloud unattended overnight (this counts as the "longer unattended run" of `any-device-plan.md`, "Later"), and Claude may flash reviewed images while the owner is away (`README.md`, "Project decisions").
+Owner decision 2026-12-10: the bridge may stay on tado's cloud unattended overnight (this counts as the "longer unattended run" of `any-device-plan.md`, "Later"), and Claude may flash reviewed images while the owner is away (`decisions-history.md`).
 
 - **Part 1 (#63, #61 + #62):** tado image `c226cb63` (`5416df0`) installed over SWD at 16:44 (FINAL VERIFIED); it boots on tado's cloud, banner "for any tado device", channel 16. Device list record DVL1 seq 1 written at 16:54:43 (600 s after boot, 1 device, longest flash cycle 80.9 ms, radio served 101 times, 0 held or given up); it is the only write, and the external flash diff before and after shows only the device-list slot A and the boot's counter reservation. After a reboot the list loaded (loaded_ok 1, loaded_n 1, bound) and the spare's zone push was answered before any relayed uplink: the 12-minute member gap after a restart is closed (compare `test-bench.md`, "a flash over SWD leaves a restart gap"). Radio stack minimum 564 words free, heap minimum 6328 B. SDR channel 26, 16:44-18:44: 0 frames of ours.
 - **#66 found (reset 16:56:34) and fixed:** see `radio.md`, "Sequence numbers (#66)". Fix `5279ad9` (with `e5cfd28`/`4e348cc`) installed 18:08 (tado `ff23a82a`); three resets (18:09:00, 18:18:21, 18:28:20) all clean.
@@ -46,7 +46,7 @@ Real device: a VA02 valve (serial in the analysis, not repeated here). Analysis 
 - **extui:** the write fixed stale endpoints (they pointed at the stock bridge, EUI tail `...18:83:46:d3`) at 21:09:21Z after a reboot.
 - **Zone relay** between the two members verified from 21:15:52Z, both ways. Setpoint 22 C through tanoclo reached both valves (21:17Z), back to schedule 21:19Z.
 - **Not relayed:** a wheel change to 25 C on the reset valve at 21:22:43Z was not relayed to the spare, because the 15 s gate held it back (gates moved to 27 s in `6c58bde`, #67).
-- **Airtime exhaustion 20:55-21:08Z**, ended by `d/reboot` at 21:08:47Z; second `d/reboot` at 21:15:04Z (permission of 2026-12-15, `docs/README.md`).
+- **Airtime exhaustion 20:55-21:08Z**, ended by `d/reboot` at 21:08:47Z; second `d/reboot` at 21:15:04Z (permission of 2026-12-15, `docs/decisions-history.md`).
 - **Result:** real device paired, found x2 2.03, zone relay verified: the last open item of #63 is done.
 
 ### Build e1a947a over the air, 2026-12-16 (UTC) [V]

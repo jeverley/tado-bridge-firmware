@@ -3,7 +3,7 @@
  *
  * RADIO_PSA comes from the build, never from here: the CMake option
  * RADIO_PSA (cmake/CMakeLists.txt, default ON; owner decision 2026-12-16,
- * #87, docs/README.md "Project decisions"), passed to every application
+ * #87, docs/decisions.md), passed to every application
  * source as RADIO_PSA=0 or 1. From the top-level Makefile:
  * `make RADIO_PSA=0` builds the 1 % mode.
  *   0: the 1 % duty cycle of band L (EN 300 220-2 V3.3.1 Table 4, band 47 of
@@ -59,8 +59,8 @@
  *     (V3.3.1 Table 18; EN 300 220-1 V3.1.1 Table 48; V2.4.1 9.2.5.1 b,
  *     "multiple transmissions and acknowledgements"), whose Toff comes
  *     "after a transmission or a communication dialogue" (V2.4.1 9.2.1.1).
- *     Owner decision 2026-12-16 (dialogue reading, docs/README.md "Project
- *     decisions"): an Enhanced ACK of ours may go within Toff when it
+ *     Owner decision 2026-12-16 (dialogue reading, docs/decisions.md,
+ *     "Polite access"): an Enhanced ACK of ours may go within Toff when it
  *     continues a dialogue with the device it answers: our last
  *     transmission was to that same device (our Data frame or its train,
  *     or our ACK to it), it ended less than PSA_TOFF_US before, and the
