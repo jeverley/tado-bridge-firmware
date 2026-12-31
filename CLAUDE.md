@@ -15,8 +15,8 @@ Before changing code, read the docs for that part, found through `docs/README.md
 
 ## Hard rules
 
-- **Never commit firmware, flash dumps, captures or keys.** A dump of a real bridge holds its network key. `.gitignore`, `tools/check-no-firmware.sh` and the `no-firmware` CI job enforce this. The pre-commit hook needs `git config core.hooksPath .githooks` once per clone. Never use `git add -f` or `--no-verify` to get around them.
-- **This repo is public.** Check content before every push. **Push permission (owner, 2026-11-14):** Claude may always push, as long as `tools/check-no-firmware.sh` has been run and passed on what is being pushed. Backups of the bridge belong outside any git repository, for example `~/ib01-backups/`.
+- **Never commit firmware, flash dumps, captures or keys.** A dump of a real bridge holds its network key. `.gitignore`, `tools/check-no-firmware.sh` and the `no-firmware` CI job enforce this. The pre-commit hook needs `git config core.hooksPath .githooks` once per clone, so also at the start of each cloud session. Never use `git add -f` or `--no-verify` to get around them.
+- **This repo is public.** Check content before every push. **Push permission (owner, 2026-11-14):** Claude may always push, as long as `tools/check-no-firmware.sh --new` has been run and passed on what is being pushed (it takes every commit that no remote has yet). Backups of the bridge belong outside any git repository, for example `~/ib01-backups/`.
 - **Bench permission (owner, 2026-11-11):** Claude may flash and test the bench bridge (ST-Link + Ethernet + RTL-SDR), within the gates in `docs/test-bench.md`: P0 done first, never change option bytes without asking, verify every write, and get a `fw-reviewer` "safe to flash" verdict before radio-transmit (P5) or bootloader (P7) code. Since 2026-11-17 the transmitter is on in committed code (`RADIO_TX_ALLOWED` is a build option, default 1), so every default image counts as radio-transmit code and needs that verdict before it is flashed; `make RADIO_TX_ALLOWED=0` builds a receive-only image.
 - **Channels** (fork owner, 2026-12-28; was: never transmit on channel 26). In the code no channel is special: the bridge sends on its network's own channel and no other, and a new network goes on 26, as tado's do, unless the build names another (`src/txgate.h`). For the bench:
   - **Nothing that sends on channel 26 is flashed or run near a live tado network without the owner's approval and a `fw-reviewer` "safe to flash" verdict for it.** Look at the channel of the network record as well as the image's: a bridge with a network stays on that one's.
@@ -29,28 +29,48 @@ Before changing code, read the docs for that part, found through `docs/README.md
 
 ## How much to check
 
-- **In this order:** the tests of the changed files while working, then the review if one is due, and then one full round. A review leads to changes, so a full round before it only has to run again.
-- **Ask before the long checks** (fork owner, 2026-12-30). Before the final review, the runs with real apps and `tools/check-all.sh`, put every open point to the owner in one message and wait for the answer: known gaps, trade-offs that Claude chose, limits, and anything that the final report would list as "worth knowing". The answers can change the code, and the long checks would then have to run again. With nothing open, go on without asking.
-- **While working:** the tests of the files that changed, such as `make -C tests/host run-test_store`. Add a test for each change of behaviour.
-- **Before each push of code:** `tools/check-all.sh`, once. It runs all host tests with the layer and parts checks, all six images and the Matter one (which sends commands, `BRIDGE_SEND=1`), `tools/ack-path-diff.sh` for each, and the emulator test if ESP-IDF is loaded.
-- **When storage, radio or what a device is sent has changed:** also break the new code on purpose, and one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference.
-- **When Matter code that takes in messages has changed** (`matter/`): also a few minutes of the fuzzer before the push (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out (fork owner, 2026-12-25).
-- **Runs with real apps** (`tests/host/matter/`, about 7 minutes for all, side by side). While working, run only the one that the change affects. Run all of them once, when the code is finished and reviewed, before the push (fork owner, 2026-12-25). Not beside `tools/check-all.sh`, as they count seconds.
-- **If a late fix changes the code after that,** run `tools/check-all.sh` again and the runs with real apps that the fix can affect, and say in the report which were not repeated.
-- **Before flashing:** `tools/check-all.sh` with ESP-IDF loaded, so that nothing is left out, and the three ESP32-S3 builds of `boards/esp32s3/README.md` (CC1101, and SX1262 for Heltec's V4 and for the XIAO, each with Wi-Fi), which the emulator test does not compile.
-- **Docs only:** nothing more than `tools/check-no-firmware.sh`, which every push needs.
+Three levels (fork owner, 2026-12-31). CI does the full round, so a branch may be red for a while and `main` may not.
+
+| When | What it takes |
+| :--- | :--- |
+| **Push to a branch** | The tests of the changed files, such as `make -C tests/host run-test_store`, and `tools/check-no-firmware.sh --new`. For notes alone, only the second |
+| **Merge to `main`** | CI's `full` check has passed on the pull request. If `matter/` or what it shows has changed, also the runs below |
+| **Before flashing** | `tools/check-all.sh` with ESP-IDF loaded, which adds the emulator test, the three ESP32-S3 builds (CI has them, or `boards/esp32s3/README.md`), and the `fw-reviewer` verdict |
+
+- **Add a test for each change of behaviour.**
+- **Bootloader, storage format, or code that sends or acknowledges on the radio:** before the merge, also break the new code on purpose, and get one `fw-reviewer` review when the feature is finished. After a fix, it reviews only the difference. Other code needs neither until it is flashed.
+- **Do not stop to ask** about an open point that has a sensible default: choose it, go on, and list the choices, known gaps and limits in the pull request. Ask first only for what is hard to undo, for hardware, and for a real change of what the product does.
+- **Matter, before the merge:** once, when the code is finished.
+  - Code that takes in messages (`matter/`): a few minutes of the fuzzer (`tests/host/matter/fuzz.sh`). It sees a read past the end of a message that the normal tests can miss, as their compiler may leave that read out.
+  - What an app sees: the runs with real apps that the change can affect (`tests/host/matter/`, about 7 minutes for all). Not beside other heavy work, as they count seconds.
+- **`tools/check-all.sh`** is the full round on this computer, for when CI is not enough or not there. What CI runs and when: `docs/build.md`, "CI".
+
+## Branches and pull requests
+
+| Prefix | For | Starts from |
+| :--- | :--- | :--- |
+| `feature/` | New behaviour, with its tests and docs | our `main` |
+| `fix/` | Something that is broken | our `main` |
+| `docs/` | Notes alone | our `main` |
+| `chore/` | CI, tools, these rules, clean-up | our `main` |
+| `upstream/` | One fix to offer to aavdiere/tado-bridge-firmware | **their** `main` |
+
+- After the prefix a few words, such as `fix/boost-lost-after-restart`. A pull request's title starts with the type too: `fix: keep a boost after a restart`.
+- **Claude may create and push branches with these prefixes** (fork owner, 2026-12-31), in place of the name that a cloud session was given. A `claude/...` branch is fine where the session allows no other.
+- **Claude may open a draft pull request to our `main` without asking** (fork owner, 2026-12-31), and should do so early, as the full check runs only on pull requests and `main`. Marking it ready and merging stay with the owner.
+- **`upstream/`** holds one fix that needs nothing of ours. The pull request goes to their repository, and only when the owner asks. If we need the fix too, it also comes to our `main` on a `fix/` branch.
 
 ## Docs conventions
 
 - One Markdown file per topic in `docs/`, listed in `docs/README.md`.
-- Cite every factual claim with a path and line number. Tag claims **[V]** measured on hardware, **[D]** documented, **[I]** our inference.
+- Cite every claim about hardware, tado's protocol or another project with a path and line number. For our own code name the file and function, as line numbers go stale (fork owner, 2026-12-31). Tag claims **[V]** measured on hardware, **[D]** documented, **[I]** our inference.
 - Change the docs in the same commit as the code, including the target drawing in `docs/bridge-interfaces.md` when the design changes. Draw diagrams in Mermaid.
 - Record conflicts between sources instead of silently picking one. Record owner decisions in `docs/README.md` under "Project decisions".
 - Update docs as findings arrive. **Each subject has one home** (`docs/README.md`, "Where each subject belongs"): state a fact and what is built there, and link to it from elsewhere. A decision that replaces an older one is marked on the older one in the same commit.
 
-## Delegate work to the matching subagent
+## Subagents
 
-Pick the subagent by the task, not by the stage. Each one has its own model and effort set in `.claude/agents/`. Delegate one coherent task per subagent call, and give it the relevant docs. Do not switch models in the middle of a task.
+**Optional, except `fw-reviewer`** where a review is due (fork owner, 2026-12-31). Each starts cold and reads the docs again, so use one where that pays: a large task of its own, or long output. Pick it by the task, not by the stage. Each one has its own model and effort set in `.claude/agents/`. Delegate one coherent task per subagent call, and give it the relevant docs. Do not switch models in the middle of a task.
 
 | Task | Subagent | Model, effort |
 | :--- | :--- | :--- |
@@ -63,6 +83,6 @@ Pick the subagent by the task, not by the stage. Each one has its own model and 
 | Reading long RTT logs, OpenOCD output, logic captures, size reports | `log-reader` | Haiku, low, read-only |
 | Docs upkeep, commit messages | `docs-keeper` | Sonnet, low |
 
-The main session coordinates: it talks to the owner, splits the work, delegates, and checks the results. Anything the owner must do by hand (cabling, probing, pressing buttons) is asked of the owner. Flashing and testing on the bench are allowed within `docs/test-bench.md`.
+The main session talks to the owner and checks the results. Anything the owner must do by hand (cabling, probing, pressing buttons) is asked of the owner. Flashing and testing on the bench are allowed within `docs/test-bench.md`.
 
 Refusals from safety filters have come up on firmware-dumping and key-extraction wording. Frame tasks as what they are: interoperability work on the owner's own device and own network key.

@@ -203,7 +203,7 @@ Each step works by itself and can be the last one for a while.
 | 6, built | **The whole journey with real Matter apps,** on a computer: the run `pairing` ([`tests/host/matter/README.md`](../tests/host/matter/README.md)). No change in the bridge was needed **[V host]** | None | A new zone appears, is renamed from both sides, and goes when it is joined with another. The runs that are there still pass |
 
 - Step 2 comes before 3 and 5, so that no text is written twice.
-- `tools/check-all.sh` before each push of code, and the changed notes in the same commit.
+- `tools/check-all.sh` before each push of code (the rule until 2026-12-31), and the changed notes in the same commit.
 
 ### What was chosen in building it
 
