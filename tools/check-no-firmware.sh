@@ -5,6 +5,10 @@
 #   tools/check-no-firmware.sh --staged    files staged for the next commit
 #   tools/check-no-firmware.sh --tracked   all files at HEAD
 #   tools/check-no-firmware.sh --history   every file version in the whole history
+#   tools/check-no-firmware.sh --new [commit]
+#                                          every file version in the commits of HEAD that no
+#                                          remote has, or that <commit> lacks: before a push.
+#                                          Unlike --tracked it sees a file added and removed again
 #
 # Exits non-zero and lists the reason for each refused file.
 set -euo pipefail
@@ -56,16 +60,28 @@ case "${1:-}" in
   --tracked)
     while read -r _ type blob path; do [[ $type == commit ]] && continue; check_blob "$path" "$blob"; done < <(git ls-tree -r HEAD)
     ;;
+  --new)
+    base=(--remotes)
+    [[ $# -gt 1 ]] && base=("$(git rev-parse --verify "$2^{commit}")")
+    # By commit and not by object, so that a known file under a new name counts too.
+    # First into a variable: a git that fails must not pass for "nothing new".
+    changes=$(git -c core.quotePath=false log --format= --raw -r -m --no-renames --no-abbrev \
+      --diff-filter=ACMT HEAD --not "${base[@]}" | sort -u)
+    while IFS=$'\t' read -r meta path; do
+      [[ -n $meta && $meta != *" 160000 "* ]] || continue
+      check_blob "$path" "$(awk '{print $4}' <<<"$meta")"
+    done <<<"$changes"
+    ;;
   --history)
     while read -r blob path; do
       [[ -n ${path:-} ]] || continue
       [[ $(git cat-file -t "$blob") == blob ]] && check_blob "$path" "$blob"
     done < <(git rev-list --objects --all)
     ;;
-  *) echo "usage: $0 --staged | --tracked | --history" >&2; exit 2 ;;
+  *) echo "usage: $0 --staged | --tracked | --new [commit] | --history" >&2; exit 2 ;;
 esac
 
 if (( fail )); then
-  echo "check-no-firmware: commit refused. Firmware and dumps must never enter git." >&2
+  echo "check-no-firmware: refused. Firmware and dumps must never enter git." >&2
   exit 1
 fi
