@@ -6,7 +6,7 @@ set -euo pipefail
 T="$(realpath -m "$1")"
 TOOLS="$(cd "$(dirname "$0")/../../tools" && pwd)"
 rm -rf "$T"
-mkdir -p "$T/repo/docs" "$T/repo/src"
+mkdir -p "$T/repo/docs/boards/ib01" "$T/repo/src"
 cd "$T/repo"
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.invalid GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.invalid
@@ -29,7 +29,7 @@ build() { # <what> <true or false> [commit]
 git init -q -b main .
 echo 'int a;' > src/a.c
 echo note > docs/note.md
-echo guide > docs/install.md
+echo guide > docs/boards/ib01/install.md
 commit base
 git tag base
 
@@ -40,7 +40,7 @@ echo more >> docs/note.md; echo x > README.md; echo x > docs/tool.tcl; commit no
 scan "notes" 0
 build "notes" false
 back
-echo more >> docs/install.md; commit guide
+echo more >> docs/boards/ib01/install.md; commit guide
 build "the guide that tests run" true
 back
 git mv src/a.c docs/a.md; commit moved

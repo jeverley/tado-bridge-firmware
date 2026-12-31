@@ -1,6 +1,6 @@
 /* Clock tree for the IB01 (#7). Register sequence follows RM0383 Rev 4
- * (docs/datasheets/rm0383.txt) and the limits of the STM32F411CE datasheet
- * (docs/datasheets/stm32f411ce.txt). libopencm3's rcc_clock_setup_pll() is
+ * (docs/boards/ib01/datasheets/rm0383.txt) and the limits of the STM32F411CE datasheet
+ * (docs/boards/ib01/datasheets/stm32f411ce.txt). libopencm3's rcc_clock_setup_pll() is
  * not used because it waits forever for HSERDY and PLLRDY. */
 #include "clock.h"
 #include "log.h"
@@ -23,7 +23,7 @@
  * 50 MHz limit, and it needs 4 wait states below 2.7 V where 96 MHz needs 3
  * (rm0383.txt:2067-2068). The same PLLN/P/Q work from the 16 MHz HSI with
  * PLLM = 8, so the fallback runs at the same frequencies. */
-#define HSE_HZ    26000000u /* crystal, docs/hardware.md (Components) */
+#define HSE_HZ    26000000u /* crystal, docs/boards/ib01/hardware.md (Components) */
 #define HSI_HZ    16000000u /* stm32f411ce.txt:4968 */
 #define PLLM_HSE  13u       /* 26 MHz / 13 = 2 MHz */
 #define PLLM_HSI  8u        /* 16 MHz / 8 = 2 MHz */
@@ -38,7 +38,7 @@
 #define APB2_HZ   SYSCLK_HZ          /* 96 MHz, PPRE2 = /1 */
 /* 90 < HCLK <= 100 MHz at 2.7-3.6 V, and 72 < HCLK <= 96 MHz at 2.4-2.7 V:
  * both need 3 WS (rm0383.txt:2067). On USB power the bench bridge's VDDA
- * reads 3.28-3.29 V (docs/hardware.md:173). */
+ * reads 3.28-3.29 V (docs/boards/ib01/hardware.md:173). */
 #define FLASH_WS 3u
 
 /* PLLM: 2..63, VCO input 1..2 MHz, 2 MHz recommended (rm0383.txt:5313-5316);
@@ -86,9 +86,9 @@ uint32_t            clock_hz      = HSI_HZ; /* HSI at reset (rm0383.txt:2073) */
 uint32_t            clock_apb1_hz = HSI_HZ;
 uint32_t            clock_apb2_hz = HSI_HZ;
 struct clock_status clock_status  = {
-    .source    = CLOCK_SRC_HSI,
-    .hse_fault = CLOCK_FAULT_NOT_TRIED,
-    .hsi_fault = CLOCK_FAULT_NOT_TRIED,
+     .source    = CLOCK_SRC_HSI,
+     .hse_fault = CLOCK_FAULT_NOT_TRIED,
+     .hsi_fault = CLOCK_FAULT_NOT_TRIED,
 };
 
 /* SysTick counting milliseconds of HCLK, polled by its COUNTFLAG; the
@@ -223,7 +223,7 @@ void clock_init(void) {
     pwr_set_vos_scale(PWR_SCALE1);
 
     /* HSE in crystal mode: HSEBYP = 0, writable only while HSE is off
-     * (rm0383.txt:5183-5186, crystal per docs/hardware.md). The clock
+     * (rm0383.txt:5183-5186, crystal per docs/boards/ib01/hardware.md). The clock
      * security system stays off (CSSON = 0): on an HSE failure it would raise
      * an NMI that must clear CSSC or repeat forever (rm0383.txt:4951-4955).
      * What the PLL does if HSE is lost mid-run is not documented; the plan

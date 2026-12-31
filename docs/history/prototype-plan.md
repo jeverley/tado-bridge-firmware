@@ -1,6 +1,6 @@
 # Prototype plan
 
-Builds the IB01 firmware in stages. Each stage ends in something testable and settles specific open questions (`open-questions.md`). Design: `design.md`. Pins: `hardware.md`.
+**History.** The original project's stages up to v0.1.0. Today's rules: [`decisions.md`](../decisions.md). Builds the IB01 firmware in stages. Each stage ends in something testable and settles specific open questions (`open-questions.md`). Design: `design.md`. Pins: `hardware.md`.
 
 **Status (2026-11-20): P0 to P4 and P3.1 are done and verified on the bench. P5 is done: #17, #18, #19 and #21 (P6) done; #11 (crystal offset) open; #20 skipped for now (owner decision 2026-11-18, listen-before-transmit stays on), moved 2026-11-20 to the new stage P7.1 (channel 26, before P8). P6 is done: #22 and the factory reset reviewed, flashed and checked 2026-11-18. P7: size check (#23), bootloader and application update side (#24) done and flashed and run on the bench 2026-11-19 (update A to B confirmed, rollback verified, `bench-flash-update.md`, "Self-update (#24): first over-the-air update, result") [V]; the end of step 5 (upload A back, `bench-flash-update.md`, "End of step 5") and the owner's power-cut test are done (power cut done 2026-11-20 [V], `bench-flash-update.md`, "Power cut during an install (#24 step 6), 2026-11-20"), The Ethernet MAC (#39) is done: identity record v2 built, reviewed, and provisioned and verified on the bench 2026-11-20 [V]; the physical power cycle with it is done too (`bench-flash-update.md`, "Power cycle with identity v2") [V]; the update with answers (`waitAck`) ran on the bench 2026-11-20 [V]. P6 and P7 are done (no open issues left; #23, #24, #39 closed). P8: done 2026-11-24 (#32, #33, #34 closed). P9 (pull request to tanoclo, #38) waits until everything else works.** The plan was reviewed on 2026-11-16; the changes are listed in "Plan review" at the end.
 
@@ -263,12 +263,12 @@ Owner request, 2026-11-14 (`docs/decisions-history.md`). Runs after P7. Opus ski
 - **Progress list:** a checklist of files and modules (done, todo, needs proposal) lives in #32 and is ticked after each commit, so a later session can continue.
 - **Major changes are not made directly.** Architecture, module boundaries, API changes and renames across modules are written up as a plan and proposed to the owner for approval first (#34).
 - **Subagents:** `fw-critical` (Opus, high) does the rewriting; `fw-reviewer` reviews.
-- **Status (2026-11-24): done.** #32, #33, #34 closed and milestone P8 closed. #33 per-module clean-up done; #34 batches A, B (the `radio.c` split, flashed 2026-11-23) and C (bootloader items, reflash and recovery rehearsal 2026-11-23) done (`docs/cleanup-p8.md`).
+- **Status (2026-11-24): done.** #32, #33, #34 closed and milestone P8 closed. #33 per-module clean-up done; #34 batches A, B (the `radio.c` split, flashed 2026-11-23) and C (bootloader items, reflash and recovery rehearsal 2026-11-23) done (`docs/history/cleanup-p8.md`).
 - **Done when:** every module on the progress list is done or moved to an approved proposal, the build and size report match the pre-clean-up behaviour, and the bench checks still pass.
 
 ### P8.1: Direct tado cloud build option
 
-Owner decision 2026-11-23 (`docs/decisions-history.md`). Milestone "P8.1 Direct tado cloud build option", issues #44-#49, one per stage of `docs/direct-cloud-plan.md` (commit `ea78a7c`), which holds the scope. Runs after P8 and before P9. **Status: planned, not started.**
+Owner decision 2026-11-23 (`docs/decisions-history.md`). Milestone "P8.1 Direct tado cloud build option", issues #44-#49, one per stage of `docs/history/direct-cloud-plan.md` (commit `ea78a7c`), which holds the scope. Runs after P8 and before P9. **Status: planned, not started.**
 
 - #44 Stage 0: capture through tanoclo proxy (no firmware change). **Needs the owner's explicit go-ahead before it runs: it sends the bench bridge's serial to tado's cloud.** Gate: if the cloud rejects a serial-only login, the stages after it stop and the owner decides.
 - #45 Stage 1: TLS and WebSocket changes (`fw-driver`).
@@ -279,7 +279,7 @@ Owner decision 2026-11-23 (`docs/decisions-history.md`). Milestone "P8.1 Direct 
 
 ### P8.2: Stock firmware capture through tanoclo
 
-Owner decision 2026-12-07 (`docs/decisions-history.md`). Milestone "P8.2 Stock firmware capture through tanoclo", issues #50-#59, one per step of `docs/stock-capture-plan.md`, which holds the scope. Runs before P8.1 stages 1-5; capture C (#56) supplies the evidence for the P8.1 gate (#44). **Status: planned, not started.**
+Owner decision 2026-12-07 (`docs/decisions-history.md`). Milestone "P8.2 Stock firmware capture through tanoclo", issues #50-#59, one per step of `docs/history/stock-capture-plan.md`, which holds the scope. Runs before P8.1 stages 1-5; capture C (#56) supplies the evidence for the P8.1 gate (#44). **Status: planned, not started.**
 
 ### P9: Pull request to tanoclo
 
@@ -299,7 +299,7 @@ Owner decision 2026-12-15 (`docs/decisions.md`). Milestone "P11 Airtime: polite 
 
 - **Stage 1 (#67):** airtime admission, defer, ACK reserve, anchored retry, gates at 27 s (commits `5c93ebc`..`6c58bde`); open until bench-verified.
 - **S2 measure (#68-#71), S3 traffic cuts (#72-#77), S4 polite access behind `RADIO_PSA`, default 1 since 2026-12-16 (#78-#85), S5 PSA bench run and default decision (#86, #87).**
-- **#88:** answer Neighbor Solicitation and Echo for our own address (found in the real-device pairing, `docs/test-bench-p10.md`). Closed 2026-12-19: the not-reset spare paired first try with the RA before `d/pair`, no NS seen (`docs/radio-runtime.md`, "Result of #88").
+- **#88:** answer Neighbor Solicitation and Echo for our own address (found in the real-device pairing, `docs/history/test-bench-p10.md`). Closed 2026-12-19: the not-reset spare paired first try with the RA before `d/pair`, no NS seen (`docs/radio-runtime.md`, "Result of #88").
 - **Done when:** S5-2 has recorded the `RADIO_PSA` default with its evidence (owner set it to 1 on 2026-12-16, #87; evidence follows from #86).
 
 ## Equipment

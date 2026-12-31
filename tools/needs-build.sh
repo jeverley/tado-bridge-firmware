@@ -9,7 +9,7 @@ if ! git cat-file -e "${1:?usage: $0 <commit>}^{commit}" 2> /dev/null; then
 fi
 # Host tests run the commands of install.md, so it is no mere note.
 code=$(git diff --name-only --no-renames "$1" HEAD | awk '
-    $0 == "docs/install.md" { print; next }
+    $0 == "docs/boards/ib01/install.md" { print; next }
     /\.md$/ || /^docs\// { next }
     { print }')
 if [[ -n $code ]]; then echo build=true; else echo build=false; fi

@@ -1,7 +1,7 @@
 #ifndef FWUPD_H
 #define FWUPD_H
 
-/* The application's side of a firmware update (#24): docs/design.md
+/* The application's side of a firmware update (#24): docs/boards/ib01/design.md
  * "Implementation: self-update, application side (#24)". Hardware
  * independent; host-tested in tests/host/test_fwupd.c (with the real
  * bootloader decisions, src/boot/bootctl.c, and power cuts) and, for the
@@ -20,14 +20,14 @@
  *     the update logic hands to fwupd_port_op(). On the bridge the radio
  *     task, which owns SPI1, runs it with fwupd_op_run() at a moment for
  *     flash work (no frame arriving, the coordinator idle and held), as it
- *     runs the store's writes (#22, docs/design.md "Flash work and the
+ *     runs the store's writes (#22, docs/boards/ib01/design.md "Flash work and the
  *     coordinator"). The longest operation is one 4 KB sector erase with
  *     its blank check (up to about 250 ms) or one boot-state record write
  *     (one erase and a few programs); between two operations the
  *     coordinator gets a pass, so downlinks and trains are never held for
  *     longer than one operation.
  *
- * Wire format (our own, docs/design.md "Delivery"): POST b/fw, Block1 with
+ * Wire format (our own, docs/boards/ib01/design.md "Delivery"): POST b/fw, Block1 with
  * SZX 6 (1024 bytes). Block 0 is the 64-byte slot header (src/fwimg.h)
  * followed by zeros; block n >= 1 is the image at offset (n - 1) x 1024;
  * the last block is shorter if the image is. The header is written to the

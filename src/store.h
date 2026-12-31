@@ -3,7 +3,7 @@
 
 /* Identity record (#21, #39), network record and counter log in external flash
  * (#37), config ETag record (#59), device list record (#61), server record
- * (#93), docs/design.md "Slotted records" and "Counter log". Hardware
+ * (#93), docs/boards/ib01/design.md "Slotted records" and "Counter log". Hardware
  * independent: the flash is reached through the three store_port_*
  * functions below (src/store_port.c on the bridge, flash models with power
  * cuts in tests/host/test_store.c and test_identity.c, the sector image in
@@ -86,7 +86,7 @@ uint32_t store_crc32(const uint8_t *p, size_t n);
  *
  * The credential (#59) is the 16-byte value the stock bridge sends as TLV
  * 0x0007 in POST auth/token, a per-device constant kept in the stock
- * factory configuration page (docs/design.md "Identity record v3 (#59)").
+ * factory configuration page (docs/boards/ib01/design.md "Identity record v3 (#59)").
  * Secret like the network key: never logged, wiped from copies here. */
 #define STORE_ID_MAGIC      0x314E4449u /* "IDN1" */
 #define STORE_ID_V1         1u          /* serial, EUI-64 */
@@ -209,7 +209,7 @@ bool store_counter_due(uint32_t next, uint32_t limit);
 /* --- Config ETag record (#59) --------------------------------------------- */
 /* The ETag of the last config the server sent in answer to
  * GET d/<IB>/config, sent back with the next GET as stock does (owner
- * decision 2026-12-09, #59; docs/design.md "Implementation: config ETag
+ * decision 2026-12-09, #59; docs/boards/ib01/design.md "Implementation: config ETag
  * record (#59)"), at FLASH_ETAG_A / FLASH_ETAG_B in its own writable area
  * (src/flash_layout.h). The stock bridge keeps it as attribute 0x015a,
  * 8 bytes, in its external-flash configuration page, and clears it to
@@ -263,7 +263,7 @@ bool store_etag_save(const struct store_etag *e, bool *wrote, uint32_t *seq);
 
 /* --- Device list record (#61) ---------------------------------------------- */
 /* The devices of our network, kept over reboots (owner decision
- * 2026-12-10, docs/any-device-plan.md stage 1; docs/design.md
+ * 2026-12-10, docs/history/any-device-plan.md stage 1; docs/boards/ib01/design.md
  * "Implementation: device list record (#61)"), at FLASH_DEVLIST_A /
  * FLASH_DEVLIST_B in its own writable area (src/flash_layout.h). A device
  * is its interface identifier of fe80::/64 (the address its
@@ -380,7 +380,7 @@ bool store_devlist_erase(void);
 /* --- Server record (#93) ---------------------------------------------------- */
 /* The tanoclo server the bridge connects to: host, port and the trust
  * anchor of its certificate (owner decision 2026-12-19, #93: one generic
- * release binary; docs/design.md "Server record (#93)"), at FLASH_SRV_A /
+ * release binary; docs/boards/ib01/design.md "Server record (#93)"), at FLASH_SRV_A /
  * FLASH_SRV_B. Written by the host provisioning tool only
  * (tools/server/), which links this file and calls store_srv_write()
  * against an image of the two sectors; the firmware only loads it (both
@@ -401,7 +401,7 @@ bool store_devlist_erase(void);
  * shorter than DNS_MAX_NAME_LENGTH (64) only (src/lwipopts.h;
  * vendor/lwip/src/core/dns.c dns_gethostbyname_addrtype()); the CA is at
  * most 1536 bytes, about 2.4 times tado's root (639 B DER) and 3.7 times
- * the bench CA (410 B) (docs/design.md "Heap in tado mode"). This build's
+ * the bench CA (410 B) (docs/boards/ib01/design.md "Heap in tado mode"). This build's
  * mbedTLS verifies ECDSA on P-256 only (src/tado_mbedtls_config.h), so
  * the CA must carry a P-256 key; the store does not parse it (src/server/tls.c
  * does, and fails closed). */
@@ -464,7 +464,7 @@ enum store_srv_result store_srv_load(struct store_srv *out, uint32_t *seq);
  * record store_srv_valid() refuses, without any flash access. */
 bool store_srv_write(const struct store_srv *s, uint32_t *seq);
 
-/* --- Factory reset (P6, docs/design.md "Lifecycle") ------------------------- */
+/* --- Factory reset (P6, docs/boards/ib01/design.md "Lifecycle") ------------------------- */
 /* Erases both network slots, then, only once both read back blank, both
  * counter-log sectors. The identity sectors are not touched (and lie
  * outside the flash driver's write range, src/flash_layout.h). The order

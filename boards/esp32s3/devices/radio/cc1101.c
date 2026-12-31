@@ -1,5 +1,5 @@
 /* The CC1101's two signal pins on the ESP32-S3 with their interrupt (radio_pins.h;
- * docs/esp32-radio.md, "Parts and wiring"). Its bus is in bus.c. This file, and what
+ * docs/boards/esp32s3/esp32-radio.md, "Parts and wiring"). Its bus is in bus.c. This file, and what
  * the interrupt calls, is in internal RAM (linker.lf). Nothing here has run on a
  * real board. */
 #include "radio_pins.h"

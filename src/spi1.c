@@ -1,6 +1,6 @@
 /* SPI1 master for the radio and flash bus (#9, #10).
  *
- * Clock: SPI1 runs from APB2 (96 MHz, docs/hardware.md "Clock tree"). The
+ * Clock: SPI1 runs from APB2 (96 MHz, docs/boards/ib01/hardware.md "Clock tree"). The
  * slowest device limit on the bus is the CC110L burst access, 6.5 MHz with no
  * delay between bytes (cc110l.txt:1322-1332; single access 9 MHz). The
  * MX25R1635F allows 33 MHz for RDID/RDSR/READ even in its ultra-low-power mode

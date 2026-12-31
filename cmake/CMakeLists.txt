@@ -14,7 +14,7 @@ set(OPENCM3_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/libopencm3")
 set(LWIP_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/lwip")
 set(MBEDTLS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../vendor/mbedtls")
 
-# Server mode (P8.1 stage 1, #45; docs/direct-cloud-plan.md, owner decision:
+# Server mode (P8.1 stage 1, #45; docs/history/direct-cloud-plan.md, owner decision:
 # a build option, no storage format change): `tanoclo` (default), the
 # self-hosted server (since #93 from the server record in flash, with
 # NET_SERVER_HOST:NET_SERVER_PORT below as the fallback), or `tado`,
@@ -50,7 +50,7 @@ set(NTP_SERVER "pool.ntp.org" CACHE STRING "Time server with SERVER_MODE=none")
 # record (#93, src/server/server_cfg.h; tools/server/provision.sh writes one): a
 # fallback for bench builds, as is SERVER_CA_PEM below. A valid record
 # replaces host, port and CA. The bench server is 10.42.0.1
-# (docs/test-bench.md "Bench network"). The server certificate must carry
+# (docs/boards/ib01/test-bench.md "Bench network"). The server certificate must carry
 # this name or address in its subjectAltName (src/server/tls.c). Fixed in tado
 # mode (below), which never reads the record.
 set(NET_SERVER_HOST "10.42.0.1" CACHE STRING "tanoclo server host name or IPv4 address")
@@ -142,7 +142,7 @@ else()
 endif()
 
 ################################################################################
-# Frame Pending follow-ups (#76, stage S3-5; docs/frame-pending-trial.md,
+# Frame Pending follow-ups (#76, stage S3-5; docs/history/frame-pending-trial.md,
 # docs/polite-access-plan.md C4, src/csl.h): ON sends a device's next queued
 # frame right after its Enhanced ACK to a frame with Frame Pending, without a
 # wake-up train; OFF sends every frame behind a train. ON by default (owner
@@ -171,7 +171,7 @@ endif()
 # they come from config/local.cmake, which is gitignored; template:
 # config/local.cmake.example. Written to <build>/generated/provision.h.
 # The bridge's serial and EUI-64 are no longer build values: since #21 they
-# come from the identity record in external flash (docs/design.md
+# come from the identity record in external flash (docs/boards/ib01/design.md
 # "Persistent storage"), written by tools/identity/provision.sh.
 set(LOCAL_CONFIG "${REPO_ROOT}/config/local.cmake")
 # SERVER_CA_PEM given on the command line (`cmake -DSERVER_CA_PEM=...`,
@@ -877,7 +877,7 @@ create_bin_output(${BINARY})
 ################################################################################
 # Bootloader (#24): sectors 0-3 at 0x08000000 (cmake/boot.ld); installs,
 # tests and rolls back the application from the update slots in external
-# flash (docs/design.md "Implementation: bootloader and boot state (#24)").
+# flash (docs/boards/ib01/design.md "Implementation: bootloader and boot state (#24)").
 # Polling SPI1 and flash drivers, SHA-256, the IWDG; no RTOS, no logging.
 set(BOOT ${BINARY}-boot)
 set(BOOT_LINKER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/boot.ld")

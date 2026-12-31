@@ -1,6 +1,6 @@
 # P8 clean-up: survey and progress list (#32)
 
-Survey of the whole repository for the P8 code clean-up checkpoint (`prototype-plan.md`, "P8: Code clean-up checkpoint"; issues #32, #33, #34). Behaviour-preserving only. This file is the resumable progress list: tick a row when its commit lands, and put the commit hash in the row. The same checklist is mirrored in a comment on #32.
+**History.** Finished 2026-11-24. Today's rules: [`decisions.md`](../decisions.md). Survey of the whole repository for the P8 code clean-up checkpoint (`prototype-plan.md`, "P8: Code clean-up checkpoint"; issues #32, #33, #34). Behaviour-preserving only. This file is the resumable progress list: tick a row when its commit lands, and put the commit hash in the row. The same checklist is mirrored in a comment on #32.
 
 Every finding below is our own reading of the code, so every claim is **[I]** unless marked otherwise. Line numbers are as of `6462644`.
 

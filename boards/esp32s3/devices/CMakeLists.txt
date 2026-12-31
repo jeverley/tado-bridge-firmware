@@ -31,7 +31,7 @@ if(CONFIG_BRIDGE_DEVICES_CC1101 OR CONFIG_BRIDGE_DEVICES_PRETEND_CHIP)
     endif()
     set(fragment LDFRAGMENTS radio/linker.lf)
 elseif(CONFIG_BRIDGE_DEVICES_SX1262)
-    # The listener alone: the radio's task cannot use this chip yet (docs/sx1262.md, "The
+    # The listener alone: the radio's task cannot use this chip yet (docs/boards/esp32s3/sx1262.md, "The
     # shared code"). What listens needs of the protocol is shared.
     set(radio 1)
     set(shared mac ccm lowpan pair sx1262)

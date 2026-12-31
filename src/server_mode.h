@@ -1,7 +1,7 @@
 #ifndef SERVER_MODE_H
 #define SERVER_MODE_H
 
-/* Server mode (P8.1 stage 1, #45; docs/direct-cloud-plan.md): the CMake
+/* Server mode (P8.1 stage 1, #45; docs/history/direct-cloud-plan.md): the CMake
  * option SERVER_MODE passes SERVER_MODE_TADO to every application source,
  * 0 for tanoclo (the default), 1 for tado's cloud directly. In tado mode
  * CMake fixes NET_SERVER_HOST and NET_SERVER_PORT to ingress.tado.com:443

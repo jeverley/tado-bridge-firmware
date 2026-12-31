@@ -1,6 +1,6 @@
-/* The SX1262 radio of the ESP boards (docs/sx1262.md), set up for tado's radio format. Semtech's
- * driver (vendor/sx126x_driver) makes the chip's commands, and every one of them passes
- * sx126x_hal_write() or sx126x_hal_read() in sx1262.c, which sends only those it knows.
+/* The SX1262 radio of the ESP boards (docs/boards/esp32s3/sx1262.md), set up for tado's radio
+ * format. Semtech's driver (vendor/sx126x_driver) makes the chip's commands, and every one of them
+ * passes sx126x_hal_write() or sx126x_hal_read() in sx1262.c, which sends only those it knows.
  *
  * So far it only receives: it has no function that sends, and those two refuse every command that
  * starts a transmission. One task uses it. Nothing here has run on a real chip. */
@@ -43,7 +43,8 @@ bool sx1262_frame_read(const struct sx1262_frame *f, unsigned from, uint8_t *out
 bool sx1262_signal_get(int16_t *dbm); /* on the channel now */
 
 /* The frequency as the chip was told, and as registers that no datasheet names give it back, both
- * in its own steps. Whether they do is to be found out (docs/sx1262.md, "The transmit guard"). */
+ * in its own steps. Whether they do is to be found out (docs/boards/esp32s3/sx1262.md, "The
+ * transmit guard"). */
 bool sx1262_frequency_get(uint32_t *set, uint32_t *back);
 
 /* --- What the board has for it, beside the bus of spi1.h ----------------------------------- */

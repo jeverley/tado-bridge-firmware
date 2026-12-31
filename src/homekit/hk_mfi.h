@@ -16,7 +16,7 @@
  *
  * Where it sits (docs/homekit.md "MFi coprocessor", question Q4): I2C1 on
  * PB6 (SCL) and PB7 (SDA), the pins with the external pull-ups
- * (docs/hardware.md:68) and the STM32F411's I2C1 pair; 7-bit address 0x10
+ * (docs/boards/ib01/hardware.md:68) and the STM32F411's I2C1 pair; 7-bit address 0x10
  * or 0x11, which the chip's RST pin selects (HomeKitADK/PAL/Raspi/
  * HAPPlatformMFiHWAuth.c:28-38). hk_mfi_probe() reads the version
  * register (0x00) at each in turn and takes the first that answers with

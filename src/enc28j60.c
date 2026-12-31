@@ -1,8 +1,8 @@
-/* ENC28J60 driver on SPI2 (#12). Datasheet: docs/datasheets/enc28j60.txt
+/* ENC28J60 driver on SPI2 (#12). Datasheet: docs/boards/ib01/datasheets/enc28j60.txt
  * (Microchip DS39662E). Line numbers below refer to that file unless another
  * file is named.
  *
- * SILICON ERRATA: docs/datasheets/enc28j60-errata.txt (Microchip DS80349C,
+ * SILICON ERRATA: docs/boards/ib01/datasheets/enc28j60-errata.txt (Microchip DS80349C,
  * written against data sheet DS39662C; the repo has DS39662E). Revisions by
  * EREVID: B1 = 02h, B4 = 04h, B5 = 05h, B7 = 06h (errata.txt:19-21); the
  * affected revisions per issue are in Table 2 (errata.txt:28-59). Every
@@ -212,7 +212,7 @@ _Static_assert(TXST + 1u + ENC_TX_MAX + 7u - 1u <= BUF_LAST, "one full frame + s
 /* --- Timing --------------------------------------------------------------- */
 /* The chip allows 20 MHz (:17, :4144), SPI2 as master 25 MHz
  * (stm32f411ce.txt:6166-6171). The 12 MHz failures of 2026-11-13 were the
- * supply sag, not the bus (docs/hardware.md, P3.1). With the rail in range,
+ * supply sag, not the bus (docs/boards/ib01/hardware.md, P3.1). With the rail in range,
  * 12 and 6 MHz both read 12000 of 12000 iterations correctly with the CS
  * timings below (bench unit, B7, 2026-11-14) [V]. 6 MHz is kept for a
  * factor of 2: 12 MHz is the fastest rate tested (24 MHz exceeds the chip's
@@ -488,7 +488,7 @@ void enc28j60_setup(void *notify_task, uint32_t notify_bits, uint32_t notify_sto
     taskEXIT_CRITICAL();
 
     /* SPI2 runs from APB1 (48 MHz; 16 MHz on the HSI-only fallback,
-     * docs/hardware.md "Clock tree"). Smallest divider at or below the
+     * docs/boards/ib01/hardware.md "Clock tree"). Smallest divider at or below the
      * margin limit SCK_MAX_HZ: /8 = 6 MHz, /4 = 4 MHz on the fallback. BR encoding
      * rm0383.txt:33096-33105. */
     uint32_t br = 0; /* fPCLK / 2^(br+1) */
@@ -672,7 +672,7 @@ bool enc28j60_init(const uint8_t mac[6], struct enc28j60_info *info) {
      * frames with a valid CRC (:2486-2542). This is also the reset value
      * (:822), written so the intent is explicit. Multicast stays off except
      * in a HOMEKIT=1 image, for mDNS (ERXFCON_VALUE above); see
-     * docs/hardware.md. */
+     * docs/boards/ib01/hardware.md. */
     wr(ERXFCON, ERXFCON_VALUE);
 
     /* MAC for half duplex (section 6.5, :1806-1834; section 9.1, :2875-2885).

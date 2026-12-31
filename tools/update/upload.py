@@ -5,7 +5,7 @@ Sends an application image (build/tado-bridge.bin) to a bridge as CoAP
 Block1 blocks of 1024 bytes, POST b/fw, through tanoclo's command API,
 POST /api/send-raw (tanoclo/ws-server/lib/command-api.js:517-537), which
 puts a raw WebSocket bridge frame on the bridge's connection. The firmware
-side: src/fwupd.h, src/server/session.c; the format: docs/design.md
+side: src/fwupd.h, src/server/session.c; the format: docs/boards/ib01/design.md
 "Implementation: self-update, application side (#24)".
 
   block 0       the 64-byte slot header (src/fwimg.h: magic TFW1, version,
@@ -22,7 +22,7 @@ Seeing the answers needs tanoclo to hand the bridge's ACK back to the HTTP
 caller. Unchanged tanoclo does not: send-raw registers no Message ID, and
 the bridge's ACK ends in handleAckReceived() with nobody waiting
 (lib/coap-transport.js:241-300). The additive change asked for in #38 (an
-optional "waitAck" on send-raw, docs/design.md "Uploader and tanoclo")
+optional "waitAck" on send-raw, docs/boards/ib01/design.md "Uploader and tanoclo")
 makes the answer the HTTP response. Without it, --blind sends at a fixed
 pace and can only tell a restart from GET /api/clients; a lost or early
 block makes the bridge refuse the rest, and nothing is marked unless the
@@ -252,7 +252,7 @@ class Link:
                 return None, b""
             if status == 200 and "ack" not in j:
                 raise Fail("tanoclo did not wait for the bridge's answer: its send-raw has no "
-                           "'waitAck' yet (#38). Use --blind, or add the handler (docs/design.md)")
+                           "'waitAck' yet (#38). Use --blind, or add the handler (docs/boards/ib01/design.md)")
             if status == 200:
                 a = j["ack"]
                 return parse_ack(a.get("code"), a.get("payloadHex"))

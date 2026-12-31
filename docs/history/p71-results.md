@@ -1,6 +1,6 @@
 # P7.1 results: channel 26 next to the stock network
 
-Results of stage P7.1 (#20), moved out of `test-bench.md` (2026-11-23) to keep that file under the size limit of `tools/check-no-firmware.sh`. The plan, the abort rules and the commands are in `bench-radio.md`, "P7.1 channel 26, plan".
+**History.** Finished 2026-11-23. Today's rules: [`decisions.md`](../decisions.md). Results of stage P7.1 (#20), moved out of `test-bench.md` (2026-11-23) to keep that file under the size limit of `tools/check-no-firmware.sh`. The plan, the abort rules and the commands are in `bench-radio.md`, "P7.1 channel 26, plan".
 
 ## P7.1 step 1 baseline result (2026-11-21) [V]
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Noise and min-entropy analysis of raw ADC samples (#14, docs/design.md "Entropy").
+"""Noise and min-entropy analysis of raw ADC samples (#14, docs/boards/ib01/design.md "Entropy").
 
 Input: raw blocks of little-endian uint16 ADC readings (12-bit values, 0xFFFF
 marks a failed read), one file per block, grouped by a label:
@@ -29,7 +29,7 @@ slightly. The minimum over all estimators is the conservative per-sample
 estimate. With --h it also prints the SP 800-90B 4.4 health-test cutoffs for a
 claimed entropy of H bits per sample.
 
-Captures stay outside git (docs/test-bench.md); this script writes nothing.
+Captures stay outside git (docs/boards/ib01/test-bench.md); this script writes nothing.
 """
 import argparse
 import glob

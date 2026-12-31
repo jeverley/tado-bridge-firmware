@@ -1,6 +1,6 @@
-/* ADC1 channel 3 on PA3 for the entropy pool (#14, docs/design.md "Entropy").
- * Register-level; citations are to docs/datasheets/rm0383.txt (RM) and
- * docs/datasheets/stm32f411ce.txt (DS). */
+/* ADC1 channel 3 on PA3 for the entropy pool (#14, docs/boards/ib01/design.md "Entropy").
+ * Register-level; citations are to docs/boards/ib01/datasheets/rm0383.txt (RM) and
+ * docs/boards/ib01/datasheets/stm32f411ce.txt (DS). */
 #include "pa3_adc.h"
 
 #include "timebase.h"
@@ -14,7 +14,7 @@
 
 /* ADCCLK = PCLK2 / 4: 96 MHz / 4 = 24 MHz (clock.c: APB2 = SYSCLK). The
  * maximum is 36 MHz for VDDA 2.4-3.6 V (DS:6506); the bench rail is 3.28 V
- * (docs/test-bench.md). /2 would give 48 MHz, too fast. */
+ * (docs/boards/ib01/test-bench.md). /2 would give 48 MHz, too fast. */
 #define ADCPRE_DIV4 (1u << 16) /* ADC_CCR ADCPRE[1:0] = 01, RM:12812-12817 */
 #define ADCPRE_MASK (3u << 16)
 

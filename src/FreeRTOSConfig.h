@@ -36,8 +36,8 @@ void            fw_panic(const char *what, const char *file, int line);
 #define configUSE_CO_ROUTINES          0
 
 /* Memory: heap_4 over a fixed array in .bss. 32 KB, checked on the bench
- * (#16, #17; docs/design.md "RAM measured"): the TLS handshake is the peak,
- * and about 8.5 KB stay free at the lowest point (docs/bench-flash-update.md, the
+ * (#16, #17; docs/boards/ib01/design.md "RAM measured"): the TLS handshake is the peak,
+ * and about 8.5 KB stay free at the lowest point (docs/history/bench-flash-update.md, the
  * #24 runs). Nothing may use newlib malloc (see src/syscalls.c). */
 #define configSUPPORT_DYNAMIC_ALLOCATION 1
 /* Static allocation for the update task (#24, src/fwupd_task.c), so its

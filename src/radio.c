@@ -562,7 +562,7 @@ static bool quiet(void) {
     return !packet_arriving() && !csl_busy();
 }
 
-/* The moment for flash work (#22 bench finding, docs/design.md "Flash work
+/* The moment for flash work (#22 bench finding, docs/boards/ib01/design.md "Flash work
  * and the coordinator"): no packet arriving, and no transaction set up at
  * all. quiet() is not enough: it lets a job wait in ST_WAIT with its listen
  * 10 ms or more away, csl_step() does not run during flash work, and a

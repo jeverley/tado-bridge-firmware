@@ -1,5 +1,5 @@
-/* The amplifier of Heltec's WiFi LoRa 32 V4 (sx1262_board.h; docs/sx1262.md, "The V4's amplifier").
- * Nothing here has run on a real board. */
+/* The amplifier of Heltec's WiFi LoRa 32 V4 (sx1262_board.h; docs/boards/esp32s3/sx1262.md, "The
+ * V4's amplifier"). Nothing here has run on a real board. */
 #include "sx1262_board.h"
 
 #include "log.h"

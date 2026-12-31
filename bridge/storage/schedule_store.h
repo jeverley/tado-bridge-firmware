@@ -6,7 +6,7 @@
  * an edit writes only its zone.
  *
  * The flash shares its bus with the radio and belongs to the radio task
- * (docs/design.md "Sharing SPI1 with the radio"). So the net task asks: it
+ * (docs/boards/ib01/design.md "Sharing SPI1 with the radio"). So the net task asks: it
  * fills in the one job there is and posts it, and the radio task does it at
  * its next quiet moment, like its other flash work. Nobody waits: the net
  * task looks at schedule_store_is_busy() at a later pass. The radio task's loop

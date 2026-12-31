@@ -1,6 +1,6 @@
 # Bench records: flash, bootloader, update and identity
 
-Flash, bootloader, update and identity records of the test bench, moved word for word out of `test-bench.md` (2026-12-15) because that file reached the size limit of `tools/check-no-firmware.sh`. Setup, rules and what Claude may do stay in `test-bench.md`. Status tags: **[V]** measured, **[D]** documented, **[I]** inference.
+**History.** The original project's bench records up to v0.1.0. Today's rules: [`decisions.md`](../decisions.md). Flash, bootloader, update and identity records of the test bench, moved word for word out of `test-bench.md` (2026-12-15) because that file reached the size limit of `tools/check-no-firmware.sh`. Setup, rules and what Claude may do stay in `test-bench.md`. Status tags: **[V]** measured, **[D]** documented, **[I]** inference.
 
 ## Flash work during traffic (#22) and factory reset, plan [I]
 
@@ -8,7 +8,7 @@ Part 1 run on 2026-11-18, see "Flash work during traffic (#22) result" below, an
 
 **1. Flash work while the spare device talks (#22), no owner hand work.** Normal operation writes the flash too rarely to test (one counter-log entry per 2048 frames sent, one sector erase per 512 entries), so the writes are forced over SWD in RAM, with no test code in the image. Symbols from the flashed ELF (`arm-none-eabi-nm -S`; the addresses change with every build): `limit` in `src/network.c` (4 bytes, the reservation's end as the network module last saw it) and `ctr` in `src/store.c` (20 bytes; `next`, the next log slot, at offset 16).
 - One program: lower `limit` by 2100 while it stays above the link's counter. The next quiet moment then runs `store_counter_extend()`, which appends one 8-byte entry above every entry already in the log, so no counter is reused [I]. Needs at least one frame sent since the last reservation (wake trains, Router Advertisements), otherwise the write is refused and retried after 10 s.
-- One erase: set `ctr.next` to 512 first. The next append then moves to the other sector and erases it (58-240 ms, `datasheets/mx25r1635f.txt:3340-3341`).
+- One erase: set `ctr.next` to 512 first. The next append then moves to the other sector and erases it (58-240 ms, `boards/ib01/datasheets/mx25r1635f.txt:3340-3341`).
 - Run: tanoclo sends a setpoint to the spare device every 20-30 s, so that it sends uplinks; an OpenOCD Tcl loop forces an erase every 2-5 s (each one about 2-12 % of the time in an erase) for 30-60 minutes; RTT and the SDR on channel 16 as in `bench-radio.md`, "ACK timing (#18)". Wear: one erase per sector per forced erase, far below 100,000 cycles.
 - Pass: the minute line `flash: 60 s: radio served N times during flash work, frames N, acks N` shows ACKs during flash work; `link: 60 s: acks prepared N sent N too late 0`; no overflow; no `gave up`; every CRC-OK uplink on air has its ACK, with the gap as without flash work (225-240 us); the counter log reads back after a reset (boot line `network: record seq ..., frame counter ..., reserved below ...` above every counter seen on air). Also note the radio stack in the "alive:" line.
 
@@ -38,7 +38,7 @@ Part 1 of the plan above. Analysis was offline afterwards.
 
 | Item | Result |
 | :--- | :--- |
-| Forced erases | **89 of 89 completed and checked in RAM.** Write to `limit` moving: 107-757 ms, median 191 ms (the 757 ms one waited for a full 1 s train). Longest flash cycle in the RTT: **150969 us** (the erase plus at most one serve pass), against 58 ms typical and 240 ms maximum in the datasheet (`datasheets/mx25r1635f.txt:3340-3341`). The windows cover 16.1 s of the 1980 s capture (0.82 %) |
+| Forced erases | **89 of 89 completed and checked in RAM.** Write to `limit` moving: 107-757 ms, median 191 ms (the 757 ms one waited for a full 1 s train). Longest flash cycle in the RTT: **150969 us** (the erase plus at most one serve pass), against 58 ms typical and 240 ms maximum in the datasheet (`boards/ib01/datasheets/mx25r1635f.txt:3340-3341`). The windows cover 16.1 s of the 1980 s capture (0.82 %) |
 | Flash work, RTT (31 minute lines) | `radio served 9718 times during flash work, frames 31, acks 31`; the gate held 43 transactions, longest 70996 us, **gave up 0** |
 | Link, RTT | acks prepared 85, sent 85, **too late 0**; tx frames 3400, fail 0; refused for airtime 0; acks failed 0. Radio: **overflow 0**, stale 0, rearm 0, reinit 0, spi err 0, irq storm 0. 2 CRC failures, both noise sync hits at -111.5 dBm. Link totals: dup 0, mic fail 0, dropped 0 |
 | Uplinks on air | **87 CRC-OK uplinks from the spare device, 87 ACKed.** 42 ended inside a flash window (39-102 ms from its nearer edge), 1 at its edge (6 ms), 44 outside |

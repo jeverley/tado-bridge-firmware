@@ -52,7 +52,7 @@ Burst write from `IOCFG2` (0x00) to `TEST0` (0x2E), from a logic capture (`wiki/
 
 No PATABLE write was seen in the capture, so stock appears to run at the reset default (`wiki/CC110-Register-Configuration.md:97`).
 
-Corrections to the wiki's descriptions, confirmed in the CC110L datasheet (`docs/datasheets/cc110l.txt:1234,2914,3607-3610`):
+Corrections to the wiki's descriptions, confirmed in the CC110L datasheet (`docs/boards/ib01/datasheets/cc110l.txt:1234,2914,3607-3610`):
 - `MCSM1=0x3F` means TXOFF goes to **RX**, not "stay in TX" (`:72`). This agrees with `freedo/docs/PROTOCOL.md:1558`.
 - `IOCFG2=0x04` drives **GDO2**, not "GD0" (`:49`).
 - `PKTLEN=0x80` is the maximum packet length in variable-length mode, so it is used, not "not used" (`:55`).
@@ -179,7 +179,7 @@ Follow freedo and tanoclo (project decision).
 | `tanoclo` | MIT | `esphome/tado_emulator`, `tado_sniffer` (C++, SX1276): frame handling reference |
 | `Tado_Hardware_Teardown` and wiki | No licence file | Use the facts; copy no code |
 
-The CC110L is a simpler CC1101. Freedo's register use carries over: see `datasheets/cc110l-vs-cc1101.md`.
+The CC110L is a simpler CC1101. Freedo's register use carries over: see `boards/ib01/datasheets/cc110l-vs-cc1101.md`.
 
 ## ACK prebuild (P5 plan) [I]
 
@@ -201,8 +201,8 @@ The Enhanced ACK is 29 bytes and unencrypted (`wiki/Tado-868-MHz-Link-Protocol.m
 
 Plan:
 1. Keep the constant parts in RAM per paired device, so only seq, phase and the inner CRC are computed per frame.
-2. As soon as the RX FIFO threshold delivers the Data header, check that it is a unicast Data frame addressed to us, then write the whole ACK into the TX FIFO. The CC110L has separate 64-byte RX and TX FIFOs (`datasheets/cc110l.txt:1173,1485`), so this happens during reception.
-3. At the end of the frame (GDO0 falling edge), check CRC_OK and send a single `STX`. RX to TX takes about 30 µs (`datasheets/cc110l-vs-cc1101.md`). On a bad CRC or a full inbound queue (`radio-runtime.md`), send `SFTX` instead and no ACK.
+2. As soon as the RX FIFO threshold delivers the Data header, check that it is a unicast Data frame addressed to us, then write the whole ACK into the TX FIFO. The CC110L has separate 64-byte RX and TX FIFOs (`boards/ib01/datasheets/cc110l.txt:1173,1485`), so this happens during reception.
+3. At the end of the frame (GDO0 falling edge), check CRC_OK and send a single `STX`. RX to TX takes about 30 µs (`boards/ib01/datasheets/cc110l-vs-cc1101.md`). On a bad CRC or a full inbound queue (`radio-runtime.md`), send `SFTX` instead and no ACK.
 4. The chip sends its preamble and sync word (about 1.28 ms at 50 kbps) before the first FIFO byte. That gives extra slack, but it does not count towards the 1 ms target, which is measured to the start of the preamble with `tools/sdr/demod.py`.
 
 Expected start of the ACK: about 0.1-0.3 ms after the Data frame ends, depending on how fast the end-of-frame interrupt reaches the `STX`. It must also not wait behind flash access on SPI1 (`radio-runtime.md`: no flash access during an ACK window). As built (#22) no flash transaction starts while a frame arrives or an ACK is on the air, and the radio task keeps preparing ACKs during program and erase cycles (`design.md`, "Implementation: flash work during radio traffic (#22)") **[I]**.

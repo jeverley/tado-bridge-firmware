@@ -36,7 +36,7 @@
 
 #include <string.h>
 
-/* --- Pins (docs/hardware.md; the same as src/board.h) ------------------------ */
+/* --- Pins (docs/boards/ib01/hardware.md; the same as src/board.h) ------------------------ */
 #define PA_RADIO_CS 4u /* CC110L CSn, kept high so the radio never sees itself selected */
 #define PA_SCK      5u
 #define PA_MISO     6u
@@ -118,7 +118,7 @@ void fwimg_port_progress(void) {
 }
 
 /* N short flashes, then dark, every 2.5 s, as the application's fault codes
- * (src/fault_led.h; docs/hardware.md "LED roles"); kicks the IWDG, so it
+ * (src/fault_led.h; docs/boards/ib01/hardware.md "LED roles"); kicks the IWDG, so it
  * stays here until a power cycle or SWD. */
 _Static_assert(BL_LED_NO_APP <= FAULT_LED_CODE_MAX && BL_LED_GUARD <= FAULT_LED_CODE_MAX,
                "the flashes fit the cycle");
@@ -346,7 +346,7 @@ bool store_port_erase(uint32_t addr) {
 #define SR_ERRORS ((1u << 8) | (1u << 7) | (1u << 6) | (1u << 5) | (1u << 4) | (1u << 1))
 #define SR_EOP    (1u << 0)
 /* PSIZE x32: allowed at 2.7-3.6 V (rm0383.txt:2280-2291); the board runs at
- * 3.28 V (docs/test-bench.md) [V]. */
+ * 3.28 V (docs/boards/ib01/test-bench.md) [V]. */
 #define CR_PSIZE_X32 (FLASH_CR_PROGRAM_X32 << FLASH_CR_PROGRAM_SHIFT)
 /* BSY polls: the CPU stalls on its own instruction fetches from flash while
  * an erase or program runs (rm0383.txt:2243-2246), so these loops mostly

@@ -433,7 +433,7 @@ $(OUT)/sha256.o: $(MBEDTLS)/library/sha256.c mbedtls_host_config.h | $(OUT)
 	$(CC) $(MBEDTLS_CFLAGS) -c $< -o $@
 
 # The firmware's TLS against a self-signed server certificate as its only
-# trust anchor (docs/install.md steps 3 and 7): a handshake in memory with
+# trust anchor (docs/boards/ib01/install.md steps 3 and 7): a handshake in memory with
 # the client of src/server/tls.c on mbedTLS built with src/tado_mbedtls_config.h
 # (mbedtls_tls_config.h adds the test's server). The mbedTLS files are the
 # firmware's list, read from cmake/CMakeLists.txt, plus the TLS 1.2 server.
@@ -600,7 +600,7 @@ $(OUT)/test_config_tcp: test_web_tcp.c page_stubs.h test.h $(SRC)/web/web_tcp.c 
 
 # Frames from the Ethernet chip to lwIP (src/net_rx.c), with 4 and with 6 receive
 # buffers. NET_RX=-DNET_RX_WAIT_PASSES=0 builds it as it was before frames waited,
-# for "test_net_rx_6 compare" (docs/design.md "When no receive buffer is free"); its checks fail then.
+# for "test_net_rx_6 compare" (docs/boards/ib01/design.md "When no receive buffer is free"); its checks fail then.
 $(OUT)/test_net_rx_4 $(OUT)/test_net_rx_6: $(OUT)/test_net_rx_%: test_net_rx.c test.h net_rx/lwipopts.h $(SRC)/net_rx.c $(SRC)/net_rx.h $(SRC)/enc28j60.h $(SRC)/lwipopts.h | $(OUT)
 	$(BUILD) -std=gnu11 -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -Wall -Wextra -Werror \
 	    -Wno-unused-parameter -Wno-address -DHOMEKIT=0 -DMATTER=0 -DBRIDGE_MODEL=1 -DSTATUS_PAGE=0 -DBUFFERS=$* \

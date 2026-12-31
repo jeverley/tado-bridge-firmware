@@ -3,7 +3,7 @@
 
 /* The bootloader's decisions (#24): install, test, roll back, start.
  * Hardware independent, host-tested with power cuts at every step
- * (tests/host/test_boot.c). docs/design.md "Implementation: bootloader and
+ * (tests/host/test_boot.c). docs/boards/ib01/design.md "Implementation: bootloader and
  * boot state (#24)" has the state diagram and the power-cut walk-through.
  *
  * Writes: the boot state record (src/fwimg.h) in external flash, and

@@ -13,7 +13,8 @@
 #include <string.h>
 
 #if RADIO_TX_ALLOWED
-#error "sending with the SX1262 is not written, and needs the transmit guard first (docs/sx1262.md)"
+#error \
+    "sending with the SX1262 is not written, and needs the transmit guard first (docs/boards/esp32s3/sx1262.md)"
 #endif
 
 /* The longest step is a calibration of 3.5 ms (DS p. 75), after 5 ms for the clock. */
@@ -21,8 +22,8 @@
 #define RESET_US    200u  /* "typically 100 us" (DS p. 50) */
 #define BUFFER      256u  /* the chip's; it goes round */
 #define LEN_MAX     0x80u /* the longest frame, as on the CC110L (PKTLEN_MAX) */
-/* How the board's clock is fed: a TCXO that the chip powers from DIO3 (docs/sx1262.md, "Hardware").
- * 5 ms for it to settle, in steps of 15.625 us. */
+/* How the board's clock is fed: a TCXO that the chip powers from DIO3
+ * (docs/boards/esp32s3/sx1262.md, "Hardware"). 5 ms for it to settle, in steps of 15.625 us. */
 #define TCXO_VOLTS SX126X_TCXO_CTRL_1_8V
 #define TCXO_STEPS 320u
 #define FREQ_REG   0x088Bu /* four bytes; not in the datasheet nor in Semtech's driver */

@@ -2,7 +2,7 @@
  * DNS, ICMP echo), link and address on the router LED, the server session
  * (TLS, WebSocket, auth: src/server/session.c), per-minute counters,
  * watchdog check-in, and the entropy fault code on the power LED.
- * Design: docs/design.md "Tasks" (the net task owns SPI2 and runs lwIP);
+ * Design: docs/boards/ib01/design.md "Tasks" (the net task owns SPI2 and runs lwIP);
  * driver: src/enc28j60.c; lwIP options: src/lwipopts.h (NO_SYS: this task is
  * the only lwIP context). */
 #include "net.h"
@@ -131,7 +131,7 @@ static void idle_ms(uint32_t ms) {
 }
 
 /* Latched fault with the scheduler running: the power LED shows `code` short
- * flashes and a pause, repeating for ms (src/fault_led.h; docs/hardware.md,
+ * flashes and a pause, repeating for ms (src/fault_led.h; docs/boards/ib01/hardware.md,
  * "LED roles"). The LED is off between the flashes, so the code stands out
  * from steady on. */
 static void fault_flash_ms(unsigned code, uint32_t ms) {
@@ -489,7 +489,7 @@ void net_task_run(void) {
 
     /* Random numbers before lwIP: lwip_init() already draws the first TCP
      * port (LWIP_RAND, src/lwipopts.h). Fail closed: without a seeded DRBG
-     * the bridge stays off the network (#14, docs/design.md "Entropy"). */
+     * the bridge stays off the network (#14, docs/boards/ib01/design.md "Entropy"). */
     while (!rng_init()) {
         LOG("rng: no random numbers; network stays off, retrying in %u s", RETRY_PERIOD_MS / 1000u);
         fault_flash_ms(FAULT_ENTROPY, RETRY_PERIOD_MS);

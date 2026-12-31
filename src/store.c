@@ -3,7 +3,7 @@
  * bootloader), the identity record (#21, #39), the network record and the
  * counter log (#37), the config ETag record (#59), the device list record
  * (#61), the server record (#93), and the factory reset.
- * See store.h and docs/design.md "Persistent storage (#27)". */
+ * See store.h and docs/boards/ib01/design.md "Persistent storage (#27)". */
 #include "store.h"
 
 #include "crc32.h"

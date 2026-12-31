@@ -27,7 +27,7 @@ static uint32_t now_ms(void) {
 /* --- Identity ---------------------------------------------------------------- */
 /* No identity record (#21): the power LED shows FAULT_IDENTITY, short
  * flashes and a pause every 2.5 s (src/fault_led.h), as fault_flash_ms() in
- * src/net.c does for the entropy code (docs/hardware.md, "LED roles"), but
+ * src/net.c does for the entropy code (docs/boards/ib01/hardware.md, "LED roles"), but
  * without blocking: this task keeps its watchdog check-in and the Ethernet
  * side. The net task drives the power LED only after the entropy check
  * passed, so the two codes never mix. At the tick counter's wrap one cycle

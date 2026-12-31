@@ -3,7 +3,7 @@
  * layer that keys the transmitter (src/txrules.h, which the radio's driver
  * asks before every frame).
  *
- * Rules (CLAUDE.md "Hard rules", docs/test-bench.md):
+ * Rules (CLAUDE.md "Hard rules", docs/boards/ib01/test-bench.md):
  *   1. Transmit only on the channel of the bridge's own network, the one its
  *      network record holds. Without a network nothing is sent. No channel is
  *      special (fork owner, 2026-12-28; until then channel 26 was closed to

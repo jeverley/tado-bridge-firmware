@@ -1,5 +1,6 @@
 /* The screen of Heltec's WiFi LoRa 32 V4 (screen.h): 128 by 64 dots, an SSD1315, which takes the
- * SSD1306's commands (docs/sx1262.md, "Hardware"). Nothing here has run on a real board. */
+ * SSD1306's commands (docs/boards/esp32s3/sx1262.md, "Hardware"). Nothing here has run on a real
+ * board. */
 #include "screen.h"
 
 #include "bridge_listener.h"
@@ -87,8 +88,8 @@ static void give_up(const char *what, esp_err_t e) {
     (void)gpio_set_level(PIN_POWER, power != 0 ? 0 : 1);
 }
 
-/* Sources differ on which level is on (docs/sx1262.md, "Heltec's V4"), so it is low first, then
- * high. */
+/* Sources differ on which level is on (docs/boards/esp32s3/sx1262.md, "Heltec's V4"), so it is low
+ * first, then high. */
 void screen_start(void) {
     esp_err_t e = open_it();
     if (e == ESP_OK) {

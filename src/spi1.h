@@ -6,9 +6,9 @@
 #include <stdint.h>
 
 /* SPI1 bus shared by the CC110L radio (CS PA4) and the MX25R1635F flash
- * (CS PB9), docs/hardware.md. Master, mode 0, 8-bit, MSB first, polled.
+ * (CS PB9), docs/boards/ib01/hardware.md. Master, mode 0, 8-bit, MSB first, polled.
  * By design the radio task owns the bus and runs flash accesses itself
- * (docs/design.md "Tasks"); the mutex below is a second line of defence. */
+ * (docs/boards/ib01/design.md "Tasks"); the mutex below is a second line of defence. */
 
 enum spi1_dev { SPI1_DEV_RADIO, SPI1_DEV_FLASH };
 
@@ -40,7 +40,7 @@ void spi1_deselect_from_isr(enum spi1_dev dev);
 uint8_t spi1_xfer(uint8_t out);
 
 /* n bytes in, zeros out, in a selected device's burst read. Byte by byte here;
- * a board whose bus can do it reads them in one go (docs/esp32-radio.md,
+ * a board whose bus can do it reads them in one go (docs/boards/esp32s3/esp32-radio.md,
  * "Quiet wires"). */
 void spi1_read(uint8_t *dst, size_t n);
 

@@ -12,7 +12,7 @@
 # Every chunk pulled over SWD is checked against a CRC computed on the chip
 # (verify_image_checksum, which never prints memory contents) and pulled
 # again if it differs: the bench link has dropped words in bulk reads
-# (docs/hardware.md, "Handling").
+# (docs/boards/ib01/hardware.md, "Handling").
 #
 # Output for backup.sh, one per line: "BACKUP STEP <name>", "BACKUP PROGRESS
 # <region> <done> <total>", "BACKUP DEVID 0x431 REV 0x1000", "BACKUP JEDEC
@@ -119,7 +119,7 @@ proc main {} {
     # the stub, which is linked at 0x20000000 where stm32f4x.cfg puts it.
     [target current] configure -work-area-phys 0x20018000 -work-area-size 0x4000 -work-area-backup 0
     # SWD clock: B_SPEED kHz (backup.sh: 4000, the ST-Link V2's fastest, with
-    # 1800 as the fallback; docs/hardware.md, "Backup tool and SWD speed").
+    # 1800 as the fallback; docs/boards/ib01/hardware.md, "Backup tool and SWD speed").
     # stm32f4x.cfg's reset-start event would set 2000 kHz at every reset;
     # keep ours.
     adapter speed $B_SPEED

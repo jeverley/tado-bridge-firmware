@@ -9,7 +9,7 @@
 #               sectors into R_DIR as for read.
 # R_RECORD identity: sectors 0x100000 (slot A) and 0x101000 (slot B);
 # R_RECORD server:   sectors 0x10C000 (slot A) and 0x10D000 (slot B)
-# (docs/design.md "Layout (external flash)", src/flash_layout.h).
+# (docs/boards/ib01/design.md "Layout (external flash)", src/flash_layout.h).
 #
 # Guards, all checked before connecting: the two sectors are fixed here by
 # the record's name, never taken from the caller; R_ADDR must be one of
@@ -52,7 +52,7 @@ proc slurp {f} {
 
 # Pull $len bytes at $addr into the file $file, checked by the chip's CRC
 # (verify_image_checksum, which never prints memory contents). The bench
-# link has dropped words in bulk reads (docs/hardware.md, "Handling").
+# link has dropped words in bulk reads (docs/boards/ib01/hardware.md, "Handling").
 proc pull {file addr len} {
     global TRIES
     for {set t 1} {$t <= $TRIES} {incr t} {

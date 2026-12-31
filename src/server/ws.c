@@ -1,4 +1,4 @@
-/* WebSocket client (#15), RFC 6455, over src/server/tls.c. Design: docs/design.md
+/* WebSocket client (#15), RFC 6455, over src/server/tls.c. Design: docs/boards/ib01/design.md
  * "TLS and WebSocket (#15)". */
 #include "ws.h"
 
@@ -177,12 +177,12 @@ static void send_upgrade(void) {
     /* HTTP/1.1, not the 1.0 that stock sends (docs/server-api.md
      * "Transport", "Stock bridge behaviour"). Subprotocol "binary":
      * tanoclo/ws-server/lib/proxy-manager.js:197-202, which also upgrades to
-     * tado's cloud this way (stage 0, docs/direct-cloud-plan.md). Host
+     * tado's cloud this way (stage 0, docs/history/direct-cloud-plan.md). Host
      * without port: right for 443 (tado mode, RFC 7230 5.4); tanoclo on 988
      * accepts it as well (bench, P4). */
     int len      = snprintf((char *)tx,
-                            sizeof tx,
-                            "GET %s HTTP/1.1\r\n"
+                       sizeof tx,
+                       "GET %s HTTP/1.1\r\n"
                             "Host: %s\r\n"
                             "Upgrade: websocket\r\n"
                             "Connection: Upgrade\r\n"
@@ -190,9 +190,9 @@ static void send_upgrade(void) {
                             "Sec-WebSocket-Version: 13\r\n"
                             "Sec-WebSocket-Protocol: binary\r\n"
                             "\r\n",
-                            req_path,
-                            req_host,
-                            key);
+                       req_path,
+                       req_host,
+                       key);
     tx_len       = (size_t)len;
     request_sent = true;
     flush();

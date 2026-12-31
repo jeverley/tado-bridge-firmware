@@ -16,7 +16,7 @@ Clone with `git clone --recursive`. Build with `make` and run the host tests wit
 
 ## Branches
 
-Name a branch by what it is for, then a few words: `feature/`, `fix/`, `docs/` (notes alone) or `chore/` (CI, tools, clean-up), such as `fix/boost-lost-after-restart`. Start a pull request's title with the type: `fix: keep a boost after a restart`. Branches named `upstream/` hold a fix for the [original project](https://github.com/aavdiere/tado-bridge-firmware) and start from its `main`.
+Name a branch by what it is for, then a few words: `feature/`, `fix/`, `docs/` (notes alone) or `chore/` (CI, tools, clean-up), such as `fix/boost-lost-after-restart`. Start a pull request's title with the type: `fix: keep a boost after a restart`.
 
 ## Docs
 

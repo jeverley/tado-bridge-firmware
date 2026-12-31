@@ -8,7 +8,7 @@
 #include <stdint.h>
 
 /* Power LED codes of the bootloader, after the application's 1-4
- * (docs/hardware.md "LED roles"). */
+ * (docs/boards/ib01/hardware.md "LED roles"). */
 #define BL_LED_NO_APP 5u /* no valid application and none to put in: SWD recovery */
 #define BL_LED_GUARD  6u /* a write outside the bootloader's limits was refused: a bug */
 

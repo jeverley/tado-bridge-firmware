@@ -6,13 +6,13 @@
 #include <stdint.h>
 
 /* ENC28J60 10BASE-T MAC and PHY on SPI2 (#12). Datasheet:
- * docs/datasheets/enc28j60.txt (Microchip DS39662E). Pins (docs/hardware.md):
- * SPI2 SCK PB13, MISO PB14, MOSI PB15 (AF5), CS PB12, INT PB2 (active low,
- * EXTI2), RESET PC14 (active low).
+ * docs/boards/ib01/datasheets/enc28j60.txt (Microchip DS39662E). Pins
+ * (docs/boards/ib01/hardware.md): SPI2 SCK PB13, MISO PB14, MOSI PB15 (AF5), CS PB12, INT PB2
+ * (active low, EXTI2), RESET PC14 (active low).
  *
  * The net task owns SPI2 and is the only caller of everything here
- * (docs/design.md "Tasks"); nothing is locked. The chip is the only device on
- * SPI2. Half duplex only (docs/test-bench.md "Duplex"). */
+ * (docs/boards/ib01/design.md "Tasks"); nothing is locked. The chip is the only device on
+ * SPI2. Half duplex only (docs/boards/ib01/test-bench.md "Duplex"). */
 
 #define ENC_ETH_HDR_LEN 14u                  /* destination, source, type/length */
 #define ENC_FRAME_MAX   1518u                /* MAMXFL: whole frame including the 4-byte CRC */

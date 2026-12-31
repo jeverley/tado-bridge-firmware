@@ -1,6 +1,6 @@
 # Entering schedules from Home Assistant
 
-**Replaced by the API for other programs** (fork owner, 2026-12-30, [`integration-api.md`](integration-api.md)), which can set schedules since then. This draft will not be built and is kept for what it found out about Home Assistant. It was an early draft, not a decision (fork owner, 2026-12-24).
+**Replaced by the API for other programs** (fork owner, 2026-12-30, [`integration-api.md`](../integration-api.md)), which can set schedules since then. This draft will not be built and is kept for what it found out about Home Assistant. It was an early draft, not a decision (fork owner, 2026-12-24).
 
 Design, 2026-12-22, step H7c of `schedules.md`. **Nothing here is built.** It answers question Q6 of `homekit.md`: a companion integration can share the pairing Home Assistant already has. It is for `SERVER_MODE=none` alone, as only then does the bridge own the weeks.
 

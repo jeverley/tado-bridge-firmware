@@ -1,4 +1,4 @@
-/* TLS 1.2 client over lwIP raw TCP (#15). Design: docs/design.md "TLS
+/* TLS 1.2 client over lwIP raw TCP (#15). Design: docs/boards/ib01/design.md "TLS
  * settings" and "TLS and WebSocket (#15)"; mbedTLS options:
  * src/tado_mbedtls_config.h.
  *
@@ -84,7 +84,7 @@ const char *tls_error(int *code) {
 }
 
 #if SERVER_MODE_TADO
-/* tado's cloud ignores max_fragment_length (docs/direct-cloud-plan.md,
+/* tado's cloud ignores max_fragment_length (docs/history/direct-cloud-plan.md,
  * "Stage 0 result, rerun with the stock login"): its records may be up to
  * 16 KB, although all seen were under 1.5 KB. The receive buffer stays as
  * it is (MBEDTLS_SSL_IN_CONTENT_LEN, src/tado_mbedtls_config.h; decision of
@@ -105,7 +105,7 @@ static void log_record_refused(const char *where, int ret) {
     }
 }
 
-/* Certificate expiry in tado mode (#46; plan gap 4, docs/direct-cloud-plan.md).
+/* Certificate expiry in tado mode (#46; plan gap 4, docs/history/direct-cloud-plan.md).
  * mbedTLS checks no dates here (no MBEDTLS_HAVE_TIME_DATE,
  * src/tado_mbedtls_config.h): the bridge has no RTC, and its time comes from
  * the cloud's GET time after the handshake. So from the second connection of
@@ -156,7 +156,7 @@ static err_t on_recv(void *arg, struct tcp_pcb *tpcb, struct pbuf *p, err_t err)
      * tcp_fasttmr(), core/tcp.c:1497-1499), and the net task runs no timers
      * during a P-256 handshake step of up to 366 ms. The server retransmits
      * after about 200 ms: on the bench every connection resent its first
-     * flight and the GET time reply (docs/design.md "TLS and WebSocket").
+     * flight and the GET time reply (docs/boards/ib01/design.md "TLS and WebSocket").
      * tcp_input() sends the ACK right after this callback
      * (core/tcp_in.c:552-553). Costs one 60-byte frame per server message
      * that an answer would otherwise have carried. */

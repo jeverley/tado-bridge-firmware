@@ -12,7 +12,7 @@
  * configuration register write, no block or chip erase, no security
  * register write exist here.
  *
- * Radio task only (it owns SPI1, docs/design.md "Sharing SPI1 with the
+ * Radio task only (it owns SPI1, docs/boards/ib01/design.md "Sharing SPI1 with the
  * radio"). Every function below is a series of short bus transactions; the
  * erase and program waits release the bus between status polls.
  *

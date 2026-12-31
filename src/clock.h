@@ -3,7 +3,7 @@
 
 #include <stdint.h>
 
-/* Clock tree (#7, docs/hardware.md "Clock tree"). Target: 26 MHz HSE crystal
+/* Clock tree (#7, docs/boards/ib01/hardware.md "Clock tree"). Target: 26 MHz HSE crystal
  * -> PLL -> SYSCLK = HCLK = 96 MHz, APB1 = 48 MHz, APB2 = 96 MHz,
  * PLL48CK = 48 MHz. Falls back to an HSI-fed PLL at the same 96 MHz, and as
  * a last resort stays on the 16 MHz HSI. clock_init() never hangs. */

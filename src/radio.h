@@ -17,7 +17,7 @@ struct fwupd_op;
 
 /* Radio task body: flash ID at boot, CC110L reset and configuration, then
  * the link to the devices (#17): receive, Enhanced ACKs, the CSL coordinator
- * and the relay queues of src/link.h. Owns SPI1 (docs/design.md "Tasks").
+ * and the relay queues of src/link.h. Owns SPI1 (docs/boards/ib01/design.md "Tasks").
  * Never returns. */
 void radio_task_run(void);
 

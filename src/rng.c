@@ -1,4 +1,4 @@
-/* CTR_DRBG seeded from the PA3 entropy pool (#14, docs/design.md "Entropy"). */
+/* CTR_DRBG seeded from the PA3 entropy pool (#14, docs/boards/ib01/design.md "Entropy"). */
 /* The reseed counter is read to keep a reseed out of the radio task
  * (rng_try_bytes); mbedTLS has no accessor for it. */
 #define MBEDTLS_ALLOW_PRIVATE_ACCESS
@@ -17,7 +17,7 @@
 
 #include <string.h>
 
-/* 96-bit unique device ID (docs/datasheets/rm0383.txt:46698-46711). Mixed
+/* 96-bit unique device ID (docs/boards/ib01/datasheets/rm0383.txt:46698-46711). Mixed
  * into the seed as the personalization string, uncredited: it makes two
  * bridges differ even with equal noise, but it is not secret. */
 #define UID_BASE 0x1FFF7A10u
@@ -27,7 +27,7 @@ static mbedtls_ctr_drbg_context drbg;
 static volatile bool ready;
 /* The DRBG has one state: every request holds this (#17, the radio task
  * draws from it too). A request can include a reseed, about 45 ms of ADC
- * readings in the caller's task (docs/design.md "Entropy: implementation"),
+ * readings in the caller's task (docs/boards/ib01/design.md "Entropy: implementation"),
  * so the lock can be held that long. */
 static SemaphoreHandle_t lock;
 

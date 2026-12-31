@@ -1,4 +1,4 @@
-/* MX25R1635F (#10, #37). Datasheet: docs/datasheets/mx25r1635f.txt
+/* MX25R1635F (#10, #37). Datasheet: docs/boards/ib01/datasheets/mx25r1635f.txt
  * (Macronix PM2161 Rev. 1.6).
  *
  * Reads: RDID 0x9F (mx25r1635f.txt:960-966, 1123-1125), RDSR 0x05
@@ -15,7 +15,7 @@
  * command, RDSR until WIP = 0, check WEL = 0, then RDSCUR P_FAIL/E_FAIL = 0.
  * A program or erase on a protected area is ignored and clears WEL
  * (:1352-1357) and sets the fail flag (:2521-2527). The caller verifies by
- * reading back (docs/design.md "Slotted records").
+ * reading back (docs/boards/ib01/design.md "Slotted records").
  *
  * The chip may be in deep power-down if the stock firmware left it there
  * (the state survives an MCU reset): a CS# low pulse of at least tCRDP =

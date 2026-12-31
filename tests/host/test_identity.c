@@ -164,7 +164,7 @@ static void reboot(void) {
     fm.cut_in = 0;
 }
 
-/* The bench unit's stock image (docs/design.md, #37 notes): data in
+/* The bench unit's stock image (docs/boards/ib01/design.md, #37 notes): data in
  * 0x100000-0x100FFF, identity slot B blank. */
 static void flash_stock(void) {
     memset(mem, 0xFF, sizeof mem);
@@ -643,7 +643,7 @@ static void test_v3(void) {
     }
     /* A firmware from before #59 still finds the v2 record (with its MAC);
      * one from before #39 finds none (as since the v2 write went to slot B,
-     * docs/design.md #39). */
+     * docs/boards/ib01/design.md #39). */
     CHECK(load_pre59(&got, &seq, &ver));
     CHECK_EQ(seq, 2);
     CHECK_EQ(ver, STORE_ID_V2);

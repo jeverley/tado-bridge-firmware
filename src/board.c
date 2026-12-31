@@ -13,7 +13,7 @@ static const uint16_t led_pin[LED_COUNT] = {
 };
 
 /* GPIOA pins this firmware may configure. PA13/PA14 (SWD) must never appear in
- * any GPIOA mask (CLAUDE.md, docs/test-bench.md rule 5). libopencm3's
+ * any GPIOA mask (CLAUDE.md, docs/boards/ib01/test-bench.md rule 5). libopencm3's
  * gpio_mode_setup/gpio_set_af/gpio_set_output_options read-modify-write only
  * the pins in the mask, so the SWD pins keep their reset configuration. */
 #define GPIOA_ALLOWED (GPIO0 | GPIO1 | GPIO4 | GPIO5 | GPIO6 | GPIO7)
@@ -102,7 +102,7 @@ void board_init(void) {
         gpio_set_output_options(GPIOB, GPIO_OTYPE_PP, GPIO_OSPEED_2MHZ, led_pin[i]);
     }
     /* Power LED: steady on while the bridge runs normally; it only changes on
-     * a fault (docs/hardware.md, "LED roles"). */
+     * a fault (docs/boards/ib01/hardware.md, "LED roles"). */
     board_led(LED_POWER, true);
     gpio_mode_setup(GPIOB, GPIO_MODE_INPUT, GPIO_PUPD_PULLUP, BOARD_RESET_BTN_PIN);
     gpio_mode_setup(GPIOC, GPIO_MODE_INPUT, GPIO_PUPD_PULLDOWN, BOARD_PAIR_BTN_PIN);

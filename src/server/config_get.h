@@ -10,7 +10,7 @@
  * LOG ONLY. The owner's decision is to log the config's TLVs and never act
  * on any of them; in particular 0x016a (the stock bridge's RF channel,
  * which stock applies to the radio) must never retune ours (CLAUDE.md
- * channel rules, docs/test-bench.md). So the TLVs leave this module only as
+ * channel rules, docs/boards/ib01/test-bench.md). So the TLVs leave this module only as
  * text (config_get_tlv_line()): nothing here returns a TLV's value, and
  * this module and src/server/report.c call no radio, channel, network or storage
  * code (test_config_isolation.sh checks their objects' undefined symbols

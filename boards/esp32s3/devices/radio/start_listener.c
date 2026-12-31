@@ -1,5 +1,5 @@
-/* The devices' side with a radio that only listens (docs/sx1262.md, step 2). The rest of the board
- * interface is that of a board without a radio (no_radio.c, no_pairing.c). */
+/* The devices' side with a radio that only listens (docs/boards/esp32s3/sx1262.md, step 2). The
+ * rest of the board interface is that of a board without a radio (no_radio.c, no_pairing.c). */
 #include "devices.h"
 
 #include "listener.h"

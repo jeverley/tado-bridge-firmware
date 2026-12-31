@@ -1,5 +1,5 @@
 /* The application's side of a firmware update (#24). See fwupd.h and
- * docs/design.md "Implementation: self-update, application side (#24)". */
+ * docs/boards/ib01/design.md "Implementation: self-update, application side (#24)". */
 #include "fwupd.h"
 
 #include "flash_layout.h"
@@ -53,7 +53,7 @@ bool fwupd_op_allowed(const struct fwupd_op *op) {
         case FWUPD_OP_BOOT_LOAD:
             return true;
         case FWUPD_OP_BOOT_WRITE:
-            /* The application writes only these two (docs/design.md "Boot
+            /* The application writes only these two (docs/boards/ib01/design.md "Boot
              * state record"); every other state is the bootloader's. */
             return (op->boot.state == FWIMG_BOOT_PENDING || op->boot.state == FWIMG_BOOT_CONFIRMED)
                    && op->boot.tries == 0;

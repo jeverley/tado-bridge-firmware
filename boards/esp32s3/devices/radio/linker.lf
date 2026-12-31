@@ -1,5 +1,5 @@
 # In internal RAM: the radio's interrupt and what it calls, up to the answer to a
-# device, so that no fetch from the flash or PSRAM delays it (docs/esp32-radio.md,
+# device, so that no fetch from the flash or PSRAM delays it (docs/boards/esp32s3/esp32-radio.md,
 # "Answering in time").
 [mapping:devices]
 archive: libdevices.a

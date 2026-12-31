@@ -5,7 +5,7 @@
  * ETag of the last config the server sent in answer to GET d/<IB>/config,
  * which the bridge sends back with its next GET so the server can answer
  * 2.03 Valid, as the stock bridge does with its attribute 0x015a
- * (docs/design.md "Implementation: config ETag record (#59)"). The record
+ * (docs/boards/ib01/design.md "Implementation: config ETag record (#59)"). The record
  * format and the power-cut rules are the store's (src/store.h "Config ETag
  * record"); this module hands the value between the net task, which runs
  * the GET, and the radio task, which owns SPI1 and so the flash.

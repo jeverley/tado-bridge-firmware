@@ -21,7 +21,7 @@
 #include <string.h>
 
 /* Queues between the radio task and the net task, in static RAM
- * (docs/design.md "RAM measured (#16, #17)"). Each holds three of the
+ * (docs/boards/ib01/design.md "RAM measured (#16, #17)"). Each holds three of the
  * largest messages (28 + 1232 bytes) or about 40 typical ones. */
 #define QUEUE_BYTES 4096u
 _Static_assert(QUEUE_BYTES > 3u * (RELAY_MSG_MAX + 2u), "three full-size messages");

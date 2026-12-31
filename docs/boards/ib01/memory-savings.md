@@ -57,7 +57,7 @@ Bytes saved in the server image. No step uses any heap. "Same" under ACK path me
 
 | Step | What is lost | When | Today |
 |---|---|---|---|
-| B, C | A device with our key that is **not on the list** no longer counts as ours. Its messages still go to the server, but **no message from the server is sent to it, not even the answers to them**, so it repeats each one that wants an answer. It gets no zone settings, z/extui reads or unicast advertisements either, and is not reported as a neighbour | All 64 places are taken. This includes a removed device whose place went to a new one | It counts as ours by pushing out the real device silent longest, until that one speaks. Documented as "Full", `docs/design.md:245` |
+| B, C | A device with our key that is **not on the list** no longer counts as ours. Its messages still go to the server, but **no message from the server is sent to it, not even the answers to them**, so it repeats each one that wants an answer. It gets no zone settings, z/extui reads or unicast advertisements either, and is not reported as a neighbour | All 64 places are taken. This includes a removed device whose place went to a new one | It counts as ours by pushing out the real device silent longest, until that one speaks. Documented as "Full", `docs/boards/ib01/design.md:245` |
 | C | A server command to a joining device is accepted slightly **earlier**, once it is listed and not after its report | During pairing | Accepted after the report |
 
 With up to 64 tado devices, all listed, nothing is lost. Removed devices keep their place, so they count towards the 64. The new behaviour is better, as an unlisted device can no longer push out a real one. The owner accepted it.

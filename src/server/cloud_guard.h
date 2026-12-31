@@ -2,7 +2,7 @@
 #define CLOUD_GUARD_H
 
 /* What the bridge refuses from tado's cloud in tado mode (SERVER_MODE=tado,
- * P8.1 stage 2, #46; docs/direct-cloud-plan.md "Stage 2"). Hardware
+ * P8.1 stage 2, #46; docs/history/direct-cloud-plan.md "Stage 2"). Hardware
  * independent, tested on the host (tests/host/test_cloud_guard.c);
  * src/server/session.c, bridge/core/members.c and src/server/tls.c use it only under
  * `#if SERVER_MODE_TADO`, and the tanoclo build does not compile it
@@ -21,7 +21,7 @@
  *      cloud sees what it saw through the proxy in stage 0. No answer
  *      rather than a CoAP error: the cloud gave up a CON nobody answered
  *      after 5 sends and kept the session (d/rfkey through the proxy,
- *      stage 0, docs/direct-cloud-plan.md) [V], and the bridge has never
+ *      stage 0, docs/history/direct-cloud-plan.md) [V], and the bridge has never
  *      answered d/fw or fw/rq [V from code]; what a refusal code would make
  *      it do was never seen [I].
  *   2. Our network only (owner decision 2, 2026-12-10): in bridge/include/members.h

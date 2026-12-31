@@ -1,7 +1,7 @@
 #ifndef FWIMG_H
 #define FWIMG_H
 
-/* Firmware images, update slots and the boot state (#24): docs/design.md
+/* Firmware images, update slots and the boot state (#24): docs/boards/ib01/design.md
  * "Self-update and first flash (#20)" and "Implementation: bootloader and
  * boot state (#24)". Shared by the bootloader (src/boot/) and the
  * application. Hardware independent: the external flash is reached through

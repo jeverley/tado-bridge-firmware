@@ -12,7 +12,7 @@
  * chip, which has 6.5 KB for them, until the session has read. It is dropped
  * only if that frees nothing: the frame that the session waits for may be
  * behind it. TCP sends a dropped frame again, but nobody does so for a message
- * to a group (docs/design.md "When no receive buffer is free"). */
+ * to a group (docs/boards/ib01/design.md "When no receive buffer is free"). */
 
 /* Passes of the net task, a tick or more apart, that a frame may wait. 0: none. */
 #ifndef NET_RX_WAIT_PASSES

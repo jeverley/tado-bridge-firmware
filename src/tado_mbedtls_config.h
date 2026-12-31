@@ -4,11 +4,11 @@
  *
  * Two users:
  * - #14: SHA-256 (entropy conditioning) and CTR_DRBG with AES-256 (the
- *   DRBG), docs/design.md "Entropy".
+ *   DRBG), docs/boards/ib01/design.md "Entropy".
  * - #15: a TLS 1.2 client with exactly one cipher suite,
  *   ECDHE-ECDSA-AES128-GCM-SHA256 on P-256, that verifies the server's
  *   certificate chain against one trust anchor and its subjectAltName
- *   (docs/design.md "TLS settings"). Plus SHA-1 and Base64 for the WebSocket
+ *   (docs/boards/ib01/design.md "TLS settings"). Plus SHA-1 and Base64 for the WebSocket
  *   handshake (RFC 6455 4.1, src/server/ws.c).
  * Everything else stays off: no TLS 1.3, no PSA, no RSA, no CBC, no
  * renegotiation, no session tickets, no debug strings. */
@@ -26,7 +26,7 @@
 /* No MBEDTLS_HAVE_TIME: the bridge has no clock until the server sends the
  * time, and that needs TLS first. So certificate validity dates are not
  * checked (x509_crt.c checks them only with MBEDTLS_HAVE_TIME_DATE). The
- * bench certificates run to 2046 (docs/test-bench.md "Bench certificate").
+ * bench certificates run to 2046 (docs/boards/ib01/test-bench.md "Bench certificate").
  * Tado mode (SERVER_MODE=tado, #46) checks expiry itself, against the
  * cloud's time from an earlier session of the boot (src/server/tls.c
  * verify_expiry()). */
@@ -109,8 +109,8 @@ void  tls_free(void *p);
  *   (tanoclo/ws-server/lib/proxy-manager.js:136-144). tado's cloud
  *   (SERVER_MODE=tado) needs none either: the same chain with and without
  *   it, and the same suite, curve and signature as here (stage 0,
- *   docs/direct-cloud-plan.md), so tado mode adds nothing to this file.
+ *   docs/history/direct-cloud-plan.md), so tado mode adds nothing to this file.
  * MBEDTLS_SSL_SESSION_TICKETS: would let a reconnect skip the P-256 work;
- *   not needed yet (docs/design.md "TLS settings"). */
+ *   not needed yet (docs/boards/ib01/design.md "TLS settings"). */
 
 #endif

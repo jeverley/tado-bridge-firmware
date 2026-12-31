@@ -1,7 +1,7 @@
 #ifndef SERVER_CFG_H
 #define SERVER_CFG_H
 
-/* The server the session connects to (#93, docs/design.md "Server record
+/* The server the session connects to (#93, docs/boards/ib01/design.md "Server record
  * (#93)"): host, port and the trust anchor of its certificate.
  *
  * Tanoclo mode (the default build): from the server record in external

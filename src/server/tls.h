@@ -7,7 +7,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* TLS 1.2 client over lwIP's raw TCP API (#15, docs/design.md "TLS
+/* TLS 1.2 client over lwIP's raw TCP API (#15, docs/boards/ib01/design.md "TLS
  * settings"): one connection at a time, ECDHE-ECDSA-AES128-GCM-SHA256 on
  * P-256, server certificate verified against the built-in trust anchor and
  * the server's name or address. Net task only, like lwIP (NO_SYS) and the

@@ -38,7 +38,7 @@
 # ends with a reset, so the bridge runs its own firmware again, also after
 # an error or Ctrl-C.
 #
-# Bench rules (docs/test-bench.md): USB power, ST-Link 3V3 wire off; OpenOCD
+# Bench rules (docs/boards/ib01/test-bench.md): USB power, ST-Link 3V3 wire off; OpenOCD
 # only (no NRST, no connect-under-reset); no option bytes. Writes only
 # 0x100000 or 0x101000 (tools/swd-read/record.tcl and the stub refuse
 # anything else).
@@ -53,7 +53,7 @@ TOOL="$REPO/build/host-tools/identity"
 usage="usage: $0 <workdir> [--replace] [--yes] (--backup <internal.bin> | --serial S --eui64 HEX [--cred-file FILE]) [--mac-file FILE]
        $0 --show-serial <internal.bin>"
 # --show-serial: print the bridge's serial from the backup, to register the
-# bridge in tanoclo (docs/install.md step 7). Nothing else, no SWD.
+# bridge in tanoclo (docs/boards/ib01/install.md step 7). Nothing else, no SWD.
 if [[ ${1:-} == --show-serial ]]; then
     [[ $# -eq 2 && -f $2 ]] || die "$usage"
     build_log="$(mktemp)"

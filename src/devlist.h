@@ -2,7 +2,7 @@
 #define DEVLIST_H
 
 /* The devices of our network kept over reboots (#61, owner decision
- * 2026-12-10, docs/any-device-plan.md stage 1; docs/design.md
+ * 2026-12-10, docs/history/any-device-plan.md stage 1; docs/boards/ib01/design.md
  * "Implementation: device list record (#61)"). The record format and its
  * power-cut rules are the store's (src/store.h "Device list record"); this
  * module keeps the list in RAM, decides when it is written, and hands the

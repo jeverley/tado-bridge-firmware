@@ -14,7 +14,7 @@
  * exactly one of them wins: an operation is either run once, or withdrawn
  * and never run. A claimed operation is always waited for to the end
  * (it lives on the poster's stack, and it is bounded: one sector erase or
- * one boot-state write, docs/design.md "Bounds of one operation"), so the
+ * one boot-state write, docs/boards/ib01/design.md "Bounds of one operation"), so the
  * runner never touches an operation the poster has given up.
  *
  * Why the limit (#24 review finding M1): if the radio task never reaches

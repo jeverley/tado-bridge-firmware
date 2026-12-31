@@ -79,7 +79,7 @@
  *   PSA_TDISREGARD_US: Tdisregard (EN 300 220-1 V3.1.1 3.1, 5.4.1): two
  *     emissions of ours less than this apart are one transmission. It
  *     covers the gaps between the frames of a wake-up train (about 0.37
- *     ms, docs/bench-radio.md:193; at most about 1 ms, one tick of
+ *     ms, docs/history/bench-radio.md:193; at most about 1 ms, one tick of
  *     src/radio_csl.c tx_wait_tick()) [I]; a train is then one
  *     transmission, charged by its span in PSA mode (G7). In 1 % mode the
  *     charge stays per frame. */

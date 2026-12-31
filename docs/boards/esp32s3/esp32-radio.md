@@ -1,6 +1,6 @@
 # The radio on an ESP32-S3
 
-Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a CC1101 radio to [`boards/esp32s3/`](../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens. The SX1262 ([`sx1262.md`](sx1262.md)) is the other radio, and both stay supported (fork owner, 2026-12-30).
+Plan, 2026-12-23. **Step 1 is built and has run in an emulator only.** It adds a CC1101 radio to [`boards/esp32s3/`](../../../boards/esp32s3/README.md), so that the board can talk to tado devices. The first image on a real board only listens. The SX1262 ([`sx1262.md`](sx1262.md)) is the other radio, and both stay supported (fork owner, 2026-12-30).
 
 **The radio is to become an SX1262** (fork owner, 2026-12-28): [`sx1262.md`](sx1262.md). What is said here about two cores, flash, PSRAM and the steps holds for it as well.
 
@@ -105,7 +105,7 @@ From freedo's measurements, for this board only:
 
 **One copy, used where it is.** The ESP32-S3 build names the files in `src/`. A copy would mean fixing every fault twice. They can move to a folder of their own when the framework gets its own repository.
 
-**The CC1101 is the CC110L's larger relative.** The registers and commands we use are the same (`datasheets/cc110l-vs-cc1101.md`), and freedo talks to tado devices with one. Three things need checking against the CC1101's datasheet:
+**The CC1101 is the CC110L's larger relative.** The registers and commands we use are the same (`boards/ib01/datasheets/cc110l-vs-cc1101.md`), and freedo talks to tado devices with one. Three things need checking against the CC1101's datasheet:
 
 - the output power values that the driver allows, which come from the CC110L's tables (freedo uses only full power);
 - the registers that the CC110L calls "not used" and our table writes, which are for sleeping on a CC1101;
@@ -187,7 +187,7 @@ The fix changes the IB01's code too, so that needs a review before it is flashed
 
 ### What step 2 measures
 
-It listens on a channel with tado traffic, such as the one a home's own bridge uses. That is allowed as it sends nothing. It logs counts and times, and no address or content. The listener that logs messages as well is a mode of the same image, for the owner's own home ([`debug-log.md`](debug-log.md)).
+It listens on a channel with tado traffic, such as the one a home's own bridge uses. That is allowed as it sends nothing. It logs counts and times, and no address or content. The listener that logs messages as well is a mode of the same image, for the owner's own home ([`debug-log.md`](../../debug-log.md)).
 
 | Measure | Good enough | Why |
 | :--- | :--- | :--- |

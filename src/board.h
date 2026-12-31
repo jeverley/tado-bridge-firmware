@@ -3,7 +3,7 @@
 
 #include <stdbool.h>
 
-/* Pin map (docs/hardware.md "Pin map so far"). libopencm3 GPIOn bit masks. */
+/* Pin map (docs/boards/ib01/hardware.md "Pin map so far"). libopencm3 GPIOn bit masks. */
 #define BOARD_RADIO_CS_PIN  (1u << 4) /* PA4, CC110L CSn, active low */
 #define BOARD_FLASH_CS_PIN  (1u << 9) /* PB9, MX25R1635F CS#, active low */
 #define BOARD_GDO0_PIN      (1u << 0) /* PA0, CC110L GDO0 -> EXTI0 */
@@ -12,7 +12,7 @@
 #define BOARD_SPI1_MISO_PIN (1u << 6) /* PA6, SPI1_MISO AF5; also the CC110L SO / CHIP_RDYn */
 #define BOARD_SPI1_MOSI_PIN (1u << 7) /* PA7, SPI1_MOSI AF5 */
 
-/* ENC28J60 (#12), confirmed by continuity (docs/hardware.md). */
+/* ENC28J60 (#12), confirmed by continuity (docs/boards/ib01/hardware.md). */
 #define BOARD_ENC_CS_PIN    (1u << 12) /* PB12, ENC28J60 CS, active low */
 #define BOARD_SPI2_SCK_PIN  (1u << 13) /* PB13, SPI2_SCK AF5 */
 #define BOARD_SPI2_MISO_PIN (1u << 14) /* PB14, SPI2_MISO AF5 (ENC28J60 SO) */
@@ -20,14 +20,14 @@
 #define BOARD_ENC_INT_PIN   (1u << 2)  /* PB2, ENC28J60 INT, active low -> EXTI2 */
 #define BOARD_ENC_RESET_PIN (1u << 14) /* PC14, ENC28J60 RESET, active low */
 
-/* LEDs: push-pull, high = on (docs/hardware.md). */
+/* LEDs: push-pull, high = on (docs/boards/ib01/hardware.md). */
 #define BOARD_LED_ROUTER_PIN  (1u << 0) /* PB0 */
 #define BOARD_LED_POWER_PIN   (1u << 1) /* PB1 */
 #define BOARD_LED_CLOUD_PIN   (1u << 5) /* PB5 */
 #define BOARD_LED_PAIRING_PIN (1u << 8) /* PB8, also the beacon's scope marker */
 enum led { LED_ROUTER, LED_POWER, LED_CLOUD, LED_PAIRING, LED_COUNT };
 
-/* Buttons (docs/hardware.md). */
+/* Buttons (docs/boards/ib01/hardware.md). */
 #define BOARD_RESET_BTN_PIN (1u << 10) /* PB10, factory reset, active low */
 #define BOARD_PAIR_BTN_PIN  (1u << 15) /* PC15, pair, active high */
 

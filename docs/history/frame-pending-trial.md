@@ -1,6 +1,6 @@
 # Frame Pending coalescing trial (S3-5, C4, #76) [I]
 
-Moved out of `radio-runtime.md` (size limit of the no-firmware check); the sections it calls "above" and "below" are in `radio-runtime.md` ("Zone plane (#65)", "Listen before the Enhanced ACK (#83)", "Valve B misses (#92)", "Server answers (S3-6, C5, #77)", "PSA and the dialogue reading" stays in this file).
+**History.** Trial finished 2026-12-19, and on by default since. Today's rules: [`decisions.md`](../decisions.md). Moved out of `radio-runtime.md` (size limit of the no-firmware check); the sections it calls "above" and "below" are in `radio-runtime.md` ("Zone plane (#65)", "Listen before the Enhanced ACK (#83)", "Valve B misses (#92)", "Server answers (S3-6, C5, #77)", "PSA and the dialogue reading" stays in this file).
 
 Built 2026-12-17 (commits `7e1e13e`, `45d9d73`, `316b54f`), host-tested, **bench trial done 2026-12-17** (below). Plan row C4 and issue S3-5 in `polite-access-plan.md`. Every image with it needed a `fw-reviewer` "safe to flash" verdict first (`CLAUDE.md`). **Dialogue reading extended to the follow-up** (owner decision 2026-12-17, `decisions.md`; "PSA and the dialogue reading" below): built and host-tested 2026-12-17, not yet reviewed or on the bench.
 

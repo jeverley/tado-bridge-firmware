@@ -28,7 +28,7 @@
  *      again included, may pair in it.
  *
  * Who is answered (#62, owner decisions 2026-12-10, CLAUDE.md "Hard
- * rules", docs/any-device-plan.md "Stage 2"):
+ * rules", docs/history/any-device-plan.md "Stage 2"):
  *   - Any tado device (EUI-64 ending c5 1b 00 on the wire), as stock does. One exchange at a time:
  *     the beacon that starts an exchange makes its destination the
  *     window's joiner (pair_beacon_sent()), and until that exchange ends
@@ -142,7 +142,7 @@
  * ends (freedo docs/PROTOCOL.md:657-658), after a 3.968 ms listen (freedo
  * firmware/cc1101_bridge/cc1101_bridge.ino:228-230). The radio task calls
  * the driver at PAIR_BEACON_TX_AT_US; the driver needs about 0.15 ms to the
- * STX strobe and the chip 75 us from IDLE to TX (docs/datasheets/
+ * STX strobe and the chip 75 us from IDLE to TX (docs/boards/ib01/datasheets/
  * cc110l.txt:2542), so the preamble starts about 3.9 ms after the request
  * ends [I]. A call later than PAIR_BEACON_TX_LATEST_US would start the
  * preamble after about 6.75 ms; it is not made, and the device asks again

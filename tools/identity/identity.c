@@ -172,7 +172,7 @@ static bool write_file(const char *path, const uint8_t *p, size_t n) {
 /* --- Identity from the backup ---------------------------------------------------- */
 /* The stock configuration page in internal flash: marker 42 49 00 00 54 46
  * ("BI..TF") at page start + 6 (0x4006 in the bench unit's dump,
- * docs/hardware.md "Identity"); serial u32 little endian at marker + 8,
+ * docs/boards/ib01/hardware.md "Identity"); serial u32 little endian at marker + 8,
  * EUI-64 at page start + 50, 8 bytes in stored order
  * (tanoclo/patch_ib_firmware/extract_rf_key.js:51-71). The serial string is
  * "IB" and the u32 in decimal, zero padded to 10 digits (docs/build.md P4,
@@ -180,7 +180,7 @@ static bool write_file(const char *path, const uint8_t *p, size_t n) {
  * skipped. The auth/token credential (TLV 0x0007's value, #59): 16 raw
  * bytes at page start + 0x5a (= EUI_OFF + 0x28, marker + 0x54), no TLV
  * framing; found there verbatim in both of the bench unit's backups, the
- * value the stock bridge sent (docs/design.md "Identity record v3 (#59)"
+ * value the stock bridge sent (docs/boards/ib01/design.md "Identity record v3 (#59)"
  * [V]). All 0x00 or all 0xFF there is no credential. */
 static const uint8_t marker[6] = {0x42, 0x49, 0x00, 0x00, 0x54, 0x46};
 #define MARK_OFF   6u
@@ -190,13 +190,13 @@ static const uint8_t marker[6] = {0x42, 0x49, 0x00, 0x00, 0x54, 0x46};
 #define CRED_OFF   0x5au
 #define PAGE_NEED  (CRED_OFF + STORE_ID_CRED_LEN)
 _Static_assert(CRED_OFF == EUI_OFF + 0x28u && CRED_OFF == MARK_OFF + 0x54u,
-               "the credential's offset as found (docs/design.md #59)");
+               "the credential's offset as found (docs/boards/ib01/design.md #59)");
 _Static_assert(CRED_OFF >= EUI_OFF + 8u, "after the EUI-64");
 /* The Ethernet MAC (#39): 6 bytes in wire order (MAADR1 first) directly
  * after the EUI-64, found 2026-12-19 at 0x403a in every stock internal dump
  * of the bench unit, equal to the stock firmware's ENC28J60 MAADR and the
- * address seen in ARP (docs/design.md "Where the MAC comes from" [V]). */
-_Static_assert(MAC_OFF == EUI_OFF + 8u, "the MAC's offset as found (docs/design.md #39)");
+ * address seen in ARP (docs/boards/ib01/design.md "Where the MAC comes from" [V]). */
+_Static_assert(MAC_OFF == EUI_OFF + 8u, "the MAC's offset as found (docs/boards/ib01/design.md #39)");
 _Static_assert(MAC_OFF + 6u <= CRED_OFF && MAC_OFF + 6u <= PAGE_NEED, "before the credential");
 
 static bool blank_cred(const uint8_t c[STORE_ID_CRED_LEN]) {

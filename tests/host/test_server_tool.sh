@@ -177,11 +177,11 @@ fi
 
 # --- --ca-from-server against a local TLS server -----------------------------------
 # openssl s_server on 127.0.0.1 plays tanoclo; the fake openocd above stays
-# first in PATH. Certificates: the step-3 recipe of docs/install.md for
+# first in PATH. Certificates: the step-3 recipe of docs/boards/ib01/install.md for
 # 127.0.0.1 (as test_tls_trust.sh runs it), a CA chain, and broken ones.
 recipe="$(awk '/^## 3\./ { s = 1 } /^## 4\./ { s = 0 }
     s && /^openssl req -x509/ { r = 1 }
-    r { print; if ($0 !~ /\\$/) exit }' "$HERE/../../docs/install.md")"
+    r { print; if ($0 !~ /\\$/) exit }' "$HERE/../../docs/boards/ib01/install.md")"
 expect '[[ $recipe == *tanoclo_cert.pem* ]]'
 mkdir -p "$T/srv"
 (cd "$T/srv" && HOST=127.0.0.1 && eval "$recipe") >/dev/null 2>&1

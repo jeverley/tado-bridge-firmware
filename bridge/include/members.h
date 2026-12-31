@@ -4,7 +4,7 @@
 /* The devices of our network, against which every message to a device is
  * checked before it reaches the radio task's queue, with any server and with
  * none (owner decision 2, 2026-12-10, for tado mode, P8.1 stage 2, #46; owner
- * decision 2026-12-10 "relay filter" for tanoclo mode too; docs/design.md
+ * decision 2026-12-10 "relay filter" for tanoclo mode too; docs/boards/ib01/design.md
  * "Downlinks to our own network only"). Hardware independent, tested on the
  * host (tests/host/test_members.c, test_slots.c). bridge/core/relay.c has
  * the check.
@@ -25,7 +25,7 @@
 #include <stdint.h>
 
 /* As many as the relay keeps (RELAY_PEERS, the owner's 64 devices,
- * docs/any-device-plan.md); src/board/devices.c checks they agree. */
+ * docs/history/any-device-plan.md); src/board/devices.c checks they agree. */
 #define MEMBERS_MAX 64u
 
 /* ipv6 is a device of ours (link-local, its identifier listed). */

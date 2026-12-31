@@ -378,7 +378,7 @@ static void app_update(int from, int to) {
 }
 
 /* The bench unit's stock contents: noise where stock has data
- * (docs/design.md, #37 notes), blank elsewhere. */
+ * (docs/boards/ib01/design.md, #37 notes), blank elsewhere. */
 static void ext_stock(void) {
     memset(ext, 0xFF, sizeof ext);
     static const uint32_t used[][2] = {

@@ -237,7 +237,7 @@ static void reboot(void) {
 }
 
 /* The bench unit's stock image uses 0x000000-0x03DFFF, 0x080000-0x0BEFFF,
- * 0x100000-0x100FFF and 0x102000-0x102FFF (docs/design.md, #37 notes).
+ * 0x100000-0x100FFF and 0x102000-0x102FFF (docs/boards/ib01/design.md, #37 notes).
  * Fill those with noise, the rest blank. */
 static void flash_stock(void) {
     memset(mem, 0xFF, sizeof mem);

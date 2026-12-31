@@ -56,7 +56,7 @@
 #include "flash_layout.h"
 
 /* The only sectors this build ever erases or programs: identity record
- * slots A, B and server record slots A, B (docs/design.md "Layout
+ * slots A, B and server record slots A, B (docs/boards/ib01/design.md "Layout
  * (external flash)"). The firmware never writes them (src/flash_layout.h:
  * they lie in none of its writable areas). Literal here, so a reviewer
  * sees them, and held to the firmware's layout by the asserts. */

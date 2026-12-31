@@ -1,6 +1,6 @@
 /* Message queue between two tasks (#17): one writer, one reader, no lock and
  * no allocation. The radio task and the net task pass relayed messages
- * through two of these, so neither waits for the other (docs/design.md
+ * through two of these, so neither waits for the other (docs/boards/ib01/design.md
  * "Tasks"). Storage is a static byte buffer given at init; each message is
  * stored with a 2-byte length.
  *

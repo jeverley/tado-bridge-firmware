@@ -1,4 +1,4 @@
-# Heltec's WiFi LoRa 32 V4 with its SX1262, for the listener alone (docs/sx1262.md). Its PSRAM is the
+# Heltec's WiFi LoRa 32 V4 with its SX1262, for the listener alone (docs/boards/esp32s3/sx1262.md). Its PSRAM is the
 # "R2" type: add sdkconfig.psram, never sdkconfig.octal_psram.
 CONFIG_BRIDGE_DEVICES_SX1262=y
 CONFIG_BRIDGE_BOARD_HELTEC_V4=y

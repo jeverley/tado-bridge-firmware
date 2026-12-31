@@ -34,7 +34,7 @@
  * The opcode and address rules of all three builds, and the CRC, are in
  * stub_policy.h (host-tested by tests/host/test_swd_policy.c).
  *
- * Pins (docs/hardware.md "Pin map so far", src/board.h): SPI1 SCK/MISO/MOSI on
+ * Pins (docs/boards/ib01/hardware.md "Pin map so far", src/board.h): SPI1 SCK/MISO/MOSI on
  * PA5/PA6/PA7, AF5 (stm32f411ce.txt:2786-2799); radio CSn PA4, kept high
  * the whole time; flash CS# PB9. Only those GPIO fields are written, by
  * read-modify-write; PA13/PA14 (SWD) and PB6/PB7 (HomeKit I2C) are never
@@ -241,7 +241,7 @@ static void bus_init(void) {
     (void)RCC_APB2ENR; /* read back: the enable has taken effect */
 
     /* Radio CSn high first, push-pull output: after reset PA4 floats and
-     * the CC110L could see itself selected (docs/hardware.md, #28 note on
+     * the CC110L could see itself selected (docs/boards/ib01/hardware.md, #28 note on
      * board_cs_early). Then flash CS# high. Level before mode. */
     BSRR(GPIOA) = 1u << PA_RADIO_CS;
     OTYPER(GPIOA) &= ~(1u << PA_RADIO_CS);

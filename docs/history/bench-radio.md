@@ -1,6 +1,6 @@
 # Bench records: radio and over the air
 
-Radio and over-the-air records of the test bench, moved word for word out of `test-bench.md` (2026-12-15) because that file reached the size limit of `tools/check-no-firmware.sh`. Setup, rules and what Claude may do stay in `test-bench.md`. Status tags: **[V]** measured, **[D]** documented, **[I]** inference.
+**History.** The original project's bench records up to v0.1.0. Today's rules: [`decisions.md`](../decisions.md). Radio and over-the-air records of the test bench, moved word for word out of `test-bench.md` (2026-12-15) because that file reached the size limit of `tools/check-no-firmware.sh`. Setup, rules and what Claude may do stay in `test-bench.md`. Status tags: **[V]** measured, **[D]** documented, **[I]** inference.
 
 ## Channel scan result (2026-11-11) [V]
 

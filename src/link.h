@@ -30,7 +30,7 @@ void link_init(const uint8_t own[MAC_EUI_LEN]);
  * set), the network key, the first frame counter to use and the first
  * counter not reserved in flash, and restarts the coordinator (queued
  * downlinks are dropped). The caller owns the counter reservation scheme
- * (docs/design.md "Counter log", src/network.c): link_counter() is the next
+ * (docs/boards/ib01/design.md "Counter log", src/network.c): link_counter() is the next
  * counter that would be used, and nothing is sent at or above the limit
  * until link_set_counter_limit() moves it up. */
 void     link_set_key(uint16_t      pan,

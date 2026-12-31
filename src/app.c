@@ -1,4 +1,4 @@
-/* Tasks (#8, #9, #10, #12, #13). Priorities follow docs/design.md "Tasks": radio
+/* Tasks (#8, #9, #10, #12, #13). Priorities follow docs/boards/ib01/design.md "Tasks": radio
  * high, net medium, housekeeping low; the update task (#24, src/fwupd_task.c)
  * low as well. */
 #include "app.h"

@@ -8,7 +8,7 @@
 #include "psa.h"
 #include "txrules.h"
 
-/* TI CC110L register-level access over SPI1 (docs/datasheets/cc110l.txt,
+/* TI CC110L register-level access over SPI1 (docs/boards/ib01/datasheets/cc110l.txt,
  * SWRS109C). Every SPI access to the radio goes through one header check in
  * cc110l.c, which is the transmit guard. It refuses (fw_panic) every strobe
  * other than SRES, SCAL, SRX, SIDLE, SFRX and SNOP, every TX FIFO access,

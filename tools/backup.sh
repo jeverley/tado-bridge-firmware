@@ -13,7 +13,7 @@
 #           the firmware does not run between this backup and what comes
 #           next (tools/restore.sh --save and its final check). Every boot
 #           of our firmware moves its frame counter log on by a reservation
-#           (docs/design.md, "Counter log"): a backup followed by a boot no
+#           (docs/boards/ib01/design.md, "Counter log"): a backup followed by a boot no
 #           longer holds the counter state, and restoring it would rewind
 #           the counter. The core stays halted until a reset or power cycle.
 #
@@ -31,7 +31,7 @@ files=(internal.bin external.bin option-bytes.bin otp.bin uid.bin)
 iface=${OPENOCD_INTERFACE:-interface/stlink.cfg}
 # SWD clock in kHz. 4000 is the ST-Link V2's fastest; on the bench bridge
 # 20 internal and 2 external reads at 4000 kHz were all exact
-# (docs/hardware.md, "Backup tool and SWD speed"). attempt() falls back to 1800.
+# (docs/boards/ib01/hardware.md, "Backup tool and SWD speed"). attempt() falls back to 1800.
 speed=${BACKUP_SWD_KHZ:-4000}
 [[ $speed =~ ^[0-9]+$ ]] || { echo "BACKUP_SWD_KHZ must be a number (kHz)" >&2; exit 2; }
 

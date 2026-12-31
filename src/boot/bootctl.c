@@ -1,4 +1,4 @@
-/* The bootloader's decisions (#24). See bootctl.h and docs/design.md
+/* The bootloader's decisions (#24). See bootctl.h and docs/boards/ib01/design.md
  * "Implementation: bootloader and boot state (#24)". */
 #include "bootctl.h"
 

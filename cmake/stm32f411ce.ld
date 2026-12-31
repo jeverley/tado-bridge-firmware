@@ -1,7 +1,7 @@
 /* Linker script for the application on the STM32F411CE (IB01), 128K RAM,
  * no ram2. Since P7 (#24) the application starts at 0x08010000, sector 4,
  * behind the 64 KB bootloader in sectors 0-3 (cmake/boot.ld), and fills
- * sectors 4-7, 448 KB (docs/design.md "Internal flash layout";
+ * sectors 4-7, 448 KB (docs/boards/ib01/design.md "Internal flash layout";
  * FWIMG_APP_BASE and FWIMG_APP_MAX in src/fwimg.h). The bootloader sets
  * VTOR before the jump, and src/main.c sets it again first thing. */
 

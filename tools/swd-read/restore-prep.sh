@@ -46,7 +46,7 @@ python3 -I "$here/crc32.py" "$w/external.bin" >"$w/ext-crc.txt"
 
 # The counter log, 0x104000-0x105FFF (src/flash_layout.h): 8-byte entries,
 # reserved_until (u32 little-endian) then its inverse, valid if they match
-# (src/store.c ctr_scan(); docs/design.md "Counter log"). The value stays in
+# (src/store.c ctr_scan(); docs/boards/ib01/design.md "Counter log"). The value stays in
 # this private folder; restore.tcl compares the bridge's with it.
 python3 -I -c '
 import struct, sys

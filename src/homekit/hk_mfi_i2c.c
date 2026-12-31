@@ -3,7 +3,7 @@
  * src/board.c keeps every other image off these pins.
  *
  * Pins: PB6 and PB7 read high with the internal pull-downs on, so the
- * board pulls them up (docs/hardware.md:68); they are I2C1's SCL and SDA
+ * board pulls them up (docs/boards/ib01/hardware.md:68); they are I2C1's SCL and SDA
  * on AF4 (ST DS10314, the alternate function table). Open drain with no
  * internal pull: the board's pull-ups set the bus. 100 kHz is the
  * standard mode, which every coprocessor version supports [I].

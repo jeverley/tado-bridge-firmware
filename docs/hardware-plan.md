@@ -30,11 +30,11 @@ flowchart LR
 | An RTL-SDR receiver, or a second radio that can receive | To get. It shows what the board sends. Only the SDR also shows other channels | A3 |
 | One spare tado device | To get. A V3+ radiator valve or wireless temperature sensor. **Not tado X,** which uses another radio (Thread). It must not control anyone's heating | A4 |
 
-A board with a CC1101 stays supported and goes the same way ([`esp32-radio.md`](esp32-radio.md)). Nobody here has one.
+A board with a CC1101 stays supported and goes the same way ([`esp32-radio.md`](boards/esp32s3/esp32-radio.md)). Nobody here has one.
 
 ## Track A: the ESP32-S3
 
-A2 to A5 follow the steps of [`sx1262.md`](sx1262.md), which has the details and the limits.
+A2 to A5 follow the steps of [`sx1262.md`](boards/esp32s3/sx1262.md), which has the details and the limits.
 
 | | What | Done when |
 | :--- | :--- | :--- |

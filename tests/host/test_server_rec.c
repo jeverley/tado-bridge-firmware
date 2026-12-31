@@ -28,7 +28,7 @@
 #define SRV_END   (FLASH_SRV_B + FLASH_SECTOR)
 #define REC_TOTAL (STORE_REC_HDR + STORE_SRV_LEN + 4u)
 
-_Static_assert(REC_TOTAL == 1624u, "the record's size as docs/design.md gives it");
+_Static_assert(REC_TOTAL == 1624u, "the record's size as docs/boards/ib01/design.md gives it");
 
 static uint8_t mem[FLASH_SIZE];
 
@@ -133,7 +133,7 @@ static void reboot(void) {
     fm.cut_in = 0;
 }
 
-/* The bench unit's stock image (docs/design.md, #37 notes): data in the
+/* The bench unit's stock image (docs/boards/ib01/design.md, #37 notes): data in the
  * slots, 0x100000-0x100FFF and 0x102000-0x102FFF; the server record
  * sectors blank. */
 static void flash_stock(void) {

@@ -1,5 +1,5 @@
 # Plan: pair any device, persistent device list (P10)
-
+**History.** Plan of 2026-12-10, done by 2026-12-19. What was built: `radio-runtime.md`, "Any device (#62)", and `design.md`, "Implementation: device list record (#61)". Today's rules: [`decisions.md`](../decisions.md).
 ## Context
 
 Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TARGET_EUI64` in the gitignored `config/local.cmake`, `PROVISION_PAIR_EUI64`, `src/radio_pair.c:152-200`, `cmake/CMakeLists.txt:179-187`). It answers no other device's Beacon Request, and without a named target the build holds no code that opens a window (`docs/decisions.md`, "Transmitter on in committed code"). The P8.1 stage 4 run (2026-12-10) showed the bridge working directly against tado's cloud, with the spare paired from the tado app. To use it for real devices, the owner decided (2026-12-10):
@@ -7,7 +7,7 @@ Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TA
 1. **Any device may pair, with no limit, as on the stock network.** The named-device rule goes.
 2. **The network stays on channel 16** (test channel). That shows our firmware works, and the owner moves devices off the stock network (channel 26) one by one: factory reset, then pair with our bridge.
 3. **The owner moves the devices later**, by hand.
-4. **A device list in flash** fixes the gap after a restart: today a device counts as ours only after its first uplink in this boot (about 12 min for the spare), so server commands sent in that gap are refused (`docs/design.md`, "Downlinks to our own network only"; `bridge/core/members.c`, RAM only, `MEMBERS_MAX` 16).
+4. **A device list in flash** fixes the gap after a restart: today a device counts as ours only after its first uplink in this boot (about 12 min for the spare), so server commands sent in that gap are refused (`docs/boards/ib01/design.md`, "Downlinks to our own network only"; `bridge/core/members.c`, RAM only, `MEMBERS_MAX` 16).
 5. **Later, not in this plan:** the longer unsupervised run of the tado image, and an over-the-air update test.
 
 ## Rules that do not change
@@ -28,7 +28,7 @@ Since P5 (#19) the bridge pairs only the one device named in the build (`PAIR_TA
 
 ## Risk: devices of the stock network that scan on channel 16
 
-Earlier windows saw stock devices of the owner's real network send Beacon Requests on channel 16: they scan every channel when they search (`docs/bench-radio.md:429`; stock device 1 and 2, -56 to -80 dBm at the bridge, run 1 and run 2 of #41). The bridge ignored them because they were not the named target (`PAIR_REQ_NOT_TARGET`). With any-device pairing, **a stock device that happens to be searching while our window is open would join our network and leave the stock one.** Stock bridges have the same behaviour; it is the reason stock pairing is short and user-started.
+Earlier windows saw stock devices of the owner's real network send Beacon Requests on channel 16: they scan every channel when they search (`docs/history/bench-radio.md:429`; stock device 1 and 2, -56 to -80 dBm at the bridge, run 1 and run 2 of #41). The bridge ignored them because they were not the named target (`PAIR_REQ_NOT_TARGET`). With any-device pairing, **a stock device that happens to be searching while our window is open would join our network and leave the stock one.** Stock bridges have the same behaviour; it is the reason stock pairing is short and user-started.
 
 **Owner decision (2026-12-10): (b), as stock; later the same day the length part of (c): every window lasts at most 120 s (any number of devices in it, `docs/decisions.md`).** The options that were offered:
 
@@ -46,14 +46,14 @@ Each stage is a GitHub issue under a new milestone "P10 Any-device pairing and d
 
 - Record the decisions of 2026-12-10 in `docs/decisions.md` and this plan in the docs index.
 - Window behaviour decided (owner, 2026-12-10): as stock, 600 s, any number of devices; the risk above is accepted. Shortened the same day (owner): every window lasts at most 120 s, still any number of devices (`PAIR_WINDOW_MS`, `src/pair.h`; built in #62).
-- Update the rule text in `CLAUDE.md` ("Hard rules", channel paragraph) and `docs/test-bench.md` to the new pairing rule; owner confirms the wording.
+- Update the rule text in `CLAUDE.md` ("Hard rules", channel paragraph) and `docs/boards/ib01/test-bench.md` to the new pairing rule; owner confirms the wording.
 - Capacity: **64 devices** (owner, 2026-12-10). Today 16 everywhere (`RELAY_PEERS` 16, owner decision, `src/relay.h:74`; `REPORT_NBR_MAX` 16, `src/server/report.h:130`; `MEMBERS_MAX` 16), so stage 1 raises the limits and checks RAM (88.4 KB bss of 128 KB, heap fixed at 32 KB; the tado image's lowest free heap is 6.3 KB).
 
 ### Stage 1: persistent device list (`fw-driver`; `fw-reviewer` for the storage format)
 
 **Built and host-tested 2026-12-10 (#61), not reviewed or flashed:** `design.md`, "Implementation: device list record (#61)" (record at `0x10A000`/`0x10B000`, bound to the network by a cut SHA-256 of the key, 64 devices, two-byte Block1, RAM figures). Differs from the text below in one point: the CSL neighbour queues are sized by the job pool (25), not by the anchors; the anchors are 64. Open points: `open-questions.md` rows 39-40.
 
-- New slotted storage record in external flash, like the config ETag record (`docs/design.md`, "Implementation: config ETag record (#59)"): a list of devices of our network (EUI-64 or fe80 interface identifier), written when a device pairs (PAIRED) and, at most rarely, when a device not yet listed is heard under our key. Power-cut safe (old or new list always loads), wear-limited, its own write-guard area in free sectors after `0x109FFF`, ignored by older images, erased by the factory reset (it belongs to the network, like the network record).
+- New slotted storage record in external flash, like the config ETag record (`docs/boards/ib01/design.md`, "Implementation: config ETag record (#59)"): a list of devices of our network (EUI-64 or fe80 interface identifier), written when a device pairs (PAIRED) and, at most rarely, when a device not yet listed is heard under our key. Power-cut safe (old or new list always loads), wear-limited, its own write-guard area in free sectors after `0x109FFF`, ignored by older images, erased by the factory reset (it belongs to the network, like the network record).
 - Bound to the network: a list stored for one network key is not used with another (store a network id or the record sequence with it).
 - At boot, `members` (`bridge/core/members.c`) starts from the list, so server commands reach paired devices right after a restart. The uplink rule stays as a second source. (Since 2026-12-27 it has no table of its own and asks the list, `memory-savings.md`.)
 - Removal: a device leaves the list on a factory reset of the bridge. Whether the server can remove one device (a stock "unpair" command) is unknown; record it as an open question, not built.
@@ -88,9 +88,9 @@ Each stage is a GitHub issue under a new milestone "P10 Any-device pairing and d
 
 ### Stage 4: docs (`docs-keeper`)
 
-- `docs/design.md` (record format, sizes), `docs/radio-runtime.md` (pairing), `docs/test-bench.md` (bench rules), `docs/server-api.md`, root `README.md` stage table, issues closed from commits.
+- `docs/boards/ib01/design.md` (record format, sizes), `docs/radio-runtime.md` (pairing), `docs/boards/ib01/test-bench.md` (bench rules), `docs/server-api.md`, root `README.md` stage table, issues closed from commits.
 
 ## Later (owner, 2026-12-10)
 
 - A longer unsupervised run of the tado image (heap margin over hours, reconnects).
-- An over-the-air update test, and whether the tado image should get an update path (today it has none on purpose, `docs/design.md`, "Server mode: session in tado mode").
+- An over-the-air update test, and whether the tado image should get an update path (today it has none on purpose, `docs/boards/ib01/design.md`, "Server mode: session in tado mode").

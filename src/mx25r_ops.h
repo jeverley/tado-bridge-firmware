@@ -3,7 +3,7 @@
 
 /* MX25R1635F command opcodes and status bits, shared by the application's
  * driver (src/mx25r.c) and the bootloader's (src/boot/bl_hw.c). Defines
- * only. Datasheet: docs/datasheets/mx25r1635f.txt (Macronix PM2161 Rev.
+ * only. Datasheet: docs/boards/ib01/datasheets/mx25r1635f.txt (Macronix PM2161 Rev.
  * 1.6). Which commands each driver may send, and where, is written in
  * each driver; no status/configuration or security register write, no
  * block or chip erase is defined here. */

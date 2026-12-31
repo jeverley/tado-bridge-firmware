@@ -2,7 +2,7 @@
 # Write the bridge's server record over SWD: the tanoclo server's host, port
 # and CA, into the server record sectors of the external flash (0x10C000,
 # 0x10D000), by the firmware's own record rules (src/store.c). One generic
-# firmware image then connects to any tanoclo server (docs/design.md
+# firmware image then connects to any tanoclo server (docs/boards/ib01/design.md
 # "Server record (#93)").
 #
 #   tools/server/provision.sh <workdir> --host <name or IPv4> [--port <n>] [--yes]
@@ -21,7 +21,7 @@
 #   src/tado_mbedtls_config.h). Never a private key: refused.
 #   Without --ca (the default; --ca-from-server says the same), the trust
 #   anchor comes from the server itself (trust on first use; owner decision 2026-12-19,
-#   docs/install.md steps 3 and 7). The script connects to host:port as the
+#   docs/boards/ib01/install.md steps 3 and 7). The script connects to host:port as the
 #   bridge does (no SNI, src/tado_mbedtls_config.h), takes the last
 #   certificate the server sends (a self-signed server certificate: that
 #   one; leaf plus intermediate: the intermediate; mbedTLS trusts any
@@ -40,7 +40,7 @@
 #   must run in an interactive terminal.
 #
 # Not over the network: the record is set over SWD only, in this first
-# version (docs/design.md "Server record (#93)": a server that could move
+# version (docs/boards/ib01/design.md "Server record (#93)": a server that could move
 # the bridge to another server would be a way to take it over).
 #
 # <workdir> must lie outside any git repository (for example
@@ -57,7 +57,7 @@
 # one did not change. Every SWD session ends with a reset, so the bridge
 # runs its own firmware again, also after an error or Ctrl-C.
 #
-# Bench rules (docs/test-bench.md): USB power, ST-Link 3V3 wire off; OpenOCD
+# Bench rules (docs/boards/ib01/test-bench.md): USB power, ST-Link 3V3 wire off; OpenOCD
 # only (no NRST, no connect-under-reset); no option bytes. Writes only
 # 0x10C000 or 0x10D000 (tools/swd-read/record.tcl and the stub refuse
 # anything else).
@@ -251,7 +251,7 @@ if [[ $MODE == write && $FETCH == 1 ]]; then
     # The checks the bridge makes in its handshake (src/server/tls.c, mbedTLS).
     [[ "$(keyinfo "$LEAF")" == "EC P-256" ]] \
         || die "the server's key is $(keyinfo "$LEAF"), not EC P-256: the bridge cannot use it" \
-            "Make the server certificate as docs/install.md step 3 does."
+            "Make the server certificate as docs/boards/ib01/install.md step 3 does."
     [[ "$(keyinfo "$DER")" == "EC P-256" ]] \
         || die "the key of the certificate to trust is $(keyinfo "$DER"), not EC P-256: the firmware cannot verify with it"
     if ((FETCHED == 1)) && ! self_signed "$DER"; then

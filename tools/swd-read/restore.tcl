@@ -53,7 +53,7 @@
 #
 # SWD at R_SPEED kHz (480 from restore.sh), held across resets: the target
 # script's reset-start (2000 kHz) and reset-init (8000 kHz) events are
-# replaced (docs/hardware.md "Handling": the bench link loses whole 128 KB
+# replaced (docs/boards/ib01/hardware.md "Handling": the bench link loses whole 128 KB
 # writes; 4 KB pieces with an on-target CRC at 480 kHz work).
 #
 # Output for restore.sh, one per line: "RESTORE STEP <name>", "RESTORE
@@ -569,7 +569,7 @@ proc phase_check {} {
 }
 
 # The frame counter log, sectors 0x104000 and 0x105000 (src/flash_layout.h;
-# docs/design.md "Counter log"): 8-byte entries, reserved_until (u32,
+# docs/boards/ib01/design.md "Counter log"): 8-byte entries, reserved_until (u32,
 # little-endian) then its bitwise inverse; an entry is valid if the two
 # match (src/store.c ctr_scan()). If the bridge's highest valid entry is
 # above the backup's (R_CTR), restoring would rewind the counter under the

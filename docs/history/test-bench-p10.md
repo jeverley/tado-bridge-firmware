@@ -1,6 +1,6 @@
 # P10 stage 3 bench log and lessons
 
-Split from `test-bench.md` (size limit). Bench rules stay there.
+**History.** Bench log of 2026-12-10 to 2026-12-15. Today's rules: [`decisions.md`](../decisions.md). Split from `test-bench.md` (size limit). Bench rules stay there.
 
 ## Stage 3 log (2026-12-10, UTC) [V]
 

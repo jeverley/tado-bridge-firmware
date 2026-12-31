@@ -13,7 +13,7 @@ void log_printf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 /* A finished line, to which the line end is added. */
 void log_line(const char *line);
 
-/* Fault codes: number of short flashes of the power LED (docs/hardware.md,
+/* Fault codes: number of short flashes of the power LED (docs/boards/ib01/hardware.md,
  * "LED roles"). */
 enum fault_code { FAULT_PANIC = 1, FAULT_CPU = 2, FAULT_ENTROPY = 3, FAULT_IDENTITY = 4 };
 

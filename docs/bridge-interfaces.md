@@ -78,7 +78,7 @@ The boxes with a blue edge are the interfaces. HomeKit uses the manage interface
 | The manage interface for more than one caller, with HomeKit, the status page and the config page's updates on it | Built, step 4 |
 | A separate safety review, before anything is flashed | Done, step 5 |
 | A first run on a bridge | Next |
-| An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the config page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi, the wires to a real CC1101, and a listener with an SX1262 are built and not tried ([`esp32-radio.md`](esp32-radio.md), [`sx1262.md`](sx1262.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
+| An ESP32-S3 behind the board interface | Begun: the framework, storage, the time and the config page run in an emulator. So does the radio code, on a pretend chip and only receiving. Wi-Fi, the wires to a real CC1101, and a listener with an SX1262 are built and not tried ([`esp32-radio.md`](boards/esp32s3/esp32-radio.md), [`sx1262.md`](boards/esp32s3/sx1262.md)) ([`boards/esp32s3/`](../boards/esp32s3/README.md)) |
 | Removing a device, and its slot for the next one | Built 2026-12-23 for the bridge with no server; the config page and the API offer it |
 | Each zone's controller, or none | Built 2026-12-23 for the bridge with no server; the config page and the API offer it |
 | Changing zones in a home with a wireless receiver | Built 2026-12-23, as with a wall thermostat; not proven with a receiver |

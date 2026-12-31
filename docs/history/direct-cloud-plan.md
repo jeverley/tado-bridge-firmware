@@ -1,5 +1,5 @@
 # Plan: build option to talk directly to the tado cloud
-
+**History.** Plan of 2026-11-23, built and run against tado's cloud on 2026-12-10 (`SERVER_MODE=tado`). What was built: `design.md`, "Server mode". Today's rules: [`decisions.md`](../decisions.md).
 ## Context
 The firmware connects only to tanoclo (`wss://<NET_SERVER_HOST>:988/hw/v2`). The owner wants an additional **build option** that makes it connect to tado's cloud (`wss://ingress.tado.com/hw/v2`, probably port 443) instead. tanoclo already has a transparent proxy to that endpoint (`tanoclo/ws-server/lib/proxy-manager.js:197-202`), but nobody has observed what the real cloud expects from a bridge (`docs/open-questions.md` section C, rows 10-14). So the plan starts with a capture and only then changes firmware.
 
@@ -12,7 +12,7 @@ Decisions (owner, this session): selection is a **build option**, no storage for
 4. **Server certificate validity is not checked** (no `MBEDTLS_HAVE_TIME`, no clock before first connect). Acceptable for tanoclo, a weaker position against a real public server. Note it, do not fix now. **Partly closed in stage 2 (#46):** tado mode checks expiry against the cloud's time from an earlier session of the boot; not on the first connection after a restart (`design.md`, "Server mode: session in tado mode").
 5. **Port**: `ws.c` sends `Host: <host>` without port; the real endpoint is probably 443 (`patch_endpoint.sh` uses `ws://ingress.tado.com:443`, unverified).
 6. **Our extensions the cloud has never seen**: `b/fw` (our own update), `POST found` (guessed URI), no nonce on `auth/token`, `field_a/b/c` zero on uplink. The real cloud also pushes firmware (`d/fw`, `fw/rq`, `fw/state`) that tanoclo's proxy blocks (`proxy-manager.js:274-306`); direct mode would receive them unfiltered.
-7. **RAM margin**: TLS handshake peak leaves about 9.5 KB free (`docs/design.md:446`). A longer chain, RSA or a second curve could break it.
+7. **RAM margin**: TLS handshake peak leaves about 9.5 KB free (`docs/boards/ib01/design.md:446`). A longer chain, RSA or a second curve could break it.
 8. **No host tests** for `tls.c`, `ws.c`, `net.c`, `session.c` state machine; only the pulled-out parts (`test_coap.c`, `test_pair_*`, `test_fwupd.c`) are tested.
 
 ## Stages
@@ -29,7 +29,7 @@ Decisions (owner, this session): selection is a **build option**, no storage for
 - New cmake option `SERVER_MODE` (`tanoclo` default, `tado`) in `cmake/CMakeLists.txt` next to `NET_SERVER_HOST` (line 21). `tado` sets host `ingress.tado.com`, port 443 (values confirmed by Stage 0) and requires `SERVER_CA_PEM` to be the tado root (fail the configure otherwise).
 - SNI: enable `MBEDTLS_SSL_SERVER_NAME_INDICATION` only if Stage 0 shows it is needed; in `src/server/tls.c` send the host name only in `tado` mode, so tanoclo mode behaves exactly as now.
 - `src/server/ws.c:154-170`: Host header with port when it is not 443, any extra headers Stage 0 shows the cloud needs. Keep HTTP/1.1.
-- mbedTLS config: add only what Stage 0 proves necessary (a suite, a curve, SHA-384). Re-measure the handshake heap peak and flash size after each addition and record it in `docs/design.md`/`docs/build.md`.
+- mbedTLS config: add only what Stage 0 proves necessary (a suite, a curve, SHA-384). Re-measure the handshake heap peak and flash size after each addition and record it in `docs/boards/ib01/design.md`/`docs/build.md`.
 - Reuse: `tls_setup`/`tls_open` (`src/server/tls.c`), `ws_open` (`src/server/ws.c:379-396`), `cmake/CMakeLists.txt:355-356` define pattern, `build/generated/provision.h` flow.
 - **Built (#45, 2026-12-10, commit `a84b876`, not flashed):** `SERVER_MODE` in `cmake/CMakeLists.txt` and the `Makefile`, `SERVER_MODE_TADO` in the sources (`src/server_mode.h`). Tado mode fixes `ingress.tado.com:443` and pins tado's root CA (one certificate, checked at configure time). Nothing added to the mbedTLS config and no SNI (stage 0). `src/server/ws.c` needed no header change: it already sends HTTP/1.1, `/hw/v2`, `Sec-WebSocket-Protocol: binary` and `Host` without port (right for 443); tado mode only allows a 1024-byte 101 head. Oversized records: error, clean close, reconnect, a log line in tado mode (`src/server/tls.c` `log_record_refused()`), verified on a host model. The default image is the same as before apart from the build id and one line number. Sizes, host heap estimate (lowest free heap about 6.3 KB in tado mode against 8.6 KB now) and details: `design.md`, "Server mode"; usage: `build.md`, "Build options". Host test `tests/host/test_server_mode.sh`.
 - **Left for later stages:** stage 2 (#46): the session's tanoclo-specific texts (`src/server/session.c` give-up on 4.01 and the "is the serial a device in tanoclo's database?" hint), refusing cloud firmware pushes and `b/fw` in tado mode, the ETag (the proxy stripped ours; direct, the cloud sees it). Stage 4 (#48): the bench network must give the bridge DNS and a route to `ingress.tado.com:443`; read the lowest free heap in the first `tls:` line against the cloud; the direct upgrade from the bridge (101 head size, no permessage-deflate offered, subprotocol not echoed) is untested; certificate dates stay unchecked (gap 4).
@@ -76,7 +76,7 @@ Decisions (owner, this session): selection is a **build option**, no storage for
 - Then flash the tanoclo build back and confirm the regression run.
 
 ### Stage 5: docs
-- `docs/server-api.md` (cloud behaviour with [V] tags), `docs/build.md` (the option), `docs/design.md` (sizes), `docs/open-questions.md` (rows 10-14), `docs/decisions.md` (owner: build option, capture first), root `README.md` stage table, GitHub issue and milestone per stage; commits with `Closes #N`. Use `docs-keeper`.
+- `docs/server-api.md` (cloud behaviour with [V] tags), `docs/build.md` (the option), `docs/boards/ib01/design.md` (sizes), `docs/open-questions.md` (rows 10-14), `docs/decisions.md` (owner: build option, capture first), root `README.md` stage table, GitHub issue and milestone per stage; commits with `Closes #N`. Use `docs-keeper`.
 
 ## Stage 0 result, rerun with the stock login (#44, 2026-12-10)
 

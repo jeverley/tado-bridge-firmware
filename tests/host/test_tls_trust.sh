@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Makes the certificates for test_tls_trust (test_tls_trust.c) and runs it:
 # the firmware's TLS against a self-signed server certificate as its only
-# trust anchor, as docs/install.md step 3 makes it and step 7 writes it.
-# The recipe is taken from docs/install.md itself (the `openssl req -x509`
+# trust anchor, as docs/boards/ib01/install.md step 3 makes it and step 7 writes it.
+# The recipe is taken from docs/boards/ib01/install.md itself (the `openssl req -x509`
 # command of step 3), so the guide and this test cannot drift apart. The
 # other certificates are variants of it, made here for the test only.
 # Usage: test_tls_trust.sh <test_tls_trust program> <scratch dir>
@@ -10,7 +10,7 @@ set -euo pipefail
 PROG="$1"
 T="$2"
 HERE="$(cd "$(dirname "$0")" && pwd)"
-GUIDE="$HERE/../../docs/install.md"
+GUIDE="$HERE/../../docs/boards/ib01/install.md"
 rm -rf "$T"
 mkdir -p "$T"
 umask 077
@@ -21,7 +21,7 @@ recipe="$(awk '/^## 3\./ { s = 1 } /^## 4\./ { s = 0 }
     s && /^openssl req -x509/ { r = 1 }
     r { print; if ($0 !~ /\\$/) exit }' "$GUIDE")"
 if [[ -z $recipe || $recipe != *tanoclo_cert.pem* || $recipe != *tanoclo_key.pem* ]]; then
-    echo "FAIL test_tls_trust: no openssl recipe in step 3 of docs/install.md"
+    echo "FAIL test_tls_trust: no openssl recipe in step 3 of docs/boards/ib01/install.md"
     exit 1
 fi
 

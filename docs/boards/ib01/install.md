@@ -45,7 +45,7 @@ cd tado-bridge-firmware
   | 1, 4, 5, 7, 8, 9 | not connected | |
 
   This is not the ARM Cortex 10-pin layout: a TC2050-to-ARM adapter would short SWCLK to ground. Check each wire by continuity before powering.
-- **Power the bridge from its 5 V USB connection, with the ST-Link's 3V3 wire left unconnected.** Never feed it from both. Under load the ST-Link's 3V3 sags below the 3.1 V the Ethernet chip needs (details: `docs/hardware.md`, "ST-Link 3V3 as supply").
+- **Power the bridge from its 5 V USB connection, with the ST-Link's 3V3 wire left unconnected.** Never feed it from both. Under load the ST-Link's 3V3 sags below the 3.1 V the Ethernet chip needs (details: `docs/boards/ib01/hardware.md`, "ST-Link 3V3 as supply").
 - Check the connection:
 
   ```sh

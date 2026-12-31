@@ -5,7 +5,7 @@
 # Power the board from the ST-Link 3V3 only: no USB, no Ethernet.
 # Run from the folder that should hold the output:
 #   openocd -f interface/stlink.cfg -f target/stm32f4x.cfg \
-#     -f <path-to-repo>/docs/tools/read_ib01_system_areas.tcl \
+#     -f <path-to-repo>/docs/boards/ib01/tools/read_ib01_system_areas.tcl \
 #     2>&1 | tee ib01_system_areas.log
 #
 # FLASH_OPTCR bits 15:8 give the read protection level:

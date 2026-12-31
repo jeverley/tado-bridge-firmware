@@ -1,8 +1,8 @@
 # Stock firmware capture through tanoclo (P8.2), plan
 
-Results so far: [`stock-capture-results.md`](stock-capture-results.md).
+**History.** Finished 2026-12-10. Today's rules: [`decisions.md`](../decisions.md). Results: [`stock-capture-results.md`](stock-capture-results.md).
 
-Owner request, 2026-12-07: put the bench bridge back on its original stock firmware, run it through tanoclo, and use what it does to close the remaining protocol gaps of our firmware. Status: planned, not started.
+Owner request, 2026-12-07: put the bench bridge back on its original stock firmware, run it through tanoclo, and use what it does to close the remaining protocol gaps of our firmware. Status: done (planned 2026-12-07).
 
 ## Why
 
@@ -60,7 +60,7 @@ Everything is logged outside git (`~/ib01-captures/p82/`): tanoclo frame logs, `
 
 ### 5. Write up (#57)
 
-`docs/server-api.md` (stock behaviour, [V]), `docs/open-questions.md` rows 10-13 and 23, the P8.1 gate (#44, `direct-cloud-plan.md`) with the real login, results in `docs/stock-capture-results.md`.
+`docs/server-api.md` (stock behaviour, [V]), `docs/open-questions.md` rows 10-13 and 23, the P8.1 gate (#44, `direct-cloud-plan.md`) with the real login, results in `docs/history/stock-capture-results.md`.
 
 ### 6. Back to our firmware (#58)
 

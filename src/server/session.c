@@ -1,5 +1,5 @@
 /* Server session (#15). Protocol: docs/server-api.md; design:
- * docs/design.md "TLS and WebSocket (#15)". What tanoclo expects, from its
+ * docs/boards/ib01/design.md "TLS and WebSocket (#15)". What tanoclo expects, from its
  * code (tanoclo/ws-server/...):
  * - Every message is a 28-byte frame plus CoAP (lib/ws-bridge.js:11-15).
  * - The login (#59, src/server/session_req.h): with a credential in the identity
@@ -73,9 +73,9 @@
 
 #define SERVER_PATH "/hw/v2" /* tanoclo/ws-server/server.js:404 */
 
-#define BACKOFF_MIN_MS 2000u
-#define BACKOFF_MAX_MS 60000u
-#define STABLE_MS      60000u /* ready this long: the next failure starts at BACKOFF_MIN_MS again */
+#define BACKOFF_MIN_MS     2000u
+#define BACKOFF_MAX_MS     60000u
+#define STABLE_MS          60000u /* ready this long: the next failure starts at BACKOFF_MIN_MS again */
 #define REQUEST_TIMEOUT_MS 10000u
 #define LED_BLINK_MS       250u
 /* PUT d/identify: the cloud LED blinks (LED_BLINK_MS) this long. The stock
@@ -319,14 +319,14 @@ static bool request(uint8_t code, const char *uri, const uint8_t *payload, size_
     pending_mid = mid++;
     rng_bytes(pending_token, sizeof pending_token);
     size_t n  = session_req_build(buf,
-                                  sizeof buf,
-                                  code,
-                                  uri,
-                                  pending_mid,
-                                  pending_token,
-                                  have_token ? session_token : NULL,
-                                  payload,
-                                  plen);
+                                 sizeof buf,
+                                 code,
+                                 uri,
+                                 pending_mid,
+                                 pending_token,
+                                 have_token ? session_token : NULL,
+                                 payload,
+                                 plen);
     bool   ok = n != 0u && send_coap(buf, n);
     mbedtls_platform_zeroize(buf, sizeof buf); /* an auth/token holds the credential */
     if (!ok) {
@@ -552,7 +552,7 @@ static void on_config(const struct coap_msg *m) {
         sent ? "sent" : "not sent (send queue full; the server resends)");
 }
 
-/* --- Firmware update, b/fw (#24, docs/design.md "Delivery") ------------------ */
+/* --- Firmware update, b/fw (#24, docs/boards/ib01/design.md "Delivery") ------------------ */
 #if !SERVER_MODE_TADO
 /* A piggybacked answer (RFC 7252 5.2.1) to a b/fw request: code, the
  * request's Block1 echoed on 2.31 and 2.04 (RFC 7959 2.3), and text as a
@@ -1151,7 +1151,7 @@ static void report_what(const struct report_out *o, char *b, size_t cap) {
             break;
         case REPORT_CONFIG:
             /* Only the ETag's length, as the ETag record's log
-             * (docs/design.md "Implementation: config ETag record (#59)"). */
+             * (docs/boards/ib01/design.md "Implementation: config ETag record (#59)"). */
             snprintf(b,
                      cap,
                      "ETag %u B sent, block %lu, %lu block(s) %u B taken",

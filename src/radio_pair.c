@@ -60,7 +60,7 @@
  *      compare, #62 review N1), then radio_tx_answer(): channel
  *      read-back, transmit gate (pairing flag, our channel, answers this
  *      request), airtime, SIDLE/SFRX/SFTX, 33 FIFO bytes, STX: about
- *      0.15 ms [I]. Then IDLE to TX 75.2 us (docs/datasheets/
+ *      0.15 ms [I]. Then IDLE to TX 75.2 us (docs/boards/ib01/datasheets/
  *      cc110l.txt:2542) to the first preamble bit.
  * So the preamble starts about 3.9-4.0 ms after the request ended, 1.5 ms
  * after the earliest and 3.4 ms before the latest the device expects [I].

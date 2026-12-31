@@ -6,7 +6,7 @@
  *
  * Threading: NO_SYS. The net task is the only lwIP context: it reads frames
  * from the ENC28J60, calls netif->input, runs sys_check_timeouts(), TLS and
- * the WebSocket client (docs/design.md "Tasks": one medium-priority
+ * the WebSocket client (docs/boards/ib01/design.md "Tasks": one medium-priority
  * net task for ENC28J60, lwIP, TLS, WebSocket). Nothing calls lwIP from an
  * interrupt or another task, so no lwIP locking is needed. */
 
@@ -34,7 +34,7 @@ uint32_t rng_u32(void);
 #define LWIP_RAND() rng_u32()
 
 /* Protocols. IPv4 only: the bridge talks IPv4 to tanoclo (docs/server-api.md);
- * the radio side's IPv6 is handled by our own 6LoWPAN code (docs/design.md
+ * the radio side's IPv6 is handled by our own 6LoWPAN code (docs/boards/ib01/design.md
  * "Software stack"). Matter is IPv6 alone (docs/matter.md): then the bridge has
  * an address of its own making for the local network, and one for each network
  * that a router announces. */
@@ -129,7 +129,7 @@ uint32_t rng_u32(void);
 #define MEMP_NUM_ARP_QUEUE 4
 #define ARP_TABLE_SIZE     4
 
-/* TCP. Kept as set before TLS, checked on the bench (#17; docs/design.md
+/* TCP. Kept as set before TLS, checked on the bench (#17; docs/boards/ib01/design.md
  * "RAM measured"): at most 3 of 8 segments in use, no allocation errors. */
 #define TCP_MSS            1460
 #define TCP_WND            (2 * TCP_MSS)
@@ -144,7 +144,7 @@ uint32_t rng_u32(void);
 #define DNS_MAX_SERVERS     2
 
 /* Checksums in software. The ENC28J60's DMA checksum is not used (errata
- * #17, docs/datasheets/enc28j60-errata.txt:356-381). */
+ * #17, docs/boards/ib01/datasheets/enc28j60-errata.txt:356-381). */
 #define LWIP_CHKSUM_ALGORITHM 3
 
 #define LWIP_STATS 0

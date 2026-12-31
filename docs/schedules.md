@@ -210,7 +210,7 @@ A local protocol reaches all but the last through the framework's interface (`br
 
 The config page, the API and Matter set weeks. HomeKit gives only "Resume a zone", as Auto.
 
-A program such as a Home Assistant integration gives them over the API ([`integration-api.md`](integration-api.md), "A week"). It replaced a draft that sent them over HomeKit ([`companion.md`](companion.md)).
+A program such as a Home Assistant integration gives them over the API ([`integration-api.md`](integration-api.md), "A week"). It replaced a draft that sent them over HomeKit ([`companion.md`](history/companion.md)).
 
 ## Steps
 

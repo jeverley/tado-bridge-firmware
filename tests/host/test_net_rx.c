@@ -4,7 +4,7 @@
  * the chip has the ENC28J60's room, and the server sends again what is not acknowledged. The
  * session reads as src/server/tls.c does. Encryption is left out.
  *   test_net_rx            the checks
- *   test_net_rx compare    how many messages are lost, for docs/design.md */
+ *   test_net_rx compare    how many messages are lost, for docs/boards/ib01/design.md */
 #include "enc28j60.h"
 #include "net_rx.h"
 #include "test.h"

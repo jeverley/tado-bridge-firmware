@@ -1,8 +1,8 @@
 /* The listener's receiver on an SX1262 (listener.h, src/sx1262.h). The chip hands over whole
  * frames, and has no way to send.
  *
- * It also measures what docs/sx1262.md, "Steps", asks for before anything may send: how soon after
- * a frame an answer could go. Once a minute the log has the figures. */
+ * It also measures what docs/boards/esp32s3/sx1262.md, "Steps", asks for before anything may send:
+ * how soon after a frame an answer could go. Once a minute the log has the figures. */
 #include "listener.h"
 
 #include "log.h"

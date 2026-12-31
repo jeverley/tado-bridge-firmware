@@ -6,7 +6,7 @@
  * No heap: the key schedule lives in the caller's struct ccm_key. mbedTLS's
  * own CCM module is not used, because its cipher layer allocates the AES
  * context on the heap (vendor/mbedtls/library/cipher.c, mbedtls_cipher_setup)
- * and the radio side keeps off the FreeRTOS heap (docs/design.md "RAM
+ * and the radio side keeps off the FreeRTOS heap (docs/boards/ib01/design.md "RAM
  * measured (#16, #17)"). */
 #ifndef CCM_H
 #define CCM_H

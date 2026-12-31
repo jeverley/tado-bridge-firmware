@@ -7,7 +7,7 @@
  * IDLE, RX, TX, TXFIFO_UNDERFLOW and RXFIFO_OVERFLOW, and the strobes. Every STX is logged
  * with the carrier the chip's OWN registers give at that moment and the
  * bytes that then leave the TX FIFO. Datasheet behaviour the driver has to
- * respect is modelled as the datasheet states it (docs/datasheets/
+ * respect is modelled as the datasheet states it (docs/boards/ib01/datasheets/
  * cc110l.txt):
  *   - a strobe that follows SIDLE before IDLE is reached is dropped
  *     (:1449-1451); RX to IDLE is immediate, TX to IDLE takes a quarter bit,

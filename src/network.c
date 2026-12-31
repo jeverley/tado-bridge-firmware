@@ -1,4 +1,4 @@
-/* The bridge's network (#37). See network.h, docs/design.md "Persistent
+/* The bridge's network (#37). See network.h, docs/boards/ib01/design.md "Persistent
  * storage (#27)". */
 #include "network.h"
 

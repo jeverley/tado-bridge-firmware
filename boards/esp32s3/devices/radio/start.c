@@ -25,7 +25,8 @@
 #endif
 
 #if RADIO_TX_ALLOWED && CONFIG_BRIDGE_DEVICES_CC1101 && !CONFIG_SPIRAM_XIP_FROM_PSRAM
-#error "to answer in time the program has to run from PSRAM (docs/esp32-radio.md, Flash)"
+#error \
+    "to answer in time the program has to run from PSRAM (docs/boards/esp32s3/esp32-radio.md, Flash)"
 #endif
 
 #define STACK_BYTES 8192u

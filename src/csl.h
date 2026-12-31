@@ -170,9 +170,10 @@
 /* A retry on the anchor: CSL_WIDE_GUARD_FACTOR (src/csl_guard.h). */
 _Static_assert(CSL_GUARD_MAX_US == CSL_PERIOD_US / 2u, "the guard is at most half a period");
 
-#define CSL_ANCHORS 64u /* owner decision 2026-12-10: 64 devices (docs/any-device-plan.md) */
+#define CSL_ANCHORS \
+    64u /* owner decision 2026-12-10: 64 devices (docs/history/any-device-plan.md) */
 /* Downlink frames that can wait at once, over all devices (owner decision
- * 2026-12-11: 64, was 24; docs/design.md "Capacity 64"). Job and queue
+ * 2026-12-11: 64, was 24; docs/boards/ib01/design.md "Capacity 64"). Job and queue
  * indexes are bytes (src/csl.c: JOB_NONE 0xFF, and static asserts). */
 #define CSL_JOB_POOL 64u
 /* Queues: one per device with frames queued, and one for broadcasts. A
@@ -227,7 +228,7 @@ void csl_init(const struct csl_config *cfg);
 /* The next frame counter that would be used (for the counter log, #37). */
 uint32_t csl_counter(void);
 
-/* Counter reservation (#37, docs/design.md "Counter log"): no transaction
+/* Counter reservation (#37, docs/boards/ib01/design.md "Counter log"): no transaction
  * starts while the next counter is at or above the limit, so no counter at
  * or above the value persisted in flash ever goes on the air. Jobs wait in
  * their queues until the limit moves up. The limit only moves up. */
@@ -324,7 +325,7 @@ bool csl_may_ack(void);
 
 /* True while a transaction has reserved the air: from the start of its
  * listen to its end. Short work of the radio task (register checks, a
- * flash read) has to wait (docs/design.md "Sharing SPI1 with the radio");
+ * flash read) has to wait (docs/boards/ib01/design.md "Sharing SPI1 with the radio");
  * flash programs and erases wait for csl_idle() instead. Same as
  * !csl_quiet_for(10000). */
 bool csl_busy(void);
@@ -339,7 +340,7 @@ bool csl_quiet_for(uint32_t us);
 
 /* No transaction set up: nothing scheduled that work outside the
  * coordinator could push late. Flash program and erase cycles start only
- * then (#22 bench finding, docs/design.md "Flash work and the
+ * then (#22 bench finding, docs/boards/ib01/design.md "Flash work and the
  * coordinator"): csl_step() does not run during flash work, so a job
  * waiting in its ST_WAIT, however far its listen, would start its train
  * late by the length of the work (a sector erase: up to 240 ms). Stays

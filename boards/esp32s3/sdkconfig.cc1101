@@ -1,2 +1,2 @@
-# The CC1101 radio, listening only (docs/esp32-radio.md). Runs on a board with PSRAM or without.
+# The CC1101 radio, listening only (docs/boards/esp32s3/esp32-radio.md). Runs on a board with PSRAM or without.
 CONFIG_BRIDGE_DEVICES_CC1101=y

@@ -1,4 +1,4 @@
-/* CC110L access over SPI1 (#9). Datasheet: docs/datasheets/cc110l.txt
+/* CC110L access over SPI1 (#9). Datasheet: docs/boards/ib01/datasheets/cc110l.txt
  * (TI SWRS109C). Reference flow: freedo/firmware/cc1101_bridge/
  * cc1101_bridge.ino:582-603 (reset), :530-575 (access helpers).
  *
@@ -29,7 +29,7 @@
  *     LENGTH_CONFIG other than variable length (cc110l.txt:3673-3684:
  *     infinite length transmits until stopped by hand).
  * The CC110L has no automatic acknowledgement and no wake-on-radio
- * (docs/datasheets/cc110l-vs-cc1101.md), so with these refused it cannot
+ * (docs/boards/ib01/datasheets/cc110l-vs-cc1101.md), so with these refused it cannot
  * transmit.
  *
  * tx_permit is set only in the transmit functions at the end of this file

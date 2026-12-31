@@ -4,7 +4,7 @@
 #include <stdint.h>
 
 /* Independent watchdog (LSI, 17-47 kHz, 32 kHz typical:
- * docs/datasheets/stm32f411ce.txt:5028). Prescaler /64, reload 1500: timeout
+ * docs/boards/ib01/datasheets/stm32f411ce.txt:5028). Prescaler /64, reload 1500: timeout
  * 2.0 s (47 kHz) .. 3.0 s (32 kHz) .. 5.6 s (17 kHz). */
 #define WDG_PRESCALER_DIV 64
 #define WDG_RELOAD        1500

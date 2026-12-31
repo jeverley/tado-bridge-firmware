@@ -85,7 +85,7 @@ void flash_check(void) {
  * so the update task never waits for ever on a loop that does not run
  * (radio_configure() failing, src/radio.c). The limit is well above the longest
  * wait in normal operation: the transaction in flight (at most a 1 s wait
- * for its sample, a 1 s train and the ACK window, docs/design.md "Flash
+ * for its sample, a 1 s train and the ACK window, docs/boards/ib01/design.md "Flash
  * work and the coordinator") plus one store write before the operation.
  * src/fwupd_task.c writes the 10 s out in a log line. */
 
@@ -120,7 +120,7 @@ bool radio_update_op(struct fwupd_op *op) {
     return handoff_run(op, RADIO_UPDATE_OP_WAIT_MS);
 }
 
-/* Factory reset (P6, docs/design.md "Lifecycle"): erase the network record
+/* Factory reset (P6, docs/boards/ib01/design.md "Lifecycle"): erase the network record
  * and the counter log, keep the identity, restart. With the bridge framework
  * the zones and all that belongs to them go first (bridge/storage/snapshot.h),
  * and with no server the zones' schedules (34 sectors, about 2 s if all were

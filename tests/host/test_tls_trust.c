@@ -9,7 +9,7 @@
  * tls_open() (mbedtls_ssl_set_hostname() with the record's host string).
  *
  * The certificates come from test_tls_trust.sh, made with the step-3
- * recipe of docs/install.md and variants of it: <dir>/<name>.pem (the
+ * recipe of docs/boards/ib01/install.md and variants of it: <dir>/<name>.pem (the
  * chain the server sends), <name>.key, <name>.der (the same certificate
  * as a trust anchor). Usage: test_tls_trust <dir> */
 #include "mbedtls/error.h"
@@ -305,7 +305,7 @@ int main(int argc, char **argv) {
      * server sends leaf and intermediate. The last certificate the server
      * sends (the intermediate) as the anchor is trusted although it is
      * not self-signed (x509_crt.c:2185-2213, 2581-2584, 2688); the root works
-     * too (the bench's setup, docs/test-bench.md "Bench certificate"). */
+     * too (the bench's setup, docs/boards/ib01/test-bench.md "Bench certificate"). */
     accepted("chain leaf+intermediate, anchor = intermediate", "chain", "inter", ip);
     accepted("chain leaf+intermediate, anchor = root", "chain", "root", ip);
     refused("chain leaf+intermediate, anchor = recipe cert", "chain", "self", ip,

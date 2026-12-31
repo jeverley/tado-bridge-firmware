@@ -1,6 +1,6 @@
 # v0.1.0 release bench pass (#98), 2026-12-20
 
-Pass on the bench bridge before the owner publishes the draft release. Raw logs are in `~/ib01-captures/release-pass/` (outside git). All times UTC. Tags: **[V]** measured on hardware, **[I]** our inference.
+**History.** Finished 2026-12-20. Today's rules: [`decisions.md`](../decisions.md). Pass on the bench bridge before the owner publishes the draft release. Raw logs are in `~/ib01-captures/release-pass/` (outside git). All times UTC. Tags: **[V]** measured on hardware, **[I]** our inference.
 
 ## Release under test
 

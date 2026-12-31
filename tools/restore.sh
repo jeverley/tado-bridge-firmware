@@ -27,7 +27,7 @@
 # of our firmware (0x104000-0x105FFF not blank) and the bridge's log is
 # ahead of it, the restore is refused (--allow-counter-rewind overrides):
 # restoring it would rewind the frame counter under the same network key
-# (docs/design.md, "Counter log"). Phases, each its own OpenOCD session
+# (docs/boards/ib01/design.md, "Counter log"). Phases, each its own OpenOCD session
 # (tools/swd-read/restore.tcl): check (read-only), then after a [y/N]
 # question erase0 (internal sector 0, whenever anything differs: from then
 # on nothing runs on a reset or power cycle), ext (external flash, sector by
@@ -44,7 +44,7 @@
 # ST-Link and no other OpenOCD running. Power the bridge over USB, ST-Link
 # 3V3 open. Log: BACKUP_DIR/restore-<time>.log (no flash contents, CRCs
 # or serials). Env: OPENOCD_INTERFACE (default interface/stlink.cfg),
-# RESTORE_SWD_KHZ (default 480; docs/hardware.md, "Handling").
+# RESTORE_SWD_KHZ (default 480; docs/boards/ib01/hardware.md, "Handling").
 set -euo pipefail
 umask 077
 
@@ -137,7 +137,7 @@ leave_bridge() {
         if [ -n "$save" ]; then
             echo "Note: $save was taken with the core halted; now that the firmware runs"
             echo "again, its counter log moves past that backup. Make a new backup before"
-            echo "restoring one (docs/design.md, \"Counter log\")."
+            echo "restoring one (docs/boards/ib01/design.md, \"Counter log\")."
         fi
     else
         echo "Could not reset it: unplug the bridge's USB power and plug it in again."

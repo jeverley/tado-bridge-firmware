@@ -1,6 +1,6 @@
 # Stock firmware capture through tanoclo (P8.2), results
 
-Results of the steps in `stock-capture-plan.md`. Work files stay outside git: `~/ib01-backups/p82/` (patched image, cloned chain, notes) and `~/ib01-backups/p82-before/` (state before step 3, with `README.txt` and `SHA256SUMS`). They are cited by path only; no keys, serials, EUI-64, MACs or firmware bytes are recorded here.
+**History.** Finished 2026-12-10. What it taught us of the server: `server-api.md`. Today's rules: [`decisions.md`](../decisions.md). Results of the steps in `stock-capture-plan.md`. Work files stay outside git: `~/ib01-backups/p82/` (patched image, cloned chain, notes) and `~/ib01-backups/p82-before/` (state before step 3, with `README.txt` and `SHA256SUMS`). They are cited by path only; no keys, serials, EUI-64, MACs or firmware bytes are recorded here.
 
 Tags: **[V]** measured on the bench, **[D]** documented or read from code or disassembly, **[I]** our inference.
 

@@ -1,4 +1,4 @@
-/* Bootloader (#24): docs/design.md "Implementation: bootloader and boot
+/* Bootloader (#24): docs/boards/ib01/design.md "Implementation: bootloader and boot
  * state (#24)". Written once over SWD at 0x08000000 and never updated over
  * the network. Runs on the 16 MHz HSI, with no interrupts, no RTOS and no
  * logging; decides with bootctl_run() (src/boot/bootctl.c), then starts the
@@ -7,7 +7,7 @@
  * No attach delay is needed for the debugger: OpenOCD halts the core at the
  * reset vector after a reset (`reset halt`), before any of this runs, and
  * nothing here touches the SWD pins or enters a low-power mode
- * (docs/design.md "Recovery over SWD"). */
+ * (docs/boards/ib01/design.md "Recovery over SWD"). */
 #include "bl_hw.h"
 #include "bootctl.h"
 

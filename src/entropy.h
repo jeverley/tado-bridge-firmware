@@ -5,10 +5,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* Entropy source (#14, docs/design.md "Entropy (#26)"): raw ADC readings of
+/* Entropy source (#14, docs/boards/ib01/design.md "Entropy (#26)"): raw ADC readings of
  * the unconnected pin PA3 (src/pa3_adc.c), health-tested as in NIST SP
  * 800-90B section 4.4 and conditioned with SHA-256. Measured noise and the
- * credited entropy: docs/design.md "Entropy: measurement".
+ * credited entropy: docs/boards/ib01/design.md "Entropy: measurement".
  *
  * Fails closed: until entropy_startup() has passed, and after any health-test
  * failure, entropy_get() returns no output. Called only by src/rng.c:

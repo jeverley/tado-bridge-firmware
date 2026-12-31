@@ -1,5 +1,5 @@
 /* PA3 entropy source: health tests and SHA-256 conditioning (#14).
- * Design: docs/design.md "Entropy (#26)"; measurement and the values below:
+ * Design: docs/boards/ib01/design.md "Entropy (#26)"; measurement and the values below:
  * design.md "Entropy: measurement" and tools/entropy/pa3_noise.py.
  * Health tests follow NIST SP 800-90B section 4.4 (repetition count test,
  * adaptive proportion test, cutoffs from the formulas there). */
@@ -173,7 +173,7 @@ int entropy_get(void *ctx, unsigned char *out, size_t len) {
         /* Domain tag, block counter and the 1 MHz count (timing jitter):
          * uncredited, they only keep two blocks from hashing equal input. */
         uint32_t hdr[3] = {0x50413301u /* "PA3", version 1 */, block_no++, timebase_us()};
-        ok = mbedtls_sha256_starts(&sha, 0) == 0
+        ok              = mbedtls_sha256_starts(&sha, 0) == 0
              && mbedtls_sha256_update(&sha, (const unsigned char *)hdr, sizeof hdr) == 0;
         for (unsigned i = 0; ok && i < BLOCK_SAMPLES;) {
             unsigned n = 0;
@@ -187,7 +187,7 @@ int entropy_get(void *ctx, unsigned char *out, size_t len) {
         }
         uint32_t t = timebase_us();
         ok         = ok && mbedtls_sha256_update(&sha, (const unsigned char *)&t, sizeof t) == 0
-                     && mbedtls_sha256_finish(&sha, digest) == 0;
+             && mbedtls_sha256_finish(&sha, digest) == 0;
         if (ok) {
             size_t n = len - done < sizeof digest ? len - done : sizeof digest;
             memcpy(out + done, digest, n);

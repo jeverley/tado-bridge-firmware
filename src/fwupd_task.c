@@ -1,4 +1,4 @@
-/* The update task (#24). See fwupd_task.h, src/fwupd.h and docs/design.md
+/* The update task (#24). See fwupd_task.h, src/fwupd.h and docs/boards/ib01/design.md
  * "Implementation: self-update, application side (#24)". */
 #include "fwupd_task.h"
 

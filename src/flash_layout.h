@@ -1,7 +1,7 @@
 #ifndef FLASH_LAYOUT_H
 #define FLASH_LAYOUT_H
 
-/* External flash (MX25R1635F, 2 MB) layout, docs/design.md "Layout
+/* External flash (MX25R1635F, 2 MB) layout, docs/boards/ib01/design.md "Layout
  * (external flash)". The application erases and programs eight areas, one
  * at a time (#24): the records (network record and counter log, #37), the
  * boot state, the update slots, the config ETag record (#59) and the
@@ -26,39 +26,39 @@
 #define FLASH_SECTOR 4096u
 #define FLASH_PAGE   256u
 
-/* Update slots (#20, #24; docs/design.md "Self-update and first flash"):
+/* Update slots (#20, #24; docs/boards/ib01/design.md "Self-update and first flash"):
  * the candidate image and the previous image, 512 KB each. A slot's first
  * 4 KB sector holds the slot header (src/fwimg.h), the image starts at
  * FLASH_SLOT_IMAGE. The bench unit's stock image has data in both slots
- * (0x000000-0x03DFFF, 0x080000-0x0BEFFF, docs/design.md #37 notes); it is
+ * (0x000000-0x03DFFF, 0x080000-0x0BEFFF, docs/boards/ib01/design.md #37 notes); it is
  * never taken for an image of ours (header magic, CRC-32 and SHA-256). */
 #define FLASH_SLOT_CAND  0x000000u
 #define FLASH_SLOT_PREV  0x080000u
 #define FLASH_SLOT_SIZE  0x080000u
 #define FLASH_SLOT_IMAGE 0x1000u /* image offset inside a slot */
 
-/* Identity record, slots A and B (#21, docs/design.md "Slotted records").
+/* Identity record, slots A and B (#21, docs/boards/ib01/design.md "Slotted records").
  * Written only by the host provisioning tool over SWD (tools/identity/),
  * never by this firmware: both sectors lie between the slots and the
  * records, in no writable area, so src/mx25r.c panics on any erase or
  * program there. The bench unit's
  * stock image has data in 0x100000-0x100FFF and nothing in 0x101000-
- * 0x101FFF (docs/design.md, #37 notes); the first identity write goes to
+ * 0x101FFF (docs/boards/ib01/design.md, #37 notes); the first identity write goes to
  * slot A and replaces that stock sector, which the layout accepts because
  * a backup exists. */
 #define FLASH_ID_A 0x100000u
 #define FLASH_ID_B 0x101000u
 
-/* Network record, slots A and B (docs/design.md "Slotted records"). The
+/* Network record, slots A and B (docs/boards/ib01/design.md "Slotted records"). The
  * stock firmware keeps its active configuration partition at 0x102000 and
  * its backup at 0x103000 (tanoclo/patch_ib_firmware/extract_channel.js:6,
  * 66-67), so the first network record written here replaces the stock
- * configuration; docs/design.md "Layout (external flash)" accepts that
+ * configuration; docs/boards/ib01/design.md "Layout (external flash)" accepts that
  * because a backup exists. */
 #define FLASH_NET_A 0x102000u
 #define FLASH_NET_B 0x103000u
-/* Counter log, sectors A and B (docs/design.md "Counter log"). Blank in the
- * bench unit's stock image (docs/design.md, #37 notes). */
+/* Counter log, sectors A and B (docs/boards/ib01/design.md "Counter log"). Blank in the
+ * bench unit's stock image (docs/boards/ib01/design.md, #37 notes). */
 #define FLASH_CTR_A 0x104000u
 #define FLASH_CTR_B 0x105000u
 
@@ -68,35 +68,35 @@
 #define FLASH_BOOT_A 0x106000u
 #define FLASH_BOOT_B 0x107000u
 
-/* Config ETag record, slots A and B (#59, docs/design.md "Implementation:
+/* Config ETag record, slots A and B (#59, docs/boards/ib01/design.md "Implementation:
  * config ETag record (#59)"): the ETag of the last GET d/<IB>/config answer,
  * kept over reboots as stock keeps its attribute 0x015a. Its own writable
  * area, so its writes (rare, but driven by the server) can never reach the
  * network record or the counter log. Blank in the bench unit's stock
- * image (docs/design.md, #37 notes), and no image before #59 reads or
+ * image (docs/boards/ib01/design.md, #37 notes), and no image before #59 reads or
  * writes it; whatever another firmware left there is not taken for a
  * record (magic, version, length and CRC-32 must match). */
 #define FLASH_ETAG_A 0x108000u
 #define FLASH_ETAG_B 0x109000u
 
-/* Device list record, slots A and B (#61, docs/design.md "Implementation:
+/* Device list record, slots A and B (#61, docs/boards/ib01/design.md "Implementation:
  * device list record (#61)"): the devices of our network, kept over
  * reboots, bound to the network's key. Its own writable area, the two
  * sectors after the ETag record, so its writes (one per new device) and
  * its erase (factory reset) can never reach another record. Blank in the
- * bench unit's stock image (docs/design.md, #37 notes: nothing after
+ * bench unit's stock image (docs/boards/ib01/design.md, #37 notes: nothing after
  * 0x102FFF holds data), and no image before #61 reads or writes it;
  * whatever another firmware left there is not taken for a record (magic,
  * version, length and CRC-32 must match). */
 #define FLASH_DEVLIST_A 0x10A000u
 #define FLASH_DEVLIST_B 0x10B000u
 
-/* Server record, slots A and B (#93, docs/design.md "Server record
+/* Server record, slots A and B (#93, docs/boards/ib01/design.md "Server record
  * (#93)"): the tanoclo server's host, port and CA. Written only by the
  * host provisioning tool over SWD (tools/server/), never by this firmware:
  * like the identity sectors they lie in no writable area, so src/mx25r.c
  * panics on any erase or program there. Blank in the bench unit's stock
- * image (docs/design.md, #37 notes: nothing after 0x102FFF holds data, the
+ * image (docs/boards/ib01/design.md, #37 notes: nothing after 0x102FFF holds data, the
  * counter log aside), and no image before #93 reads or writes them;
  * whatever another firmware left there is not taken for a record (magic,
  * version, length and CRC-32 must match). */
@@ -108,9 +108,9 @@
  * learned. Its own writable area, so its writes
  * can never reach another record. Only an image built with
  * BRIDGE_MODEL=1 selects the area; every other image never writes there. Blank in the bench
- * unit's stock image (docs/design.md, #37 notes: nothing after 0x102FFF holds data, the counter log
- * aside); whatever another firmware left there is not taken for a record (magic, version, length
- * and CRC-32 must match). */
+ * unit's stock image (docs/boards/ib01/design.md, #37 notes: nothing after 0x102FFF holds data, the
+ * counter log aside); whatever another firmware left there is not taken for a record (magic,
+ * version, length and CRC-32 must match). */
 #define FLASH_LOCAL_A 0x10E000u
 #define FLASH_LOCAL_B 0x10F000u
 

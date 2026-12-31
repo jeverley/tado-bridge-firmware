@@ -168,7 +168,7 @@ static void reboot(void) {
 }
 
 /* Noise everywhere but the ETag sectors, which are blank (the bench unit's
- * stock image, docs/design.md #37 notes; our records elsewhere). */
+ * stock image, docs/boards/ib01/design.md #37 notes; our records elsewhere). */
 static void flash_fresh(void) {
     for (uint32_t a = 0; a < FLASH_SIZE; a++) {
         mem[a] = (uint8_t)rnd();
@@ -215,7 +215,7 @@ static uint32_t le32(const uint8_t *p) {
 }
 
 /* --- store.c ------------------------------------------------------------------ */
-/* The bytes of a record, as docs/design.md describes them. */
+/* The bytes of a record, as docs/boards/ib01/design.md describes them. */
 static void test_format(void) {
     fm.rnd = 1;
     flash_fresh();

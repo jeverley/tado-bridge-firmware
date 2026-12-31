@@ -43,7 +43,7 @@ static void pins_connect(void) {
 #define PIN_SCK    SPI2_IOMUX_PIN_NUM_CLK  /* GPIO12 */
 #define PIN_MISO   SPI2_IOMUX_PIN_NUM_MISO /* GPIO13 */
 _Static_assert(PIN_CS == 10 && PIN_MOSI == 11 && PIN_SCK == 12 && PIN_MISO == 13,
-               "the wiring of docs/esp32-radio.md");
+               "the wiring of docs/boards/esp32s3/esp32-radio.md");
 #define SCK_MAX_HZ 6500000                 /* burst access, as on the IB01 (src/spi1.c) */
 static void pins_connect(void) {
     ESP_ERROR_CHECK(gpio_iomux_output(PIN_SCK, SPI2_FUNC_NUM));
@@ -94,7 +94,7 @@ void spi1_init(void) {
     /* With no CC1101 there MISO reads "not ready". */
     ESP_ERROR_CHECK(gpio_set_pull_mode(PIN_MISO, GPIO_PULLUP_ONLY));
 
-    /* The weakest edges: strong ones disturb the receiver (docs/esp32-radio.md,
+    /* The weakest edges: strong ones disturb the receiver (docs/boards/esp32s3/esp32-radio.md,
      * "Quiet wires"). After the pins have their functions. */
     ESP_ERROR_CHECK(gpio_set_drive_capability(PIN_CS, GPIO_DRIVE_CAP_0));
     ESP_ERROR_CHECK(gpio_set_drive_capability(PIN_SCK, GPIO_DRIVE_CAP_0));

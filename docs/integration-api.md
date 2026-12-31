@@ -571,7 +571,7 @@ All by the fork owner, 2026-12-30.
 
 ## Beside `companion.md`
 
-That draft has schedules entered from Home Assistant over its HomeKit connection ([`companion.md`](companion.md)).
+That draft has schedules entered from Home Assistant over its HomeKit connection ([`companion.md`](history/companion.md)).
 
 | | Over HomeKit | This API |
 | :--- | :--- | :--- |

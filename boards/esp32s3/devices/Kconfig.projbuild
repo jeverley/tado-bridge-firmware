@@ -7,14 +7,14 @@ menu "Bridge's devices"
         config BRIDGE_DEVICES_CC1101
             bool "A CC1101 radio, listening only"
             help
-                Never run on a real board yet (docs/esp32-radio.md). Without
+                Never run on a real board yet (docs/boards/esp32s3/esp32-radio.md). Without
                 PSRAM a write to the flash holds up the radio, so that frames
                 can be lost then: see sdkconfig.psram.
 
         config BRIDGE_DEVICES_SX1262
             bool "An SX1262 radio, for the listener alone"
             help
-                Never run on a real board yet (docs/sx1262.md). The bridge
+                Never run on a real board yet (docs/boards/esp32s3/sx1262.md). The bridge
                 reaches no device with it.
 
         config BRIDGE_DEVICES_PRETEND

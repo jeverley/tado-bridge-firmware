@@ -1,6 +1,8 @@
 # Third-party datasheets and their text extracts: local only
 docs/datasheets/*.pdf
 docs/datasheets/*.txt
+docs/boards/ib01/datasheets/*.pdf
+docs/boards/ib01/datasheets/*.txt
 
 # Firmware images, flash dumps and captures. A dump of a real bridge holds
 # its network key and identity: none of these may ever be committed.

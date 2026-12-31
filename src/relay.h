@@ -72,7 +72,7 @@ bool relay_wire_from_ipv6(const uint8_t ipv6[16], uint8_t wire[MAC_EUI_LEN]);
  * requests and zone relay hops, #65; src/link.c). */
 #define RELAY_ID_LAST 0xFEFFu
 
-/* Owner decision 2026-12-10: 64 devices (docs/any-device-plan.md, #61). */
+/* Owner decision 2026-12-10: 64 devices (docs/history/any-device-plan.md, #61). */
 #define RELAY_PEERS         64u
 #define RELAY_DUP_WINDOW_MS 10000u /* freedo tado/mac_duplicate.go:13 */
 
